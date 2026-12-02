@@ -1,3 +1,8 @@
+# Local Python serve/render environment (serve.sh local mode)
+.venv-book/
+.serve.pid
+.serve.log
+
 # Build output
 /site/
 /docs/
