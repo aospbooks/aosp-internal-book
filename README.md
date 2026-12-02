@@ -88,6 +88,7 @@ A comprehensive technical book covering the full AOSP stack — from kernel to a
 | App. | B | Glossary |
 | App. | C | Why Kotlin Isn't on the Public API |
 | App. | D | Android 17 Updates |
+| App. | E | Android 17 r2 Updates |
 <!-- --8<-- [end:coverage] -->
 
 ## Using the Book with AI Agents
@@ -192,7 +193,7 @@ Tests `properdocs build` on push to `main` and PRs (~2 min).
 
 ```
 [0-9]*.md                  67 chapter files
-[A-D]-appendix-*.md        4 appendix files
+[A-E]-appendix-*.md        5 appendix files
 index.md                   Website homepage
 properdocs.yml             ProperDocs config (Material theme + Mermaid)
 docs/                      Symlinks for ProperDocs (gitignored)

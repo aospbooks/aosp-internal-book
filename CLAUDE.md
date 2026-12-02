@@ -1,6 +1,6 @@
 # AOSP Internals Book
 
-67 chapters + 4 appendices, ~1,500 Mermaid diagrams.
+67 chapters + 5 appendices, ~1,500 Mermaid diagrams.
 
 ## Quick Start
 
