@@ -29,11 +29,12 @@ purposes. The Android robot is reproduced or modified from work that Google crea
 Android is a trademark of Google LLC. This book is not affiliated with,
 endorsed by, or sponsored by Google LLC or the Android Open Source Project.
 
-All source code references in this book match Android 17 (API level
-37, codename Cinnamon Bun) on the AOSP `main` / `android17-release` tree as of
-mid-2026. File paths, line numbers, and code excerpts may differ in past or
-future revisions of the source tree. The reader is encouraged to verify
-references against their own checked-out source.
+All source code references in this book match Android 17 QPR2
+(`android17-qpr2-release`, `android-17.0.0_r2`, build `CP4A.261205.010`) as of
+late 2026. This baseline targets API level 37, SDK `37.2`, and codename
+`CINNAMON_BUN_2` on the AOSP `main` tree. File paths, line numbers, and code
+excerpts may differ in past or future revisions of the source tree. The reader is
+encouraged to verify references against their own checked-out source.
 
 **Disclaimer**: The information in this book is provided on an "as is" basis,
 without warranty. While every effort has been made to ensure accuracy through
@@ -42,11 +43,12 @@ any liability to any person or entity with respect to any loss or damage caused
 or alleged to be caused directly or indirectly by the information contained in
 this book.
 
-**Source tree baseline**: AOSP `main` / `android17-release` (Android 17, API
-level 37, codename Cinnamon Bun), synced mid-2026.
+**Source tree baseline**: AOSP `main` / `android17-qpr2-release`
+(`android-17.0.0_r2`, build `CP4A.261205.010`, API level 37 / SDK `37.2`,
+codename `CINNAMON_BUN_2`), synced late 2026.
 
 **Build identifiers referenced**: AOSP builds targeting `aosp_cf_x86_64_phone`,
-`aosp_cf_arm64_phone`, and `aosp_riscv64` lunch targets.
+`aosp_cf_arm64_phone`, `aosp_cf_x86_64_desktop`, and `aosp_riscv64` lunch targets.
 
 ---
 
@@ -158,8 +160,9 @@ management system is a notable example. I gave enough
 context for the reader to explore further independently.
 
 The AOSP source changes constantly. I worked from the `main` /
-`android17-release` tree (Android 17, API level 37, codename Cinnamon Bun) as
-of mid-2026. I noted version-specific behaviors where they matter.
+`android17-qpr2-release` tree (`android-17.0.0_r2`, build `CP4A.261205.010`, API
+level 37 / SDK `37.2`, codename `CINNAMON_BUN_2`) as of late 2026. I noted
+version-specific behaviors where they matter.
 The architectural patterns described in this book, however, tend to
 be far more stable than individual implementation details. A reader working
 with a slightly different version of the source should find the conceptual
@@ -186,7 +189,7 @@ stands on the foundation they built.
 
 This book is organized into sixty-six chapters spanning the complete AOSP
 stack, from the build system to specialized device form factors. The chapters
-are grouped into fifteen thematic parts (I through XV), followed by four
+are grouped into fifteen thematic parts (I through XV), followed by six
 appendices. However, each chapter is designed to be readable on its own.
 
 **Part I: Getting Started**
@@ -202,7 +205,7 @@ appendices. However, each chapter is designed to be readable on its own.
 | Chapter | Title | Focus |
 |---------|-------|-------|
 | 4 | Boot and Init | From power-on through bootloader, kernel, init, Zygote, to system_server |
-| 5 | Kernel | Android's Linux kernel fork: binder driver, ashmem, ION/DMA-BUF, GKI |
+| 5 | Kernel | Android's Linux kernel fork: binder driver, ashmem/memfd, DMA-BUF heaps, GKI, eBPF telemetry |
 | 6 | System Properties | The property service, property contexts, persistent and read-only properties |
 
 **Part III: Native Foundation**
@@ -210,7 +213,7 @@ appendices. However, each chapter is designed to be readable on its own.
 | Chapter | Title | Focus |
 |---------|-------|-------|
 | 7 | Bionic and the Dynamic Linker | Android's C library: syscall wrappers, dynamic linker, malloc, pthreads |
-| 8 | Memory Management | Low-memory killer, ZRAM and `mmd`, kswapd, memory tagging, OOM handling |
+| 8 | Memory Management | Low-memory killer, ZRAM, mmd/pmgd, memory budgets, memory tagging, OOM handling |
 | 9 | Binder IPC | IPC framework: driver, libbinder, AIDL code generation, transactions |
 | 10 | HAL | Hardware Abstraction Layer: HIDL, AIDL HALs, passthrough vs. binderized |
 | 11 | NDK | Native Development Kit: stable APIs, the CDD contract, JNI bridge |
@@ -220,7 +223,7 @@ appendices. However, each chapter is designed to be readable on its own.
 | Chapter | Title | Focus |
 |---------|-------|-------|
 | 12 | Native Services | SurfaceFlinger, InputDispatcher, SensorService, and beyond |
-| 13 | Graphics and Render Pipeline | From Canvas/RenderNode through HWUI to GPU and SurfaceFlinger |
+| 13 | Graphics and Render Pipeline | From Canvas/RenderNode through HWUI to GPU, Graphics APEX, and SurfaceFlinger |
 | 14 | Animation System | Property animation, RenderThread animation, transition framework |
 | 15 | Audio System | AudioFlinger, AudioPolicyService, AAudio, effects pipeline |
 | 16 | Media and Video Pipeline | MediaCodec, MediaExtractor, codec2, DRM framework, video decode/encode |
@@ -298,7 +301,7 @@ appendices. However, each chapter is designed to be readable on its own.
 
 | Chapter | Title | Focus |
 |---------|-------|-------|
-| 51 | AI, AppFunctions, and Computer Control | On-device AI integration, AppFunctions framework, accessibility automation |
+| 51 | AI, AppFunctions, and Computer Control | AppFunctions, Computer Control, OnDeviceIntelligence, AiSeal, NNAPI retirement |
 | 52 | CompanionDeviceManager and Virtual Devices | VDM architecture, virtual displays, virtual input, CDM policies |
 | 53 | NPU Manager | The neural-processing-unit manager, accelerator scheduling, ML offload |
 
@@ -309,7 +312,7 @@ appendices. However, each chapter is designed to be readable on its own.
 | 54 | Mainline Modules | APEX packaging, module boundaries, train updates, module policy |
 | 55 | OTA Updates | update_engine, A/B and virtual A/B, snapshot/COW, payload generation |
 | 56 | Virtualization Framework | pKVM, crosvm, protected VMs, Microdroid, the virtualization HAL |
-| 57 | Testing Frameworks and Infrastructure | CTS, VTS, Ravenwood, Atest, TradeFed, host-side vs. device-side |
+| 57 | Testing Frameworks and Infrastructure | CTS, VTS, Ravenwood, Atest, TradeFed, libpts, host-side vs. device-side |
 | 58 | Debugging and Profiling Tools | gdb, lldb, Perfetto, systrace, logcat, bugreport, tombstones |
 
 **Part XIV: Device Support**
@@ -319,7 +322,7 @@ appendices. However, each chapter is designed to be readable on its own.
 | 59 | Architecture Support | ARM64, x86_64, RISC-V: build targets, kernel configs, ABI specifics |
 | 60 | Emulator Architecture | Cuttlefish, Goldfish, QEMU/crosvm integration, virtio devices, snapshots |
 | 61 | Device Policy and Android Enterprise | DevicePolicyManager, managed profiles, provisioning, enterprise APIs |
-| 62 | Device Form Factors | Automotive + Software Defined Vehicle, Android TV (Leanback/TIF), Wear, and emerging Android XR |
+| 62 | Device Form Factors | Automotive + SDV (libsdvgatewayclient, HAR), Android TV, Wear, and emerging Android XR |
 | 63 | Print Services | PrintManagerService, print spooler, print service plugins |
 | 64 | Camera2 Pipeline Deep Dive | Camera2/CameraX, the camera HAL3 pipeline, capture sessions, requests |
 
@@ -338,6 +341,8 @@ appendices. However, each chapter is designed to be readable on its own.
 | B | Glossary | Key terms and acronyms used throughout the book |
 | C | Why AOSP Doesn't Adopt Kotlin for Public Framework APIs | The reasoning behind keeping the public API surface in Java |
 | D | Android 17 Updates | A summary of the important platform changes from Android 16 to Android 17 |
+| E | Android 17 r2 Updates | Platform changes from `android-17.0.0_r1` to `android-17.0.0_r2` (QPR2, SDK 37.2) |
+| F | Android 18 Updates | Platform changes for Android 18 (currently based on Beta 1; to be updated on final release) |
 
 ### Chapter Anatomy
 
@@ -552,7 +557,7 @@ They are formatted as inline code when referenced in running text:
 
 When a specific line number is relevant, it is appended after a colon:
 
-> See `frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java:1490`
+> See `frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java:1561`
 > for the `layoutWindowLw()` frame computation logic.
 
 Line numbers correspond to the source tree baseline stated in the copyright

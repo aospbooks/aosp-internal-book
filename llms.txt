@@ -1,12 +1,12 @@
 # AOSP Internals: A Developer's Guide to the Android Open Source Project
 
-> A source-referenced technical book covering the full Android Open Source Project stack, from kernel to apps. Every architectural claim points to a specific file path and line number in AOSP `main`, so the book doubles as an annotated index of the codebase. 67 chapters and 5 appendices, with ~1,500 architectural diagrams.
+> A source-referenced technical book covering the full Android Open Source Project stack, from kernel to apps. Every architectural claim points to a specific file path and line number in AOSP `main`, so the book doubles as an annotated index of the codebase. 67 chapters and 6 appendices, with ~1,500 architectural diagrams.
 
 The book is organized bottom-up: build system → kernel/boot → native foundation → HAL → native services → runtime → framework core → framework services → connectivity → security → UI → system apps → infrastructure → device support → practical custom-ROM guide. Each chapter ends with hands-on "Try It" exercises that exercise the subsystem on a real device or emulator.
 
 When using this site as background for AOSP work, prefer fetching the chapter that matches the subsystem in question. The chapter URL pattern is `https://aospbooks.github.io/aosp-internal-book/<NN-slug>/` (one page per chapter). Chapters are self-contained — section numbers like `9.4.2` are stable and safe to cite.
 
-- [Frontmatter](https://aospbooks.github.io/aosp-internal-book/00-frontmatter/): preface, target audience, conventions, how to read the book, AOSP version targeted (`main` as of early 2026)
+- [Frontmatter](https://aospbooks.github.io/aosp-internal-book/00-frontmatter/): preface, target audience, conventions, how to read the book, AOSP version targeted (`android17-qpr2-release` / `android-17.0.0_r2`, SDK 37.2 `CINNAMON_BUN_2`, late 2026)
 
 ## Part I: Getting Started
 
@@ -23,7 +23,7 @@ When using this site as background for AOSP work, prefer fetching the chapter th
 ## Part III: Native Foundation
 
 - [Chapter 7: Bionic & Linker](https://aospbooks.github.io/aosp-internal-book/07-bionic-and-linker/): Android's libc/libm/libdl, dynamic linker (`linker64`), namespaces, GWP-ASan / MTE, the `app_process` entry point
-- [Chapter 8: Memory Management](https://aospbooks.github.io/aosp-internal-book/08-memory-management/): jemalloc/scudo, ashmem/memfd, ION/dma-buf, low-memory killer (`lmkd`), PSI, kswapd interaction, OOM adjustments
+- [Chapter 8: Memory Management](https://aospbooks.github.io/aosp-internal-book/08-memory-management/): jemalloc/scudo, ashmem/memfd, dma-buf (ION unsupported in Android 17), low-memory killer (`lmkd`), PSI, MemoryLimiter, ZAPTS, kswapd interaction, OOM adjustments
 - [Chapter 9: Binder IPC](https://aospbooks.github.io/aosp-internal-book/09-binder-ipc/): `/dev/binder`, parcels, transactions, one-copy semantics, AIDL/HIDL/NDK Binder, servicemanager, threadpool model, death recipients
 - [Chapter 10: HAL (HIDL/AIDL)](https://aospbooks.github.io/aosp-internal-book/10-hal/): Treble architecture, HIDL→AIDL HAL migration, vendor/system partition split, hwservicemanager vs. servicemanager, VINTF
 - [Chapter 11: NDK](https://aospbooks.github.io/aosp-internal-book/11-ndk/): native APIs exposed to apps, `libandroid`, JNI bindings, ABI compatibility, sysroot layout, `ndk-build` vs. CMake
@@ -93,7 +93,7 @@ When using this site as background for AOSP work, prefer fetching the chapter th
 
 ## Part XII: AI & Devices
 
-- [Chapter 51: AI & AppFunctions](https://aospbooks.github.io/aosp-internal-book/51-ai-appfunctions/): on-device ML in AOSP, NNAPI, AppFunctions framework for assistant integration, Computer Control
+- [Chapter 51: AI & AppFunctions](https://aospbooks.github.io/aosp-internal-book/51-ai-appfunctions/): on-device ML in AOSP (LiteRT externalization, legacy NNAPI vendor-stack removal), OnDeviceIntelligence, AppSearch (`AiSealBackend`), AppFunctions and AppInteraction frameworks, AiSeal, and Computer Control
 - [Chapter 52: Companion & Virtual Devices](https://aospbooks.github.io/aosp-internal-book/52-companion-virtual-device/): CompanionDeviceManager, virtual displays/inputs/cameras, cross-device experiences
 - [Chapter 53: NPU Manager](https://aospbooks.github.io/aosp-internal-book/53-npu-manager/): the NpuManager mainline module for on-device neural accelerators, model-load admission control (budget/turn-taking policies, priorities), the Rust NDK ANpuBuffer/INpuAllocator, the android.hardware.npu HAL, and libwrapfd buffer protection
 
@@ -110,7 +110,7 @@ When using this site as background for AOSP work, prefer fetching the chapter th
 - [Chapter 59: Architecture Support](https://aospbooks.github.io/aosp-internal-book/59-architecture-support/): ARM (32/64), x86_64, RISC-V port, ABI matrix, per-arch toolchain and runtime considerations
 - [Chapter 60: Emulator](https://aospbooks.github.io/aosp-internal-book/60-emulator/): QEMU-based Android emulator, AVD format, hardware acceleration (KVM/HAXM/HVF), guest kernel, Studio integration
 - [Chapter 61: Device Policy](https://aospbooks.github.io/aosp-internal-book/61-device-policy/): DevicePolicyManager, work profiles, fully-managed devices, COPE, restrictions, enrollment flows
-- [Chapter 62: Device Form Factors](https://aospbooks.github.io/aosp-internal-book/62-form-factors/): the non-phone Android targets — Android Automotive (CarService, vehicle HAL) and the Software Defined Vehicle platform (headless Core VM, VSIDL service bundles, SOME/IP middleware, SDV gateway, and the High Availability Renderer with its Rust platform abstraction layer, direct DRM/KMS display ownership, DriverUI heartbeat contract and telltale safety monitor), Android TV (Leanback, TIF), Wear OS, and the emerging Android XR surface
+- [Chapter 62: Device Form Factors](https://aospbooks.github.io/aosp-internal-book/62-form-factors/): the non-phone Android targets — Android Automotive (CarService, Slim Profiles, ScalableUI, vehicle HAL) and the Software Defined Vehicle platform (headless Core VM, VSIDL service bundles, SOME/IP v2, direct `libsdvgatewayclient` IVI IPC after `sdv_gateway` daemon removal, and High Availability Renderer with Impress 3D ADAS and direct DRM/KMS), Android TV (Leanback, TIF), Wear OS, and Android XR (`libopenxr` NDK loader)
 - [Chapter 63: Print Services](https://aospbooks.github.io/aosp-internal-book/63-print-services/): PrintManager, print services, IPP, default printer service, PDF generation
 - [Chapter 64: Camera2 Pipeline](https://aospbooks.github.io/aosp-internal-book/64-camera2-pipeline/): Camera2 API, CameraDeviceImpl, CaptureRequest/Result, capture pipeline, camera HAL3
 
@@ -127,6 +127,7 @@ When using this site as background for AOSP work, prefer fetching the chapter th
 - [Appendix C: Why Kotlin Isn't on the Public API](https://aospbooks.github.io/aosp-internal-book/C-appendix-kotlin-public-api/): the asymmetry between Kotlin's heavy use in AOSP services and its absence from `android.*` public APIs — ABI stability, metalava, hidden API enforcement, OEM/Mainline freeze constraints
 - [Appendix D: Android 17 Updates](https://aospbooks.github.io/aosp-internal-book/D-appendix-android-17-updates/): important platform changes from Android 16 to Android 17 — new projects, new modules, and architecture changes by subsystem (SDV, NpuManager, LFI sandbox, native Rust Zygote, mmd, generic ranging), grounded in the 16→17 changeset and verified against AOSP 17 source
 - [Appendix E: Android 17 r2 Updates](https://aospbooks.github.io/aosp-internal-book/E-appendix-android-17-r2-updates/): platform delta from `android-17.0.0_r1` to `android-17.0.0_r2` (SDK 37.2 `CINNAMON_BUN_2`, `CP4A.261205.010`) — new Mainline modules (`Files`, `Graphics`), `SystemUIAuxiliary`, `tools/libpts`, `bootable/prebuilts` GBL, `linux-arm64` host toolchains, KeyMint V6 ML-KEM, ART multi-process images, SDV consolidation, and NNAPI/legacy removals
+- [Appendix F: Android 18 Updates](https://aospbooks.github.io/aosp-internal-book/F-appendix-android-18-updates/): platform changes for Android 18 (currently based on Android 18 Beta 1 emulator image `DP21.261120.006`, `preview_sdk=3801`, relative to `android-17.0.0_r2`; to be updated upon final release) — on-demand `zygote_4k`, `ProcessLifecycleInfo`, `ScamDetectionManager`, `IWirelessPower` HAL, Rust `mtpd`, ART `oat 292`/`art 127`, post-quantum TLS, newly mounted QPR2 APEXes, Computer Control v7, and 14 new aconfig flag packages
 
 ## Source
 
