@@ -3495,6 +3495,13 @@ so `xrNegotiateLoaderRuntimeInterface()` (`loader_core.cpp:955-960`) can trampol
 runtime. Android 17 QPR2 therefore moves OpenXR ABI discovery into the platform while keeping the
 runtime implementation off-tree.
 
+On the Java framework side, `PackageManagerService`
+(`frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java:4868-4881`) registers a
+`ContentObserver` on `Settings.Global.OPENXR_RUNTIME_PACKAGE`
+(`frameworks/base/core/java/android/provider/Settings.java:18085`) behind `openxr_loader_flag`. When the setting
+updates, `PackageManagerService` calls `mAppsFilter.addDynamicForceQueryablePackage()` so client apps can
+resolve the active runtime package dynamically.
+
 ### 62.6.3 The Flag-Gated XR API Surface
 
 On top of the headers, Android 17 adds a public Java API surface. It lets an app *declare* what XR
@@ -3536,7 +3543,7 @@ play-area boundary type) and `PROPERTY_XR_USES_CUSTOM_FULL_SPACE_MANAGED_ANIMATI
 its own enter/exit animation in managed full-space mode). Separately,
 `DisplayManager.DISPLAY_CATEGORY_XR_PROJECTED`
 (`"android.hardware.display.category.XR_PROJECTED"`,
-`frameworks/base/core/java/android/hardware/display/DisplayManager.java`) lets a caller enumerate
+`frameworks/base/core/java/android/hardware/display/DisplayManager.java:160`) lets a caller enumerate
 projected XR displays.
 
 Android 17 QPR2 also adds widget draw-instruction getters under
@@ -3546,6 +3553,19 @@ Android 17 QPR2 also adds widget draw-instruction getters under
 `RemoteViews.DrawInstructions.getBytes()` (`RemoteViews.java:10655-10663`) return copied RemoteCompose
 byte payloads. XR hosts and custom RemoteCompose players can render app widgets from those bytes
 without standard `RemoteViews` view inflation.
+
+Android 17 QPR2 adds more projected-mode and multi-resume framework surfaces. `Intent.CATEGORY_XR_PROJECTED_LAUNCHER`
+(`"android.intent.category.XR_PROJECTED_LAUNCHER"`, `frameworks/base/core/java/android/content/Intent.java:5703`)
+identifies projected XR launchers behind `xr_manifest_entries`. Unflagged `Notification.ProjectedExtender`
+(`frameworks/base/core/java/android/app/Notification.java:18010`) carries projected notification options after
+removing `android.app.api_projected_extender` gating. In windowing
+(`frameworks/base/core/java/android/window/flags/lse_desktop_experience.aconfig:1645-1662`),
+`projected_mode_app_display_move_bugfix` ships enabled read-only in `cp3a` and `cp4a`. Meanwhile,
+`projected_mode_launch_keep_source_display_bugfix` remains in `trunk_staging`
+(`DesktopModeLaunchParamsModifier.java:113`). On SystemUI's biometric side, `AuthController`
+(`frameworks/base/packages/SystemUI/src/com/android/systemui/biometrics/AuthController.java:206,268`) adds
+`onTaskFocusChanged()` and queries `ActivityTaskManager#getFocusedRootTaskInfo()` to evict biometric prompts when
+spatial multi-window focus shifts.
 
 The Java manifest entries remain declarative API. There is no `android.xr.*` runtime service or
 scene SDK in AOSP to *act* on those declarations. The off-tree vendor stack reads the start mode
@@ -3741,7 +3761,7 @@ the platform and `com.android.permission`. So the glasses flag is reachable from
 module, not just the framework.
 
 The one public API the glasses flag gates is a *device-class* feature string in
-`frameworks/base/core/java/android/content/pm/PackageManager.java` (around lines 4596-4604):
+`frameworks/base/core/java/android/content/pm/PackageManager.java` (lines 4459-4461):
 
 ```java
 /**
@@ -3774,10 +3794,13 @@ not pull in a stock fragment.
 reads the headset feature strings. But a handful of modules already branch on the XR peripheral
 class. Each treats glasses as a constrained device alongside WATCH, TV, and AUTOMOTIVE:
 
-- **Wi-Fi.** `WifiGlobals` caches the class at construction:
+- **Wi-Fi.** `WifiGlobals` caches the feature at construction:
   `mIsXrPeripheral = mContext.getPackageManager().hasSystemFeature(PackageManager.FEATURE_XR_PERIPHERAL)`
-  (`packages/modules/Wifi/service/java/com/android/server/wifi/WifiGlobals.java:104`), then consults
-  the flag to tune Wi-Fi behavior for the peripheral.
+  (`packages/modules/Wifi/service/java/com/android/server/wifi/WifiGlobals.java:103-104`). Under
+  `com.android.wifi.flags.allow_d2d_without_sta_on_xr`
+  (`packages/modules/Wifi/flags/wifi_flags.aconfig:466-471`, enabled `READ_ONLY` in `cp3a` and `cp4a`),
+  `WifiGlobals.isD2dSupportedWhenInfraStaDisabled()` (lines 642-658) allows standalone device-to-device Wi-Fi on
+  XR peripherals without an active infrastructure STA link.
 - **Bluetooth.** `Util.isXrDevice()`
   (`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/Util.kt:266`) is defined right
   next to `isTv()` and `isWatch()` and resolves to `hasSystemFeature(FEATURE_XR_PERIPHERAL)`. Its
@@ -3787,9 +3810,17 @@ class. Each treats glasses as a constrained device alongside WATCH, TV, and AUTO
 - **MediaProvider.** `ProcessingUtils`
   (`packages/providers/MediaProvider/src/com/android/providers/media/localsearch/ProcessingUtils.java:112`)
   disables on-device media processing on XR peripherals. It lists `FEATURE_XR_PERIPHERAL` alongside `FEATURE_WATCH`, `FEATURE_AUTOMOTIVE`, `FEATURE_TELEVISION`, and `FEATURE_EMBEDDED`. These are device types that "can possibly support UI for search services" only on phones, tablets, and PCs.
+- **Cross-device authentication policy.** `CrossDeviceAuthenticationSourceDeviceInfo`
+  (`frameworks/base/core/java/android/security/authenticationpolicy/CrossDeviceAuthenticationSourceDeviceInfo.java:220,472`)
+  exposes test APIs `isDeviceXrPeripheral()` and `Builder.setDeviceXrPeripheral()`.
+  `CrossDeviceAuthenticatedMessageParser.java:307,549` and `CrossDeviceAuthenticationCache.java:126` carry that
+  device flag through cross-device agent authentication flows.
+- **CTS feature helper.** `FeatureUtil`
+  (`cts/common/device-side/util-axt/src/com/android/compatibility/common/util/FeatureUtil.java:45,123-124`)
+  defines `XR_PERIPHERAL_FEATURE` and `isXrPeripheral()` for compatibility tests.
 
-That is the whole of it: three modules that special-case glasses as a stripped-down device class.
-There is no MicroXR *runtime*, *service*, *app*, *HAL*, or *device target* behind the flag. The
+That is the whole of it: five touchpoints that treat glasses as a stripped-down or companion peripheral
+class. There is no MicroXR *runtime*, *service*, *app*, *HAL*, or *device target* behind the flag. The
 behavior is "do less" gating, the same shape as the existing WATCH/TV/AUTOMOTIVE checks.
 
 #### MicroXR telemetry: the glasses counterpart to the headset recorder atoms
@@ -3810,7 +3841,13 @@ glasses hardware Google plans to ship:
   watchdog failure), `MicroXrMcuPowerDeepSleepInfo`, `MicroXrMcuBootTimeReported`, and
   `MicroXrMcuMemorySnapshotReported`.
 - **Power and updates.** `MicroXrApWakeupReported` (the MCU waking the application processor) and
-  `MicroXrOtaReported` (over-the-air update outcomes) round out the set.
+  `MicroXrOtaReported` (over-the-air update outcomes) round out the core power and update telemetry.
+- **Expanded QPR2 subsystems.** Android 17 QPR2 expands `microxr_extension_atoms.proto` to 30 `MicroXr*` atoms.
+  Additions cover boot (`MicroXrDeviceBootCompleteReported`), Bluetooth connectivity (`MicroXrBtConnectable`,
+  `MicroXrBtAclConnected`, `MicroXrEndpointsConnected`), and audio and LPAI (`MicroXrSoundTriggerDetected`,
+  `MicroXrAudioPlaybackCompleted`, `MicroXrLpaiCrashOccurred`). They also track input latency
+  (`MicroXrInputLatency`), camera sessions (`MicroXrCameraSessionStateChanged`), and MCU sensors
+  (`MicroXrMcuVirtualHingeReported`, `MicroXrMcuSensorFusionReported`, `MicroXrMcuProximitySensorReported`).
 
 This is Google/vendor *glasses telemetry* in `proto_logging`. It consists of statsd definitions, not
 a public framework API that an app can call. Exactly as with the headset side, there is **no**
@@ -3861,6 +3898,13 @@ A headset wants room-anchored sound that stays fixed as the wearer turns their h
 XR-exclusive: the Spatializer serves regular phones, tablets, and TVs with spatial-audio output and
 head-tracking headphones. It is an example of an adjacent, already-real subsystem that Android XR
 will lean on. It is not a piece of the XR groundwork that 17 newly added.
+
+Android 17 QPR2 adds targeted spatial-audio updates relevant to XR headsets and LE Audio glasses.
+`android.media.audio.leaudio_member_spatial_enable`
+(`frameworks/av/media/audio/aconfig/audio_framework.aconfig:267-271`, enabled `READ_ONLY` in `cp4a`) tracks LE
+Audio CSIP member earbuds in `SpatializerHelper.java:419,786` and `BtHelper.java:780-795`. On the native side,
+`AidlConversionSpatializer.cpp:249` and `Spatializer.cpp:421` map
+`SPATIALIZER_PARAM_SPATIALIZED_CHANNEL_MASKS` to the AIDL HAL.
 
 ### 62.6.9 What's Next: Predicting Android XR's Path into AOSP
 
@@ -6155,7 +6199,11 @@ SDV platform (§62.7), middleware (§62.8), HAR (§62.9), and Android XR/TV/AAOS
 | `packages/services/display_safety/prebuilts/impeller/` | Prebuilt Impeller per OS/arch, plus Rust bindings |
 | `packages/services/display_safety/reference/safety-toolchain/reports/` | Safety artifact report and `approve-hrr` approval tool |
 | `frameworks/native/libs/openxr/Android.bp` | Platform `libopenxr` NDK loader (`first_version: "38"`) |
+| `frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java` | Dynamic `AppsFilter` visibility for `OPENXR_RUNTIME_PACKAGE` (`openxr_loader_flag`) |
 | `frameworks/base/core/java/android/widget/RemoteViews.java` | `getDrawInstructions()` and `DrawInstructions.getBytes()` (`xr_widgets_support`) |
+| `packages/modules/Wifi/service/java/com/android/server/wifi/WifiGlobals.java` | Standalone D2D Wi-Fi on XR peripherals (`allow_d2d_without_sta_on_xr`) |
+| `frameworks/base/core/java/android/security/authenticationpolicy/CrossDeviceAuthenticationSourceDeviceInfo.java` | `isDeviceXrPeripheral()` cross-device auth metadata |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/biometrics/AuthController.java` | Biometric prompt eviction on spatial multi-window focus shifts |
 | `packages/services/Car/car_product/build/car_system.mk` | AAOS system image and conditional `ENABLE_SDV_INTEGRATION` |
 | `packages/apps/Car/Settings/Android.bp` | `CarSettings` (`system_ext_specific`, `CarSettings-appfunctions`) |
 | `frameworks/opt/tv/tvsystem/services/services/watchdogservice/src/com/android/server/tv/watchdogservice/IoOveruseHandler.java` | `TvWatchdogService` V1 monitor-only default (`persist.tv.watchdog.enforce`) |

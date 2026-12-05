@@ -3129,6 +3129,13 @@ flowchart LR
     NS --> RT
 ```
 
+On the Java framework side, `PackageManagerService`
+(`frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java:4868-4881`)
+registers a `ContentObserver` on `Settings.Global.OPENXR_RUNTIME_PACKAGE`
+(`frameworks/base/core/java/android/provider/Settings.java:18085`) behind `openxr_loader_flag`. When the
+setting changes, `PackageManagerService` calls `mAppsFilter.addDynamicForceQueryablePackage()`. This
+grants client apps visibility into the configured runtime package without static manifest queries.
+
 The module declares `android.openxr.flags.openxr_loader_flag` in
 `frameworks/native/libs/openxr/openxr_flags.aconfig:4-9`. In this tree, that
 flag is `ENABLED` only in `trunk_staging`
