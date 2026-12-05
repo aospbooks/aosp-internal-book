@@ -20,6 +20,9 @@ dist/
 # Mermaid PNG renders (./serve.sh png — visual review only)
 .mermaid-png/
 
+# Full per-repo commit history dumps (~350-400 MB each; kept local-only for compare-history)
+manifest-snapshots/_history/
+
 # Claude Code runtime state
 .claude/scheduled_tasks.lock
 

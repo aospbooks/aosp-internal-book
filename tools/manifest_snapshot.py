@@ -740,7 +740,7 @@ def render_history_compare_report_md(ctx: HCCtx, moved: list[HCMoved],
         f"| Added | {counts['added']} |",
         f"| Removed | {counts['removed']} |",
         f"| Unchanged | {counts['unchanged']} |",
-        f"| Unclassifiable (skipped in 16) | {counts['unclassifiable']} |",
+        f"| Unclassifiable (skipped in {ctx.a_branch}) | {counts['unclassifiable']} |",
         f"| Commits unavailable (moved) | {counts['unavailable']} |",
         f"| New commits (total) | {counts['new_total']} |",
         f"| Dropped commits (total) | {counts['dropped_total']} |",
@@ -770,7 +770,7 @@ def render_history_compare_report_md(ctx: HCCtx, moved: list[HCMoved],
             g = ", ".join(groups) if groups else "-"
             lines.append(f"| {name} | `{path}` | `{_short(sha)}` | {g} |")
         lines.append("")
-    lines.append("## Unclassifiable (skipped in android-16 history)")
+    lines.append(f"## Unclassifiable (skipped in {ctx.a_branch} history)")
     lines.append("| Path | Reason |")
     lines.append("|---|---|")
     for path, reason in unclassifiable:
@@ -1161,7 +1161,7 @@ def cmd_compare_history(args) -> int:
         a_repo = a_index[path]
         b_proj = b_by_path[path]
         if a_repo.sha is None:
-            unclassifiable.append((path, a_repo.reason or "skipped in android-16 history"))
+            unclassifiable.append((path, a_repo.reason or f"skipped in {a_branch} history"))
         elif a_repo.sha == b_proj.revision:
             unchanged += 1
         else:
@@ -1304,13 +1304,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     ch = sub.add_parser(
         "compare-history",
-        help="diff two versions from history files + an android-17 snapshot")
+        help="diff two versions from history files + the newer snapshot")
     ch.add_argument("--history-a", required=True,
-                    help="android-16 history .txt (older side)")
+                    help="older release history .txt")
     ch.add_argument("--snapshot-b", required=True,
-                    help="android-17 snapshot dir (newer side, project list)")
+                    help="newer release snapshot dir (authoritative project list)")
     ch.add_argument("--history-b", required=True,
-                    help="android-17 history .txt (newer side, commits)")
+                    help="newer release history .txt")
     ch.add_argument("--out-dir", default=None,
                     help="directory for the <KEY>.* files "
                          "(default: manifest-snapshots/_compare/)")

@@ -9,7 +9,7 @@ Generated: 2026-12-05T10:12:12.626278+00:00
 | Added | 30 |
 | Removed | 28 |
 | Unchanged | 168 |
-| Unclassifiable (skipped in 16) | 112 |
+| Unclassifiable (skipped in android17-release) | 112 |
 | Commits unavailable (moved) | 0 |
 | New commits (total) | 179565 |
 | Dropped commits (total) | 1325 |
@@ -1357,7 +1357,7 @@ Per-repo commit diffs: `changes.txt`. Added/removed histories: `added-removed.tx
 | platform/external/rust/crates/vhost-device-vsock | `external/rust/crates/vhost-device-vsock` | `28233ae213b2` | - |
 | platform/packages/apps/LegacyCamera | `packages/apps/LegacyCamera` | `bcf328fa0935` | - |
 
-## Unclassifiable (skipped in android-16 history)
+## Unclassifiable (skipped in android17-release history)
 | Path | Reason |
 |---|---|
 | `device/amlogic/yukawa-kernel` | clone-depth=2 |

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "captured_at": "2026-12-05T10:10:55.118406+00:00",
+  "captured_at_unix": 1796465455,
+  "default_revision": "android17-qpr2-release",
+  "default_remote": "aosp",
+  "manifest_branch": "android17-qpr2-release",
+  "repo_version": "v2.52",
+  "label": "",
+  "notes": ""
+}

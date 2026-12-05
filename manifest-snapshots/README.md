@@ -1,71 +1,66 @@
 # AOSP Manifest Snapshots
 
-Point-in-time, fully-pinned `repo manifest` captures for the AOSP source tree this book documents. Each snapshot resolves every `<project>` to a stable commit SHA so we can later diff two snapshots and see exactly what moved between AOSP releases.
+Point-in-time, pinned `repo manifest` captures for the AOSP source tree documented in this book. Each snapshot records every `<project>` at its commit SHA so releases can be diffed offline.
 
-## Directory layout
+## Directory Layout
 
 ```
 manifest-snapshots/
-  <branch>/                            # e.g., android16-qpr2-release/
+  <branch>/                            # e.g., android17-qpr2-release/
     <YYYY-MM-DD>/
       manifest.xml                     # pinned manifest from `repo manifest -r`
       metadata.json                    # timestamp, branch, repo version, optional label/notes
   _compare/                            # comparison reports (cross-branch capable)
     <oldrev>-to-<newrev>/              # one dir per comparison
       report.md                        # navigator: summary, groups, skipped
-      changes.txt                      # kernel-changelog of moved-project commits
-      added-removed.txt                # added/removed projects, full history
-      analysis-prompt.txt              # LLM prompt framing the changelog (compare only)
-  ignore-globs.txt                     # paths to skip in compare (supplements shallow detection)
+      changes.txt                      # per-repo commit diff (Git LFS)
+      added-removed.txt                # added/removed projects, full history (Git LFS)
+  ignore-globs.txt                     # path globs skipped during diffs
   README.md                            # this file
 ```
 
-`_compare/` is a sibling of the per-branch dirs because a comparison can span branches (e.g., last QPR2 snapshot vs. first QPR3 snapshot).
+`manifest-snapshots/_history/` is gitignored and never committed because full per-repo commit dumps are ~350–400 MB each. `_compare/**/changes.txt` and `added-removed.txt` are tracked with Git LFS via `.gitattributes`.
 
-## Taking a snapshot
+## Tracked Snapshots and Comparisons
+
+| Artifact | Path | Purpose |
+|---|---|---|
+| Snapshot (`android17-release`) | `android17-release/2026-06-19/` | Pinned Android 17 r1 manifest baseline (`1,084` projects) |
+| Snapshot (`android17-qpr2-release`) | `android17-qpr2-release/2026-12-05/` | Pinned Android 17 QPR2 manifest baseline (`1,086` projects) |
+| Compare (`16 r4 -> 17`) | `_compare/android-16.0.0_r4-to-android17-release/` | Commit & project delta between Android 16 r4 and Android 17 |
+| Compare (`17 -> 17 QPR2`) | `_compare/android17-release-to-android17-qpr2-release/` | Commit & project delta between Android 17 and Android 17 QPR2 |
+
+## Taking a Snapshot
 
 ```bash
-python3 tools/manifest_snapshot.py snap
+python3 tools/manifest_snapshot.py snap --aosp-root /path/to/aosp
 ```
 
-The tool walks parent directories looking for `.repo/manifests/default.xml`. Override with `--aosp-root /path/to/aosp` or set `AOSP_ROOT`.
+The tool locates `.repo/manifests/default.xml` (via `--aosp-root`, `AOSP_ROOT`, or parent directory walk) and runs `repo manifest -r` into `manifest-snapshots/<branch>/<YYYY-MM-DD>/`. Use `--label`, `--notes`, `--no-prompt`, or `--force` to run non-interactively.
 
-It will prompt for an optional **label** (short tag like `pre-QPR3-cut`) and **notes** (free-form, end with a blank line). Use flags to skip the prompts:
+## Comparing Releases
 
-```bash
-python3 tools/manifest_snapshot.py snap --label pre-QPR3-cut --notes "Taken right before the QPR3 dev branch was cut."
-python3 tools/manifest_snapshot.py snap --no-prompt          # both fields empty
-python3 tools/manifest_snapshot.py snap --force               # overwrite today's snapshot
-```
-
-The tool **never writes inside `.repo/`** — it only reads `.repo/manifests/default.xml` and shells out to `repo manifest -r -o <target>/manifest.xml` to produce the pinned XML.
-
-## Comparing two snapshots
+Compare two pinned snapshots directly using local `.repo/projects/<path>.git/` history:
 
 ```bash
 python3 tools/manifest_snapshot.py compare \
-    manifest-snapshots/android16-qpr2-release/2026-05-12 \
-    manifest-snapshots/android17-release/2026-09-01
+    manifest-snapshots/android17-release/2026-06-19 \
+    manifest-snapshots/android17-qpr2-release/2026-12-05 \
+    --aosp-root /path/to/aosp
 ```
 
-Writes a per-comparison directory `manifest-snapshots/_compare/<oldrev>-to-<newrev>/` (revision names with ref prefixes stripped, e.g. `android16-qpr2-release-to-android17-release`) containing:
+If an older release's local git objects were later garbage-collected or re-synced, generate temporary local history dumps with `history` (into gitignored `manifest-snapshots/_history/`) and run `compare-history`:
 
-- `report.md` — navigator: summary counts, moved projects grouped by module group (commit counts + links, no inline commits), the skipped-project list, and added/removed summary tables.
-- `changes.txt` — kernel-changelog-style aggregate of every moved project's commits as `<full-sha> <subject>` (`git log --no-merges --pretty=oneline old..new`).
-- `added-removed.txt` — projects added or removed between the versions, each with full inline history (fallback Googlesource link if objects are gone).
-- `analysis-prompt.txt` — a prompt that frames the changelog for an LLM.
+```bash
+python3 tools/manifest_snapshot.py history --aosp-root /path/to/aosp
+python3 tools/manifest_snapshot.py compare-history \
+    --history-a manifest-snapshots/_history/<old>.history.txt \
+    --snapshot-b manifest-snapshots/<newbranch>/<YYYY-MM-DD> \
+    --history-b manifest-snapshots/_history/<new>.history.txt
+```
 
-Use `--out-dir DIR` to change the base directory the comparison dir is created under. Re-running the same revision pair overwrites its directory.
+- **Shallow and ignored projects:** Shallow clones (`clone-depth` or `.git/shallow`) and patterns in `manifest-snapshots/ignore-globs.txt` are skipped and listed under **Unclassifiable** / **Skipped**. Pass `--no-skip-shallow` or `--ignore-glob` to customize.
 
-**Skipped projects.** Shallow projects (manifest `clone-depth`, or a live `.repo/projects/<path>.git/shallow` marker) can't be diffed across a branch switch, so they're listed under "Skipped" rather than run through `git log`. Add path globs to `manifest-snapshots/ignore-globs.txt` (or pass `--ignore-glob GLOB`, repeatable) to skip more. `--no-skip-shallow` disables the automatic shallow detection; `--ignore-file PATH` points at a different glob file.
+## Read-Only Guarantee
 
-Commit lists come from the local `.repo/projects/<path>.git/` object stores via read-only `git log` — no network access. If a SHA is unreachable locally (e.g., comparing very old snapshots after a `repo gc`), that project's entry degrades to a Googlesource compare link.
-
-## The read-only guarantee
-
-Both subcommands are strictly read-only against the AOSP tree:
-
-- `snap` writes only inside `manifest-snapshots/`.
-- `compare` only invokes `git --git-dir=… log …` — no `fetch`, `gc`, `commit`, `pack-refs`, or anything that mutates refs/objects.
-
-Tests in `tools/test_manifest_snapshot.py` assert this invariant.
+All `tools/manifest_snapshot.py` subcommands are strictly read-only against the AOSP tree (only invoking `repo manifest -r` and read-only `git log`), as asserted by `tools/test_manifest_snapshot.py`.
