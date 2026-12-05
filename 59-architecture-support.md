@@ -134,13 +134,13 @@ lets Soong compile C/C++ code without hard-coding any architecture details:
 // build/soong/cc/config/toolchain.go
 type Toolchain interface {
     Name() string
-    IncludeFlags() string
+    IncludeFlags(ctx ToolchainFlagsContext) FlagsWithDeps
     ClangTriple() string
-    ToolchainCflags() string
+    ToolchainCflags() FlagsWithDeps
     ToolchainLdflags() FlagsWithDeps
     Asflags() string
-    Cflags() string
-    Cppflags() string
+    Cflags(ctx ToolchainFlagsContext) FlagsWithDeps
+    Cppflags(ctx ToolchainFlagsContext) FlagsWithDeps
     Ldflags(ctx ToolchainFlagsContext) FlagsWithDeps
     InstructionSetFlags(string) (string, error)
     ndkTriple() string
@@ -174,7 +174,10 @@ the full Clang target triple used with the `--target=` flag.
 **Compilation flags**: `Cflags()`, `Cppflags()`, `ToolchainCflags()`, and
 `Asflags()` provide the flags passed to the compiler at various levels.
 `ToolchainCflags()` carries architecture-variant and CPU-variant specific flags.
-These flags are layered on top of the base `Cflags()`.
+These flags are layered on top of the base `Cflags()`. Like `Ldflags()`,
+`Cflags()`, `Cppflags()`, `IncludeFlags()`, and `ToolchainCflags()` return a
+`FlagsWithDeps` struct so toolchains can attach Ninja dependencies alongside
+flags.
 
 **Linking**: `Ldflags()`, `ToolchainLdflags()`, and the CRT (C Runtime)
 methods control how binaries are linked. Both now return a
@@ -387,22 +390,24 @@ flags appear verbatim in `riscv64_device.go`.
 
 ### 59.2.1 Architecture Variants
 
-ARM64 supports ten architecture variants, each mapping to a specific `-march=`
+ARM64 supports twelve architecture variants, each mapping to a specific `-march=`
 compiler flag:
 
 ```go
 // build/soong/cc/config/arm64_device.go
 arm64ArchVariantCflags = map[string][]string{
-    "armv8-a":            {"-march=armv8-a"},
-    "armv8-a-branchprot": {"-march=armv8-a"},
-    "armv8-2a":           {"-march=armv8.2-a"},
-    "armv8-2a-dotprod":   {"-march=armv8.2-a+dotprod"},
-    "armv8-5a":           {"-march=armv8.5-a"},
-    "armv8-7a":           {"-march=armv8.7-a"},
-    "armv9-a":            {"-march=armv9-a"},
-    "armv9-2a":           {"-march=armv9.2-a"},
-    "armv9-3a":           {"-march=armv9.3-a"},
-    "armv9-4a":           {"-march=armv9.4-a"},
+    "armv8-a":                 {"-march=armv8-a"},
+    "armv8-a-branchprot":      {"-march=armv8-a"},
+    "armv8-2a":                {"-march=armv8.2-a"},
+    "armv8-2a-dotprod":        {"-march=armv8.2-a+dotprod"},
+    "armv8-5a":                {"-march=armv8.5-a"},
+    "armv8-7a":                {"-march=armv8.7-a"},
+    "armv9-a":                 {"-march=armv9-a"},
+    "armv9-2a":                {"-march=armv9.2-a"},
+    "armv9-2a-sme2-nosve-sme": {"-march=armv9.2-a+sme2+nosve+sme"},
+    "armv9-3a":                {"-march=armv9.3-a"},
+    "armv9-3a-nomops":         {"-march=armv9.3-a+nomops"},
+    "armv9-4a":                {"-march=armv9.4-a"},
 }
 ```
 
@@ -419,13 +424,26 @@ adds features:
 | `armv8-7a` | ARMv8.7-A | Enhanced PAC, WFI/WFE with timeout |
 | `armv9-a` | ARMv9.0-A | SVE2, RME, base for new generation |
 | `armv9-2a` | ARMv9.2-A | SME (scalable matrix), ETE tracing |
-| `armv9-3a` | ARMv9.3-A | SME2, extended BFloat16 |
+| `armv9-2a-sme2-nosve-sme` | ARMv9.2-A + SME2 | Streaming SME/SME2 without non-streaming SVE |
+| `armv9-3a` | ARMv9.3-A | SME2, extended BFloat16, MOPS |
+| `armv9-3a-nomops` | ARMv9.3-A - MOPS | ARMv9.3-A without Memory Operations (MOPS) |
 | `armv9-4a` | ARMv9.4-A | Latest: SVE2.1, GCS |
 
 The `armv8-a-branchprot` variant is notable. It uses the same `-march=armv8-a`
 flag as plain `armv8-a`. But the build system knows to apply the `branchprot`
 architecture feature. This feature adds compiler flags for hardware-enforced
 control flow integrity.
+
+Android 17 QPR2 adds `armv9-2a-sme2-nosve-sme` and `armv9-3a-nomops` in
+`build/soong/android/arch_list.go:32-34`, `build/soong/cc/config/arm64_device.go:45-47`,
+and `build/soong/rust/config/arm64_device.go:84-99`. The
+`armv9-2a-sme2-nosve-sme` variant enables SME and SME2 while disabling
+non-streaming SVE (`+nosve+sme`). To support SME callers safely,
+`bionic/libc/include/sys/cdefs.h:158-163` annotates `__fortify_overload` with
+`__streaming_compatible` (`__arm_streaming_compatible`). The `armv9-3a-nomops`
+variant lets boards target ARMv9.3-A silicon that omits hardware `MOPS`. In
+Rust, both variants map to the ARMv8.7-A baseline feature set because Rust
+currently omits `+sve2` for VM compatibility.
 
 ### 59.2.2 Branch Protection: PAC and BTI
 
@@ -544,7 +562,9 @@ DEFINE_IFUNC_FOR(memchr) {
 MTE-aware string routines need special handling because the tag bits occupy the
 upper bits of pointers. Regular pointer arithmetic or SIMD-based comparisons
 might accidentally trip over the tag bits unless the code is written to be
-tag-aware.
+tag-aware. In Android 17 QPR2, `bionic/libc/bionic/libc_init_mte.cpp:168-169`
+adds the `no_track_malloc_stacks` option. This lets `SYNC` and `ASYNC` MTE run
+without Scudo allocation stack-trace overhead.
 
 ### 59.2.4 CPU Variant Tuning and big.LITTLE
 
@@ -591,6 +611,7 @@ arm64CpuVariantCflags = map[string][]string{
     "kryo385":    {"-mcpu=cortex-a53"},  // kryo385 not in clang
     "exynos-m1":  {"-mcpu=exynos-m1"},
     "exynos-m2":  {"-mcpu=exynos-m2"},
+    "c1-pro":     {"-mcpu=c1-pro"},
 }
 ```
 
@@ -610,6 +631,7 @@ arm64CpuVariantCflagsVar = map[string]string{
     "kryo385":    "${config.Arm64CortexA53Cflags}",
     "exynos-m1":  "${config.Arm64ExynosM1Cflags}",
     "exynos-m2":  "${config.Arm64ExynosM2Cflags}",
+    "c1-pro":     "${config.Arm64C1ProCflags}",
 }
 ```
 
@@ -650,7 +672,7 @@ The other well-known A53 erratum, 835769 (a multiply-accumulate corner case),
 has no Soong-level workaround. ART tracks it separately in its
 instruction-set-feature model
 (`art/runtime/arch/arm64/instruction_set_features_arm64.h`), so the compiler can
-avoid emitting the problematic sequences. Section 59.8.8 shows the variant
+avoid emitting the problematic sequences. Section 59.8.9 shows the variant
 list ART consults for it.
 
 ### 59.2.6 ARM64 Toolchain Factory
@@ -669,7 +691,7 @@ func arm64ToolchainFactory(arch android.Arch) Toolchain {
     }
 }
 
-func arm64ToolchainFlags(arch android.Arch) (string, string) {
+func arm64ToolchainFlags(arch android.Arch) ([]string, []string) {
     // Error now rather than having a confusing Ninja error
     if _, ok := arm64ArchVariantCflags[arch.ArchVariant]; !ok {
         panic(fmt.Sprintf("Unknown ARM64 architecture version: %q", arch.ArchVariant))
@@ -688,7 +710,7 @@ func arm64ToolchainFlags(arch android.Arch) (string, string) {
     for _, feature := range arch.ArchFeatures {
         extraLdflags = append(extraLdflags, arm64ArchFeatureLdflags[feature]...)
     }
-    return strings.Join(toolchainCflags, " "), strings.Join(extraLdflags, " ")
+    return toolchainCflags, extraLdflags
 }
 ```
 
@@ -1036,8 +1058,8 @@ The ARM toolchain struct reflects its 32-bit nature:
 type toolchainArm struct {
     toolchainBionic
     toolchain32Bit
-    ldflags         string
-    toolchainCflags string
+    ldflags         []string
+    toolchainCflags []string
 }
 ```
 
@@ -1055,8 +1077,8 @@ func armToolchainFactory(arch android.Arch) Toolchain {
         variantOrDefault(armCpuVariantCflagsVar, arch.CpuVariant))
 
     return &toolchainArm{
-        ldflags:         "${config.ArmLdflags}",
-        toolchainCflags: strings.Join(toolchainCflags, " "),
+        ldflags:         []string{"${config.ArmLdflags}"},
+        toolchainCflags: toolchainCflags,
     }
 }
 ```
@@ -1689,11 +1711,14 @@ arch: {
             "arch-arm/bionic/syscall.S",
             "arch-arm/bionic/vfork.S",
 
-            "arch-arm/cortex-a7/string/memcpy.S",
             "arch-arm/cortex-a7/string/memset.S",
-            "arch-arm/cortex-a9/string/memcpy.S",
-            "arch-arm/cortex-a15/string/memcpy.S",
-            // ... many more CPU-specific string routines
+            "arch-arm/cortex-a15/string/memmove.S",
+            "arch-arm/cortex-a15/string/stpcpy.S",
+            "arch-arm/cortex-a15/string/strcat.S",
+            "arch-arm/cortex-a15/string/strcmp.S",
+            "arch-arm/cortex-a15/string/strcpy.S",
+            "arch-arm/cortex-a15/string/strlen.S",
+            "arch-arm/generic/string/memcmp.S",
         ],
     },
     arm64: {
@@ -1705,6 +1730,10 @@ arch: {
             "arch-arm64/bionic/vfork.S",
             "arch-arm64/oryon/memcpy-nt.S",
             "arch-arm64/oryon/memset-nt.S",
+        ],
+        whole_static_libs: [
+            "libc_bionic_portable_simd_arm64_neon_no_mte",
+            "libc_bionic_portable_simd_arm64_neon_mte",
         ],
     },
     riscv64: {
@@ -1983,28 +2012,30 @@ Global.go also manages the Clang compiler version:
 ```go
 // build/soong/cc/config/global.go
 CStdVersion               = "gnu23"
-CppDefaultStdVersion      = "gnu++20"
+CppDefaultStdVersion      = "gnu++23"
 ExperimentalCStdVersion   = "gnu2y"
-ExperimentalCppStdVersion = "gnu++2b"
+ExperimentalCppStdVersion = "gnu++2c"
 
 // prebuilts/clang default settings.
 ClangDefaultBase = "prebuilts/clang/host"
 // The Clang version used in the trunk branch.
-ClangDefaultVersion = "clang-r584948"
+// NOTE: This is deprecated and will be removed in a future version, use the getter function instead.
+ClangDefaultVersion = "clang-r596125"
 ```
 
-AOSP uses C23 (`gnu23`) for C code and C++20 (`gnu++20`) for C++ code.
+AOSP uses C23 (`gnu23`) for C code and C++23 (`gnu++23`) for C++ code.
 The `gnu` prefix means GNU extensions are enabled.
 
-The Clang version pinned for
-the trunk branch advanced to `clang-r584948` for Android 17. The previous
-`ClangDefaultShortVersion` constant is gone. The version is read through getter
-functions. They allow per-release overrides. The default still resolves through
-`prebuilts/clang/host` and can be overridden with the `LLVM_PREBUILTS_BASE` and
-related environment variables. The C++ standard version is itself now
-release-configurable: `CppDefaultStdVersion` is the fallback, and
-`ReleaseBuildCppStdVersion()` lets a release configuration bump the standard
-without editing this file.
+In Android 17 QPR2, `ClangDefaultVersion` and `RELEASE_BUILD_CLANG_VERSION`
+advance to `clang-r596125` (`build/soong/cc/config/global.go:436`,
+`build/release/flag_values/cp4a/RELEASE_BUILD_CLANG_VERSION.textproto`). The
+previous `ClangDefaultShortVersion` constant is gone. The version is read through
+getter functions. They allow per-release overrides. The default still resolves
+through `prebuilts/clang/host` and can be overridden with the
+`LLVM_PREBUILTS_BASE` and related environment variables. The C++ standard
+version is itself release-configurable: `CppDefaultStdVersion` (`gnu++23`) is
+the fallback, and `ReleaseBuildCppStdVersion()` lets a release configuration
+adjust the standard without editing `global.go`.
 
 ### 59.6.7 Auto Variable Initialization
 
@@ -2139,20 +2170,22 @@ AOSP specifies modern language standards:
 ```go
 // build/soong/cc/config/global.go
 CStdVersion               = "gnu23"
-CppDefaultStdVersion      = "gnu++20"
+CppDefaultStdVersion      = "gnu++23"
 ExperimentalCStdVersion   = "gnu2y"
-ExperimentalCppStdVersion = "gnu++2b"
+ExperimentalCppStdVersion = "gnu++2c"
 ```
 
 - **C23** (`gnu23`): The latest C standard (ISO/IEC 9899:2024), with GNU
   extensions. This enables features like `typeof`, `auto`, `constexpr`, and
   improved `_Static_assert`.
 
-- **C++20** (`gnu++20`): Enables concepts, ranges, coroutines, modules,
-  three-way comparison, and many other major C++ features.
+- **C++23** (`gnu++23`): Upgraded from C++20 in Android 17 QPR2. Enables
+  `std::expected`, deducing `this`, multidimensional subscript operators, and
+  library improvements alongside C++20 concepts and ranges.
 
-- The "experimental" versions (`gnu2y`, `gnu++2b`) target the next standard
-  revision and are used for modules that opt into bleeding-edge features.
+- The "experimental" versions (`gnu2y`, `gnu++2c`) target the next standard
+  revision (C2y and C++26) and are used for modules that opt into bleeding-edge
+  features.
 
 ### 59.6.12 Clang Unknown Flags Filter
 
@@ -2389,14 +2422,10 @@ Bionic organizes architecture-specific code in `arch-<arch>/` subdirectories:
 bionic/libc/
     arch-arm/
         bionic/       - Low-level ARM32 routines (clone, setjmp, syscall)
-        cortex-a7/    - Cortex-A7 tuned string functions
-        cortex-a9/    - Cortex-A9 tuned string functions
-        cortex-a15/   - Cortex-A15 tuned string functions
-        cortex-a53/   - Cortex-A53 tuned string functions
-        cortex-a55/   - Cortex-A55 tuned string functions
-        generic/      - Generic ARM string functions
-        krait/        - Qualcomm Krait tuned string functions
-        kryo/         - Qualcomm Kryo tuned string functions
+        cortex-a7/    - Consolidated memset.S
+        cortex-a15/   - Consolidated string functions (memmove, strcpy, strlen, etc.)
+        cortex-a53/   - memcpy_base.S and checked string routines
+        generic/      - Generic memcmp.S and __memcpy_chk.S
     arch-arm64/
         bionic/       - Low-level ARM64 routines
         string/       - ARM64 string function stubs
@@ -2406,7 +2435,7 @@ bionic/libc/
         string/       - x86 string functions
     arch-x86_64/
         bionic/       - Low-level x86_64 routines
-        string/       - x86_64 string functions
+        string/       - x86_64 string functions (SSE2/SSSE3/SSE4/AVX2)
     arch-riscv64/
         bionic/       - Low-level RISC-V routines
         string/       - RISC-V string functions (SiFive contributed)
@@ -2497,31 +2526,56 @@ DEFINE_IFUNC_FOR(strchr) {
 }
 ```
 
-### 59.8.3 Bionic: ARM 32-bit CPU-Variant String Functions
+### 59.8.3 Bionic: 32-Bit ARM Cleanup and x86_64 AVX2 Dispatch
 
-ARM 32-bit bionic also uses runtime ifunc dispatch, but with a different
-selection mechanism. Every CPU-variant implementation is compiled
-unconditionally into libc. They are all listed together under the single
-`arm:` `srcs:` block in `bionic/libc/Android.bp`. The resolvers in
-`bionic/libc/arch-arm/ifuncs.cpp` pick one at load time. They read the CPU name
-from `/dev/cpu_variant:arm`, and do not consult `HWCAP` bits as on
-ARM64. The source tree contains separate directories for each CPU variant:
+In Android 17 QPR2, 32-bit ARM bionic removes all runtime ifuncs, per-CPU
+`memcpy.S` variants, and legacy `kuser_helper` support. Previously, libc
+compiled separate string routines for `cortex-a9`, `cortex-a55`, `krait`, and
+`kryo`, and `bionic/libc/arch-arm/ifuncs.cpp` selected among them using
+`/dev/cpu_variant:arm`. Those directories, `ifuncs.cpp`, `memcpy.S`, and
+`kuser_helper_on.S` are all deleted.
+
+Instead, `bionic/libc/Android.bp:1170-1196` now builds one fixed set of
+ARMv7 string assembly files into libc:
 
 ```
-arch-arm/cortex-a7/string/memcpy.S    - Tuned for A7's in-order pipeline
-arch-arm/cortex-a9/string/memcpy.S    - Tuned for A9's partial out-of-order
-arch-arm/cortex-a15/string/memcpy.S   - Tuned for A15's full out-of-order
-arch-arm/cortex-a53/string/memcpy.S   - Tuned for A53's 64-bit in-order
-arch-arm/cortex-a55/string/memcpy.S   - Tuned for A55's enhanced in-order
-arch-arm/krait/string/memcpy.S        - Tuned for Qualcomm Krait
-arch-arm/kryo/string/memcpy.S         - Tuned for Qualcomm Kryo
+arch-arm/cortex-a7/string/memset.S
+arch-arm/cortex-a15/string/{memmove,stpcpy,strcat,strcmp,strcpy,strlen}.S
+arch-arm/cortex-a53/string/{__strcat_chk,__strcpy_chk}.S
+arch-arm/generic/string/{memcmp,__memcpy_chk}.S
 ```
 
-Each `memcpy.S` contains different hand-written assembly that exploits the
-target core's pipeline characteristics -- prefetch distances, store buffer
-depths, cache line sizes, and NEON instruction scheduling.
+`memcpy` on 32-bit ARM is now an alias (`ALIAS_SYMBOL(memcpy, memmove)`)
+defined in `bionic/libc/arch-arm/cortex-a15/string/memmove.S:289`. Its forward
+copy path includes `bionic/libc/arch-arm/cortex-a53/string/memcpy_base.S:56`.
+This keeps compatibility with older ARMv7 cores while preserving Cortex-A53
+prefetch tuning without runtime ifunc overhead.
 
-### 59.8.4 Bionic: RISC-V String Functions with Vector Extension
+Meanwhile, x86_64 bionic gains AVX2-accelerated `memmove` and `memset`
+routines (`bionic/libc/arch-x86_64/string/avx2-memmove-generic.S` and
+`avx2-memset-generic.S`). In `bionic/libc/arch-x86_64/ifuncs.cpp:33-94`,
+`cpu_supports_x86_64_v3()` checks `__builtin_cpu_supports("avx2")` (or `#ifdef
+__AVX2__` at compile time) to dispatch `memmove`, `memcpy`, `__memcpy_chk`,
+`memset`, and `__memset_chk` to AVX2 implementations.
+
+### 59.8.4 Bionic: Static RELRO Sealing and Linker Alias Sonames
+
+Bionic also hardens static binaries and supports Zygote-Aware Page Table
+Sharing (ZAPTS) in Android 17 QPR2. During static binary initialization,
+`bionic/libc/bionic/libc_init_static.cpp:121-126` calls `mseal()` on
+`PT_GNU_RELRO` mappings on 64-bit targets after `mprotect(..., PROT_READ)`. It
+ignores `ENOSYS` on older kernels so binaries stay backward compatible.
+
+The ZAPTS flag (`RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING`) defaults to `false`
+in `build/release/flag_declarations/RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING.textproto`;
+only `trunk_staging` enables it (not `cp4a`). Under this flag, `soinfo` adds
+`has_alias_soname()` and `add_alias_soname()`
+(`bionic/linker/linker_soinfo.h:332-335`) with `alias_sonames_` (`540-542`) so
+merged platform bundles in `/system/lib{64}` satisfy `DT_NEEDED` version checks.
+Legacy dynamic linker workarounds for `DT_TEXTREL` text relocations and
+pre-API-23 `DT_SONAME`/`DT_NEEDED` entries are removed.
+
+### 59.8.5 Bionic: RISC-V String Functions with Vector Extension
 
 The RISC-V string implementations in bionic were contributed by SiFive and use
 the RISC-V Vector extension:
@@ -2538,7 +2592,7 @@ The copyright headers in these files attribute them to both "The Android Open
 Source Project" and "SiFive, Inc." The company SiFive is a leading RISC-V chip
 designer. It contributed these optimized implementations.
 
-### 59.8.5 Bionic: Low-Level Architecture Functions
+### 59.8.6 Bionic: Low-Level Architecture Functions
 
 Every architecture must implement a set of core low-level functions in assembly.
 These cannot be written in C because they manipulate the stack, registers, or
@@ -2574,7 +2628,7 @@ The ARM64 `setjmp.S` shows the register-level detail required:
 // 25     reserved        reserved entries (room to grow)
 ```
 
-### 59.8.6 Bionic: MTE Integration
+### 59.8.7 Bionic: MTE Integration
 
 ARM64 bionic includes ELF notes that control MTE behavior. Two variants exist:
 
@@ -2604,7 +2658,7 @@ These notes are linked into binaries that opt into MTE. The dynamic linker
 reads them and configures the process's memory tagging mode before the main
 program runs.
 
-### 59.8.7 ART Runtime: Architecture-Specific Entrypoints
+### 59.8.8 ART Runtime: Architecture-Specific Entrypoints
 
 The Android Runtime (ART) contains extensive architecture-specific code for JIT
 compilation, garbage collection, and JNI transitions. Each architecture has a
@@ -2636,7 +2690,7 @@ art/runtime/arch/
     riscv64/ - RISC-V 64 entrypoints
 ```
 
-### 59.8.8 ART: Instruction Set Feature Detection
+### 59.8.9 ART: Instruction Set Feature Detection
 
 ART's `instruction_set_features.cc` dispatches feature detection to
 architecture-specific implementations:
@@ -2725,7 +2779,7 @@ The comment about Pixel 3a is instructive -- it shows that even Google's own
 devices can have incorrect `TARGET_CPU_VARIANT` settings, making runtime
 validation essential.
 
-### 59.8.9 ART: Quick Entrypoints
+### 59.8.10 ART: Quick Entrypoints
 
 The `quick_entrypoints_arm64.S` file contains the assembly routines that bridge
 managed (Java/Kotlin) code with the ART runtime. These are some of the most
@@ -2751,7 +2805,7 @@ calling convention) and native code (which uses the platform ABI). The
 tracks the current managed stack frame -- essential for garbage collection, stack
 walking, and exception handling.
 
-### 59.8.10 ART: Multiple Feature Detection Strategies
+### 59.8.11 ART: Multiple Feature Detection Strategies
 
 ART implements eight different entry points for detecting CPU features (seven
 construction methods plus `IntersectWithHwcap()`). No single detection method is
@@ -2792,7 +2846,7 @@ Pixel 3a, where the device incorrectly reports its CPU variant.
 For RISC-V, only `FromVariant()` and `FromCppDefines()` are currently
 functional -- the hardware detection paths remain as stubs.
 
-### 59.8.11 Architecture-Specific Build Patterns Summary
+### 59.8.12 Architecture-Specific Build Patterns Summary
 
 ```mermaid
 graph TB
@@ -2804,28 +2858,34 @@ graph TB
         B2["arch-arm64/bionic/setjmp.S"]
         B3["arch-x86_64/bionic/setjmp.S"]
         B4["arch-riscv64/bionic/setjmp.S"]
+        B1 ~~~ B3
+        B2 ~~~ B4
     end
-    subgraph "Build-time Selection (CPU variant)"
-        C1["cortex-a7/string/memcpy.S"]
-        C2["cortex-a15/string/memcpy.S"]
-        C3["krait/string/memcpy.S"]
+    subgraph "Consolidated ARM32 String Routines"
+        C1["cortex-a7/string/memset.S"]
+        C2["cortex-a15/string/memmove.S"]
+        C3["cortex-a53/string/memcpy_base.S"]
+        C1 ~~~ C3
     end
     subgraph "Runtime Selection (ifunc)"
         D1["__memcpy_aarch64_mops"]
         D2["__memcpy_aarch64_nt"]
         D3["__memcpy_aarch64_simd"]
         D4["__memcpy_aarch64"]
+        D1 ~~~ D3
+        D2 ~~~ D4
     end
 
     A --> E["Compiled for target arch"]
-    B1 --> E
-    B2 --> E
     B3 --> E
     B4 --> E
+    B1 --> E
+    B2 --> E
+    C3 --> E
     C1 --> E
     C2 --> E
-    C3 --> E
     E --> F["Linked binary"]
+    F ~~~ D1
     D1 --> G["ifunc resolver<br/>(runs at load time)"]
     D2 --> G
     D3 --> G
@@ -2840,18 +2900,17 @@ The three-level optimization strategy:
    that is fundamentally different between architectures (syscall wrappers,
    setjmp, thread creation).
 
-2. **CPU variant selection** (build time): For ARM 32-bit, separate hand-tuned
-   implementations exist for each major CPU variant. The build system compiles
-   all of them into the same binary. The ifunc mechanism or the linker selects
-   the appropriate one, based on device configuration.
+2. **Consolidated ARM32 selection** (build time): In Android 17 QPR2, 32-bit ARM
+   compiles a single fixed set of assembly string routines instead of per-CPU
+   ifuncs. It aliases `memcpy` to `memmove` (`cortex-a15/string/memmove.S`)
+   with `cortex-a53/string/memcpy_base.S` for forward copies.
 
-3. **Runtime hardware detection** (load time): ARM64's ifunc resolvers check
-   `hwcap` bits at library load time to select the best implementation for the
-   actual hardware. This handles cases where the exact CPU model was not known
-   at build time, or where a single binary must run on multiple hardware
-   generations.
+3. **Runtime hardware detection** (load time): ARM64 and x86_64 ifunc
+   resolvers check hardware capabilities (`hwcap` bits or CPUID) at load time
+   to select the best implementation. This handles cases where a single binary
+   must run efficiently across multiple hardware generations.
 
-### 59.8.12 The ARM 32-bit Instruction Set: ARM vs. Thumb
+### 59.8.13 The ARM 32-bit Instruction Set: ARM vs. Thumb
 
 ARM 32-bit has a unique feature among AOSP architectures: two instruction
 encodings. The ARM toolchain supports switching between them:
@@ -2891,7 +2950,7 @@ the `instruction_set: "arm"` property in their `Android.bp`. They do this when
 they need the full 32-bit instruction set (e.g., for hand-tuned assembly that
 uses instructions not available in Thumb).
 
-### 59.8.13 The ARM 32-bit Soft Float and NEON
+### 59.8.14 The ARM 32-bit Soft Float and NEON
 
 ARM 32-bit Android uses soft-float ABI (`-mfloat-abi=softfp`). Floating-point
 values are passed in integer registers at function call boundaries, even though
@@ -2932,7 +2991,7 @@ The `-mfpu=` flag specifies the FPU type:
 The `armv7-a-neon` variant is the most commonly used for modern 32-bit devices,
 as it enables NEON SIMD optimizations.
 
-### 59.8.14 Bionic Strip Configuration Per Architecture
+### 59.8.15 Bionic Strip Configuration Per Architecture
 
 Even the way binaries are stripped varies by architecture. Bionic's
 `Android.bp` configures different strip behavior for each architecture:
@@ -2978,7 +3037,7 @@ the `.ARM.exidx` section). That mechanism is incomplete in some cases. So the
 `.debug_frame` section must be preserved as a fallback. All other architectures
 use DWARF-based unwinding and only need the symbol table kept.
 
-### 59.8.15 Page Size Macro Handling
+### 59.8.16 Page Size Macro Handling
 
 The bionic page size macro handling is architecture-aware:
 
@@ -3025,7 +3084,7 @@ Product configurations opt into this behavior:
 PRODUCT_NO_BIONIC_PAGE_SIZE_MACRO := true
 ```
 
-### 59.8.16 ARM 32-bit LPAE Workaround
+### 59.8.17 ARM 32-bit LPAE Workaround
 
 Several ARM 32-bit CPU variants require a manual define to advertise Large
 Physical Address Extensions (LPAE) support:
@@ -3149,8 +3208,10 @@ func (t *toolchainLFIArm64) ClangTriple() string {
     return "aarch64_lfi-unknown-linux-android30"
 }
 
-func (t *toolchainLFIArm64) Cflags() string {
-    return "${config.Arm64Cflags} -mno-outline-atomics"
+func (t *toolchainLFIArm64) Cflags(ctx ToolchainFlagsContext) FlagsWithDeps {
+    return FlagsWithDeps{
+        Flags: []string{"${config.Arm64Cflags}", "-mno-outline-atomics"},
+    }
 }
 ```
 
@@ -3229,7 +3290,7 @@ The x86_64 toolchain consumes it the same way. RISC-V keeps a hardcoded 4096
 Aligning segments for 16KB pages is only half the story. Code that hardcoded
 `PAGE_SIZE` as a compile-time constant of 4096 would compute wrong buffer sizes
 and `mmap` alignments on a 16KB kernel. Bionic addresses this with the
-page-size macro controls described in section 59.8.15. The flag
+page-size macro controls described in section 59.8.16. The flag
 `-D__BIONIC_NO_PAGE_SIZE_MACRO` removes the `PAGE_SIZE` constant entirely, so
 code must call `getpagesize()` or `sysconf(_SC_PAGE_SIZE)` at runtime. The flag
 `-D__BIONIC_DEPRECATED_PAGE_SIZE_MACRO` keeps the macro but flags its use. The
@@ -3243,7 +3304,7 @@ PRODUCT_NO_BIONIC_PAGE_SIZE_MACRO := true
 Soong reads `PRODUCT_NO_BIONIC_PAGE_SIZE_MACRO` as `NoBionicPageSizeMacro()`.
 It selects which of the two macros the base-cflags function of each LP64
 architecture appends. These are the `Arm64Cflags` and `X86_64Cflags`
-`VariableFunc`s in sections 59.2 and 59.8.15. The net effect for Android 17 is
+`VariableFunc`s in sections 59.2 and 59.8.16. The net effect for Android 17 is
 that platform binaries are 16KB-aligned. Also, the C library refuses to let new
 platform code assume a fixed page size. So the same image runs correctly on both
 4KB and 16KB kernels.
@@ -3262,7 +3323,181 @@ graph TD
 
 ---
 
-## 59.11 Try It
+## 59.11 Native linux-arm64 Host Build Toolchains
+
+Android 17 QPR2 adds native `linux-arm64` host build support so AOSP can be
+compiled on ARM64 Linux workstations and CI runners without x86_64 emulation.
+Host support spans three prebuilt toolchain repositories, musl host linking in
+Soong, and native `linux-arm64` developer tools.
+
+### 59.11.1 Host Prebuilts for linux-arm64
+
+Three new prebuilt repositories supply native host compilers and standard
+libraries for `linux-arm64` builds:
+
+| Repository | Contents / Versions | Role |
+|---|---|---|
+| `prebuilts/clang/host/linux-arm64/` | `clang-r584948b`, `clang-r596125`, `clang-r614150` | Native ARM64 LLVM/Clang/LLD host binaries |
+| `prebuilts/go/linux-arm64/` | Go `1.25.9` (`VERSION`) | Native Go toolchain for Soong and Blueprint |
+| `prebuilts/rust-toolchain/linux-arm64/` | Rust `1.95.0`, `1.96.0` | Native `rustc` plus `libstd.linux-arm64` |
+
+`prebuilts/rust-toolchain/linux-arm64/Android.bp:1-5` defines the
+`libstd.linux-arm64` `rust_stdlib_prebuilt_host` module. In
+`build/soong/rust/toolchain_library.go:214`, host Rust targets on
+`Linux_musl_arm64` use this prebuilt `libstd` so `proc_macro` crates build
+natively on ARM64 Linux hosts. Cross-compiles from x86 hosts still build
+`libstd` from source.
+
+### 59.11.2 Host Detection, UseHostMusl, and Soong-Only Mode
+
+Host architecture detection begins in shell and Make environment setup before
+Soong runs:
+
+- `build/envsetup.sh:137-152` (`get_host_prebuilt_prefix`) maps `uname` `Linux`
+  and `uname -m` `aarch64` to `linux-arm64`.
+- `build/make/core/envsetup.mk:154, 395-401` detects `Linux aarch64` and clears
+  `HOST_CROSS_*` when `HOST_OS-HOST_ARCH` is `linux-arm64` and the cross-host
+  target is `linux_musl-arm64`.
+
+Inside Soong, `linux-arm64` hosts force hermetic musl linking and Soong-only
+execution:
+
+```go
+// build/soong/android/config.go:2618-2621
+func (c *config) UseHostMusl() bool {
+    const forceHostMusl = (runtime.GOOS == "linux" && runtime.GOARCH == "arm64")
+    return forceHostMusl || Bool(c.productVariables.HostMusl)
+}
+```
+
+In `build/soong/android/arch.go:1714-1740`, `determineBuildOS()` checks
+`config.UseHostMusl()` and sets `BuildOS = LinuxMusl` and `BuildArch = Arm64`.
+Because `PrebuiltOSIsMusl()` (`build/soong/android/config.go:1140-1142`) returns
+true when `UseHostMusl()` is true and `BuildArch != X86_64`,
+`PrebuiltBuildToolLibs()` (`config.go:1156-1161`) stages
+`prebuilts/build-tools/linux-arm64/lib64/libc_musl.so` into build sandboxes.
+`build/soong/ui/build/config.go:408-414` also forces `SOONG_ONLY`
+(`skipKati = true`) on `linux` + `arm64` hosts.
+
+#### Native linux-arm64 host toolchain resolution flow
+
+```mermaid
+flowchart TD
+    HOST["Linux aarch64 host"] --> ENV["envsetup.sh / envsetup.mk<br/>HOST_PREBUILT_TAG = linux-arm64"]
+    HOST --> MUSL["UseHostMusl() = true<br/>BuildOS = LinuxMusl, BuildArch = Arm64"]
+    HOST --> SOONG["ui/build/config.go<br/>Force --soong-only (skipKati)"]
+    MUSL --> CC["cc/config/arm_linux_host.go<br/>triple: aarch64-linux-musl<br/>(MLGO disabled)"]
+    MUSL --> RS["rust/config/arm_linux_host.go<br/>triple: aarch64-unknown-linux-musl<br/>libstd.linux-arm64"]
+    MUSL --> SB["PrebuiltBuildToolLibs()<br/>Stage libc_musl.so into sandboxes"]
+```
+
+### 59.11.3 C/C++, Rust, ABI, and Test Tooling on linux-arm64
+
+Soong's host compiler configurations align with `linux_musl-arm64`:
+
+- **C/C++ host toolchain**: `build/soong/cc/config/arm_linux_host.go:128-170`
+  registers `toolchainLinuxMuslArm64` under `android.LinuxMusl` and
+  `android.Arm64` with Clang triple `aarch64-linux-musl`. In
+  `build/soong/cc/compiler.go:1039-1044`, `toolchainSupportsMLGO()` returns
+  `false` when `BuildOS == LinuxMusl && BuildArch == Arm64` because the
+  `linux-arm64` Clang prebuilts do not yet include MLGO models.
+- **Rust host toolchain**: `build/soong/rust/config/global.go:31, 181-189`
+  advances `RustDefaultVersion` to `"1.96.0"` and selects `PrebuiltOS()`
+  (`linux-arm64`) when `GOARCH` is not `amd64`.
+  `build/soong/rust/config/arm_linux_host.go:76-97` registers
+  `toolchainLinuxMuslArm64` with triple `aarch64-unknown-linux-musl`.
+- **`header-abi-dumper` and Tradefed**:
+  `development/vndk/tools/header-checker/android/build-prebuilts.sh:38-40, 119-121`
+  maps `aarch64`/`arm64` to `"HostArch":"arm64"` to build `header-abi-dumper`
+  and companion ABI tools for `linux-arm64`. In Tradefed, `StubBuildProvider`,
+  `LaunchControlProvider`, `AndroidBuildDownloader`, and
+  `AndroidBuildArtifactHelper` (`tools/tradefederation/core/`) add
+  `"linux_arm64"` to `STANDARD_PLATFORMS` for host artifact downloads and
+  deviceless execution.
+
+---
+
+## 59.12 Boot, Virtualization, and TEE Architecture Updates
+
+Android 17 QPR2 also updates architecture-specific boot firmware, CPU
+microcode delivery, AArch64 nested virtualization, and Trusty user-space CFI.
+
+### 59.12.1 x86_64 Early Intel Microcode Loading
+
+A new repository, `external/intel-linux-microcode-data-files/`, supplies Intel
+processor microcode binaries under `intel-ucode/` and
+`intel-ucode-with-caveats/`. For `x86_64` targets,
+`build/make/core/Makefile:1703-1734` integrates these blobs when a board sets
+`MICROCODE_UPDATE_ENABLED := true` and lists target files in
+`BOARD_MICROCODE_BLOBS`.
+
+The build enforces `TARGET_ARCH == x86_64`, concatenates `BOARD_MICROCODE_BLOBS`
+into `kernel/x86/microcode/GenuineIntel.bin`, and packs them into an
+uncompressed `microcode.cpio` (`cpio -o -H newc`) archive. It prepends
+`microcode.cpio` ahead of the compressed `vendor_ramdisk` image (and ahead of
+merged recovery media ramdisks at `Makefile:3240-3293`). This lets the Linux
+x86_64 kernel apply CPU microcode patches before user space starts.
+
+### 59.12.2 Multi-Architecture GBL EFI Prebuilts
+
+`bootable/prebuilts/Android.bp:1-56` adds prebuilt Generic Bootloader (GBL)
+EFI binaries for all three 64-bit Android architectures: `aarch64`, `x86_64`,
+and `riscv64`. It declares host prebuilts (`bootloader_gbl_aarch64`,
+`bootloader_gbl_x86_64`, `bootloader_gbl_riscv64`) alongside two
+`prebuilt_esp_file` modules (`gbl_efi_esp` and `gbl_efi_esp_prebuilt_info`).
+
+Using Soong's `prebuilt_esp_file` module type
+(`build/soong/etc/prebuilt_etc.go:98, 847`), `gbl_efi_esp` stages each
+architecture's `gbl.efi` under `EFI/BOOT/` using the UEFI standard filename:
+`BOOTAA64.EFI` (`arm64`), `BOOTX64.EFI` (`x86_64`), and `BOOTRISCV64.EFI`
+(`riscv64`). `build/soong/fsgen/filesystem_creator.go:1102-1115` wires these
+files into the generated `android_esp.img` partition without AVB wrapping
+(`fsProps.Use_avb = nil` on line `1113`) because the bootloader performs AVB
+verification itself.
+
+### 59.12.3 crosvm AArch64 Virtual EL2 (FEAT_NV2)
+
+In `external/crosvm`, `src/crosvm/cmdline.rs:1452-1469` extends `--nested`
+(`[mode=]off|auto|on`) to `aarch64`, defaulting to `off` (while `x86_64`
+defaults to `auto` for VMX/SVM CPUID bits and `riscv64` remains unsupported).
+When nested virtualization is requested on AArch64:
+
+1. `AArch64::ensure_nested_virt_available()`
+   (`external/crosvm/aarch64/src/lib.rs:1404-1415`) verifies host
+   `VmCap::NestedVirt` and requires `DeviceKind::ArmVgicV3` so the guest
+   hypervisor can drive `ICH_*` virtualization registers.
+2. `AArch64::vcpu_features()` (`lib.rs:1486-1509`) requests
+   `VcpuFeature::NestedVirt`, and `AArch64::vcpu_init()` (`lib.rs:1517-1535`)
+   sets initial `Pstate` to `PSR_MODE_EL2H` (virtual EL2 with `FEAT_NV2`,
+   `E2H=1`, VHE) instead of `PSR_MODE_EL1H`.
+3. `external/crosvm/aarch64/src/fdt.rs:175-180, 293-300` declares the GIC
+   maintenance interrupt (`PPI` 9 / `INTID` 25) and switches the PSCI conduit
+   from `"hvc"` to `"smc"`. An `HVC` executed at virtual EL2 traps back to
+   virtual EL2 instead of reaching the host hypervisor.
+
+Cuttlefish (`device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp:583-585`)
+passes `--nested=on` to `crosvm` when `--enable_pkvm` is enabled.
+
+### 59.12.4 Trusty AArch64 Rust User-Space CFI
+
+Trusty enables Control Flow Integrity (CFI) for AArch64 Rust user-space
+trusted applications in Android 17 QPR2.
+`external/trusty/lk/arch/arm64/toolchain.mk:32-39` sets
+`ARCH_arm64_SUPPORTS_RUST_CFI := true` and routes `TRUSTY_USERSPACE` builds
+through `external/trusty/lk/arch/arm64/aarch64-unknown-trusty-user.json:1-19`.
+That target specification enables `"supported-sanitizers": ["cfi"]` with
+`+neon,+reserve-x18` on `aarch64-unknown-unknown-musl`.
+
+When `MODULE_CFI_ENABLED` is true,
+`trusty/user/base/make/common_flags.mk:106-114` checks
+`ARCH_$(ARCH)_SUPPORTS_RUST_CFI` and passes `-Zsanitizer=cfi`,
+`-Zsanitizer-cfi-normalize-integers`, `-C linker-plugin-lto`, and
+`-Zsplit-lto-unit`. This aligns Rust indirect-call checks with C/C++ CFI across
+Trusty's LTO boundary.
+
+---
+
+## 59.13 Try It
 
 ### Exercise 1: Inspect Architecture Flags for Your Device
 
@@ -3336,8 +3571,9 @@ adb shell 'objdump -d /apex/com.android.runtime/lib64/bionic/libc.so' | \
 Compare how `memcpy` is implemented for different architectures:
 
 ```bash
-# ARM 32-bit (multiple CPU-variant implementations)
-ls bionic/libc/arch-arm/*/string/memcpy.S
+# ARM 32-bit (consolidated assembly routines, no ifuncs)
+ls bionic/libc/arch-arm/*/string/
+grep -n 'ALIAS_SYMBOL(memcpy' bionic/libc/arch-arm/cortex-a15/string/memmove.S
 
 # ARM64 (runtime-selected via ifunc)
 cat bionic/libc/arch-arm64/ifuncs.cpp | grep -A 10 'DEFINE_IFUNC_FOR(memcpy)'
@@ -3345,13 +3581,13 @@ cat bionic/libc/arch-arm64/ifuncs.cpp | grep -A 10 'DEFINE_IFUNC_FOR(memcpy)'
 # RISC-V (vector extension based, from SiFive)
 head -50 bionic/libc/arch-riscv64/string/memcpy.S
 
-# x86_64 (SSE-based)
+# x86_64 (SSE and AVX2 via ifunc)
 ls bionic/libc/arch-x86_64/string/
 ```
 
 **Questions to answer**:
 
-- How many distinct `memcpy` implementations exist for ARM 32-bit?
+- Which ARM32 file defines `memcpy`, and which `memcpy_base.S` does it include?
 - What hardware feature does the ARM64 `memcpy` check first?
 - What RISC-V extension does the RISC-V `memcpy` use?
 
@@ -3544,8 +3780,26 @@ design principles:
 Android 17 also makes 16KB page-size alignment the default for 64-bit binaries
 on arm64 and x86_64. It adds the Intel `pantherlake` x86/x86_64 variant, which
 ART's feature tables mirror. It extends the RISC-V baseline ISA with the `zvbb`
-vector bit-manipulation extension. It also advances the pinned Clang to
-`clang-r584948`.
+vector bit-manipulation extension.
+
+Android 17 QPR2 (`CP4A.261205.010`, SDK `37.2`) builds further on this
+foundation:
+
+- **Compiler and language defaults**: Advances `ClangDefaultVersion` and
+  `RELEASE_BUILD_CLANG_VERSION` to `clang-r596125`, moves `CppDefaultStdVersion`
+  to `gnu++23`, and upgrades `RustDefaultVersion` to `1.96.0`.
+- **New ARM64 variants and Bionic cleanup**: Adds `armv9-2a-sme2-nosve-sme`,
+  `armv9-3a-nomops`, and `c1-pro`, and seals static `PT_GNU_RELRO` mappings
+  with `mseal()`. Also consolidates 32-bit ARM string routines by removing
+  ifuncs and `memcpy.S`, and adds x86_64 AVX2 `memmove`/`memset`.
+- **Native `linux-arm64` host builds**: Adds `linux-arm64` Clang, Go `1.25.9`,
+  and Rust `1.95.0`/`1.96.0` prebuilts alongside `UseHostMusl()`,
+  `--soong-only` host mode, `header-abi-dumper`, and Tradefed `linux_arm64`
+  artifact handling.
+- **Boot, virtualization, and TEE**: Adds `x86_64` early Intel microcode CPIO
+  prepending and multi-arch `bootable/prebuilts` GBL EFI images. Also enables
+  `crosvm` AArch64 virtual EL2 (`--nested`) and Trusty `aarch64` Rust
+  user-space CFI.
 
 The following table summarizes the characteristics of each supported
 architecture:
@@ -3554,9 +3808,9 @@ architecture:
 |---|---|---|---|---|---|
 | Bits | 32 | 64 | 32 | 64 | 64 |
 | Clang Triple | `armv7a-linux-androideabi` | `aarch64-linux-android` | `i686-linux-android` | `x86_64-linux-android` | `riscv64-linux-android` |
-| Arch Variants (named) | 4 | 10 | 15 | 13 | 0 |
-| CPU Variants | 18 | 10 | 0 | 0 | 0 |
-| SIMD | NEON | NEON/SVE | SSE/AVX | SSE/AVX | RVV |
+| Arch Variants (named) | 4 | 12 | 15 | 13 | 0 |
+| CPU Variants | 18 | 11 | 0 | 0 | 0 |
+| SIMD | NEON | NEON/SVE/SME | SSE/AVX | SSE/AVX/AVX2 | RVV |
 | Default `-march=` | `armv7-a` | `armv8-a` | `prescott` | `x86-64` | `rv64gcv_zba_zbb_zbs_zvbb` |
 | Instruction Sets | ARM + Thumb | AArch64 | x86 | x86-64 | RV64 + C |
 | Errata Workarounds | Cortex-A8 | Cortex-A53 | None | None | QEMU V |
@@ -3591,16 +3845,27 @@ The key source files for architecture support are:
 | `build/soong/cc/config/x86_device.go` | x86 toolchain configuration |
 | `build/soong/cc/config/riscv64_device.go` | RISC-V 64 toolchain configuration |
 | `build/soong/cc/config/arm64_lfi_device.go` | ARM64 Lightweight Fault Isolation toolchain |
+| `build/soong/cc/config/arm_linux_host.go` | Linux ARM/ARM64 musl host C/C++ toolchains |
 | `build/soong/cc/config/lfi.go` | LFI toolchain base type |
-| `build/soong/cc/config/global.go` | Global compiler flags, Clang version |
+| `build/soong/cc/config/global.go` | Global compiler flags, Clang and C++23 versions |
 | `build/soong/cc/config/toolchain.go` | Toolchain interface and factory map |
 | `build/soong/cc/config/clang.go` | Clang-specific flag filtering |
 | `build/soong/cc/config/bionic.go` | Bionic CRT objects and defaults |
 | `build/soong/cc/linker.go` | RELR / packed relocation linker flags |
-| `build/soong/android/arch.go` | Multilib, arch mutators, LFI target |
+| `build/soong/rust/config/global.go` | Rust default version (`1.96.0`) and host tags |
+| `build/soong/rust/config/arm_linux_host.go` | Linux ARM/ARM64 musl host Rust toolchains |
+| `build/soong/android/arch.go` | Multilib, arch mutators, LFI target, `BuildOS` |
+| `build/soong/android/config.go` | `UseHostMusl()` and sandbox tool library staging |
 | `build/make/core/config.mk` | `TARGET_MAX_PAGE_SIZE_SUPPORTED` default (16KB) |
+| `build/make/core/Makefile` | `x86_64` `microcode.cpio` ramdisk prepending |
 | `bionic/libc/arch-arm64/ifuncs.cpp` | ARM64 runtime function dispatch |
+| `bionic/libc/arch-x86_64/ifuncs.cpp` | x86_64 SSE/AVX2 runtime function dispatch |
+| `bionic/libc/bionic/libc_init_static.cpp` | Static binary `PT_GNU_RELRO` `mseal()` hardening |
 | `art/runtime/arch/instruction_set_features.cc` | ART ISA feature detection |
 | `device/generic/arm64/BoardConfig.mk` | ARM64 reference device config |
 | `build/make/target/product/core_64_bit.mk` | 64-bit product configuration |
 | `frameworks/libs/binary_translation/` | Berberis binary translation |
+| `bootable/prebuilts/Android.bp` | GBL EFI prebuilts for `aarch64`, `x86_64`, `riscv64` |
+| `external/intel-linux-microcode-data-files/` | Intel CPU microcode blobs for `x86_64` |
+| `external/crosvm/aarch64/src/lib.rs` | AArch64 virtual EL2 (`FEAT_NV2` `--nested`) setup |
+| `external/trusty/lk/arch/arm64/toolchain.mk` | Trusty AArch64 Rust user-space CFI target config |

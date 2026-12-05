@@ -1112,7 +1112,7 @@ re-expresses GL as Vulkan. Android's own **ANGLE** (`external/angle/`) does
 exactly this for native apps that call OpenGL ES (Chapter 13).
 
 ANGLE is not the default GLES driver of the platform on most devices, as the EGL
-loader itself notes (`frameworks/native/opengl/libs/EGL/Loader.cpp:555`). It is
+loader itself notes (`frameworks/native/opengl/libs/EGL/Loader.cpp:580`). It is
 selected per-app or system-wide. The Windows-game stack does not route through
 ANGLE. This is because the guest runs its own GL-to-Vulkan translation (Zink, or `wined3d`'s GL
 output) inside the rootfs. It reaches the device through the Vulkan loader. The
@@ -1228,7 +1228,7 @@ guest audio API, a socket, and a native Android endpoint.
 The Android endpoint ultimately writes the decoded PCM into an Android audio
 stream. The natural API is **AAudio** from Chapter 15. A stream is created with
 `AAudio_createStreamBuilder`
-(`frameworks/av/media/libaaudio/include/aaudio/AAudio.h:1216`). The stream is then
+(`frameworks/av/media/libaaudio/include/aaudio/AAudio.h:1387`). The stream is then
 configured and opened, and it is fed with `AAudioStream_write`. After that, the
 frames flow through the audio HAL to the speaker. (Older or `targetSdk`-constrained builds may use
 `AudioTrack` or OpenSL ES instead, but AAudio is the modern low-latency path.)
@@ -1303,11 +1303,11 @@ entire art of the stack is keeping that box small.
 ## 66.10 What Android 17 Changes for the Stack
 
 None of the translation projects in this chapter ship inside AOSP, so Android 17
-does not "add" a Windows-game runtime. What 17 does is move the *platform floor*
-that the stack stands on. Three shifts are worth pinning down, because each one
-either helps or constrains a layer above.
+does not add a Windows-game runtime. Instead, Android 17 and Android 17 QPR2
+(`android-17.0.0_r2`, SDK `37.2`) shift the *platform floor* underneath. Four
+platform updates matter for how these layers build, load, and debug on device.
 
-### 66.10.1 The Platform Interfaces the Stack Rides On Are Stable
+### 66.10.1 Stable Platform Contracts and QPR2 Bionic Hardening
 
 The whole design works because it only ever touches public, stable AOSP surfaces.
 These surfaces are:
@@ -1323,49 +1323,112 @@ These surfaces are:
   internal-use-only)
 - the linker's W^X rule (`bionic/linker/linker_phdr.cpp`)
 
-In Android 17, all of these are present with the same contracts that the earlier
-sections rely on. This is exactly why a Winlator-class app keeps working across
-releases without a platform patch. The stack invents nothing at the bottom, so it
-inherits whatever the public Vulkan, audio, and linker surfaces of the release
-provide.
+In Android 17 QPR2, all of these surfaces preserve the contracts that earlier
+sections rely on. This is why a Winlator-class app keeps working across
+releases without a platform patch. At the same time, `bionic` and `libcutils`
+tighten several security invariants that guest-adjacent native libraries must
+respect:
+
+- **Static RELRO sealing:** On 64-bit targets, static binary initialization now
+  calls `mseal()` on `PT_GNU_RELRO` mappings
+  (`bionic/libc/bionic/libc_init_static.cpp:121-126`). It ignores `ENOSYS` on
+  older kernels that lack `mseal()`.
+- **No `DT_TEXTREL` or pre-23 `dlsym` exemptions:** The dynamic linker rejects
+  any shared object with `DT_TEXTREL` or `DF_TEXTREL`
+  (`bionic/linker/linker.cpp:3075-3077, 3088-3091`). It also removes the last
+  pre-API-23 `dlsym` exemption for `RTLD_LOCAL` libraries in
+  `dlsym_linear_lookup()` (`linker.cpp:748-750`).
+- **Sealed memfd checks:** `is_memfd_fd()`
+  (`system/core/libcutils/ashmem-dev.cpp:197-218`) now rejects memfds that lack
+  both `F_SEAL_GROW` and `F_SEAL_SHRINK` (`ashmem-dev.cpp:213-215`).
+  `ashmem_create_region()` (`ashmem-dev.cpp:271-276`) calls
+  `__memfd_create_region()` when `use_memfd()` is true and falls back to
+  `__ashmem_create_region()` otherwise. `__memfd_create_region()` adds both
+  seals (`ashmem-dev.cpp:244`).
+- **Exec syscalls and seccomp:** `bionic` exposes `execveat()` under
+  `__INTRODUCED_IN(38)` (`bionic/libc/include/unistd.h:185`). App seccomp
+  policy allowlists `execve()` (`bionic/libc/SECCOMP_ALLOWLIST_APP.TXT:67`)
+  alongside `x86_64` `modify_ldt` for 32-bit games (`line 64`), while SELinux
+  still restricts executing binaries from app data directories.
 
 ### 66.10.2 Berberis Is Not This Stack, and 17 Reorganized It
 
 It is easy to assume Android's own binary translator must be involved here. It is
-not. Android 17 reorganized **Berberis** (Chapter 19). Every module of its
-CPU-emulation core was consolidated under a new
-`frameworks/libs/binary_translation/cpu_emulation/` directory. The
-three-tier engine (`cpu_emulation/interpreter/`, `cpu_emulation/lite_translator/`,
-`cpu_emulation/heavy_optimizer/`) and the tier dispatcher
-(`cpu_emulation/translator/`) are now siblings under it.
+not. Android 17 consolidated **Berberis** (Chapter 19) under
+`frameworks/libs/binary_translation/cpu_emulation/`. The three-tier engine
+(`interpreter/`, `lite_translator/`, `heavy_optimizer/`) and the tier
+dispatcher (`translator/`) are siblings under that directory.
 
-But Berberis translates
-**riscv64 guest code to x86_64 hosts** (`frameworks/libs/binary_translation/README.md`)
-and plugs into ART through the Native Bridge
-(`frameworks/libs/binary_translation/native_bridge/`). That is the wrong direction
-for PC games (riscv64 to x86_64, not x86-64 to AArch64). It is also the wrong
-integration point (in-ART APK code, not a whole Windows process).
+Android 17 QPR2 extends Berberis further in its `x86_64` optimizing backend and
+kernel ABI layer:
 
-The 17 reorg
-is real and relevant to Chapter 19. But it changes nothing in this chapter. FEX
-and Box64 still do the x86-64-to-AArch64 translation here entirely, and no
-AOSP-shipped translator competes with them.
+- **Global SSA and jump optimization:** The `x86_64` backend adds opt-in global
+  SSA generation (`kUseGlobalSSA`, enabled via `"opt-ssa"` in `BERBERIS_FLAGS`
+  or `ro.berberis.flags`,
+  `frameworks/libs/binary_translation/base/config_globals.cc:169-199`).
+  `BuildSSA()` (`cpu_emulation/backend/x86_64/ssa.cc:470`) and
+  `code_gen.cc:80-85` use basic-block `live_in` and `live_out` vectors. The
+  assembler also runs an optimizing jump pass in `ResolveJumps()`
+  (`cpu_emulation/assembler/include/berberis/assembler/x86_32_or_x86_64.h:896, 1035`).
+- **`clone3`, `execveat`, and signal-safe runtime transitions:** Berberis adds
+  `clone3` (`kernel_api/runtime_bridge.cc:115`) and `execveat`
+  (`kernel_api/exec_emulation.cc:120-127`) syscall emulation. It wraps
+  non-reentrant runtime calls in `ScopedEnterTranslationRuntime`
+  (`kernel_api/include/berberis/kernel_api/scoped_enter_translation_runtime.h:39-49`),
+  and expands the translation host stack to 1 MB (`GetStackSizeForTranslation()`
+  in `runtime_primitives/include/berberis/runtime_primitives/host_stack.h:27-36`).
+
+However, Berberis translates **riscv64 guest code to x86_64 hosts**
+(`frameworks/libs/binary_translation/README.md`) through the Native Bridge
+(`frameworks/libs/binary_translation/native_bridge/`). That is the opposite
+direction from x86-64-on-AArch64 PC games, and it targets in-ART APK code
+rather than a Windows process. FEX and Box64 still perform all x86-64-to-AArch64
+translation in this stack.
 
 ### 66.10.3 Where ANGLE Fits, and Where It Does Not
 
 Android's GLES-on-Vulkan translator **ANGLE** (`external/angle/`, Chapter 13) is
-the platform's own answer to "express OpenGL ES on a Vulkan-only driver." It
-overlaps conceptually with the Zink and `wined3d`-to-GL paths inside the guest. It
-is tempting to call ANGLE "the default" on Android 17. But the EGL loader's own
-comment is explicit that it is not the default GLES driver on most devices
-(`frameworks/native/opengl/libs/EGL/Loader.cpp:555`). It is opt-in per app or via
-system configuration.
+the platform's own answer to running OpenGL ES on a Vulkan-only driver. It
+overlaps conceptually with the Zink and `wined3d`-to-GL paths inside the guest.
+It is tempting to call ANGLE the platform default on Android 17. However, the EGL
+loader comment explicitly notes that ANGLE is unlikely to be the default driver
+on most devices (`frameworks/native/opengl/libs/EGL/Loader.cpp:580`).
 
-For this stack, the practical point is unchanged. The guest
-performs its own GL or D3D translation to Vulkan and reaches the GPU through the
-Vulkan loader. So the ANGLE setting of the device neither helps nor hinders a
-Windows game. The two are parallel solutions to the same shape of problem on opposite
-sides of the libc boundary, not a shared path.
+QPR2 also lets `Loader.cpp:558-561` load an EGL driver from an APEX via
+`ro.egl.apex` and `AApexSupport_loadLibrary`. For this stack, the practical
+boundary is unchanged. The guest translates GL or Direct3D to Vulkan inside the
+container and reaches the GPU through `libvulkan`. So the device's ANGLE setting
+neither helps nor hinders a Windows game.
+
+### 66.10.4 Vulkan 1.4 and the Graphics APEX in QPR2
+
+Two graphics loader changes land in Android 17 QPR2 that touch the bottom of
+the D3D-to-Vulkan chain in 66.7:
+
+- **Vulkan 1.4 loader contract:** `libvulkan` reports `VK_API_VERSION_1_4` from
+  `EnumerateInstanceVersion` (`frameworks/native/vulkan/libvulkan/api.cpp:2207`)
+  and `CreateInfoWrapper` (`driver.cpp:374, 386`). When an app requests 1.4 on
+  a 1.3 ICD, `SanitizeApiVersion()` downgrades the instance version to 1.3
+  (`driver.cpp:435-442`). `LoadBuiltinDriver()` (`driver.cpp:209-216`) also
+  checks `ro.vulkan.apex` to load a built-in driver from an APEX namespace.
+- **Flag-gated `com.android.graphics` APEX and validation layers:** QPR2 adds
+  the `com.android.graphics` mainline module
+  (`packages/modules/Graphics/apex/Android.bp:30-53`, `manifest.json:1-7`,
+  `linker.config.json:1-3`). Its multilib payload currently packages the Khronos
+  Vulkan Validation Layers (`libVkLayer_khronos_validation`, `Android.bp:48`),
+  but `RELEASE_GRAPHICS_MODULE` keeps the APEX off by default
+  (`build/release/flag_declarations/RELEASE_GRAPHICS_MODULE.textproto:1-11`,
+  `bool_value: false`).
+- **APEX-aware Vulkan layer discovery:** When debuggable or injectable,
+  `frameworks/native/vulkan/libvulkan/layers_extensions.cpp:93, 635-641` scans
+  `/apex/com.android.graphics/lib{,64}` for implicit layers. The refactored
+  loader behind `com.android.graphics.libvulkan.flags.next_gen_vulkan_layers`
+  (`libvulkan_flags.aconfig:68-73`, `layers/DiscoveredLayerLibraries.cpp:47-51`)
+  scans the same directory. Both paths open those discovered libraries in the
+  exported `"com_android_graphics"` namespace (`layers_extensions.cpp:165-193`,
+  `layers/DiscoveredLayerLibrary.cpp:33-45`). App-bundled layers, such as
+  GameNative's frame-generation layer (66.7.6), still load in the app namespace
+  (`layers_extensions.cpp:194-209`, `layers/DiscoveredLayerLibrary.cpp:46-48`).
 
 ---
 
@@ -1471,4 +1534,11 @@ The recurring lessons:
 | `frameworks/native/libs/nativewindow/include/android/native_window.h:179` | `ANativeWindow_lock`, CPU presentation path |
 | `frameworks/native/libs/nativewindow/include/android/native_window.h:188` | `ANativeWindow_unlockAndPost`, posts a frame to the compositor |
 | `frameworks/native/libs/nativewindow/include/android/hardware_buffer.h:479` | `AHardwareBuffer_allocate`, zero-copy GPU presentation buffer |
-| `frameworks/av/media/libaaudio/include/aaudio/AAudio.h:1216` | `AAudio_createStreamBuilder`, the audio path's Android sink |
+| `frameworks/av/media/libaaudio/include/aaudio/AAudio.h:1387` | `AAudio_createStreamBuilder`, the audio path's Android sink |
+| `bionic/libc/bionic/libc_init_static.cpp:122` | `mseal()` sealing of static `PT_GNU_RELRO` mappings |
+| `bionic/linker/linker.cpp:3075` | unconditional `DT_TEXTREL` rejection in the dynamic linker |
+| `system/core/libcutils/ashmem-dev.cpp:213` | `F_SEAL_GROW | F_SEAL_SHRINK` check for ashmem-compatible memfds |
+| `frameworks/native/vulkan/libvulkan/api.cpp:2207` | `VK_API_VERSION_1_4` advertised by the platform Vulkan loader |
+| `packages/modules/Graphics/apex/Android.bp:30` | `com.android.graphics` APEX (off by default via `RELEASE_GRAPHICS_MODULE`) |
+| `frameworks/native/vulkan/libvulkan/layers_extensions.cpp:168` | opens Graphics APEX validation layers in `"com_android_graphics"` |
+| `frameworks/native/opengl/libs/EGL/Loader.cpp:580` | notes ANGLE is unlikely to be the default GLES driver |

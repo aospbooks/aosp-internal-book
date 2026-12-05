@@ -386,6 +386,29 @@ lets outstanding buffers drain and return before the old producer connection is
 torn down. Stale entries are pruned on the next `updateOutputConfigurations()`
 call.
 
+### 64.1.10 Camera1 API Deprecation and LegacyCamera Removal (Android 17 QPR2)
+
+Android 17 QPR2 removes `packages/apps/LegacyCamera` from the platform manifest.
+At the framework layer, `camera1_disable` prepares to block the legacy
+`android.hardware.Camera` (Camera1) API on apps targeting SDK 37 (`CINNAMON_BUN`)
+or higher:
+
+```
+Source: frameworks/av/camera/camera_platform.aconfig, lines 305-313
+        frameworks/base/core/java/android/hardware/Camera.java, lines 220-222, 311-323, 505-514, 525-532
+```
+
+The `camera1_disable` flag remains off by default in Android 17 QPR2 (`cp4a`).
+In `Camera.java`, the `@ChangeId` constant `DISABLE_CAMERA1_API` (`505036448L`)
+uses `@EnabledSince(targetSdkVersion = Build.VERSION_CODES.CINNAMON_BUN)`.
+When both `Flags.camera1Disable()` and `Compatibility.isChangeEnabled(DISABLE_CAMERA1_API)`
+are true, Camera1 entry points stop working:
+
+- `Camera.getNumberOfCameras(Context)` returns `0`.
+- `Camera.open(int, Context, CameraCompatibilityInfo)` throws a `RuntimeException`.
+- `Camera.open()` returns `null`.
+- Each blocked call records a `CAMERA1_ACCESS_REPORTED` statsd event via `reportDeprecation()`.
+
 ---
 
 ## 64.2 CameraService Internals
@@ -741,6 +764,79 @@ Source: frameworks/av/services/camera/libcameraservice/CameraServiceWatchdog.h
 
 The watchdog helps detect and recover from vendor HAL hangs, which are one
 of the most common sources of camera failures on production devices.
+
+### 64.2.11 Lazy cameraserver for External USB Cameras (Android 17 QPR2)
+
+Devices without built-in cameras, such as Android TV boxes, do not need
+`cameraserver` running at boot. Android 17 QPR2 introduces build-time and
+runtime support for launching `cameraserver` on demand when a USB camera is
+attached:
+
+```
+Source: frameworks/av/camera/cameraserver/Android.bp, lines 30-38, 78-85
+        frameworks/av/camera/cameraserver/cameraserver_lazy.rc, lines 1-11
+        device/google/atv/products/atv_system.mk, lines 95-98
+        frameworks/base/services/core/java/com/android/server/camera/CameraServiceProxy.java, lines 701-705, 1534-1582
+        frameworks/av/services/camera/libcameraservice/CameraService.cpp, lines 3467-3477
+        frameworks/av/services/camera/libcameraservice/common/CameraProviderManager.cpp, lines 181-190, 722-743
+```
+
+`frameworks/av/camera/cameraserver/Android.bp` defines the
+`cameraserver_cc_binary` Soong config module type on `TARGET_LAZY_CAMERASERVER`.
+When `TARGET_LAZY_CAMERASERVER` is true, `cameraserver` installs
+`cameraserver_lazy.rc` instead of `cameraserver.rc`. The lazy init script adds
+`disabled`, which prevents `init` from starting `cameraserver` during boot.
+Android TV enables `TARGET_LAZY_CAMERASERVER := true` when both
+`RELEASE_LAZY_CAMERASERVER` and `PRODUCT_USE_LAZY_CAMERASERVER` are set.
+
+On the system-server side, `CameraServiceProxy` gates USB hotplug retries behind
+`Flags.lazyCameraserver()` (`com.android.internal.camera.flags.lazy_cameraserver`,
+enabled in `trunk_staging` and off by default in `cp4a`). When a USB device
+with `getHasVideoCapture()` is attached, `notifyUsbDeviceHotplugWithRetries()`
+looks up `ICameraService` through `ServiceManager`, waking the lazy service,
+and calls `notifySystemEvent(ICameraService.EVENT_USB_DEVICE_ATTACHED, ...)`.
+
+Inside `cameraserver`, `CameraService::notifySystemEvent()` forwards USB attach
+and detach events to `CameraProviderManager::notifyUsbDeviceEvent()`. When
+`ro.camera.enableLazyHal` (`kEnableLazyHal`) is true, attach events call
+`startExternalLazyProviderLocked()` to bring up the external camera HAL
+provider. `AidlServiceInteractionProxyImpl::tryGetService()` also spawns a
+detached thread calling `AServiceManager_waitForService()` when an AIDL provider
+is not yet registered.
+
+### 64.2.12 Frozen-Client Callback Suppression (Android 17 QPR2)
+
+When the Android process freezer freezes an app process, sending oneway Binder
+callbacks to its `ICameraServiceListener` can queue transactions or wake the
+client unnecessarily. Android 17 QPR2 adds freeze-aware listener filtering
+gated by `com.android.internal.camera.flags.camera_freeze_aware` (enabled in
+`cp4a`):
+
+```
+Source: frameworks/av/camera/camera_platform.aconfig, lines 315-323
+        frameworks/av/services/camera/libcameraservice/CameraService.h, lines 1360-1405
+        frameworks/av/services/camera/libcameraservice/CameraService.cpp, lines 3489-3503, 5874-5920
+        frameworks/av/camera/aidl/android/hardware/ICameraServiceListener.aidl, line 113
+        frameworks/base/core/java/android/hardware/camera2/CameraManager.java, line 3709
+        frameworks/av/camera/ndk/impl/ACameraManager.cpp, line 570
+```
+
+In `CameraService::ServiceListener::initialize()`, non-vendor listeners
+register a `CameraFrozenStateCallback` (`IBinder::FrozenStateChangeCallback`)
+with `remoteBinder->addFrozenStateChangeCallback()`. While `isRemoteFrozen()`
+returns true, `CameraService` skips `onStatusChanged`,
+`onPhysicalCameraStatusChanged`, `onTorchStatusChanged`,
+`onTorchStrengthLevelChanged` (caching the latest level in
+`mTorchStrengthLevelMap`), `onCameraAccessPrioritiesChanged`,
+`onCameraOpened`, and `onCameraClosed`.
+
+When the process unfreezes, `CameraFrozenStateCallback::onStateChanged()` calls
+`CameraService::onUnfrozen()`. That handler collects current camera and torch
+states through `getCurrentCameraAndTorchStatuses()` and dispatches one batched
+`ICameraServiceListener.onStatusChangedBatched()` call. It then replays cached
+torch strength levels and calls `notifyMonitoredUids()`. Both Java
+`CameraManager` and NDK `CameraManagerGlobal` implement
+`onStatusChangedBatched()` to reconcile their local caches in one pass.
 
 ---
 
@@ -1461,6 +1557,45 @@ These composite streams are transparent to the application. The app
 requests a normal HEIC or DEPTH_JPEG output, and the camera service
 internally sets up the composite processing pipeline.
 
+### 64.4.9 Remote BLASTBufferQueue Producer Handoff (Android 17 QPR2)
+
+Traditionally, when `cameraserver` renders into an app's `SurfaceView`, buffer
+transactions pass through the app's host `BLASTBufferQueue` before reaching
+SurfaceFlinger. Behind `com.android.graphics.libgui.flags.use_remote_blast_buffer_queue`
+(enabled in `cp4a`) and `use_blast_buffer_queue_aidl`, Android 17 QPR2 lets a
+cross-process producer hand buffer submission off directly to SurfaceFlinger:
+
+```
+Source: frameworks/native/libs/gui/aidl/android/gui/IBLASTBufferQueue.aidl, lines 35-75
+        frameworks/native/libs/gui/Surface.cpp, lines 215-247, 2558-2588
+        frameworks/native/libs/gui/BLASTBufferQueue.cpp, lines 278-376
+```
+
+#### Remote BLASTBufferQueue handoff for SurfaceView producers
+
+```mermaid
+flowchart LR
+    PROD["cameraserver Surface<br/>(mLocalBLASTBufferQueue)"] -->|"direct buffer transactions"| SF["SurfaceFlinger"]
+    PROD -->|"setRemote(remoteBBQ)"| IPC["IBLASTBufferQueue AIDL<br/>(App host BBQ)"]
+    IPC -->|"returns BLASTBufferQueueState"| PROD
+    PROD -.->|"clearRemote(state) restores host"| IPC
+```
+
+When `Surface::create()` runs inside `cameraserver`, it queries
+`bufferProducer->getBLASTBufferQueue()`. If the returned `IBLASTBufferQueue`
+binder points to another process (`localInterface == nullptr`), `Surface::create()`
+creates a local `BLASTBufferQueue` (`mLocalBLASTBufferQueue`) and keeps a
+reference to `mHostBLASTBufferQueue`.
+
+When the camera stream connects via `Surface::connect()`,
+`mLocalBLASTBufferQueue->setAsRemoteFor(mHostBLASTBufferQueue)` calls
+`host->setRemote()`, receives the host's `BLASTBufferQueueState`, and advances
+`producerId`. Buffer transactions then travel directly from `cameraserver` to
+SurfaceFlinger. On `Surface::disconnect()`, `setAsRemoteFor(nullptr)` drains
+buffer release callbacks and calls `clearRemote(mState)` so the app's host queue
+resumes cleanly. The host can also call `getSurfaceForPixelCopy()` on
+`IBLASTBufferQueue` to read the latest queued frame across the handoff.
+
 ---
 
 ## 64.5 Multi-Camera
@@ -1539,7 +1674,7 @@ CaptureResult>`. Android 17 deprecates that method in favor of
 objects per physical camera instead of plain `CaptureResult`:
 
 ```
-Source: frameworks/base/core/java/android/hardware/camera2/TotalCaptureResult.java, line 187 (deprecated) and 212
+Source: frameworks/base/core/java/android/hardware/camera2/TotalCaptureResult.java, lines 188 (deprecated) and 213
 ```
 
 ```java
@@ -1565,8 +1700,8 @@ stream was requested. The app then reads it back through
 `getPhysicalCameraTotalResults()`:
 
 ```
-Source: frameworks/base/core/java/android/hardware/camera2/CaptureRequest.java, line 4438
-        frameworks/base/core/java/android/hardware/camera2/CaptureResult.java, line 6115
+Source: frameworks/base/core/java/android/hardware/camera2/CaptureRequest.java, line 4419
+        frameworks/base/core/java/android/hardware/camera2/CaptureResult.java, line 6100
 ```
 
 ```java
@@ -1801,7 +1936,9 @@ Source: frameworks/base/core/java/android/hardware/camera2/CameraExtensionSessio
 | Night Mode | `EXTENSION_NIGHT` | 4 | Multi-frame low-light enhancement |
 
 These five public constants are defined in `CameraExtensionCharacteristics.java`;
-OEM-defined extensions start at `EXTENSION_VENDOR_START` (`0x4000`).
+OEM-defined extensions start at `EXTENSION_VENDOR_START` (`0x4000`). Android 17
+QPR2 also adds `@SystemApi` `EXTENSION_SUBJECT_SEGMENTATION = 5`, gated by
+`Flags.extensionGreenScreen()` (`cp4a` enabled).
 
 ```java
 // Query supported extensions
@@ -2031,6 +2168,45 @@ Range<Long> latencyRange = extChars.getEstimatedCaptureLatencyRangeMillis(
 
 This allows the application to display a progress indicator during the
 multi-frame capture and post-processing phase.
+
+### 64.6.11 Subject Segmentation and Dynamic-Key Filtering (Android 17 QPR2)
+
+Android 17 QPR2 adds `EXTENSION_SUBJECT_SEGMENTATION` (`5`, `@SystemApi`) and
+`CaptureResult.EXTENSION_SUBJECT_SEGMENTATION_PATH` behind
+`com.android.internal.camera.flags.extension_green_screen` (enabled in `cp4a`).
+This extension provides a real-time preview stream with an alpha channel and a
+vector contour for green-screen overlays during screen recording:
+
+```
+Source: frameworks/base/core/java/android/hardware/camera2/CameraExtensionCharacteristics.java, lines 149-151
+        frameworks/base/core/java/android/hardware/camera2/CaptureResult.java, lines 6265-6294
+        frameworks/base/core/java/android/hardware/camera2/impl/CameraMetadataNative.java, lines 786, 1816-1868
+        frameworks/base/packages/services/CameraExtensionsProxy/src/com/android/cameraextensions/CameraExtensionsProxyService.java, lines 584-592
+        system/media/camera/docs/metadata_definitions.xml, lines 15353-15419
+        frameworks/av/services/camera/libcameraservice/FwkOnlyMetadataTags.h, lines 45-47
+        frameworks/av/services/camera/libcameraservice/device3/Camera3Device.cpp, lines 4073-4097
+        frameworks/av/services/camera/libcameraservice/device3/Camera3OutputUtils.cpp, lines 247-260
+```
+
+In `CameraExtensionsProxyService`, the default AOSP proxy returns an
+`AdvancedExtenderImpl` stub whose `isExtensionAvailable()` returns `false`. OEM
+or device-specific extension services override that stub to advertise and run
+subject segmentation.
+
+In `metadata_definitions.xml`, the raw float-array tag
+`ANDROID_EXTENSION_SUBJECT_SEGMENTATION_PATH_DATA` (`visibility="fwk_only"`)
+encodes `PathIterator` verbs and coordinates. `CameraMetadataNative` reads that
+array in `getSubjectSegmentationPath()` and builds the synthetic `@SystemApi`
+`android.graphics.Path` for `CaptureResult.EXTENSION_SUBJECT_SEGMENTATION_PATH`.
+
+Because `ANDROID_EXTENSION_SUBJECT_SEGMENTATION_PATH_DATA` is framework-only, a
+raw camera HAL must not inject it into normal `CaptureResult` metadata.
+`FwkOnlyMetadataTags.h` defines `kFwkOnlyDynamicKeys` alongside the request-side
+`kFwkOnlyMetadataKeys`. `Camera3Device::removeFwkOnlyKeys()` strips both key
+arrays from outgoing capture requests before sending them to the HAL. On the
+result path, `insertResultLocked()` in `Camera3OutputUtils.cpp` strips
+`kFwkOnlyDynamicKeys` from logical (`result->mMetadata`) and physical
+(`result->mPhysicalMetadatas`) metadata before results reach clients.
 
 ---
 
@@ -2580,7 +2756,71 @@ conferencing surfaces.
 
 ---
 
-## 64.10 Try It
+## 64.10 HAL and Virtualized Camera Updates (Android 17 QPR2)
+
+### 64.10.1 Google Camera HAL Vendor Mode and Binary Split
+
+In `hardware/google/camera`, Android 17 QPR2 updates stream configuration mode
+handling and decouples the EmulatedCamera and Lyric HAL binaries:
+
+```
+Source: hardware/google/camera/common/hal/common/hal_types.h, lines 148-152
+        hardware/google/camera/common/hal/aidl_service/aidl_utils.cc, lines 915-940
+        hardware/interfaces/camera/device/aidl/android/hardware/camera/device/StreamConfigurationMode.aidl, lines 114-121
+        hardware/google/camera/common/hal/aidl_service/Android.bp, lines 44-95
+        hardware/google/camera/devices/EmulatedCamera/hwl/Android.bp, lines 156-179
+```
+
+`hal_types.h` adds `StreamConfigurationMode::kVendorMode0 = 0x8000` (matching
+AIDL `StreamConfigurationMode::VENDOR_MODE_0 = 0x8000`), and
+`ConvertToHalStreamConfigurationMode()` in `aidl_utils.cc` maps `VENDOR_MODE_0`
+to `kVendorMode0` for vendor-defined and low-power stream configurations.
+
+Previously, `common/hal/aidl_service/Android.bp` defined the provider service
+binary shared across HAL implementations. Android 17 QPR2 moves
+`android.hardware.camera.provider@2.7-service-google` (built from
+`devices/EmulatedCamera/hwl/main.cc` and linking `libgooglecamerahalservice`)
+into `devices/EmulatedCamera/hwl/Android.bp`. Separating the EmulatedCamera
+service binary lets the Lyric HAL define its own binary alongside its APEX
+without a disallowed vendor dependency.
+
+### 64.10.2 Cuttlefish virtio-media V4L2 Camera Provider
+
+Cuttlefish adds an AIDL V4L2 camera HAL under
+`device/google/cuttlefish/guest/hals/virtio_media/`, packaged as the
+`com.google.emulated.camera.provider.hal.v4l2` vendor APEX:
+
+```
+Source: device/google/cuttlefish/guest/hals/virtio_media/Android.bp, lines 28-43
+        device/google/cuttlefish/guest/hals/virtio_media/manifest.xml, lines 16-25
+        device/google/cuttlefish/guest/hals/virtio_media/com.google.emulated.camera.provider.hal.v4l2.rc, lines 1-8
+        device/google/cuttlefish/guest/hals/virtio_media/src/provider/Android.bp, lines 17-88
+        device/google/cuttlefish/guest/hals/virtio_media/src/provider/ExternalCameraProvider.cpp, lines 236-256
+        device/google/cuttlefish/guest/hals/virtio_media/src/device/Android.bp, lines 17-54
+        device/google/cuttlefish/guest/hals/virtio_media/src/device/VirtioMediaCameraDevice.cpp, line 49
+        device/google/cuttlefish/guest/hals/virtio_media/src/device/VirtioMediaCameraDeviceSession.h, lines 42-57
+        device/google/cuttlefish/shared/camera/device_vendor.mk, lines 50-55
+```
+
+`manifest.xml` declares `android.hardware.camera.provider.ICameraProvider/internal/0`,
+and the APEX bundles `android.hardware.camera.provider-virtio-media-service`.
+That binary directly links
+`android.hardware.camera.provider-virtio-media-service-impl`
+(`ExternalCameraProvider`) and `camera.device-external-impl`. In turn,
+`android.hardware.camera.provider-virtio-media-service-impl` links
+`android.hardware.camera.device.virtio-media` (`VirtioMediaCameraDevice` and
+`VirtioMediaCameraDeviceSession`, inheriting `BnCameraDeviceSession`) and
+`libvirtiomedia_v4l2utils` as shared libraries.
+
+At discovery time, `ExternalCameraProvider` inspects V4L2 video nodes whose
+`capability.bus_info` matches `"platform:virtio-media"` and queries `lens_facing`
+through `LensFacingCtrl()`. `VirtioMediaCameraDevice` supports multi-planar
+`V4L2_PIX_FMT_YUV420M` buffers, and `ExternalCameraProvider` exposes concurrent
+camera combinations across the virtualized V4L2 devices.
+
+---
+
+## 64.11 Try It
 
 ### Exercise 64.1: Camera Device Enumeration
 
@@ -3267,6 +3507,16 @@ key architectural insights from this chapter:
    and `desktopEffects` sections.
    The latter exposes system-side conferencing effects (background blur, face
    retouch, portrait relight) as HAL-reported controls.
+
+10. **Android 17 QPR2 operational refinements** -- `cameraserver` adds
+    `TARGET_LAZY_CAMERASERVER` on-demand startup for USB cameras and
+    `camera_freeze_aware` callback suppression with `onStatusChangedBatched()`.
+    `FwkOnlyMetadataTags.h` filters `kFwkOnlyDynamicKeys` for
+    `EXTENSION_SUBJECT_SEGMENTATION`, and `IBLASTBufferQueue` hands `SurfaceView`
+    buffer submission directly to SurfaceFlinger. `camera1_disable` targets
+    SDK 37+ alongside `LegacyCamera` removal. `hardware/google/camera` adds
+    `kVendorMode0` and splits EmulatedCamera from Lyric, while Cuttlefish adds
+    a `virtio-media` V4L2 camera provider.
 
 The next chapter is the Custom ROM Guide -- the capstone that ties
 together everything in the book.  It shows how to build, customize, and ship

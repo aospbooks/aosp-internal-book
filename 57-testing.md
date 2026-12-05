@@ -79,6 +79,8 @@ The build system encodes this distinction in module types and in the
 `test_suites` property.  The `atest` tool uses it to decide whether to require a
 connected device.
 
+#### Host vs. Device Execution Paths
+
 ```mermaid
 flowchart LR
     subgraph Host["Host Machine"]
@@ -429,6 +431,7 @@ source root at
 | `IsolatedHostTest` | Host tests in isolated classloader (Ravenwood) |
 | `PythonBinaryHostTest` | Python tests on host (`testtype/python/`) |
 | `RustBinaryHostTest` | Rust test binaries on host (`testtype/rust/`) |
+| `PtsBotMoblyTest` | Headless Bluetooth SIG PTS Mobly host tests (`testtype/pandora/`) |
 | `FakeTest` | Generates fake results for testing TF itself |
 | `TfTestLauncher` | Launches another TF process |
 
@@ -459,6 +462,9 @@ Key preparers:
 | `TestAppInstallSetup` | Install test APKs |
 | `StopServicesSetup` | Stop framework services during test |
 | `PushFilePreparer` | Push files to device |
+| `GsiValidityPreparer` | Verify device runs a GSI (`init.gsi.rc`) |
+| `RunOnPccSandboxTargetPreparer` | Mark tests for PCC sandbox execution |
+| `AndroidDesktopDeviceFlasher` | Flash Android Desktop targets (skips bootloader/baseband) |
 
 The `ITargetPreparer` interface provides both setup and teardown semantics --
 `tearDown` is a default method on the interface itself:
@@ -620,6 +626,7 @@ TradeFed supports multiple result reporters simultaneously:
 | `InvocationProtoResultReporter` | Protocol buffer format |
 | `SuiteResultReporter` | Suite-level result summary |
 | `LogSaverResultForwarder` | Saves logs to storage |
+| `ResultDBLogSaver` | Stages and uploads logs to GCS for partner runs |
 
 Results include:
 
@@ -628,6 +635,17 @@ Results include:
 - Test metrics (timing, custom metrics)
 - Device logs (logcat, bugreport)
 - Screenshots on failure
+
+### 57.2.13  Android 17 QPR2 TradeFed Updates
+
+Android 17 QPR2 modernizes TradeFed's build-fetching, result-storage, and ADB transport layers while adding new suite features:
+
+- **Build API v4 artifact fetching**: `AndroidBuildFetcher` (`tools/tradefederation/core/src/com/google/android/tradefed/build/AndroidBuildFetcher.java:54-119,152-314`) uses `mV4Client` exclusively in `getArtifactMetadata()` and `fetchArtifact()`.  It still keeps the V3 `Androidbuildinternal mClient` (`56,69`) for `fetchDeviceBlob()` (`325-350`).
+- **Opt-in AnTS V4 reporting**: `ResultReporter` (`tools/tradefederation/core/src/com/google/android/tradefed/result/teststorage/ResultReporter.java:360-363`) and `AndroidBuildApiLogSaver` (`tools/tradefederation/core/src/com/google/android/tradefed/result/AndroidBuildApiLogSaver.java:178-181`) add `--use-ants-v4` (`false` by default), backed by `ClientV4` (`ClientV4.java:57-80`).
+- **Partner log saving and GSI checks**: `ResultDBLogSaver` (`tools/tradefederation/core/src/com/android/tradefed/result/resultdb/ResultDBLogSaver.java:57-64`) uploads logs directly to Google Cloud Storage (GCS) for partner runs.  `GsiValidityPreparer` (`tools/tradefederation/core/src/com/android/tradefed/targetprep/GsiValidityPreparer.java:28-61`) checks `/system/system_ext/etc/init/init.gsi.rc` before VTS or CTS-on-GSI suites run (`--skip-gsi-validation` bypasses it).
+- **PCC sandbox parameterization and fail-fast**: `RunOnPccSandboxHandler` (`tools/tradefederation/core/src/com/android/tradefed/testtype/suite/params/RunOnPccSandboxHandler.java:31-76`) rewrites `.apk` targets to `-pcc.apk` and excludes `@AppModeNonPccSandbox` tests.  Passing `--fail-fast` (`false` by default) stops remaining modules in `ITestSuite` (`ITestSuite.java:227-229,2257`) and aborts test cases in `InstrumentationTest` (`InstrumentationTest.java:131-133,1243-1244,1301`).
+- **`linux_arm64` host artifacts and deviceless runs**: `StubBuildProvider.STANDARD_PLATFORMS` (`tools/tradefederation/core/src/com/android/tradefed/build/StubBuildProvider.java:68-69`) adds `linux_arm64` host artifacts.  `CommandOptions` (`tools/tradefederation/core/src/com/android/tradefed/command/CommandOptions.java:196-199`) adds `--deviceless-remote-exec` (stripped in `TradefedSandbox.java:769`), while `DeviceManager.isNoAdb()` (`DeviceManager.java:779-781`) checks `NO_ADB=1`.  `AndroidDesktopDeviceFlasher` (`AndroidDesktopDeviceFlasher.java:29-54`) skips bootloader and baseband flashing on Android Desktop targets.
+- **Pure-ADB migration away from `ddmlib`**: `DeviceManager` (`tools/tradefederation/core/src/com/android/tradefed/device/DeviceManager.java:200-205,323-329`) enables `AdbDeviceTracker` (`adb track-devices`) by default instead of `ddmlib` device monitoring.  `NativeDevice.rebootNoRecovery()` (`NativeDevice.java:4836`) removes the `ddmlib` reboot path, while `BackgroundDeviceAction` and `NativeDeviceStateMonitor` migrate shell loops and mount-point checks to pure `adb` commands.
 
 ---
 
@@ -1059,15 +1077,27 @@ controlled features, among others:
 |---------|----------|-------|
 | Rolling TradeFed subprocess output | `ROLLING_TF_SUBPROCESS_OUTPUT` | Stream TF subprocess output live (100%) |
 | TradeFed preparer incremental setup | `TF_PREPARER_INCREMENTAL_SETUP` | Reuse prior device state across runs (100%) |
-| Atest indexing parallelization | `ATEST_INDEXING_PARALLEL` | Parse module-info/index files in parallel |
-| `AtestExecutionPlanSuiteRunner` | `USE_ATEST_EXECUTION_PLAN_SUITE_RUNNER` | Run via the new TF execution-plan runner |
-| Auto rebuild module info | `AUTO_REBUILD_MODULE_INFO` | Rebuild stale `module-info.json` automatically |
-| Early device check | `EARLY_DEVICE_CHECK` | Fail fast when a device test has no device |
+| Atest indexing parallelization | `ATEST_INDEXING_PARALLEL` | Parse module-info/index files in parallel (5%) |
+| `AtestExecutionPlanSuiteRunner` | `USE_ATEST_EXECUTION_PLAN_SUITE_RUNNER` | Run via TF execution-plan runner (0%) |
+| Auto rebuild module info | `AUTO_REBUILD_MODULE_INFO` | Rebuild stale `module-info.json` automatically (100%) |
+| Early device check | `EARLY_DEVICE_CHECK` | Fail fast when a device test has no device (100%) |
+| Fast run banner display | `FAST_RUN_BANNER_DISPLAY` | Suggest `--fast-run` for eligible tests (100%) |
+| Build API V4 client | `USE_BUILD_API_V4` | Query Build API V4 instead of V3 (100%) |
+| Default fail-fast mode | `ATEST_DEFAULT_FAIL_FAST` | Stop on first failure by default (20%) |
 
 To force a feature regardless of the rollout percentage, set its env flag (for
 example `ATEST_INDEXING_PARALLEL=true atest ...`). This is the mechanism behind
 the visible 17 speedups -- parallel indexing and incremental preparer setup --
 without committing every developer to them at once.
+
+### 57.3.16  AnTS V4 Streaming, Fast-Run, Fail-Fast, and AI Debugging
+
+Android 17 QPR2 overhauls `atest` result uploading, execution speed, and failure diagnosis:
+
+- **AnTS V4 async streaming daemon**: `background_upload_daemon.py` (`tools/asuite/atest/logstorage/background_upload_daemon.py:67-99`) runs a detached `AuthThread` and streams test results over dynamic TCP loopback teeing wired from `atest_main.py:365-367,757-764`.  It pairs with `AntsV4Client` (`tools/asuite/atest/logstorage/ants_v4_client.py:34-40`), while legacy AnTS V3 fallbacks and the `background_uploader` proto replay engine are removed.
+- **CLI `--fail-fast` chaining**: Passing `--fail-fast` (`tools/asuite/atest/arg_parser.py:541-550`, reversible via `--no-fail-fast`) halts downstream command targets and instrumentation runs on the first failure.  Agentic runs detected by `atest_utils.is_agentic_invocation()` (`atest_utils.py:817-823`) auto-enable `--fail-fast` (`atest_main.py:1157-1166`), and `ATEST_DEFAULT_FAIL_FAST` rolls it out via a 20% experiment (`rollout_control.py:319-324`).
+- **Experimental `--fast-run`**: For instrumentation tests without a custom test config, `--fast-run` (`arg_parser.py:611-619`) invokes `InstrumentationTestFastRunner` (`tools/asuite/atest/instrumentation_test_fast_run.py:80-100`).  It parses APK manifests and launches `am instrument` directly, skipping TradeFed startup overhead.
+- **AI failure debugging (`--ai-debugging`)**: Passing `--ai-debugging` (`arg_parser.py:459-463`) triggers `tools/asuite/atest/ai_debugging.py:31-36` on test failures.  It invokes the Jetski CLI (`JETSKI_BINARY`) to perform static root-cause analysis from stack traces, modified files, and logs.
 
 ---
 
@@ -1508,6 +1538,8 @@ type TestOptions struct {
 }
 ```
 
+Soong also supports opt-in static type checking via `MypyProperties` (`Enable_mypy` in `build/soong/python/python.go:103-106,261-263`).  Setting `enable_mypy: true` on a Python module runs `mypy` from `external/python/mypy` as a build-time validation step.
+
 ### 57.5.8  java_test_host
 
 A Java test that runs on the host JVM.  Commonly used for host-side CTS tests
@@ -1780,8 +1812,8 @@ Source location: `cts/`
 
 ```
 cts/
-  tests/          -- Device-side test modules (96 directories)
-  hostsidetests/  -- Host-side test modules (102 directories)
+  tests/          -- Device-side test modules (99 directories)
+  hostsidetests/  -- Host-side test modules (103 directories)
   apps/           -- Test helper apps (CtsVerifier, etc.)
   common/         -- Shared utilities
   libs/           -- Shared libraries
@@ -1887,7 +1919,7 @@ CtsVerifier covers:
 - Biometric enrollment
 
 Operators manually perform each test using the CtsVerifier app and confirm
-pass/fail results.
+pass/fail results.  For automated hardware-rig audio verification, Android 17 QPR2 adds **Audio RTS** (`cts/apps/AudioRTS/proto/audio_rts_api.proto:14-50`).  `RtsRigController` (`cts/apps/CtsVerifier/src/com/android/cts/verifier/audio/rts/base/RtsRigController.java:45-66`) talks over gRPC to the host Python `RigControlServicer` (`cts/apps/AudioRTS/services/rig_control_servicer.py:27-80`) to switch physical audio peripherals and play test stimuli.
 
 ### 57.6.5  Running CTS
 
@@ -2017,6 +2049,16 @@ flowchart TB
     Verify --> Submit["Submit to AOSP"]
     Submit --> CI["CI runs full CTS"]
 ```
+
+### 57.6.11  Android 17 QPR2 CTS Additions
+
+Android 17 QPR2 adds new CTS modules and test capabilities across privacy, memory, kernel telemetry, and large-package installation:
+
+- **`CtsPersonalContextTestCases`**: Defined in `cts/tests/tests/personalcontext/Android.bp:20-58`, this suite includes `ContextHintFlowApiTest` (`ContextHintFlowApiTest.java:55-57`) and related `ContextHintFlow*` classes to validate `PersonalContextManager` hint publishing and `AgentUnderstanderService` delivery.
+- **`CtsMemoryBudgetManagerTestCases`**: Defined in `cts/tests/framework/base/memorybudgetmanager/Android.bp:20-42`, this Java and JNI suite verifies framework and native `MemoryBudgetManager` contracts.
+- **Kernel telemetry stats tests**: `KernelTelemetryStatsTests` (`cts/hostsidetests/statsdatom/kernel/src/android/cts/statsdatom/kernel/KernelTelemetryStatsTests.java:46-52`) validates `DmabufRequestSizes` and `CompactionDuration` statsd atoms when `Flags.FLAG_LOAD_KERNEL_TELEMETRY_BPF` is enabled.
+- **ZIP64 large APK installation**: `CtsPackageManagerZip64TestCases` (`cts/tests/tests/content/pm/zip64/Android.bp:20-42`, `PackageManagerZip64InstallTest.java:55-80`) installs and updates a >4 GB `HelloWorldLarge5GB.apk` across `DATA_LOADER_TYPE_NONE`, `DATA_LOADER_TYPE_STREAMING`, and `DATA_LOADER_TYPE_INCREMENTAL`.  Its `test_suites` (`Android.bp:39-41`) declares `["general-tests"]` rather than `"cts"`.
+- **PCC sandbox, App Lock, and DLP**: Modules such as `cts/tests/contentsuggestions/AndroidTest.xml:24` declare `run_on_pcc_sandbox` parameterization, while CTS also adds coverage for App Lock (`cts/tests/app/src/android/app/cts/AppLockTaskTests.java:72`) and `DataLeakPreventionManager` (`DataLeakPreventionRulesPolicy.java:31`).
 
 ---
 
@@ -2270,6 +2312,8 @@ This means the test is compiled as a device JAR (using Android SDK classes) but
 executed on the host JVM.  The Ravenwood runtime provides stub/shadow
 implementations of Android framework classes that are not available on the host.
 
+#### Ravenwood Build and Host JVM Flow
+
 ```mermaid
 flowchart LR
     subgraph Build["Build Time"]
@@ -2369,6 +2413,8 @@ r.Library.ravenizer.enabled = true
 The Ravenizer rewrites bytecode to redirect framework calls to Ravenwood's
 host-compatible implementations. This is similar to how Robolectric's shadow
 system works, but it is integrated more tightly with the platform build.
+
+In Android 17 QPR2, `Transition` adds `@RavenwoodKeepPartialClass` and `@RavenwoodKeepStaticInitializer` (`frameworks/base/core/java/android/transition/Transition.java:124-127`) for minimal Activity startup on the host.  `frameworks/base/ravenwood/texts/ravenwood-framework-policies.txt:102` still keeps `package android.transition throw` for unannotated classes.
 
 ### 57.8.7  Manifest Properties
 
@@ -4265,6 +4311,13 @@ Key principles:
 5. **Cover all error paths**: Do not validate input before passing to SUT
 6. **No memory leaks**: The fuzzer runs millions of iterations
 
+### 57.13.14  AI-Assisted ASan and Clippy Autofix Tooling
+
+Android 17 QPR2 adds Gemini-assisted static and dynamic repair tools under `development/tools/`:
+
+- **ASan audit and autofix (`development/tools/al-toolchain/autofix-asan/`)**: `asan_audit_runner.py` (`development/tools/al-toolchain/autofix-asan/scripts/asan_audit_runner.py:17-41`) discovers C++ test targets via a Go AST Blueprint parser (`bp_parser`).  It executes them with `atest -c` under `SANITIZE_TARGET=address`, symbolizes crashes, queries Gemini Auto-Fixer and Reviewer prompts, compiles patches with `m`, and reverts rejected edits to `HEAD`.
+- **Clippy lint autofix (`development/tools/fix-clippy-lints/`)**: `gemini_fix_clippy.py` (`development/tools/fix-clippy-lints/gemini-fixes/gemini_fix_clippy.py:17-42`) builds Rust targets with Clippy enabled and runs a three-track repair pipeline.  It applies safe Rust fixes first, then uses Gemini to review compiler suggestions or generate custom patches, reverting any patch that breaks incremental compilation.
+
 ---
 
 ## 57.14  Code Coverage (JaCoCo)
@@ -4545,6 +4598,8 @@ The CI pipeline integrates coverage collection:
 3. **Report phase**: Generate HTML/XML reports
 4. **Gate phase**: Block merge if coverage drops below threshold
 
+#### CI Coverage Pipeline
+
 ```mermaid
 flowchart LR
     Build["Instrumented Build"] --> Test["Test Execution"]
@@ -4562,7 +4617,7 @@ flowchart LR
 ### 57.15.1  Overview
 
 AOSP provides a rich collection of shared testing libraries under
-`platform_testing/libraries/` (38 subdirectories in Android 17).  These libraries
+`platform_testing/libraries/` (41 subdirectories in Android 17 QPR2).  These libraries
 encapsulate common patterns, reduce boilerplate, and provide device interaction
 helpers.
 
@@ -4575,12 +4630,13 @@ platform_testing/libraries/
   app-helpers/                 -- App interaction helpers
   audio-test-harness/          -- Audio testing framework
   aupt-lib/                    -- Automated User Performance Testing
-  automotive/                  -- Automotive test utilities
+  automotive/                  -- Automotive test utilities (incl. perflib)
   automotive-helpers/          -- Automotive helper functions
   car-helpers/                 -- Car-specific test helpers
   collectors-helper/           -- Metric collector helpers
   compatibility-common-util/   -- CTS/VTS shared utilities
-  desktop-test-lib/            -- Desktop mode testing
+  compose/                     -- Compose testing utilities
+  desktop-test-lib/            -- Desktop mode testing (incl. vkms_controller)
   device-collectors/           -- Device-side metric collectors
   flag-helpers/                -- Feature flag test helpers
   flicker/                     -- Window transition testing (57.11.5)
@@ -4591,11 +4647,12 @@ platform_testing/libraries/
   media/                       -- Media test scenario libraries
   media-helper/                -- Media test utilities
   metrics-helper/              -- Metrics collection and reporting
-  motion/                      -- Motion/gesture testing
+  motion/                      -- Motion/gesture testing (incl. experimental)
   notes-role-test-helper/      -- Notes role testing
   power-helper/                -- Power measurement helpers
   rdroidtest/                  -- Custom Rust test harness (runtime ignore)
   runner/                      -- Custom test runners
+  schema-test-metrics/         -- Schema-validated test metrics
   screenshot/                  -- Screenshot testing (57.11.6)
   sdv/                         -- Software Defined Vehicle test helpers
   sts-common-util/             -- STS shared utilities
@@ -4607,13 +4664,15 @@ platform_testing/libraries/
   tradefed-error-prone/        -- Error-prone rules for TF
   uiautomator-accessibility/   -- Accessibility-driven UIAutomator helpers
   uiautomator-helpers/         -- UIAutomator extensions
+  unified-test-workflow/       -- Unified test workflow runners
   uinput-device-test-helper/   -- Synthetic input device helpers
 ```
 
-The Android 17 tree adds `androidbuildinternal/`, `media/`, `sdv/` (Software
-Defined Vehicle, covered in Chapter 62 (Device Form Factors), §62.7), and `uiautomator-accessibility/`
-to the set.  These additions show the growth of the automotive/SDV test surface
-and of an accessibility-driven UI-helper layer.
+The Android 17 and QPR2 trees add `androidbuildinternal/`, `compose/`, `media/`,
+`schema-test-metrics/`, `sdv/`, `uiautomator-accessibility/`, and
+`unified-test-workflow/` to this list.  Chapter 62 (§62.7) covers Software Defined
+Vehicle targets, and these additions reflect growth in Compose, SDV, metrics,
+and UI testing.
 
 ### 57.15.3  Key Libraries
 
@@ -4789,6 +4848,15 @@ graph TB
     SysUI --> |"depends"| TaplCommon["tapl-common"]
 ```
 
+### 57.15.10  Experimental MotionTest, PerfLib, VKMS, and SDV Test Frameworks
+
+Android 17 QPR2 adds four new testing frameworks inside `platform_testing/`:
+
+- **Experimental `MotionTest` (`platform_testing/libraries/motion/experimental/`)**: A ground-up rewrite (`README.md:1-8`) organized into `timeseries/`, `timeseries/recording/`, `timeseries/persistence/`, `assertions/`, `assertions/golden/`, and `compose/` modules.  It separates motion signal recording from golden assertions and supports Jetpack Compose UI motion capture.
+- **`PerfLib` (`platform_testing/libraries/automotive/perflib/`)**: Provides the `perflib-core` TradeFed-backed performance library (`core/Android.bp:15-23`) alongside `ivi/` CUJ and metric modules for automotive multi-user and jank benchmarks.
+- **`vkms_controller` (`platform_testing/libraries/desktop-test-lib/mobly/vkms_controller.py`)**: Defines `VkmsController` (`vkms_controller.py:27-79`), which queries and toggles virtual KMS display presets (`eDP`, 1080p, 4K) over Mobly for `platform_testing/tests/display/hcct/tests/vkms_tests`.
+- **`sdv_test_fw` (`platform_testing/libraries/sdv/sdv_test_fw/`)**: A Mobly-based Python test framework (`Android.bp:21-48`, `sdv_test_fw_defaults` in `catbox`) for Software-Defined Vehicle targets.  It models Device Host Interaction (`dhi/device_host_interaction.py:32-55`), QNX hypervisor VM lifecycle via `QvmManager` (`host/qvm_manager.py:89`), and Power Management suspend-to-RAM states (`pwm/power_management.py:33-64`).
+
 ---
 
 ## 57.16  Other Test Suites
@@ -4909,12 +4977,90 @@ graph TB
 
 ---
 
-## 57.17  Try It: Write Tests at Every Level
+## 57.17  Headless Bluetooth SIG PTS Automation (libpts)
+
+Android 17 QPR2 adds `tools/libpts` (`platform/tools/libpts`) to automate the Bluetooth SIG Profile Tuning Suite (PTS) on Linux hosts without a graphical display server.
+
+### 57.17.1  Architecture and Components
+
+`tools/libpts/Android.bp:19-28` builds the `libpts` `python_library_host` module, bundling Python automation code alongside an i686 MinGW Windows server (`server.exe`) and `mmi_ids.json`.
+
+- **Headless Wine prefix (`tools/libpts/libpts/wine.py`)**: Initializes an isolated Wine prefix with the Wine null display driver, ALSA dummy audio capture, and COM port symlinks.
+- **PTS C++ server (`tools/libpts/server/main.cc`)**: Cross-compiles to 32-bit Windows (`server.exe`), loads the PTS `ETSManager.dll` SDK, and accepts commands over TCP JSON IPC.
+- **HCI bridge and BTSnoop logger (`tools/libpts/libpts/hci.py:33-120`)**: `HciBridge` bridges Linux PTYs (linked to Wine COM ports) to Rootcanal TCP sockets while `BtsnoopLogger` captures H4 packets.
+- **Configuration, ETS, and MMI parsers**: `config_models.py` and `ets.py` parse `.picsx`, `.pixitx`, and `.ets` XML trees, while `mmi.py:24-59` maps numeric MMI prompts via `mmi_ids.json`.
+- **Execution engine (`tools/libpts/libpts/runner.py:31-120`)**: `PTS` and `Profile` coordinate test selection, `server.exe` lifecycle (`pts.py`), and verdict reporting.
+
+#### Headless Bluetooth SIG PTS Automation Flow
+
+```mermaid
+flowchart LR
+    TF["Tradefed PtsBotMoblyTest<br/>(MoblyBinaryHostTest)"] --> PY["libpts Python runner<br/>(runner.py / pts.py)"]
+    PY --> WINE["Headless Wine prefix<br/>(null driver, ALSA dummy)"]
+    WINE --> SRV["server.exe (i686 MinGW)<br/>ETSManager.dll SDK"]
+    SRV <-->|"TCP JSON IPC"| PY
+    SRV <-->|"Wine COMx symlink"| PTY["HciBridge (hci.py)<br/>PTY-to-TCP + BTSnoop"]
+    PTY <--> RC["Rootcanal / virtual BT<br/>(Android DUT stack)"]
+```
+
+### 57.17.2  TradeFed Integration (PtsBotMoblyTest)
+
+TradeFed integrates `libpts` through `PtsBotMoblyTest` (`tools/tradefederation/core/test_framework/com/android/tradefed/testtype/pandora/PtsBotMoblyTest.java:37-85`).  `PtsBotMoblyTest` extends `MoblyBinaryHostTest` and relies on inherited `MoblyBinaryHostTest` options (`packages/modules/Bluetooth/tests/pts_bot/AndroidTest.xml:33-38`) rather than declaring separate file or JSON `@Option` fields.  It resolves `profile` from `mExtraParams` or include filters (`47-69`) and injects `--config` during `--list_tests` discovery (`71-85`).
+
+---
+
+## 57.18  Virtual Network Simulation (netsim-next)
+
+Android 17 QPR2 switches `tools/netsim` builds and distribution to the pure-Rust `netsim-next` daemon (`netsimd`) and CLI (`netsim`).  This transition retires `netsimdx` and deprecates the legacy C++ build targets.
+
+### 57.18.1  Rust Daemon, CLI, and Actor Architecture
+
+`tools/netsim/next/daemon/src/main.rs:10-26` launches the asynchronous `netsimd` server, and `tools/netsim/next/cli/src/main.rs:21-40` implements the `netsim` CLI over gRPC.  The Rust workspace under `tools/netsim/next/` organizes radio and link simulation into isolated actors:
+
+- **Cellular emulation (`modem-rs` and `cell-actor`)**: `modem-rs` (`tools/netsim/next/modem-rs/src/lib.rs:30-40`) emulates AT commands, XML SIM profiles, STK, SMS, and UICC state.  `read_cuttlefish_config()` (`modem-rs/src/cuttlefish.rs:29-65`) parses RIL IP, gateway, and DNS settings from `CUTTLEFISH_CONFIG_FILE`.  `DualFdListener` (`tools/netsim/next/daemon/src/netsimd.rs:459,898-914`, `tools/netsim/next/packet-stream/src/transport/dual_fd.rs:43-60`) accepts dual-FD/VSOCK streams, and `CellActor` (`tools/netsim/next/cell-actor/src/cell_actor.rs:16-35`, `service.rs:43-84`) bridges `packet_stream` and `packet_sink` to `ModemNetworkSimulator`.
+- **Casimir NFC bridge (`nfc-actor`)**: `NfcActor` (`tools/netsim/next/nfc-actor/src/lib.rs:14-29`, `service.rs:29-94`) embeds Casimir with an `NciCodec` frame decoder and PCAP capture.  `NfcServiceImpl` (`tools/netsim/next/grpc-server/src/nfc.rs:19-29`) exposes gRPC controls, and `is_within_nfc_proximity()` (`nfc-actor/src/service.rs:74-94`) enforces a 0.04 m spatial NFC threshold.
+- **Pure-Rust `slirp` networking (`slirp` and `slirp-actor`)**: `Slirp` (`tools/netsim/next/slirp/src/lib.rs:57-80`) replaces the C FFI `libslirp` dependency with a Rust user-mode NAT, DHCP, and DNS engine.  `SlirpBackend` (`tools/netsim/next/slirp-actor/src/slirp_actor.rs:17-35`) supports runtime switching between `CFfi` and `Native` backends.
+- **Bluetooth Channel Sounding and ranging**: `ControllerFeatures.le_channel_sounding` (`tools/netsim/rust/proto-cf/src/configuration.rs:51`) enables Channel Sounding support, while `ranging_estimator_trampoline()` (`tools/netsim/next/rootcanal/src/controller.rs:456-485`) feeds peer distances (`bluetooth-actor/src/ranging.rs:27-45`) back into Rootcanal.
+
+### 57.18.2  The Verify BDD/HDD Test Runner
+
+`tools/netsim/next/verify/` adds the `verify` orchestration tool (`tools/netsim/next/verify/README.md:5-72`) for multi-device networking tests across host and Android emulators.
+
+- **Gherkin steps and actors**: Feature files bind steps to `@host`, `@adb`, `@network`, and `@AVD#N` actors and generate Rust runner calls.
+- **Guest companion (`vbs`)**: The `VerifyInstrumentation` APK (`instrumentation/vbs`) executes device-side Wi-Fi and UWB steps and exports `FeatureObservable` telemetry counters back to the host.
+
+---
+
+## 57.19  Desktop PASIT Suites, acloud V4, and External Integrations
+
+### 57.19.1  Desktop Mobly and PASIT Automation
+
+`tools/test/desktop/mobly/` expands Peripheral & Display (PASIT) and USB Type-C automation for Android Desktop devices:
+
+- **Thunderbolt, USB4, and Unigraf UTC274 suites**: `tests/typec/thunderbolt/suite_thunderbolt.py` and `tests/typec/usb4/suite_usb4.py` validate PCIe/USB4 tunneling alongside `lib/typec/thunderbolt_sysfs.py`.  `tests/unigraf/README.md:1-18` documents `UnigrafTestSuite`, which validates PD power-role swaps, data-role swaps, and VBUS charging across paired UTC274 testers.
+- **Dock firmware, display wrappers, and HMR robots**: `PasitFwupd` (`tools/test/desktop/mobly/lib/pasit/pasit_fwupd.py:21-25`, `android/android_pasit_fwupd.py:23-24`) verifies dock firmware via `fwupd`.  `TestIgtCoreUcd` (`tests/display/video_tester/wrapped_tests/Android.bp:105-109`) replaces the removed `wrapped_dynamic_igt_test`, though `WrappedIgtTestSuite` (`tests/display/video_tester/wrapped_igt_test.py:21,24-31`) still retains a stale import to it.  `hmr_device.py:14-48` updates Human Motion Robot XML-RPC control.
+- **`pasit-runner` skill**: `tools/test/desktop/mobly/.agents/skills/pasit-runner/SKILL.md:1-49` packages DUT leasing and `run_pasit_test.sh` execution workflows for coding agents.
+
+### 57.19.2  acloud Build API V4 and CVD_INVOKER
+
+`tools/acloud` migrates `AndroidBuildClient` (`tools/acloud/internal/lib/android_build_client.py:41-99,247-264`) to `V4_BUILD_API_URL` (`https://androidbuild-pa.googleapis.com/v4`) for `DownloadArtifact` and build-info lookups, bypassing legacy `v2beta1` discovery.  `acloud` also exports `CVD_INVOKER=acloud` (`tools/acloud/create/local_image_local_instance.py:767`, `tools/acloud/powerwash/powerwash.py:74-76`) when launching or powerwashing Cuttlefish instances.
+
+### 57.19.3  External Testing and Telemetry Dependencies
+
+Android 17 QPR2 integrates three host testing and verification packages under `external/`:
+
+- **`external/python/mypy`**: Provides the type checker invoked by Soong's opt-in `enable_mypy: true` validation (`build/soong/python/python.go:103-106`), paired with `mypy-extensions` and `pathspec`.
+- **`external/python/pillow`**: Compiles `pillow_imaging` (`12.1.1`, `external/python/pillow/Android.bp:16-54`) as a `cc_library_host_shared` C extension.  `pillow_imaging_so` and `pillow` (`external/python/pillow/src/Android.bp:1-20`) wrap it for SDV media tests in `platform_testing`.
+- **`external/selenium`**: Builds `selenium-api` (`external/selenium/Android.bp:32-52`), `selenium-json` (`54-63`), and `selenium-remote-driver` (`136-170`) atop `apache-commons-exec` and `opentelemetry-*` libraries.  `selenium-java` (`320-331`) exposes them to `//platform_testing:__subpackages__`.
+
+---
+
+## 57.20  Try It: Write Tests at Every Level
 
 This hands-on section walks through writing tests at each level of the Android
 test pyramid.  The system under test is a hypothetical `StringUtils` module.
 
-### 57.17.1  Exercise 1: Host-Side Unit Test (cc_test_host)
+### 57.20.1  Exercise 1: Host-Side Unit Test (cc_test_host)
 
 Create a native host-side unit test for a C++ utility library.
 
@@ -4967,7 +5113,7 @@ cc_test_host {
 atest string_utils_test
 ```
 
-### 57.17.2  Exercise 2: Ravenwood Framework Test
+### 57.20.2  Exercise 2: Ravenwood Framework Test
 
 Test an Android framework utility class on the host JVM.
 
@@ -5034,7 +5180,7 @@ android_ravenwood_test {
 atest --host SparseArrayRavenwoodTest
 ```
 
-### 57.17.3  Exercise 3: Device Instrumentation Test
+### 57.20.3  Exercise 3: Device Instrumentation Test
 
 Write a test that exercises real device behavior.
 
@@ -5104,7 +5250,7 @@ android_test {
 atest MyAppTests
 ```
 
-### 57.17.4  Exercise 4: CTS-Style Compliance Test
+### 57.20.4  Exercise 4: CTS-Style Compliance Test
 
 Write a test that verifies API behavior as a CTS module.
 
@@ -5162,7 +5308,7 @@ android_test {
 }
 ```
 
-### 57.17.5  Exercise 5: Native Fuzz Target
+### 57.20.5  Exercise 5: Native Fuzz Target
 
 Write a fuzzer for a parsing function.
 
@@ -5213,7 +5359,7 @@ $ANDROID_HOST_OUT/fuzz/x86_64/string_parser_fuzzer/string_parser_fuzzer \
     corpus/
 ```
 
-### 57.17.6  Exercise 6: Robolectric Test
+### 57.20.6  Exercise 6: Robolectric Test
 
 Test an Activity's behavior without a device.
 
@@ -5270,7 +5416,7 @@ android_robolectric_test {
 atest SettingsRoboTests
 ```
 
-### 57.17.7  Exercise 7: Screenshot Test
+### 57.20.7  Exercise 7: Screenshot Test
 
 Write a screenshot test to catch visual regressions.
 
@@ -5353,7 +5499,7 @@ python3 platform_testing/libraries/screenshot/update_goldens.py \
     --android-build-top "$ANDROID_BUILD_TOP"
 ```
 
-### 57.17.8  Exercise 8: Robolectric with Mockito
+### 57.20.8  Exercise 8: Robolectric with Mockito
 
 Combine Robolectric's environment with Mockito for isolated testing.
 
@@ -5411,7 +5557,7 @@ public class WifiControllerRoboTest {
 }
 ```
 
-### 57.17.9  Exercise 9: Multi-Level Test Strategy
+### 57.20.9  Exercise 9: Multi-Level Test Strategy
 
 For a new system service, create tests at every level.
 
@@ -5484,7 +5630,7 @@ flowchart TB
     style L5 fill:#ffccbc
 ```
 
-### 57.17.10  Testing Checklist
+### 57.20.10  Testing Checklist
 
 Use this checklist when adding tests to your AOSP module:
 
@@ -5501,7 +5647,7 @@ Use this checklist when adding tests to your AOSP module:
 - [ ] **Fast execution**: Unit tests complete in < 1 second
 - [ ] **Minimal device dependency**: Only use device when truly necessary
 
-### 57.17.11  Common Pitfalls and Solutions
+### 57.20.11  Common Pitfalls and Solutions
 
 | Pitfall | Symptom | Solution |
 |---------|---------|----------|
@@ -5516,7 +5662,7 @@ Use this checklist when adding tests to your AOSP module:
 | Shared mutable state | Tests interfere with each other | Use fresh state in @Before, clean in @After |
 | Missing permissions | SecurityException | Use require_root or proper test manifest |
 
-### 57.17.12  Test Decision Flowchart
+### 57.20.12  Test Decision Flowchart
 
 ```mermaid
 flowchart TB
@@ -5546,7 +5692,7 @@ flowchart TB
     style JTH fill:#c8e6c9
 ```
 
-### 57.17.13  End-to-End Workflow: From Code Change to Test Execution
+### 57.20.13  End-to-End Workflow: From Code Change to Test Execution
 
 This section traces the complete path from a developer making a code change
 to the tests being executed in CI.
@@ -5611,7 +5757,7 @@ TradeFederation receives the test plan and:
 Results are aggregated and reported back to the CI system, which
 updates the CL status.
 
-### 57.17.14  Performance Optimization Tips
+### 57.20.14  Performance Optimization Tips
 
 1. **Minimize build noise**: Use `--build-output logged` with atest to write
    build output to a log file instead of streaming it. The only valid values
@@ -5793,3 +5939,23 @@ graph TB
 | `platform_testing/libraries/flicker/` | 57.11.5 |
 | `platform_testing/libraries/screenshot/` | 57.11.6 |
 | `platform_testing/libraries/systemui-tapl/` | 57.11.4 |
+| `tools/tradefederation/core/src/com/google/android/tradefed/build/AndroidBuildFetcher.java` | 57.2.13 |
+| `tools/tradefederation/core/src/com/android/tradefed/result/resultdb/ResultDBLogSaver.java` | 57.2.13 |
+| `tools/tradefederation/core/src/com/android/tradefed/targetprep/GsiValidityPreparer.java` | 57.2.13 |
+| `tools/tradefederation/core/src/com/android/tradefed/device/AdbDeviceTracker.java` | 57.2.13 |
+| `tools/asuite/atest/logstorage/background_upload_daemon.py` | 57.3.16 |
+| `tools/asuite/atest/instrumentation_test_fast_run.py` | 57.3.16 |
+| `tools/asuite/atest/ai_debugging.py` | 57.3.16 |
+| `cts/apps/AudioRTS/proto/audio_rts_api.proto` | 57.6.4 |
+| `cts/tests/tests/content/pm/zip64/src/android/content/pm/cts/zip64/PackageManagerZip64InstallTest.java` | 57.6.11 |
+| `development/tools/al-toolchain/autofix-asan/scripts/asan_audit_runner.py` | 57.13.14 |
+| `development/tools/fix-clippy-lints/gemini-fixes/gemini_fix_clippy.py` | 57.13.14 |
+| `platform_testing/libraries/motion/experimental/` | 57.15.10 |
+| `platform_testing/libraries/sdv/sdv_test_fw/` | 57.15.10 |
+| `tools/libpts/` | 57.17.1 |
+| `tools/tradefederation/core/test_framework/com/android/tradefed/testtype/pandora/PtsBotMoblyTest.java` | 57.17.2 |
+| `tools/netsim/next/` | 57.18 |
+| `tools/test/desktop/mobly/` | 57.19.1 |
+| `tools/acloud/internal/lib/android_build_client.py` | 57.19.2 |
+| `external/python/mypy/Android.bp` | 57.19.3 |
+| `external/selenium/Android.bp` | 57.19.3 |

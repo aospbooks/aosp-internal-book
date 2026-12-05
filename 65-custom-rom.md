@@ -14,7 +14,8 @@ custom device trees, overlays, apps, services, boot animations, kernel tweaks,
 and HAL modifications. Only the `BoardConfig.mk` and kernel binaries change.
 
 Every file path, every command, and every code snippet in this chapter was
-verified against the Android 17 (`android17-release`) AOSP source tree.
+verified against the Android 17 QPR2 (`android17-qpr2-release`,
+`android-17.0.0_r2`) AOSP source tree.
 Where we quote source files we give their full tree-relative path so you can
 follow along on your own checkout.
 
@@ -53,11 +54,14 @@ Before writing any code, answer these questions:
 2. **What devices will you target?** We use the emulator (`goldfish`/`ranchu`);
    real devices require vendor blobs and kernel sources.
 
-3. **What Android version?** We build from AOSP `main`, which at the time of
-   writing is Android 17 (platform SDK 37, last-stable version 17). The
-   release configuration that pins these values lives under `build/release/`;
-   `build/release/flag_values/trunk_staging/RELEASE_PLATFORM_VERSION_LAST_STABLE.textproto`
-   carries `"17"` and `RELEASE_PLATFORM_SDK_VERSION.textproto` carries `"37"`.
+3. **What Android version?** We build from Android 17 QPR2 (`android17-qpr2-release`,
+   `android-17.0.0_r2`, build `CP4A.261205.010`, SDK `37.2` / `CINNAMON_BUN_2`).
+   The release configuration lives under `build/release/`.
+   `build/release/release_config_map.textproto:1-4` aliases `aosp_current` to
+   `cp4a`, which inherits `RELEASE_PLATFORM_VERSION_LAST_STABLE` (`"17"`) and
+   `RELEASE_PLATFORM_SDK_VERSION` (`"37"`) from `cp2a` via `cp3a`.
+   `build/release/flag_values/cp4a/RELEASE_PLATFORM_SDK_VERSION_FULL.textproto`
+   pins `"37.2"`, and `trunk_staging` also sets `"17"`, `"37"`, and `"37.2"`.
 
 4. **What is the branding?** Custom ROM name, model string, build fingerprint.
 5. **What apps ship by default?** Which AOSP apps to keep, which to remove,
@@ -195,9 +199,14 @@ javac/d8 compilation stages can consume 2-4 GB per parallel job.
 
 A note on the build toolchain: AOSP ships its own host toolchain prebuilts.
 For that reason, you do **not** install a JDK or a C/C++ compiler from your distribution.
-The build picks up an in-tree OpenJDK and an in-tree clang. The global default
-is jdk21, and jdk25 is present in-tree for opt-in toolchains (see
-`build/soong/ui/build/config.go`'s `ConfigJavaEnvironment`). The host packages below are only the supporting libraries and tools the
+The build picks up an in-tree OpenJDK and an in-tree clang.
+
+When `RELEASE_BUILD_WITH_JDK_25` is `true` (default in `cp4a` and
+`trunk_staging`), `ConfigJavaEnvironment` in `build/soong/ui/build/config.go:848-877`
+selects `prebuilts/jdk/jdk25`.
+Otherwise it falls back to `prebuilts/jdk/jdk21`.
+For C/C++, `cp4a` sets `RELEASE_BUILD_CLANG_VERSION` to `clang-r596125`.
+The host packages below are only the supporting libraries and tools the
 build scripts shell out to.
 
 ### 65.2.2 Required Packages (Ubuntu/Debian)
@@ -218,7 +227,7 @@ sudo apt-get install -y \
     fontconfig libncurses5 procps python3 python3-pip \
     rsync libssl-dev
 
-# For 64-bit hosts running 32-bit prebuilts
+# For x86_64 hosts running 32-bit prebuilts (skip on linux-arm64 hosts)
 sudo apt-get install -y \
     lib32ncurses-dev lib32readline-dev lib32z1-dev
 
@@ -319,7 +328,7 @@ apt-get install -y -qq \
 # 2. Java toolchain note
 echo "[2/6] Java toolchain..."
 # No host JDK install is needed: the AOSP build uses its in-tree prebuilt
-# OpenJDK (prebuilts/jdk/jdk21, with jdk25 also in-tree) and sets JAVA_HOME
+# OpenJDK (prebuilts/jdk/jdk25 when RELEASE_BUILD_WITH_JDK_25 is true, or jdk21) and sets JAVA_HOME
 # itself when you source build/envsetup.sh and run lunch.
 
 # 3. Configure Git
@@ -428,7 +437,7 @@ sources them, which registers additional lunch targets.
 # Run lunch with no arguments for an interactive menu, or list the pieces
 # of a target with the envsetup helpers:
 list_products   # every product (TARGET_PRODUCT) the tree knows about
-list_releases   # release configs (trunk_staging, next, ...)
+list_releases   # release configs (trunk_staging, cp4a, aosp_current, ...)
 list_variants   # user, userdebug, eng
 
 # Select the emulator target (what we will base our ROM on)
@@ -445,7 +454,7 @@ A lunch target has the form `<product>-<release>-<variant>`:
 | Component | Values | Description |
 |-----------|--------|-------------|
 | Product | `sdk_phone64_x86_64` | Defined in `AndroidProducts.mk` |
-| Release | `trunk_staging` | Release configuration |
+| Release | `trunk_staging` | Development release config (`cp4a` / `aosp_current` for QPR2 release) |
 | Variant | `userdebug` | `user`, `userdebug`, or `eng` |
 
 The three build variants control debuggability:
@@ -501,6 +510,30 @@ with the Ninja manifest Soong emits. For that reason, from a ROM author's perspe
 build still "feels like Ninja", with the same `m` and the same `out/` layout.
 But it adds better remote-execution and caching hooks. Everything in this chapter works
 identically under either executor.
+
+### 65.2.10 Native linux-arm64 Host Builds
+
+Android 17 QPR2 adds native `linux-arm64` host build support.
+You can compile AOSP directly on Arm64 Linux workstations without x86 emulation.
+`build/make/envsetup.sh:137-146` (`get_host_prebuilt_prefix`) detects `Linux` on
+`aarch64` and returns `linux-arm64`.
+`build/make/core/envsetup.mk:391-401` treats `linux-arm64` as `linux_musl-arm64`
+and clears conflicting cross-host variables.
+
+In Soong, `UseHostMusl` (`build/soong/android/config.go:2618-2621`) forces musl
+libc on `linux/arm64` hosts.
+`determineBuildOS` (`build/soong/android/arch.go:1714-1739`) sets `BuildOS` to
+`LinuxMusl` and `BuildArch` to `Arm64`.
+Three host toolchain repositories supply native Arm64 binaries:
+
+- `prebuilts/clang/host/linux-arm64` (`clang-r584948b`, `clang-r596125`, `clang-r614150`)
+- `prebuilts/go/linux-arm64`
+- `prebuilts/rust-toolchain/linux-arm64` (`1.95.0` and `1.96.0`)
+
+`prebuilts/jdk/jdk25/linux-arm64/` provides the native Arm64 JDK.
+Because `prebuilts/jdk/jdk21/` has no `linux-arm64` directory, Arm64 Linux hosts
+require `RELEASE_BUILD_WITH_JDK_25=true` (the `cp4a` and `trunk_staging` default).
+Skip the `libc6-dev-i386` and `lib32*` host packages when preparing an Arm64 host.
 
 ---
 
@@ -596,7 +629,7 @@ top-level product definition:
 ```makefile
 # device/generic/goldfish/64bitonly/product/sdk_phone64_x86_64.mk
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
-BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE ?= $(shell expr 1800 \* 1048576 )
+BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE ?= $(shell expr 2600 \* 1048576 )
 BOARD_SUPER_PARTITION_SIZE := $(shell expr ... + 8388608 )
 
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit_only.mk)
@@ -701,7 +734,7 @@ the emulator infrastructure, then overlays our customizations:
 
 # Use dynamic partitions, same sizing as stock emulator
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
-BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE ?= $(shell expr 2400 \* 1048576)
+BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE ?= $(shell expr 2600 \* 1048576)
 BOARD_SUPER_PARTITION_SIZE := \
     $(shell expr $(BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE) + 8388608)
 
@@ -727,7 +760,7 @@ PRODUCT_MODEL := AospBook Phone
 PRODUCT_MANUFACTURER := AospBook
 
 # Build fingerprint (shown in Settings > About phone)
-BUILD_FINGERPRINT := AospBook/bookphone/bookdevice:17/BP1A.250505.005/eng.builder:userdebug/dev-keys
+BUILD_FINGERPRINT := AospBook/bookphone/bookdevice:17/CP4A.261205.010/eng.builder:userdebug/dev-keys
 
 # ============================================================
 # Additional product properties
@@ -3511,7 +3544,7 @@ BRAND/PRODUCT/DEVICE:VERSION/BUILD_ID/BUILD_NUMBER:VARIANT/KEYS
 Example:
 
 ```
-AospBook/bookphone/bookdevice:17/BP1A.250505.005/eng.builder.20250505:userdebug/release-keys
+AospBook/bookphone/bookdevice:17/CP4A.261205.010/eng.builder.20261205:userdebug/release-keys
 ```
 
 Set it in your product makefile:
@@ -5486,11 +5519,107 @@ release cadence first.
 
 ---
 
-## 65.15 Try It
+## 65.15 Android 17 QPR2 Build, Boot, and Module Toggles
 
-Work these on an Android 17 (`android17-release`) checkout. They walk the full
-arc of the chapter from a registered product to a signed, page-size-correct
-image. The early ones are prerequisites for the later ones.
+Android 17 QPR2 (`android-17.0.0_r2`, `CP4A.261205.010`) adds new bootloader
+prebuilts, an isolated OTA recovery ramdisk target, and APEX transition flags.
+Most of these features are opt-in or off by default in QPR2.
+Know their status and wiring before enabling them in a custom device tree.
+
+### 65.15.1 Generic Bootloader Prebuilts and android_esp
+
+`bootable/prebuilts/` (`Android.bp`) is a new repository carrying Generic
+Bootloader (GBL) EFI binaries for `aarch64`, `x86_64`, and `riscv64`.
+Lines 1-20 define host modules `bootloader_gbl_aarch64`,
+`bootloader_gbl_x86_64`, and `bootloader_gbl_riscv64` (`gbl.efi`).
+Lines 22-56 define `prebuilt_esp_file` modules `gbl_efi_esp` and
+`gbl_efi_esp_prebuilt_info`, targeting `EFI/BOOT/` inside the EFI System Partition.
+
+Soong adds matching partition plumbing in `build/soong/`:
+
+- `build/soong/etc/prebuilt_etc.go:98,849-857` registers `prebuilt_esp_file`.
+- `build/soong/filesystem/filesystem.go:542-586,723-730` supports `vfat`,
+  `vfat:12`, `vfat:16`, and `vfat:32` filesystems.
+- `build/soong/fsgen/filesystem_creator.go:265-267,530-532,1102-1115` generates
+  `android_esp.img` when `android_esp` is configured.
+- `build/soong/filesystem/android_device.go:1037` and
+  `android_device_product_out.go:425` track the `ANDROID_ESP` output.
+
+`device/google/cuttlefish/shared/device.mk:664-667` sets
+`PRODUCT_BUILD_ANDROID_ESP_IMAGE := true` and adds `gbl_efi_esp` plus
+`gbl_efi_esp_prebuilt_info` to `PRODUCT_PACKAGES`.
+`device/google/cuttlefish/shared/BoardConfig.mk:529-530` sets
+`BOARD_ANDROID_ESPIMAGE_PARTITION_SIZE := 16777216` and
+`BOARD_ANDROID_ESPIMAGE_FILE_SYSTEM_TYPE := vfat:16`.
+However, Make-side `android_esp` wiring in `build/make` was reverted prior to
+`android-17.0.0_r2`, so `build/make/core/soong_config.mk:407` does not forward
+`ANDROID_ESP` into `PartitionQualifiedVariables`.
+Goldfish does not use `android_esp`.
+
+### 65.15.2 Isolated OTA Recovery Ramdisk (ota_recovery_ramdisk)
+
+Devices that want a minimal OTA sideloading ramdisk separate from a full
+`recovery` image can set `BOARD_OTA_RECOVERY_ENABLED := true`.
+`build/make/core/soong_config.mk:203-209,542-546` exports
+`BuildingOtaRecoveryImage`, `BoardOtaRecoveryKernelCmdline`, firmware lists, and
+`BoardAvbOtaRecoveryKeyPath` to Soong.
+`build/make/core/product.mk:62` declares `PRODUCT_OTA_RECOVERY_PACKAGES`.
+
+When enabled, `build/soong/fsgen/ota_recovery.go:33-373` generates
+`ota_recovery_ramdisk_image`, `ota_recovery_dlkm_image`,
+`ota_recovery_boot_image`, `ota_recovery_vbmeta_image`, and
+`ota_recovery_container_image` (`ota_recovery.img`).
+`build/make/core/Makefile:5132-5163` registers these images as custom
+partitions and adds the `.PHONY: ota_recovery_image` build target.
+
+Key modules built with `ota_recovery_ramdisk: true` include:
+
+- `init_second_stage.ota_recovery` and `libinit.ota_recovery`
+  (`system/core/init/Android.bp:348-394`, compiled with
+  `-DRECOVERY -DOVERRIDE_FORCE_NORMAL_BOOT`, excluding `libxml2`, `libbinder`,
+  and `libutils`).
+- `cgroups.ota_recovery.json` (`system/core/libprocessgroup/profiles/Android.bp:32-37`).
+- `update_engine_sideload_ota_recovery` (`system/update_engine/Android.bp:799-805`).
+- `linker.ota_recovery` (`bionic/linker/Android.bp:459-467`).
+- `ota_recovery-build.prop` (`build/soong/Android.bp:334-343`).
+
+Because Goldfish sets `TARGET_NO_RECOVERY := true`, `bookphone` leaves
+`BOARD_OTA_RECOVERY_ENABLED` unset.
+
+### 65.15.3 Release Toggles: RELEASE_FILES_MODULE and RELEASE_GRAPHICS_MODULE
+
+Two release flags under `build/release/flag_declarations/` gate upcoming APEX
+transitions and remain **`false` by default** in `android-17.0.0_r2`.
+
+| Flag | Declaration | Default | Effect When `true` |
+|------|-------------|---------|--------------------|
+| `RELEASE_FILES_MODULE` | `build/release/flag_declarations/RELEASE_FILES_MODULE.textproto:1-8` | `false` | Replaces `DocumentsUI` with the `com.android.files` APEX |
+| `RELEASE_GRAPHICS_MODULE` | `build/release/flag_declarations/RELEASE_GRAPHICS_MODULE.textproto:1-11` | `false` | Enables the `com.android.graphics` APEX |
+
+When `RELEASE_FILES_MODULE` is `true`, `packages/modules/Files/apex/Android.bp:59-70`
+enables `com.android.files`.
+`build/make/target/product/base_system.mk:415-417` adds `com.android.files` to
+`PRODUCT_PACKAGES`, and `build/make/target/product/handheld_system.mk:99-101`
+drops `DocumentsUI` so the image never ships both.
+For Soong-defined system images,
+`build/make/target/product/generic/Android.bp:1023-1030` uses a
+`select(release_flag("RELEASE_FILES_MODULE"), ...)` block to make the same swap.
+
+When `RELEASE_GRAPHICS_MODULE` is `true`,
+`packages/modules/Graphics/apex/Android.bp:30-37` enables `com.android.graphics`.
+`build/make/core/android_soong_config_vars.mk:299` forwards the flag to Soong
+via `soong_config_set` (`ANDROID`, `release_graphics_module`).
+Both flags remain scaffolded for future releases, so custom ROMs targeting QPR2
+should keep their default `false` values unless testing the new APEX modules.
+
+---
+
+## 65.16 Try It
+
+Work these on an Android 17 QPR2 (`android17-qpr2-release`, `android-17.0.0_r2`)
+checkout. They walk the full arc of the chapter from a registered product to a
+signed, page-size-correct image. The early ones are prerequisites for the later
+ones.
 
 1. **Register and lunch your own product.** Create
    `device/AospBook/bookphone/` with the four files from Section 65.3
@@ -5500,16 +5629,17 @@ image. The early ones are prerequisites for the later ones.
    `TARGET_PRODUCT=bookphone`.
 
 2. **Confirm the build executor.** Run `m nothing` and watch the output: the
-   default executor is Siso in Android 17. Re-run with `SOONG_NINJA=ninja m
+   default executor is Siso in Android 17 QPR2. Re-run with `SOONG_NINJA=ninja m
    nothing` and note that the build still succeeds with classic Ninja. Cross-
    check the default in `build/soong/ui/build/config.go`
    (`NINJA_DEFAULT = NINJA_SISO`).
 
-3. **Verify the platform version triple.** After lunch, run
-   `adb shell getprop ro.build.version.sdk` on a booted image and confirm `37`,
-   and `getprop ro.build.version.release` for `17`. Trace those values back to
-   `build/release/flag_values/trunk_staging/RELEASE_PLATFORM_SDK_VERSION.textproto`
-   and `RELEASE_PLATFORM_VERSION_LAST_STABLE.textproto`.
+3. **Verify the platform version and SDK full value.** Boot an image and check
+   `adb shell getprop ro.build.version.sdk` (`37`). Check
+   `ro.build.version.sdk_full` (`37.2`) and `ro.build.version.release` (`17`).
+   For `cp4a`, verify `ro.build.id` (`CP4A.261205.010`) from
+   `build/make/core/build_id.mk`. Trace those values to
+   `build/release/flag_values/cp4a/` and `build/release/flag_values/trunk_staging/`.
 
 4. **Build a 16 KB page-size image.** Build
    `sdk_phone16k_x86_64-trunk_staging-userdebug` and launch the emulator.
@@ -5537,17 +5667,25 @@ image. The early ones are prerequisites for the later ones.
    framework can see it with `adb shell lshal | grep booklight`. Also verify that
    there are no `avc: denied` lines for it in logcat.
 
+8. **Inspect QPR2 build toggles and partitions.** Read
+   `build/release/flag_declarations/RELEASE_FILES_MODULE.textproto` and
+   `RELEASE_GRAPHICS_MODULE.textproto`. Trace `com.android.files` vs
+   `DocumentsUI` in `handheld_system.mk` and `generic/Android.bp`. Also inspect
+   `bootable/prebuilts/Android.bp` and `build/soong/fsgen/ota_recovery.go`.
+
 If you want to go deeper, the source map below points at the subsystem that
 backs each step.
 
 | Topic | Source Location | Description |
 |-------|----------------|-------------|
-| Build system | `build/make/core/` | GNU Make build rules |
-| Soong build | `build/soong/` | Blueprint/Soong build system |
-| Build executor | `build/soong/ui/build/config.go` | Siso/Ninja selection (`NINJA_DEFAULT`) |
-| Release config | `build/release/` | Version/SDK flags (`RELEASE_PLATFORM_*`) |
-| Product configuration | `build/make/target/product/` | Base product makefiles |
+| Build system | `build/make/core/` | GNU Make build rules (`build_id.mk`, `sysprop.mk`) |
+| Soong build | `build/soong/` | Blueprint/Soong build system and `fsgen` |
+| Build executor | `build/soong/ui/build/config.go` | Siso/Ninja selection and `ConfigJavaEnvironment` |
+| Release config | `build/release/` | Release maps, `cp4a`, and `RELEASE_*` flags |
+| Product configuration | `build/make/target/product/` | Base product makefiles and generic `Android.bp` |
 | Goldfish device | `device/generic/goldfish/` | Emulator device tree |
+| GBL EFI prebuilts | `bootable/prebuilts/Android.bp` | Generic Bootloader and `prebuilt_esp_file` modules |
+| OTA recovery ramdisk | `build/soong/fsgen/ota_recovery.go` | Isolated `ota_recovery_ramdisk` image generation |
 | Framework config | `frameworks/base/core/res/res/values/config.xml` | Overridable framework values |
 | SystemUI | `frameworks/base/packages/SystemUI/` | System UI source |
 | Boot animation | `frameworks/base/cmds/bootanimation/` | Boot animation player |
@@ -5560,7 +5698,7 @@ backs each step.
 
 ---
 
-## 65.16 Summary
+## 65.17 Summary
 
 This chapter walked through the entire process of building a custom Android
 ROM from the ground up:
@@ -5568,7 +5706,7 @@ ROM from the ground up:
 | Section | Topic | Key Outcome |
 |---------|-------|-------------|
 | 65.1 | Planning | Defined AospBook ROM scope and architecture |
-| 65.2 | Environment Setup | Complete build host configuration; in-tree JDK; Siso default |
+| 65.2 | Environment Setup | Host setup, in-tree JDK 25, Siso default, `linux-arm64` host support |
 | 65.3 | Device Configuration | `AndroidProducts.mk`, `device.mk`, `BoardConfig.mk` |
 | 65.4 | Custom Apps | Prebuilt APKs and source-built apps in the image |
 | 65.5 | Framework Behavior | RROs, source mods, custom system service |
@@ -5581,6 +5719,7 @@ ROM from the ground up:
 | 65.12 | HAL | Custom AIDL HAL definition and implementation |
 | 65.13 | Putting It All Together | End-to-end build, test, and release pipeline |
 | 65.14 | Case Study | MaruOS as a convergence custom ROM |
+| 65.15 | Android 17 QPR2 Extensions | GBL/`android_esp`, `ota_recovery_ramdisk`, `RELEASE_{FILES,GRAPHICS}_MODULE` |
 
 **Key takeaways:**
 

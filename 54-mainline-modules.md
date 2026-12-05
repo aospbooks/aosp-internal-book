@@ -11,15 +11,17 @@ the Google Play infrastructure.
 This chapter dissects the architecture that
 makes that possible.  It covers four topics.  The first is the **APEX**
 container format.  The second is the **apexd** daemon that activates modules at
-boot.  The third is the catalog of 40+ Mainline modules shipped in AOSP.  The
-fourth is the SDK Extensions mechanism that lets apps discover which module
-versions are present at runtime.
+boot.  The third is the catalog of nearly 50 Mainline module directories shipped
+in AOSP.  The fourth is the SDK Extensions mechanism that lets apps discover
+which module versions are present at runtime.
 
-Android 17 (API
-level 37, codename CINNAMON_BUN) continues the trend.  It adds a new "C"
-SDK-extension axis and ships fresh modules (`com.android.npumanager`,
-`com.android.webapp`, and the bootstrap APEXes).  It also teaches `apexd` to
-mount EROFS payloads directly from the APEX file without a loop device.
+Android 17 (API level 37, codename `CINNAMON_BUN`, advancing to SDK `37.2` /
+`CINNAMON_BUN_2` in QPR2) continues the trend.  It adds a `"C"` SDK-extension
+axis (reaching version 24) and ships `com.android.npumanager` and
+`com.android.webapp`.  QPR2 also scaffolds `com.android.files` and
+`com.android.graphics` behind off-by-default release flags.  At runtime, `apexd`
+graduates EROFS file-backed mounts out of experimental flags and hardens
+non-staged installs and binder interfaces.
 
 A new top-level `tools/mainline` repository now carries the open-source "train
 build" tooling that assembles those modules into the bundles shipped through
@@ -81,7 +83,7 @@ fixes can reach *all* supported devices within days rather than months.
 | Android 14 | U (2023) | ConfigInfrastructure, HealthFitness modules |
 | Android 15 | V (2024) | ThreadNetwork module; WebView bootstrap APEX |
 | Android 16 | B / Baklava (2025) | UprobeStats; brand-new APEX support in apexd |
-| Android 17 | C / CinnamonBun (2026) | NpuManager, WebApp; new "C" SDK-extension axis; EROFS file-backed APEX mounts |
+| Android 17 | C / CinnamonBun (2026) | NpuManager, WebApp; scaffolded Files & Graphics; "C" SDK-extension axis (v24); EROFS file-backed mounts |
 
 ### 54.1.5  The Update Flow (High Level)
 
@@ -583,11 +585,12 @@ mounting process:
 // 5. verify the mount
 ```
 
-Step 2 creates the block device that backs the payload.  As of Android 17,
-`MountPackageImpl` picks one of three strategies, in priority order.  The first
+Step 2 creates the block device that backs the payload.  In Android 17,
+`MountPackageImpl` picks one of four branches, in priority order.  The first
 is a `dm-linear` device for a *pinned* APEX.  The second is a **file-backed
-EROFS mount** that skips the block device entirely.  The third is the classic
-loop device:
+EROFS mount** that skips the block device entirely.  The third is a read-only
+`dm-linear` device for Microdroid block APEXes.  The fourth is the classic loop
+device:
 
 ```cpp
 // Source: system/apex/apexd/apexd.cpp (MountPackageImpl)
@@ -596,25 +599,29 @@ if (UsesPinnedApex() && GetImageManager()->IsPinnedApex(apex)) {
     linear_dev = OR_RETURN(CreateDmLinearForPayload(apex));
     mount_device = linear_dev.GetDevPath();
 } else if (IsFileBackedMountEnabled() && fs_type == "erofs" &&
-           !mount_on_verity) {
-    mount_options = std::format("fsoffset={}", *apex.GetImageOffset());
+           !mount_on_verity && IsFileOnPhysicalBlockDevice(apex.GetPath())) {
+    static const bool use_dio = android::base::GetBoolProperty(
+        "apexd.config.erofs_file_backed_mount.use_dio", false);
+    if (use_dio) {
+        mount_options += "directio,";
+    }
+    mount_options += StrCat("fsoffset=", std::to_string(*apex.GetImageOffset()));
     mount_device = apex.GetPath();
-#if COM_ANDROID_APEX_FLAGS_MICRODROID_NO_LOOP_DEVICE
 } else if (instance.IsBlockApex(apex)) {
     linear_dev = OR_RETURN(CreateDmLinearForBlockApex(apex, device_name));
     mount_device = linear_dev.GetDevPath();
-#endif
 } else {
     loop = OR_RETURN(CreateLoopForApex(apex, loop_id));
     mount_device = loop.name;
 }
 ```
 
-The EROFS file-backed branch is the headline change here (covered in detail in
-Section 54.11).  This branch applies when the `erofs_file_backed_mount` flag is
-on and a pre-installed EROFS APEX does not need its own dm-verity layer.
-`apexd` then mounts the payload straight from the `.apex` file.  It uses the
-kernel's `fsoffset=` mount option, with no loop device involved.
+The EROFS file-backed branch is covered in detail in Section 54.11.1.  In
+Android 17 QPR2, `erofs_file_backed_mount` and `microdroid_no_loop_device`
+graduated and were removed along with `system/apex/apexd/apexd.aconfig`.
+`MountPackageImpl` now checks `IsFileOnPhysicalBlockDevice()` (`major(st.st_dev) != 0`)
+to reject virtual layers like OverlayFS.  It also honors
+`apexd.config.erofs_file_backed_mount.use_dio` to enable Direct I/O.
 
 Step 3 wraps the block device with dm-verity for integrity verification.  Pre-
 installed APEXes on dm-verity-protected partitions (like `/system`) can skip
@@ -776,6 +783,8 @@ on property:apexd.status=ready
 
 The following diagram shows the complete boot-time activation flow:
 
+#### Complete boot-time activation flow
+
 ```mermaid
 flowchart TD
     A["init starts apexd-bootstrap"] --> B["Scan /system/apex,
@@ -835,7 +844,7 @@ int OnBootstrap() {
   std::vector<ApexFileRef> activation_list;
 
   if (IsMountBeforeDataEnabled()) {
-    // New flow: wait for the /data block device, process sessions, scan data
+    // Wait for the /data block device, process sessions, scan pinned APEXes
     OR_RETURN(GetImageManager()->WaitForDataBlockDevice());
     ProcessSessions(ctx);
     auto data_apexes = ScanDataApexFiles(GetImageManager());
@@ -859,6 +868,10 @@ int OnBootstrap() {
   return 0;
 }
 ```
+
+In Android 17 QPR2, `mount_before_data` is no longer a feature flag.  Instead,
+`apexd_main.cpp` sets `config.mount_before_data = true` when
+`apexd.config.use_fiemap` is enabled and `ro.init.mnt_ns.count == 1`.
 
 Bootstrap APEXes (those with `bootstrap: true` in their manifest) must be
 available before `/data` is mounted because other early services depend on
@@ -957,6 +970,8 @@ This is the core logic that makes Mainline updates work across reboots.  A
 session is "staged" before reboot.  Then on the next boot, `ProcessSessions`
 activates it.
 
+#### Session processing in ProcessSessions
+
 ```mermaid
 flowchart TD
     PS["ProcessSessions()"] --> CHECK{"Any sessions?"}
@@ -977,15 +992,18 @@ flowchart TD
 ### 54.2.11  The Rebootless Update Path
 
 Starting in Android 13, APEXes that declare `supportsRebootlessUpdate: true`
-in their manifest can be updated without a device reboot.  The
-`installAndActivatePackage()` AIDL method implements this:
+in their manifest can be updated without a device reboot.  The `installAndActivatePackage()` AIDL method implements this in
+`InstallPackage()` (`system/apex/apexd/apexd.cpp`):
 
-1. Verify the new APEX package.
+1. Verify the incoming APEX package.
 2. Unload the current APEX from init (stop services, unload init scripts).
 3. Unmount the currently active APEX.
-4. Hard-link the new APEX to `/data/apex/active/`.
-5. Activate (mount) the new APEX.
-6. Reload the APEX into init (restart services, re-read init scripts).
+4. Pin the new APEX into the image manager (or hard-link it to
+   `/data/apex/active/`).
+5. Re-open the installed `target_file` and call `VerifyPackageBoot(*new_apex)`
+   before activation to prevent TOCTOU file swaps.
+6. Activate (mount) the new APEX.
+7. Reload the APEX into init (restart services, re-read init scripts).
 
 ```cpp
 // Source: system/apex/apexd/apexd.cpp (rebootless update, simplified)
@@ -1001,10 +1019,14 @@ auto reload_apex = android::base::make_scope_guard([&]() {
 // 2. Unmount currently active APEX
 OR_RETURN(UnmountPackage(*cur_apex, /*deferred=*/true, ...));
 
-// 3. Hard-link new APEX to /data/apex/active/
+// 3. Pin or hard-link new APEX to /data/apex/active/
 link(package_path.c_str(), target_file.c_str());
 
-// 4. Activate new APEX
+// 4. Re-open and re-verify before activating (TOCTOU guard)
+auto new_apex = ApexFile::Open(target_file);
+OR_RETURN(VerifyPackageBoot(*new_apex));
+
+// 5. Activate new APEX
 ActivatePackageImpl(*new_apex, loop::kFreeLoopId, new_id, false);
 ```
 
@@ -1273,12 +1295,12 @@ gives its APEX package name(s) and the Android release in which it became
 updatable.  It also gives a summary of what the module provides.
 
 Not every directory produces an APEX.  Some are APKs and some are pure code
-locations.  The Android 17 newcomers (`NpuManager`, `WebApp`,
-`WebViewBootstrap`) are gated behind release flags.
+locations.  `NpuManager`, `WebApp`, `Files`, and `Graphics` are gated behind
+release flags (`Files` and `Graphics` are off by default in QPR2).
 
 | # | Module Directory | APEX Name | Launch | Description |
 |---|-----------------|-----------|--------|-------------|
-| 1 | `AdServices` | `com.android.adservices` | T (13) | Privacy Sandbox: Topics, Attribution, FLEDGE |
+| 1 | `AdServices` | `com.android.adservices` | T (13) | Deprecated Privacy Sandbox APIs (returns disabled errors in 17 QPR2) |
 | 2 | `AppSearch` | `com.android.appsearch` | T (13) | On-device structured search indexing engine |
 | 3 | `ArtPrebuilt` | `com.android.art` | S (12) | Android Runtime (ART), DEX compiler, core libraries |
 | 4 | `Bluetooth` | `com.android.bt` | B (16) | Bluetooth stack (Gabeldorsche / Fluoride) |
@@ -1289,40 +1311,42 @@ locations.  The Android 17 newcomers (`NpuManager`, `WebApp`,
 | 9 | `CrashRecovery` | `com.android.crashrecovery` | B (16) | System crash detection and recovery |
 | 10 | `DeviceLock` | `com.android.devicelock` | U (14) | Device financing/locking framework |
 | 11 | `DnsResolver` | `com.android.resolv` | Q (10) | DNS resolution (DNS-over-TLS, private DNS) |
-| 12 | `ExtServices` | `com.android.extservices` | R (11) | Extension services (notification ranking, autofill) |
-| 13 | `GenericBootstrappingArchitecture` | *(APK: `GbaService`)* | C (17) | GBA (Generic Bootstrapping Architecture) carrier auth service |
-| 14 | `GeoTZ` | `com.android.geotz` | S (12) | Geolocation-based time zone detection |
-| 15 | `Gki` | *(code location, no APEX)* | -- | GKI support code (`libkver`, sysprops); no longer builds an APEX in AOSP |
-| 16 | `HealthFitness` | `com.android.healthfitness` | U (14) | Health Connect: health/fitness data platform |
-| 17 | `IPsec` | `com.android.ipsec` | R (11) | IKEv2/IPsec VPN framework |
-| 18 | `ImsMedia` | *(in Telephony)* | T (13) | IMS media handling for VoLTE/VoNR |
-| 19 | `ImsStack` | *(code location, no APEX)* | -- | IMS stack libraries (Java + native), not an APEX |
-| 20 | `IntentResolver` | *(APK)* | T (13) | Chooser/intent resolution UI |
-| 21 | `Media` | `com.android.media` / `com.android.media.swcodec` | Q (10) | Media framework, software codecs |
-| 22 | `ModuleMetadata` | *(APK)* | Q (10) | Module metadata provider |
-| 23 | `NetworkStack` | *(updatable APK)* | Q (10) | Network connectivity evaluation, DHCP client |
-| 24 | `NeuralNetworks` | `com.android.neuralnetworks` | R (11) | NNAPI runtime and HAL |
-| 25 | `Nfc` | `com.android.nfcservices` | B (16) | NFC stack and services |
-| 26 | `NpuManager` | `com.android.npumanager` | C (17) | NPU access arbitration (flag-gated, `min_sdk 36`) |
-| 27 | `OnDevicePersonalization` | `com.android.ondevicepersonalization` | T (13) | On-device ML personalization framework |
-| 28 | `Permission` | `com.android.permission` | R (11) | Permission controller, role manager, SafetyCenter |
-| 29 | `Profiling` | `com.android.profiling` | B (16) | System profiling infrastructure |
-| 30 | `RemoteKeyProvisioning` | `com.android.rkpd` | U (14) | Remote key provisioning for KeyStore |
-| 31 | `RuntimeI18n` | `com.android.i18n` | Q (10) | ICU internationalization library |
-| 32 | `Scheduling` | `com.android.scheduling` | S (12) | Job scheduling infrastructure |
-| 33 | `SdkExtensions` | `com.android.sdkext` | R (11) | SDK extension version management |
-| 34 | `StatsD` | `com.android.os.statsd` | R (11) | Metrics collection daemon |
-| 35 | `Telecom` | `com.android.telecom` | B (16) | Telecom call management framework (flag-gated behind `RELEASE_TELECOM_MAINLINE_MODULE`, not yet updatable) |
-| 36 | `Telephony` | `com.android.telephonycore` | B (16) | Telephony core (call/SMS framework; flag-gated behind `RELEASE_TELEPHONY_MODULE`) |
-| 37 | `ThreadNetwork` | `com.android.threadnetwork` | V (15) | Thread / Matter smart home networking |
-| 38 | `UprobeStats` | `com.android.uprobestats` | B (16) | eBPF-based uprobe statistics collection |
-| 39 | `Uwb` | `com.android.uwb` | T (13) | Ultra-Wideband ranging framework |
-| 40 | `Virtualization` | `com.android.virt` | T (13) | Android Virtualization Framework (pKVM, Microdroid) |
-| 41 | `WebApp` | `com.android.webapp` | C (17) | Progressive Web App (PWA) install/management (flag-gated) |
-| 42 | `WebViewBootstrap` | `com.android.webview.bootstrap` | V (15) | Empty bootstrap APEX reserving the WebView mount point |
-| 43 | `Wifi` | `com.android.wifi` | R (11) | Wi-Fi framework and services |
-| 44 | `adb` | `com.android.adbd` | R (11) | Android Debug Bridge daemon |
-| 45 | `desktop` | *(code location)* | V (15) | Desktop windowing serviceability code |
+| 12 | `ExtServices` | `com.android.extservices` | R (11) | Extension services (notification ranking, ACE, OTP detection) |
+| 13 | `Files` | `com.android.files` | C QPR2 (17) | Kotlin/Compose `FilesApp` replacing `DocumentsUI` (flag-gated, off by default) |
+| 14 | `GenericBootstrappingArchitecture` | *(APK: `GbaService`)* | C (17) | GBA (Generic Bootstrapping Architecture) carrier auth service |
+| 15 | `GeoTZ` | `com.android.geotz` | S (12) | Geolocation-based time zone detection |
+| 16 | `Gki` | *(code location, no APEX)* | -- | GKI support code (`libkver`, sysprops); no longer builds an APEX in AOSP |
+| 17 | `Graphics` | `com.android.graphics` | C QPR2 (17) | Multilib Vulkan Validation Layers and linker namespace (flag-gated, off by default) |
+| 18 | `HealthFitness` | `com.android.healthfitness` | U (14) | Health Connect: health/fitness data platform |
+| 19 | `IPsec` | `com.android.ipsec` | R (11) | IKEv2/IPsec VPN framework |
+| 20 | `ImsMedia` | *(in Telephony)* | T (13) | IMS media handling for VoLTE/VoNR |
+| 21 | `ImsStack` | *(code location, no APEX)* | -- | IMS stack libraries (Java + native), not an APEX |
+| 22 | `IntentResolver` | *(APK)* | T (13) | Sharesheet (`ChooserActivity`) UI |
+| 23 | `Media` | `com.android.media` / `com.android.media.swcodec` | Q (10) | Media3 extractors, framework, multilib software codecs |
+| 24 | `ModuleMetadata` | *(APK)* | Q (10) | Module metadata provider |
+| 25 | `NetworkStack` | *(updatable APK)* | Q (10) | Network connectivity evaluation, DHCP client |
+| 26 | `NeuralNetworks` | `com.android.neuralnetworks` | R (11) | NNAPI runtime and `OnDeviceIntelligence` |
+| 27 | `Nfc` | `com.android.nfcservices` | B (16) | NFC stack and services |
+| 28 | `NpuManager` | `com.android.npumanager` | C (17) | NPU access arbitration (flag-gated, `min_sdk 36`) |
+| 29 | `OnDevicePersonalization` | `com.android.ondevicepersonalization` | T (13) | On-device ML personalization framework |
+| 30 | `Permission` | `com.android.permission` | R (11) | Permission controller, role manager, SafetyCenter |
+| 31 | `Profiling` | `com.android.profiling` | B (16) | System profiling infrastructure |
+| 32 | `RemoteKeyProvisioning` | `com.android.rkpd` | U (14) | Remote key provisioning for KeyStore |
+| 33 | `RuntimeI18n` | `com.android.i18n` | Q (10) | ICU internationalization library |
+| 34 | `Scheduling` | `com.android.scheduling` | S (12) | Job and centralized reboot (`RebootScheduler`) infrastructure |
+| 35 | `SdkExtensions` | `com.android.sdkext` | R (11) | SDK extension version management |
+| 36 | `StatsD` | `com.android.os.statsd` | R (11) | Metrics collection daemon |
+| 37 | `Telecom` | `com.android.telecom` | B (16) | Telecom call management framework (flag-gated behind `RELEASE_TELECOM_MAINLINE_MODULE`, not yet updatable) |
+| 38 | `Telephony` | `com.android.telephonycore` | B (16) | Telephony core and ONS (`ons-lib`; flag-gated behind `RELEASE_TELEPHONY_MODULE`) |
+| 39 | `ThreadNetwork` | `com.android.threadnetwork` | V (15) | Thread / Matter smart home networking |
+| 40 | `UprobeStats` | `com.android.uprobestats` | B (16) | eBPF-based uprobe statistics collection |
+| 41 | `Uwb` | `com.android.uwb` | T (13) | Ultra-Wideband ranging framework |
+| 42 | `Virtualization` | `com.android.virt` | T (13) | Android Virtualization Framework (pKVM, Microdroid) |
+| 43 | `WebApp` | `com.android.webapp` | C (17) | Progressive Web App (PWA) install/management (flag-gated) |
+| 44 | `WebViewBootstrap` | `com.android.webview.bootstrap` | V (15) | Empty bootstrap APEX reserving the WebView mount point |
+| 45 | `Wifi` | `com.android.wifi` | R (11) | Wi-Fi framework and services |
+| 46 | `adb` | `com.android.adbd` | R (11) | Android Debug Bridge daemon |
+| 47 | `desktop` | *(code location)* | V (15) | Desktop windowing serviceability code |
 
 A few notes on Android 17 specifics in this table:
 
@@ -1330,13 +1354,16 @@ A few notes on Android 17 specifics in this table:
   drafts of this chapter referenced a separate `com.android.telephonymodules`;
   `packages/modules/Telephony/apex/Android.bp` now defines a single
   `com.android.telephonycore` APEX with `com.android.telephony-*` classpath
-  fragments.
-- **`NpuManager`** and **`WebApp`** are the genuinely new Android 17 modules.
-  Both are gated behind release flags (`RELEASE_NPUMANAGER_MODULE`,
-  `RELEASE_WEBAPP_MODULE`) and inherit `b-launched-apex-module` defaults
-  (`min_sdk_version: "36"`).  `NpuManager` has its own coverage in
-  Chapter 53 (NPU Manager); `WebApp` interacts with the package manager
-  (Chapter 26).
+  fragments.  In 17 QPR2, it also bundles `ons-lib` (Opportunistic Network
+  Service).
+- **`NpuManager`** and **`WebApp`** are the first Android 17 additions.  Both
+  are gated behind release flags (`RELEASE_NPUMANAGER_MODULE`,
+  `RELEASE_WEBAPP_MODULE`).  `NpuManager` uses `b-launched-apex-module`
+  (`min_sdk_version: "36"`), while `WebApp` uses `c-launched-apex-module`
+  (`min_sdk_version: "37"`).
+- **`Files`** and **`Graphics`** are new scaffolded APEXes in 17 QPR2.  Both
+  remain off by default behind `RELEASE_FILES_MODULE` and
+  `RELEASE_GRAPHICS_MODULE`.
 - **`ImsStack`** is a code location (Java, native libs, flags) but produces no
   APEX of its own; its output is consumed by the telephony stack.
 - **`GenericBootstrappingArchitecture`** ships an `android_app` named
@@ -1348,9 +1375,9 @@ in the tree:
 | APEX Name | Source Location | Description |
 |-----------|----------------|-------------|
 | `com.android.media` | `frameworks/av/apex/` | Media framework (extractors, codecs) |
-| `com.android.media.swcodec` | `frameworks/av/apex/` | Software codec process |
+| `com.android.media.swcodec` | `frameworks/av/apex/` | Software codec process (multilib under `RELEASE_APEX_CODECS`) |
 | `com.android.conscrypt` | `external/conscrypt/` | TLS/SSL provider (BoringSSL wrapper) |
-| `com.android.mediaprovider` | `packages/providers/MediaProvider/` | MediaStore content provider |
+| `com.android.mediaprovider` | `packages/providers/MediaProvider/` | MediaStore, Photopicker, and `Signature` APK |
 | `com.android.tzdata` | `system/timezone/` | Time zone data |
 
 ### 54.3.2  Module Classification by Content Type
@@ -1716,9 +1743,11 @@ across Android releases:
 
 ```mermaid
 gantt
+    %%{init: {"\u0067antt": {"leftPadding": 125, "rightPadding": 60}}}%%
     title Mainline Module Introduction Timeline
     dateFormat YYYY
     axisFormat %Y
+    todayMarker off
 
     section Q (Android 10)
     DnsResolver, Media, I18n, NetworkStack : 2019, 1y
@@ -1746,7 +1775,7 @@ gantt
     Telecom, Telephony flag-gated : 2025, 1y
 
     section C (Android 17)
-    NpuManager, WebApp : 2026, 1y
+    NpuManager, WebApp, Files (scaffolded), Graphics (scaffolded) : 2026, 1y
 ```
 
 ### 54.3.12  Deep Dive: Media Module
@@ -1778,7 +1807,12 @@ apex {
   provides.
 
 - `com.android.media.swcodec` -- A separate process for software codecs
-  (isolated for security via `mediaswcodec` service).
+  (isolated for security via `mediaswcodec` service).  In Android 17 QPR2,
+  `frameworks/av/apex/Android.bp` enables `compile_multilib: "both"` when
+  `RELEASE_APEX_CODECS` is true (active in `cp2a` and `trunk_staging`).  That
+  lets `libcom.android.media.swcodec.apexcodecs` serve both 32-bit and 64-bit
+  `ApexCodecs` clients, including Symphonia Rust FLAC and MP3 decoders
+  (`C2ApexFlacDec`, `C2ApexMp3Dec`).
 
 This separation is a security measure: software codec bugs (often triggered by
 untrusted media files) are contained in a separate, sandboxed process.
@@ -1927,6 +1961,8 @@ The algorithm: for each extension level (R, S, T, ...), iterate over all
 defined versions in the database.  For each version number, check if every
 required module meets the minimum version threshold.  The highest passing
 version number becomes the extension level.
+
+#### Extension version derivation flow
 
 ```mermaid
 flowchart TD
@@ -2168,16 +2204,22 @@ It bundles:
 - `framework-sdkextensions.jar` -- The Java API (`SdkExtensions` class).
 
 The `extensions_db` source lives in
-`packages/modules/SdkExtensions/gen_sdk/extensions_db.textpb`.  In Android 17
-the highest defined extension is **version 22**.  Most modules are pinned at
-this version (ART, Conscrypt, Media, MediaProvider, Permissions, StatsD,
-Tethering, AppSearch, OnDevicePersonalization, ConfigInfrastructure,
-HealthFitness, NeuralNetworks, and others).
+`packages/modules/SdkExtensions/gen_sdk/extensions_db.textpb`.  Android 17
+QPR2 advances the database through **version 23** and **version 24**.  Most
+tracked modules move to version 24 (ART, Conscrypt, IPsec, Media, MediaProvider,
+Permissions, Scheduling, SdkExtensions, StatsD, Tethering, AppSearch,
+OnDevicePersonalization, ConfigInfrastructure, HealthFitness, and
+NeuralNetworks).
 
-Two modules are frozen below the
-current baseline.  `gen_sdk/gen_sdk.py` lists `AD_SERVICES` and `EXT_SERVICES`
-in its `skipped_modules` set, which holds both at version 20.  AdServices is
-discontinued after 20.  ExtServices is no longer needed past 20.
+In `gen_sdk/gen_sdk.py:134-136`, `skipped_modules` lists both `AD_SERVICES` and
+`EXT_SERVICES`.  Both modules stay frozen at version 20 across entries 23 and 24
+(`extensions_db.textpb:2122-2125,2152-2155,2227-2230,2257-2260`).
+
+QPR2 also updates `packages/modules/SdkExtensions/sdk-extensions-info.xml:319-333`
+for MediaProvider backports.  `MediaStore.Images.ImageColumns.HAS_GAIN_MAP` is
+backported to `U-ext` through `C-ext`.  `MediaStore.DeletedFiles`,
+`DeletedFilesColumns`, and `queryDeletedFiles` are backported to `S-ext` through
+`C-ext`.
 
 ### 54.4.9  Extension Version Lifecycle
 
@@ -2192,16 +2234,16 @@ sequenceDiagram
     DS->>DS: Read /apex/*/etc/sdkinfo.pb
     DS->>DS: Read extensions_db
     DS->>DS: Compute version for each extension
-    DS->>Props: Set build.version.extensions.r = 22
-    DS->>Props: Set build.version.extensions.s = 22
-    DS->>Props: Set build.version.extensions.t = 22
-    DS->>Props: Set build.version.extensions.u = 22
-    DS->>Props: Set build.version.extensions.v = 22
-    DS->>Props: Set build.version.extensions.b = 22
-    DS->>Props: Set build.version.extensions.c = 22
+    DS->>Props: Set build.version.extensions.r = 24
+    DS->>Props: Set build.version.extensions.s = 24
+    DS->>Props: Set build.version.extensions.t = 24
+    DS->>Props: Set build.version.extensions.u = 24
+    DS->>Props: Set build.version.extensions.v = 24
+    DS->>Props: Set build.version.extensions.b = 24
+    DS->>Props: Set build.version.extensions.c = 24
     Note over Props: Properties available system-wide
     App->>Props: SdkExtensions.getExtensionVersion(R)
-    Props->>App: 22
+    Props->>App: 24
 ```
 
 ---
@@ -2384,20 +2426,15 @@ Each APEX declares a `min_sdk_version` that determines:
 - Which NDK/SDK APIs the module's native code can use.
 
 The `packages/modules/common/sdk/Android.bp` file defines standard defaults
-for each launch window.  The lowest supported `min_sdk_version` is itself a
-release-flag decision in Android 17.  `APEX_LOWEST_MIN_SDK_VERSION` is `"30"`
-(R) by default but flips to `"31"` (S) when
-`RELEASE_DEPRECATE_MAINLINE_R_SUPPORT` is set.  This reflects the gradual
-sunset of R-era module support:
+for each launch window.  In Android 17 QPR2, `APEX_LOWEST_MIN_SDK_VERSION` is
+unconditionally `"31"` (S) after retiring `RELEASE_DEPRECATE_MAINLINE_R_SUPPORT`.
+Both `q-launched-apex-module` and `r-launched-apex-module` inherit that `"31"`
+floor:
 
 ```
 // Source: packages/modules/common/sdk/Android.bp
 
-APEX_LOWEST_MIN_SDK_VERSION = select(
-    release_flag("RELEASE_DEPRECATE_MAINLINE_R_SUPPORT"), {
-        true: "31",
-        default: "30",
-    })
+APEX_LOWEST_MIN_SDK_VERSION = "31"
 
 apex_defaults {
     name: "r-launched-apex-module",
@@ -2439,12 +2476,27 @@ apex_defaults {
     min_sdk_version: "36",
     compressible: true,
 }
+
+apex_defaults {
+    name: "c-launched-apex-module",
+    defaults: ["any-launched-apex-modules"],
+    min_sdk_version: "37",
+    compressible: true,
+}
+
+apex_defaults {
+    name: "d-launched-apex-module",
+    defaults: ["any-launched-apex-modules"],
+    min_sdk_version: "37",
+    compressible: true,
+}
 ```
 
-As of Android 17 the highest launch-window default is still
-`b-launched-apex-module` (`min_sdk_version: "36"`).  There is no
-`c-launched-apex-module` yet.  So the Android 17 newcomers `NpuManager` and
-`WebApp` both inherit the `b-launched` defaults.
+Android 17 QPR2 adds both `c-launched-apex-module` and the placeholder
+`d-launched-apex-module` (`min_sdk_version: "37"`).  `com.android.webapp` now
+inherits `c-launched-apex-module`, and `com.android.files` uses
+`d-launched-apex-module`.  `com.android.npumanager` and `com.android.graphics`
+stay on `b-launched-apex-module` (`min_sdk_version: "36"`).
 
 All updatable APEXes inherit from `any-launched-apex-modules`:
 
@@ -2899,13 +2951,13 @@ $ adb shell cat /apex/apex-info-list.xml
 
 ```bash
 $ adb shell getprop build.version.extensions.r
-22
+24
 $ adb shell getprop build.version.extensions.s
-22
+24
 $ adb shell getprop build.version.extensions.t
-22
+24
 $ adb shell getprop build.version.extensions.c
-22
+24
 ```
 
 ### 54.6.6  Debugging APEX Issues
@@ -3022,6 +3074,17 @@ interface IApexService {
 The `installAndActivatePackage` method is the entry point for rebootless
 updates.  It validates the caller (must be system or root), verifies the
 package, and performs the activation steps described in Section 54.2.11.
+
+In Android 17 QPR2, `apexservice.cpp` hardens two more binder paths:
+
+- **Path-traversal checks**: `snapshotCeData()` and `restoreCeData()` call
+  `ValidateApexName(apex_name)` (`apex_manifest.cpp:34-47`,
+  `apexservice.cpp:649-652,674-677`).  That rejects names with invalid characters
+  or `".."` path segments.
+- **OTA UID checks**: `calculateSizeForCompressedApex()` and
+  `reserveSpaceForCompressedApex()` enforce `CheckCallerSystemOrRoot()`
+  (`apexservice.cpp:284-287,302-305`), restricting them to `AID_SYSTEM` and
+  `AID_ROOT`.
 
 ### 54.6.10  Continuous Integration and Module Testing
 
@@ -3369,7 +3432,40 @@ Health Connect supports three data-portability mechanisms:
    `ExportManager`, which compresses the database into a ZIP archive.  The
    `ImportManager` and `DatabaseMerger` handle re-importing and deduplication.
 
-### 54.7.9  Key Source Paths
+### 54.7.9  Android 17 QPR2 Updates
+
+Android 17 QPR2 adds five key updates to Health Connect under
+`packages/modules/HealthFitness/`:
+
+- **Shared UID permission handling**: Under the beta flag
+  `com.android.healthfitness.beta.shared_uid_support`
+  (`flags/healthfitness-mainline-beta-flags.aconfig:65-69`),
+  `HealthPermissionReader.kt` aggregates permissions across shared UIDs.
+
+    `HealthConnectPermissionHelper.java:147-155` routes grant, revocation, and
+    rationale checks to the declaring package.
+
+- **Sample-count dynamic reads and pagination**: `FitnessRecordReadHelper.java:215-257`
+  adjusts read page sizes using `SampleLimiter.calculateLimit()` behind
+  `dynamic_reads_v2`.
+
+    `change_logs_pagination_v2` pairs with row-offset database support to paginate
+    change logs cleanly (`flags/healthfitness-mainline-beta-flags.aconfig:12-23`).
+
+- **Multi-user injector lifecycle**: Under `multi_user_support`,
+  `HealthConnectManagerService.java:69-84,195-197` scopes `HealthConnectInjector`
+  instances per user.
+
+    Background jobs and receivers look up the active user's injector instead of
+    assuming a single global instance.
+
+- **Permissions intent and native tracking**: `show_health_permissions` exports
+  `ACTION_SHOW_HEALTH_PERMISSIONS` for third-party navigation to Health Connect.
+
+    `distance_and_calories_tracking_enabled` (`flags/healthfitness-flags.aconfig:307-312`)
+    gates native step-sensor distance and calorie tracking.
+
+### 54.7.10  Key Source Paths
 
 | Component | Path |
 |-----------|------|
@@ -3963,6 +4059,8 @@ own copy of `libc++`, `libcrypto`, and friends.
 The following diagram shows how per-module artifacts flow through the
 `train_build` stages into a finished train.
 
+#### Per-module artifacts through `train_build`
+
 ```mermaid
 flowchart TD
     MODS["Per-module artifacts<br/>(bundled APEX/APK)"] --> TRIM["trim_action<br/>(strip to needed ABIs)"]
@@ -3981,89 +4079,83 @@ flowchart TD
 
 ## 54.11  Android 17 apexd and Module Changes
 
-Android 17 makes two notable changes to the runtime side of Mainline. First,
-`apexd` gains a way to activate EROFS APEX payloads without a loop device.
-Second, the module set itself grows with the `com.android.npumanager` and
-`com.android.webapp` newcomers.
+Android 17 updates both the `apexd` runtime and the Mainline module catalog.
+In QPR2, `apexd` graduates its EROFS file-backed mount flags and hardens binder
+and non-staged install paths.  Meanwhile, the catalog expands with new
+scaffolded APEXes, service consolidations, and Privacy Sandbox deprecations.
 
-### 54.11.1  EROFS File-Backed Mounts
+### 54.11.1  EROFS File-Backed Mounts and QPR2 `apexd` Hardening
 
-Every loop device an APEX consumes is a finite kernel resource. The module
-count climbs (Section 54.3 now lists more than forty directories), and so does
-the loop-device pressure at boot.  Android 17 addresses this for EROFS payloads
-with **file-backed mounting**. If the payload is EROFS and does not need its own
-dm-verity layer, `apexd` mounts the payload directly from the `.apex` file.
-It uses the kernel's `fsoffset=` mount option, with no loop device in between.  This is the EROFS branch of `MountPackageImpl` shown earlier in
-Section 54.2.9:
+Every loop device an APEX consumes is a finite kernel resource.  As the module
+count climbs (Section 54.3 now lists nearly fifty directories), loop-device
+pressure at boot climbs as well.  Android 17 addresses this for EROFS payloads
+with **file-backed mounting**.  If an EROFS payload does not need its own
+dm-verity layer, `apexd` mounts it straight from the `.apex` file.  It passes
+the kernel `fsoffset=` mount option, with no loop device in between.
+
+In Android 17 QPR2, `apexd` removes the launched `erofs_file_backed_mount`,
+`mount_before_data`, and `microdroid_no_loop_device` flags alongside
+`system/apex/apexd/apexd.aconfig`.  `RELEASE_AVF_ENABLE_EARLY_VM` is also
+retired.  File-backed EROFS mounting and `dm-linear` block-APEX mounting now
+compile unconditionally (`system/apex/apexd/apexd.cpp:541-559`):
 
 ```cpp
 // Source: system/apex/apexd/apexd.cpp (MountPackageImpl, EROFS branch)
 
 } else if (IsFileBackedMountEnabled() && fs_type == "erofs" &&
-           !mount_on_verity) {
-    mount_options = std::format("fsoffset={}", *apex.GetImageOffset());
+           !mount_on_verity && IsFileOnPhysicalBlockDevice(apex.GetPath())) {
+    static const bool use_dio = android::base::GetBoolProperty(
+        "apexd.config.erofs_file_backed_mount.use_dio", false);
+    if (use_dio) {
+        mount_options += "directio,";
+    }
+    mount_options += StrCat("fsoffset=", std::to_string(*apex.GetImageOffset()));
     mount_device = apex.GetPath();
 ```
 
-The feature is guarded by aconfig flags in `system/apex/apexd/apexd.aconfig`
-(package `com.android.apex.flags`):
+Three runtime guards govern this path:
 
-```
-// Source: system/apex/apexd/apexd.aconfig
+- **Physical block device check**: `IsFileOnPhysicalBlockDevice()`
+  (`apexd.cpp:454-460`) checks `major(st.st_dev) != 0` via `stat()`.  That
+  rejects OverlayFS and other virtual layers whose backing device has major `0`.
+- **Direct I/O toggle**: Setting `apexd.config.erofs_file_backed_mount.use_dio`
+  to `true` prepends `directio,` to `mount_options` (`apexd.cpp:546-550`).
+- **One-time test mount**: `GetFileBackedMountEnabled()`
+  (`system/apex/apexd/apexd_mount.cpp:56-130`) requires `ro.boot.veritymode`
+  to equal `"enforcing"` and a `4096`-byte page size.
 
-flag {
-  name: "erofs_file_backed_mount"
-  namespace: "treble"
-  description: "This flag controls if file-backed mounting for EROFS APEXes"
-}
+    If `apexd.config.erofs_file_backed_mount` is unset, `apexd` test-mounts
+    `/system/etc/apexd/empty_erofs.img` at `/apex/.test@0.tmp` with `fsoffset=0`.
+    It caches the result in `apexd.config.runtime.erofs_file_backed_mount` so
+    later checks skip the probe.
 
-flag {
-  name: "microdroid_no_loop_device"
-  namespace: "treble"
-  description: "This flag controls if apexd activates apexes without loop devices"
-}
-```
-
-Because not every kernel supports file-backed EROFS mounts, `apexd` does not
-trust the flag blindly.  At runtime it performs a one-time **test mount** of a
-bundled empty EROFS image. It caches the result in the non-persistent runtime
-property `apexd.config.runtime.erofs_file_backed_mount`. So later checks
-within the same boot skip the probe. The vendor-settable override is
-`apexd.config.erofs_file_backed_mount`:
-
-```cpp
-// Source: system/apex/apexd/apexd_mount.cpp
-
-static constexpr const char* kApexTestMountFolder = "/apex/.test@0.tmp";
-static constexpr const char* kTestMountImage =
-    "/system/etc/apexd/empty_erofs.img";
-
-// ...
-if (mount(kTestMountImage, kApexTestMountFolder, "erofs", mount_flags,
-          "fsoffset=0")) {
-    android::base::SetProperty(kFileBackedMountRuntimeProp, "false");
-    PLOG(INFO)
-        << "File-backed mount is disabled due to test mount failure (mount)";
-    return false;
-}
-```
-
-The companion `microdroid_no_loop_device` flag lets Microdroid activate *block*
-APEXes through a `dm-linear` device instead of a loop device. This is the
-`CreateDmLinearForBlockApex` branch of `MountPackageImpl`, compiled in only when
-the flag is built.  Together these two paths shrink the per-APEX loop-device
-cost as the module set keeps growing.
+#### Block-device selection in MountPackageImpl
 
 ```mermaid
 flowchart TD
     START["MountPackageImpl: pick block device"] --> PINNED{"UsesPinnedApex()<br/>and pinned?"}
     PINNED -->|Yes| DMLIN["dm-linear device"]
-    PINNED -->|No| EROFS{"file-backed flag on,<br/>EROFS, no extra verity?"}
-    EROFS -->|Yes| FB["File-backed mount<br/>(fsoffset=, no loop)"]
-    EROFS -->|No| BLK{"microdroid_no_loop_device<br/>and block APEX?"}
-    BLK -->|Yes| DMLIN2["dm-linear for block APEX"]
+    PINNED -->|No| EROFS{"File-backed enabled, EROFS,<br/>no extra verity, physical block?"}
+    EROFS -->|Yes| FB["File-backed mount<br/>(fsoffset=, optional directio)"]
+    EROFS -->|No| BLK{"IsBlockApex()?"}
+    BLK -->|Yes| DMLIN2["Read-only dm-linear<br/>for block APEX"]
     BLK -->|No| LOOP["Loop device<br/>(classic path)"]
 ```
+
+QPR2 adds four more hardening fixes in `system/apex/apexd/`:
+
+- **InstallPackage TOCTOU guard**: After pinning or hard-linking an updated
+  APEX in `InstallPackage()`, `apexd` re-opens `target_file` and runs
+  `VerifyPackageBoot(*new_apex)` (`apexd.cpp:3867-3876`) before activation.
+- **Read-only DM-linear mappings**: `CreateDmLinearForBlockApex()`
+  (`apexd.cpp:414-416`) and `ApexImageManager::MapImage()`
+  (`apexd_image_manager.cpp:744-745`) create read-only `dm-linear` devices.
+- **Path-traversal rejection**: `snapshotCeData()` and `restoreCeData()` call
+  `ValidateApexName(apex_name)` (`apex_manifest.cpp:34-47`,
+  `apexservice.cpp:649-652,674-677`) to reject `".."` or invalid characters.
+- **OTA UID checks**: `calculateSizeForCompressedApex()` and
+  `reserveSpaceForCompressedApex()` enforce `CheckCallerSystemOrRoot()`
+  (`apexservice.cpp:284-287,302-305`).
 
 ### 54.11.2  NpuManager Module
 
@@ -4108,9 +4200,8 @@ management, and the paired `android.hardware.npu` vendor HAL.
 Android 17 newcomer.  It installs and manages **Progressive Web Apps (PWAs)** as
 first-class installed entities.  It exposes a `WebAppManager`
 (`packages/modules/WebApp/framework/java/android/content/pm/webapp/WebAppManager.java`)
-backed by a `WebAppService` APK inside the APEX.  Like NpuManager it is
-flag-gated (`RELEASE_WEBAPP_MODULE`) and inherits `b-launched-apex-module`
-defaults:
+backed by a `WebAppService` APK inside the APEX.  It is gated by
+`RELEASE_WEBAPP_MODULE` and inherits `c-launched-apex-module` defaults in QPR2:
 
 ```
 // Source: packages/modules/WebApp/apex/Android.bp
@@ -4121,7 +4212,7 @@ apex {
         false: false,
     }),
     name: "com.android.webapp",
-    defaults: ["b-launched-apex-module"],
+    defaults: ["c-launched-apex-module"],
     binaries: ["aapt2"],
     prebuilts: ["webapp-template-res"],
     apps: ["WebAppService"],
@@ -4153,6 +4244,127 @@ It is important to tell these apart from true APEX modules when reasoning about 
 `apexd` actually mounts at boot.  Only directories whose `Android.bp` declares an
 `apex {` (or `custom_apex {` / `virt_apex {`) stanza contribute a `/apex/<name>`
 mount.
+
+### 54.11.5  Scaffolded QPR2 APEXes: `com.android.files` and `com.android.graphics`
+
+Android 17 QPR2 adds two new APEX repositories under `packages/modules/`.  Both
+are **scaffolded and disabled by default** via release flags, so they do not
+appear on standard builds yet.
+
+**`com.android.files` (`packages/modules/Files`)**
+
+`packages/modules/Files` introduces `FilesApp` (`com.android.filesapp`), a
+Kotlin and Jetpack Compose file manager planned to replace `DocumentsUI`.  The
+compressible multilib APEX (`packages/modules/Files/apex/Android.bp:59-70`)
+inherits `d-launched-apex-module` (`min_sdk_version: "37"`).
+`RELEASE_FILES_MODULE` defaults to `false` in
+`build/release/flag_declarations/RELEASE_FILES_MODULE.textproto:1-8`.  Product
+makefiles enforce strict mutual exclusion so a build ships either
+`com.android.files` or `DocumentsUI`, never both.
+
+`packages/modules/Files/Android.bp` splits `FilesApp` into isolated build
+layers enforced by Soong visibility rules and `FilesAppLintChecks`:
+
+- `FilesAppCore`: Hosts `MainActivity`, `PickActivity` (declaring `GET_CONTENT`
+  at `priority="130"`), and the Hilt-multibound `PluginManager`.
+- `FilesAppPlugin*`: Nine UI plugins (`Delete`, `Directory`, `PickerSaver`,
+  `Preview`, `Recents`, `Roots`, `Search`, `SelectionTitle`, `UserSwitch`) that
+  cannot depend on `FilesAppCore`.
+- `FilesAppProviderLocal` and `FilesAppServiceLocal`: Back `LocalDocumentsProvider`
+  and `LocalBoundService` (Room 3 `CacheDatabase` and Paging 3).  In QPR2,
+  `queryRoots()` returns an empty cursor and several document methods remain
+  stubs.
+
+#### `FilesApp` layered Soong modules (`packages/modules/Files/Android.bp`)
+
+```mermaid
+flowchart TD
+    Core["FilesAppCore<br/>(MainActivity, PickActivity, PluginManager)"]
+    Plugins["9 FilesAppPlugin* Libraries<br/>(Delete, Directory, Preview, Roots, Search, ...)"]
+    ClientShared["FilesAppClientShared<br/>(Shared Composables and Glide)"]
+    ProviderLocal["FilesAppProviderLocal<br/>(LocalDocumentsProvider)"]
+    ServiceLocal["FilesAppServiceLocal<br/>(LocalBoundService, Room3, Paging3)"]
+    GlobalShared["FilesAppGlobalShared<br/>(Data models and resources)"]
+
+    Core --> Plugins
+    Core --> ClientShared
+    Core --> ProviderLocal
+    Core --> ServiceLocal
+    Plugins --> ClientShared
+    ClientShared --> GlobalShared
+    ProviderLocal --> GlobalShared
+    ServiceLocal --> GlobalShared
+```
+
+**`com.android.graphics` (`packages/modules/Graphics`)**
+
+`packages/modules/Graphics/apex/Android.bp:30-53` scaffolds the multilib
+`com.android.graphics` APEX (`b-launched-apex-module`).  It is disabled by
+default via `RELEASE_GRAPHICS_MODULE=false`
+(`build/release/flag_declarations/RELEASE_GRAPHICS_MODULE.textproto:1-11`).  Its
+initial payload packages the Khronos Vulkan Validation Layers
+(`libVkLayer_khronos_validation`) and exports a visible linker namespace
+(`linker.config.json:1-3`).  In `frameworks/native/vulkan/libvulkan/`,
+`DiscoveredLayerLibrary::Open()` (`layers/DiscoveredLayerLibrary.cpp:33-45`)
+scans `/apex/com.android.graphics/lib{,64}` and opens layers in the
+`"com_android_graphics"` exported namespace.
+
+### 54.11.6  QPR2 Service Migrations, Deprecations, and PCC Egress Reminders
+
+Several existing Mainline modules and system services also shift boundaries in
+Android 17 QPR2:
+
+- **Telephony absorbs ONS**: `com.android.telephonycore` adds `ons-lib`
+  (`packages/modules/Telephony/apex/Android.bp:62-64`, `packages/modules/Telephony/ons/`).
+  `TelephonyServicesInitializer`
+  (`packages/modules/Telephony/framework/java/android/telephony/TelephonyServicesInitializer.java:47-50,92-117`)
+  loads `/apex/com.android.telephonycore/javalib/ons-lib.jar` via
+  `PathClassLoader` to register `OpportunisticNetworkService`.
+- **Scheduling adds `RebootScheduler`**: `packages/modules/Scheduling` adds
+  `RebootSchedulerManager` (`@SystemService("reboot_scheduler")`, gated by
+  `com.android.scheduling.flags.enable_reboot_scheduler_implementation` and
+  `REBOOT` permission).
+
+    `RebootScheduler` and `RebootEvaluationCoordinator` evaluate pluggable
+    preconditions (`ChargingRequiredCondition`, `NoAlarmInTenMinutesCondition`,
+    `DeviceNotInCallCondition`, `DeviceNotInSosModeCondition`,
+    `DeviceIdleCondition`, `MinimumBatteryLevelMonitor`,
+    `MinimumStorageSpaceMonitor`, `NetworkAvailabilityCondition`), integrate
+    `LskfPreparationMonitor`, and persist state in `RebootSchedulerDataStore`.
+
+- **`ExtServices` ACE and OTP updates**: `Assistant`
+  (`packages/modules/ExtServices/java/src/android/ext/services/notification/Assistant.java:150-154,389-453`)
+  adds `onSystemAdjustmentsReceived()` merging for ACE adjustments behind
+  `Flags.mergeSystemAdjustmentsWithSmartSuggestions()` (namespace
+  `personal_context`).
+
+    It also routes Android V OTP detection through the `TextClassifier` static
+    library (`com.android.textclassifier.OtpDetector`, gated by
+    `Flags.otpDetectionViaTcStaticLibraryEnabled()`).
+
+- **`AdServices` and `SdkSandbox` deprecation**: `TopicsServiceImpl`
+  (`packages/modules/AdServices/adservices/service-core/java/com/android/adservices/service/topics/TopicsServiceImpl.java:58-95`),
+  `AdSelectionService`, `CustomAudienceService`, and `ProtectedSignalsService`
+  now return `STATUS_ADSERVICES_DISABLED` unconditionally after deleting core
+  on-device classes.
+
+    `SdkSandboxManagerService`
+    (`packages/modules/AdServices/sdksandbox/service/java/com/android/server/sdksandbox/SdkSandboxManagerService.java:230-320`)
+    completes `sdk_sandbox_api_deprecation` cleanup and rejects `loadSdk()` with
+    `LOAD_SDK_SDK_SANDBOX_DISABLED`.
+
+- **PCC 180-day egress reminders**: Behind `Flags.enablePccAssistantEgress()`
+  (enabled in `cp4a` and `trunk_staging`, absent in `cp2a`),
+  `PccSandboxManagerService`
+  (`frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java:42,76-81`)
+  initializes `EgressReminderHandler` and calls `scheduleCleanupJob()`.
+
+    `EgressReminderHandler.java:60` checks a 180-day `REMINDER_INTERVAL_MILLIS`
+    against reminder state and timestamps in `pcc_sandbox.db`
+    (`PccEgressDatabaseHelper.java:31,53`;
+    `EgressReminderDatabaseHandler.java:39-58`).  `scheduleCleanupJob()` runs
+    `PccEgressPeriodicService` every 12 hours via `JobScheduler`
+    (`PccSandboxManagerServiceImpl.java:2266-2296`).
 
 ---
 
@@ -4522,7 +4734,7 @@ Match the log output against the code in
 
 - Which APEXes were found?
 - What `sdkinfo.pb` versions were read?
-- What extension version was computed for each train (R, S, T, U, V, B)?
+- What extension version was computed for each train (R, S, T, U, V, B, C)?
 
 ---
 
@@ -4609,16 +4821,17 @@ Key takeaways from this chapter:
   dm-verity tables.  It bind-mounts active versions, processes staged updates,
   and supports rollback.
 
-- **40+ modules** in `packages/modules/` cover networking, security, media,
-  telephony, ML, and more.  Each has its own APEX name, signing key, and
-  version lifecycle.  Android 17 adds `com.android.npumanager` and
-  `com.android.webapp` (both flag-gated) and the new `tools/mainline`
-  train-build repository.
+- **Nearly 50 module directories** in `packages/modules/` cover networking,
+  security, media, telephony, ML, and more.  Each has its own APEX name,
+  signing key, and version lifecycle.  Android 17 adds `com.android.npumanager`,
+  `com.android.webapp`, scaffolded `com.android.files` and
+  `com.android.graphics` (off by default), and the `tools/mainline` train-build
+  repository.
 
 - **SDK Extensions** solve the runtime API-availability problem.  At boot time
   they derive extension version numbers from the actual installed module versions.
-  Android 17 (API 37, CinnamonBun) raises the extension-database baseline to
-  version 22 and adds a new "C" extension axis.
+  Android 17 QPR2 (API 37.2, `CINNAMON_BUN_2`) advances `extensions_db.textpb` to
+  version 24 and adds the `"C"` extension axis.
 
 - **Module boundaries** are enforced through `apex_available`, API surface
   annotations (`@SystemApi`), `min_sdk_version`, and hidden-API policies.
@@ -4631,7 +4844,7 @@ The source files central to understanding this system:
 | APEX tool | `system/apex/apexer/apexer.py` |
 | APEX manifest proto | `system/apex/proto/apex_manifest.proto` |
 | apexd daemon | `system/apex/apexd/apexd.cpp`, `apex_file.cpp`, `apex_constants.h` |
-| apexd EROFS file-backed mount | `system/apex/apexd/apexd_mount.cpp`, `apexd.aconfig` |
+| apexd EROFS file-backed mount | `system/apex/apexd/apexd_mount.cpp` |
 | apexd init config | `system/apex/apexd/apexd.rc` |
 | Module defaults | `packages/modules/common/sdk/Android.bp` |
 | SDK Extensions API | `packages/modules/SdkExtensions/java/android/os/ext/SdkExtensions.java` |
@@ -4641,5 +4854,10 @@ The source files central to understanding this system:
 | Train-build tooling | `tools/mainline/train_build/` |
 | NpuManager APEX | `packages/modules/NpuManager/apex/Android.bp` |
 | WebApp APEX | `packages/modules/WebApp/apex/Android.bp` |
+| Files APEX (scaffolded) | `packages/modules/Files/apex/Android.bp` |
+| Graphics APEX (scaffolded) | `packages/modules/Graphics/apex/Android.bp` |
+| RebootScheduler | `packages/modules/Scheduling/framework/java/android/scheduling/RebootSchedulerManager.java` |
+| Telephony ONS APEX wiring | `packages/modules/Telephony/apex/Android.bp` |
+| PCC egress reminders | `frameworks/base/services/core/java/com/android/server/privatecompute/EgressReminderHandler.java` |
 
 ---

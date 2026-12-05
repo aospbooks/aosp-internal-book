@@ -46,18 +46,25 @@ processors and managers. Each one lives in its own sub-package:
 | `datatransfer/continuity/`  | `TaskContinuityManagerService` | Task handoff between devices            |
 | `datasync/`        | `DataSyncProcessor`                | Generic metadata synchronization              |
 | `actionrequest/`   | `ActionRequestProcessor`           | App-driven action requests                    |
-| `devicetrust/`     | `TrustedDeviceProcessor`           | Trusted-device key exchange (Android 17)      |
+| `devicetrust/`     | `TrustPairingInitiatorProcessor`, `TrustResumptionProcessor` | Trust pairing, BLE OOB, and resumption (Android 17 QPR2) |
 | `powerexemption/`  | `CompanionExemptionProcessor`      | Power and auto-revoke exemptions (Android 17) |
+| `datatransfer/crossdevicesync/` | `CrossDeviceSyncServiceImpl` | Cross-device settings sync (Android 17 QPR2) |
 | `virtual/`         | `VirtualDeviceManagerService`      | Virtual device creation & management          |
 
-The `devicetrust/` and `powerexemption/` packages are new in
-Android 17 and are covered in section 52.7. The `actionrequest/` package
+The `devicetrust/` and `powerexemption/` packages arrived in
+Android 17 and are covered in section 52.7. In Android 17 QPR2, `devicetrust/`
+replaces the commented-out legacy `TrustedDeviceProcessor` with trust pairing
+and session resumption processors. The `actionrequest/` package
 already shipped in Android 16 and gained more result constants in 17.
-`CompanionDeviceManagerService` also holds a top-level `BackupRestoreProcessor` that backs up and restores
-associations across device migration.
+`CompanionDeviceManagerService` also holds a top-level `BackupRestoreProcessor`
+that backs up and restores associations across device migration. In QPR2, it
+wires `CrossDeviceSyncService` (behind `Flags.startCdmSyncService()`) and
+`CompanionMessageProcessor` (behind `Flags.messageReceiver()`).
 
 The class diagram below shows how `CompanionDeviceManagerService` coordinates
 its delegates:
+
+#### CompanionDeviceManagerService Architecture and Delegates
 
 ```mermaid
 classDiagram
@@ -70,7 +77,11 @@ classDiagram
         -SystemDataTransferProcessor mSystemDataTransferProcessor
         -DataSyncProcessor mDataSyncProcessor
         -ActionRequestProcessor mActionRequestProcessor
-        -TrustedDeviceProcessor mTrustedDeviceProcessor
+        -TrustPairingInitiatorProcessor mTrustPairingInitiatorProcessor
+        -TrustPairingResponderProcessor mTrustPairingResponderProcessor
+        -TrustResumptionProcessor mTrustResumptionProcessor
+        -CrossDeviceSyncService mCrossDeviceSyncService
+        -CompanionMessageProcessor mMessageProcessor
         -CompanionExemptionProcessor mCompanionExemptionProcessor
         -BackupRestoreProcessor mBackupRestoreProcessor
         +associate()
@@ -116,10 +127,9 @@ classDiagram
 
 The processor fields are declared together in `CompanionDeviceManagerService`
 (see `frameworks/base/services/companion/java/com/android/server/companion/CompanionDeviceManagerService.java`,
-lines 154-170). They are wired up in the constructor (lines 200-236). There each
+lines 165-194). They are wired up in the constructor (lines 195-286). Each
 processor receives the shared `AssociationStore` and `CompanionTransportManager`.
-So all of them observe the same association set and the same transport
-channels.
+So all of them observe the same association set and transport channels.
 
 ### 52.1.2 Permission Model
 
@@ -182,10 +192,14 @@ service constructor. During `onStart()`, the service:
 
 1. At `PHASE_SYSTEM_SERVICES_READY`, registers the `PackageMonitor` that tracks
    package removals and changes.
-2. At `PHASE_BOOT_COMPLETED`, initializes the `DevicePresenceProcessor` to start
-   monitoring BLE/BT connections, schedules the
-   `InactiveAssociationsRemovalService`, and calls
-   `CrossDeviceSyncController.onBootCompleted()` for call metadata sync.
+2. At `PHASE_BOOT_COMPLETED`, CDM initializes `DevicePresenceProcessor` to monitor
+   BLE/BT connections and schedules `InactiveAssociationsRemovalService`. In Android
+   17 QPR2, the older `CrossDeviceSyncController.onBootCompleted()` call is
+   commented out while context sync moves to a dedicated service. Instead, CDM
+   starts `CrossDeviceSyncService` when `Flags.startCdmSyncService()` is set, and
+   initializes `CompanionMessageServiceCatalog`, `CompanionMessageServiceMonitor`,
+   and `CompanionMessageProcessor` when `Flags.messageReceiver()` is set
+   (`CompanionDeviceManagerService.java`, lines 312-328).
 
 The association data is stored in Device Encrypted (DE) storage. So it is
 available before the user unlocks the device. This is explicit in the
@@ -268,21 +282,24 @@ final AssociationInfo association =
                 .setTransportFlags(transportFlags)
                 .setDeviceIcon(deviceIcon)
                 .setDeviceId(null)
+                .setAssociationToken(UUID.randomUUID())
                 .setPackagesToNotify(null)
                 .setMetadata(new PersistableBundle())
                 .setExtraPermissions(extraPermissions)
                 .setRemoteAiAgentSupported(isRemoteAiAgentSupported)
+                .setPackageCertificateDigest(certDigest)
                 .build();
 ```
 
 Source:
-`frameworks/base/services/companion/java/com/android/server/companion/association/AssociationRequestsProcessor.java`, lines 335-355.
+`frameworks/base/services/companion/java/com/android/server/companion/association/AssociationRequestsProcessor.java`, lines 350-372.
 
-The last two setters are new in Android 17. `setExtraPermissions()` carries an
-optional set of permissions tied to the association. `setRemoteAiAgentSupported()`
-records whether the companion can host a remote AI agent (used by the Computer
-Control flow in section 52.8). The value flows in from
-`AssociationRequest.isRemoteAiAgentSupported()`.
+`setExtraPermissions()` carries an optional set of permissions tied to the
+association. `setAssociationToken()` and `setPackageCertificateDigest()` bind an
+association token and app signing digest. `setRemoteAiAgentSupported()` came from
+`AssociationRequest.isRemoteAiAgentSupported()` in Android 17. In Android 17 QPR2,
+`ComputerControlCdmMonitor` instead checks `AssociationInfo.isTrusted()` and
+`TRUST_TYPE_SCREEN_AUTOMATION` in `getTrustTypes()`.
 
 Key fields:
 
@@ -299,8 +316,14 @@ Key fields:
 | `systemDataSyncFlags`  | Bitmask controlling what system data is synced                |
 | `transportFlags`       | Flags controlling transport behavior                          |
 | `deviceId`             | Optional `DeviceId` with custom ID and MAC                    |
+| `associationToken`     | Android 17 QPR2: unique `UUID` token identifying this association |
+| `packageCertificateDigest` | Android 17 QPR2: SHA-256 signing certificate digest of the companion app |
+| `trusted`              | Android 17 QPR2: whether trust pairing completed (`isTrusted()`) |
+| `trustTypes`           | Android 17 QPR2: enabled `@TrustType` values for this association |
+| `requestedTrustTypes`  | Android 17 QPR2: trust types requested during trust pairing   |
+| `attestationLevel`     | Android 17 QPR2: remote device `@AttestationLevel`            |
 | `extraPermissions`     | Android 17: extra permissions associated with the device      |
-| `remoteAiAgentSupported` | Android 17: whether the companion can host a remote AI agent |
+| `remoteAiAgentSupported` | Android 17: legacy remote AI agent flag (superseded in QPR2 by `isTrusted()` + `TRUST_TYPE_SCREEN_AUTOMATION`) |
 
 ### 52.2.2 Device Profiles
 
@@ -323,7 +346,12 @@ The full set of device profiles includes:
 - **DEVICE_PROFILE_WATCH** -- smartwatch companion
 - **DEVICE_PROFILE_GLASSES** -- AR/VR glasses
 - **DEVICE_PROFILE_APP_STREAMING** -- remote display/app streaming
-- **DEVICE_PROFILE_NEARBY_DEVICE_STREAMING** -- nearby device projection
+- **DEVICE_PROFILE_NEARBY_DEVICE_STREAMING** -- nearby device projection.
+  In Android 17 QPR2, `PermissionController` adds `MANAGE_DISPLAYS` (behind
+  `manageDisplaysRolePermission`) and `CAPTURE_SECURE_VIDEO_OUTPUT` (behind
+  `grantSecureVideoOutputToNearbyStreaming`) to this role
+  (`packages/modules/Permission/PermissionController/res/xml/roles.xml`,
+  lines 1385-1402).
 - **DEVICE_PROFILE_AUTOMOTIVE_PROJECTION** -- car head-unit projection
 - **DEVICE_PROFILE_COMPUTER** -- desktop/laptop companion
 - **DEVICE_PROFILE_WEARABLE_SENSING** -- wearable health/sensor devices
@@ -1163,8 +1191,10 @@ sequenceDiagram
 ### 52.3.7 Cross-Device Call Sync
 
 The `CrossDeviceSyncController` enables call metadata to be synchronized
-between paired devices. This allows a smartwatch to show incoming calls from the
-phone, or a phone to display calls from a wearable:
+between paired devices. In Android 17 QPR2, `CompanionDeviceManagerService`
+comments out `mCrossDeviceSyncController` (`CompanionDeviceManagerService.java`,
+lines 180, 273-275, and 316-317) while context sync transitions to a dedicated
+system service. The controller implementation remains in the tree:
 
 ```
 frameworks/base/services/companion/java/com/android/server/companion/datatransfer/contextsync/
@@ -1711,6 +1741,13 @@ if (mCameraAccessController != null) {
 Source:
 `VirtualDeviceImpl.java`, lines 467-474.
 
+In Android 17 QPR2, `VirtualDeviceManagerService.LocalService.isDeviceIdAssociationValid()`
+(`VirtualDeviceManagerService.java`, lines 1469-1495) checks UID ownership for
+virtual devices. A UID is valid if `ActivityTaskManagerInternal.isUidForegroundForDevice()`
+reports a foreground non-toast window on that device. It is also valid for the
+virtual device owner UID, or when `Flags.computerControlFromServiceBindings()`
+matches an active service binding or content-provider link.
+
 ### 52.4.7 Power Management
 
 Virtual devices have their own power state, independent of the physical device.
@@ -1895,6 +1932,21 @@ The app holds `INJECT_EVENTS` and `ASSOCIATE_INPUT_DEVICE_TO_DISPLAY`, and
 finishes itself when a physical gamepad is connected. It is a thin client of the
 virtual-input APIs covered here, not a separate subsystem.
 
+In Android 17 QPR2, `InputManager` adds a sibling `VirtualTouchpad` API for
+multi-touch trackpad emulation (`frameworks/base/core/java/android/hardware/input/VirtualTouchpad.java`).
+Callers create it via `InputManager.createVirtualTouchpad(VirtualTouchpadConfig)`
+(`InputManager.java`, lines 1299-1304), gated by
+`com.android.hardware.input.enable_virtual_touchpad_api` (`input_framework.aconfig`,
+lines 295-300). A separate flag, `virtual_touchpad_system_api` (lines 310-315),
+controls `@SystemApi` exposure.
+
+Unlike `VirtualTouchscreen`, `VirtualTouchpad` represents a separate trackpad surface
+that drives an on-screen pointer or multi-touch gestures. Callers inject
+synchronized `VirtualTouchEvent` batches and `VirtualTouchpadButtonEvent` clicks.
+`InputManagerService.createVirtualTouchpadInternal()` (`InputManagerService.java`,
+lines 2110-2118) delegates to `VirtualInputDeviceController.createVirtualTouchpad()`
+(`VirtualInputDeviceController.java`, lines 214-228 and 1141-1236).
+
 ### 52.5.2 SensorController
 
 The `SensorController` manages virtual sensors that can feed sensor data from
@@ -2013,6 +2065,8 @@ public int onDirectChannelCreated(ParcelFileDescriptor fd) {
 
 Source:
 `SensorController.java`, lines 284-307.
+
+#### Virtual Sensor Event Pipeline
 
 ```mermaid
 flowchart LR
@@ -2666,7 +2720,7 @@ private static final Set<Integer> STATEFUL_ACTIONS = Set.of(
 ```
 
 Source:
-`ActionRequestProcessor.java`, lines 82-86.
+`ActionRequestProcessor.java`, lines 84-88.
 
 `requestAction()` validates the action against `STATEFUL_ACTIONS`, then dispatches
 to each named association (skipping any that no longer exist). The companion app
@@ -2694,60 +2748,90 @@ public void requestAction(@NonNull ActionRequest request,
 ```
 
 Source:
-`ActionRequestProcessor.java`, lines 151-184. `CompanionDeviceManagerService`
+`ActionRequestProcessor.java`, lines 188-220. `CompanionDeviceManagerService`
 exposes this as `requestAction()` and `setRequestActionAllowList()` on the Binder
-interface (see `CompanionDeviceManagerService.java`, lines 799 and 807).
+interface (see `CompanionDeviceManagerService.java`, lines 858 and 883).
 
-### 52.7.2 Trusted Devices
+### 52.7.2 Trust Pairing, Resumption, and Cross-Device Trust
 
-The `devicetrust/` package establishes and stores per-association session keys.
-With these keys, two paired devices can recognize each other as trusted. They do
-not need to re-run the full UKEY2 attestation handshake every time. `TrustedDeviceProcessor` registers
-for `MESSAGE_REQUEST_TRUSTED_DEVICE` on the transport manager and runs a
-key-exchange when a transport connects:
+In Android 17, the `devicetrust/` package started with `TrustedDeviceProcessor`
+and `TrustedDeviceStore` for pre-shared-key exchange. In Android 17 QPR2,
+`CompanionDeviceManagerService` comments out `mTrustedDeviceProcessor`
+(`CompanionDeviceManagerService.java`, lines 183 and 257-261) and replaces it
+with the `trust_pairing` pipeline:
 
 ```
 frameworks/base/services/companion/java/com/android/server/companion/devicetrust/
-    TrustedDeviceProcessor.java
-    PskProvider.java               -- pre-shared-key provider interface
-    BluetoothPasskeyProvider.java  -- "BT_PASSKEY" provider
-    RandomKeyProvider.java         -- "RANDOM_KEY" provider
-    TrustedDeviceStore.java        -- persisted session keys
+    TrustPairingInitiatorProcessor.java        -- initiator PIN + consent flow
+    TrustPairingResponderProcessor.java        -- responder verification flow
+    BluetoothOobPairingInitiatorProcessor.java -- BLE OOB key exchange + bonding
+    BluetoothOobPairingResponderProcessor.java -- responder BLE OOB handling
+    TrustResumptionProcessor.java              -- HKDF session key resumption
+    TrustKeyStore.java                         -- persisted session keys (cdm_trust_keys)
+    TrustPairingConstants.java                 -- trust pairing message flags
 ```
 
-```java
-public class TrustedDeviceProcessor {
-    private final SparseArray<Transport> mCurrentSessions = new SparseArray<>();
-    private final Set<PskProvider> mPskProviders = new HashSet<>();
-    // ...
-    mTransportManager.addListener(MESSAGE_REQUEST_TRUSTED_DEVICE, mOnMessageReceivedListener);
-    mTransportManager.addListener(mOnTransportChangedListener);
-}
+Gated by `android.companion.flags.trust_pairing`
+(`frameworks/base/core/java/android/companion/flags.aconfig`, lines 207-213),
+apps call `CompanionDeviceManager.requestDeviceTrustPairing()`
+(`CompanionDeviceManager.java`, lines 2292-2313). The call takes an association ID,
+an optional `OutOfBandPairingRequest`, an array of `@TrustType` values, an
+executor, and a `TrustPairingCallback`.
+
+Three trust types (`CompanionDeviceManager.java`, lines 260-300) replace coarser
+flags such as `remoteAiAgentSupported`:
+
+- **`TRUST_TYPE_SCREEN_AUTOMATION` (0)** -- authorizes screen automation agents
+  (checked by `ComputerControlCdmMonitor`).
+- **`TRUST_TYPE_PROACTIVE_ASSISTANCE` (1)** -- authorizes proactive screen
+  assistance.
+- **`TRUST_TYPE_CROSS_DEVICE_AUTHENTICATION` (2)** -- authorizes proximity
+  unlock and authentication flows.
+
+`TrustPairingInitiatorProcessor` (`TrustPairingInitiatorProcessor.java`, lines
+315-494) verifies an attached `SecureTransport`, generates a random nonce, and
+computes a PIN via `CryptoUtils.generatePinCode()`. It sends
+`TRUST_PAIRING_MSG_INIT` over `MESSAGE_REQUEST_TRUST_PAIRING` and opens a local
+confirmation `IntentSender`. Once both sides approve, it stores the UKEY2 session
+key in `TrustKeyStore` (`TrustKeyStore.java`, lines 70-75).
+
+When `OutOfBandPairingRequest` requests BLE Out-of-Band (OOB) pairing,
+`BluetoothOobPairingInitiatorProcessor` (`BluetoothOobPairingInitiatorProcessor.java`,
+lines 227-348) generates local LE OOB data (`BluetoothAdapter.generateLocalOobData`).
+It exchanges `TRUST_PAIRING_MSG_OOB_REQ` and `TRUST_PAIRING_MSG_OOB_RSP` over the
+CDM transport, then calls `BluetoothDevice.createBondOutOfBand()`.
+
+On future reconnects, `TrustResumptionProcessor` (`TrustResumptionProcessor.java`,
+lines 94-253) listens for connected transports on trusted associations. It
+requests transport activation (`ActionRequest.REQUEST_TRANSPORT`) and exchanges
+HKDF resumption tokens (`"resume"` salt over `oldSessionUnique || newSessionUnique`)
+on `MESSAGE_REQUEST_TRUST_RESUMPTION`. When both peers verify, it rotates the
+stored `TrustKeyStore` key for forward secrecy.
+
+These trust-pairing primitives feed the scaffolded `@Hide`
+`CrossDeviceTrustManager` (`frameworks/base/core/java/android/app/trust/crossdevice/CrossDeviceTrustManager.java`,
+lines 40-90), gated by `android.security.Flags.FLAG_ENABLE_CROSS_DEVICE_UNLOCK`.
+In `system_server`, `CrossDeviceTrustManagerService`
+(`frameworks/base/services/core/java/com/android/server/trust/crossdevice/primary/CrossDeviceTrustManagerService.java`,
+lines 39-113) exposes `enroll()` and `unenroll()` checks, while
+`CrossDeviceTrustAgentService` (`TrustAgentService` subclass with
+`DEBUG_ENABLE_TRUST = false`) and `CrossDeviceTrustMessenger`
+(`MESSAGE_ONEWAY_CROSS_DEVICE_TRUST`) remain scaffolded for unlock conditions.
+
+#### CDM Trust Pairing, BLE OOB, and Cross-Device Trust Flow
+
+```mermaid
+flowchart LR
+    App["Companion App"] -->|"requestDeviceTrustPairing()"| TPI["TrustPairingInitiatorProcessor"]
+    TPI -->|"MESSAGE_REQUEST_TRUST_PAIRING"| TPR["Remote TrustPairingResponderProcessor"]
+    TPI -->|"session key"| TKS["TrustKeyStore<br/>(cdm_trust_keys)"]
+    TPI -->|"TRUST_TYPE_* + setTrusted"| AS["AssociationStore<br/>(AssociationInfo)"]
+    TPI -->|"BLE OOB requested"| OOB["BluetoothOobPairingInitiatorProcessor"]
+    OOB -->|"createBondOutOfBand()"| BT["Bluetooth LE Bond"]
+    TKS -->|"reconnect HKDF check"| TRP["TrustResumptionProcessor"]
+    AS -.->|"CDM listeners + MESSAGE_ONEWAY_CROSS_DEVICE_TRUST"| CTA["CrossDeviceTrustAgentService<br/>+ CrossDeviceTrustMessenger (scaffolded)"]
+    CTM["CrossDeviceTrustManager"] -->|"enroll() / unenroll() stubs"| CDT["CrossDeviceTrustManagerService<br/>(scaffolded)"]
 ```
-
-Source:
-`TrustedDeviceProcessor.java`, lines 59-87.
-
-Keys are derived with HKDF (`hkdfExtract`/`hkdfExpand` from the new `utils/`
-`CryptoUtils`). The set of available keys is supplied by pluggable `PskProvider`
-implementations, each identified by its `getProviderName()` string:
-`BluetoothPasskeyProvider` (`"BT_PASSKEY"`) and `RandomKeyProvider`
-(`"RANDOM_KEY"`). `CompanionDeviceManagerService`
-registers and removes providers dynamically:
-
-```java
-mTrustedDeviceProcessor.addPskProvider(new RandomKeyProvider());
-// ...
-mTrustedDeviceProcessor.removePskProvider(RandomKeyProvider.NAME);
-```
-
-Source:
-`CompanionDeviceManagerService.java`, lines 718-720. The `PskProvider` interface
-exposes three members. `String getProviderName()` is the identity that
-`removePskProvider()` matches on. `byte[] getKey(int userId, int associationId)`
-returns a key. The third member is a default `void load(int userId)` hook
-(`PskProvider.java`, lines 27-50). `loadKeysForUser()` snapshots the available
-keys when a user is unlocked (`TrustedDeviceProcessor.java`, line 111).
 
 ### 52.7.3 Power Exemptions
 
@@ -2775,10 +2859,10 @@ public void exemptPackage(int userId, String packageName, boolean hasPresentDevi
 Source:
 `CompanionExemptionProcessor.java`, line 127. The processor also keeps the
 companion app exempt from permission auto-revoke
-(`updateAutoRevokeExemptions()`, line 212) and updates the
+(`updateAutoRevokeExemptions()`, line 213) and updates the
 `ActivityTaskManagerInternal` view of associations (`updateAtm()`, line 107).
 `CompanionDeviceManagerService` drives these on user unlock and package events
-(see `CompanionDeviceManagerService.java`, lines 209-211, 303, 327, and 335).
+(see `CompanionDeviceManagerService.java`, lines 340, 360, 392, and 403).
 
 ### 52.7.4 Backup and Restore of Associations
 
@@ -2803,7 +2887,7 @@ Source:
 `CompanionDeviceManagerService` calls
 `mBackupRestoreProcessor.restorePendingAssociations(userId, packageName)` to finish
 binding any associations that were waiting for that app
-(`CompanionDeviceManagerService.java`, line 340).
+(`CompanionDeviceManagerService.java`, line 408).
 
 ### 52.7.5 Health Connect Data Types
 
@@ -2825,202 +2909,235 @@ Health Connect material covers it, not this chapter.
 The `virtual/computercontrol/` package is the largest new addition to VDM in
 Android 17. It implements **Computer Control**. This is a controlled, on-device automation
 surface. An approved agent drives a virtual display, injects input, and reads back
-UI state. The agent can be a remote AI agent advertised via the association's
-`remoteAiAgentSupported` flag from section 52.2.1. This access is under explicit user consent and a
-per-agent allowlist.
+UI state. In Android 17 QPR2, remote automation eligibility relies on
+`AssociationInfo.isTrusted()` with `TRUST_TYPE_SCREEN_AUTOMATION` rather than the
+legacy `remoteAiAgentSupported` flag. This access is under explicit user consent and
+package allowlists.
 
 ```
 frameworks/base/services/companion/java/com/android/server/companion/virtual/computercontrol/
     ComputerControlSessionProcessor.java   -- session lifecycle orchestrator
     ComputerControlSessionImpl.java        -- a single active session
     ComputerControlSessionRequest.java
-    ComputerControlAllowlistController.java -- per-agent app allowlist + consent
+    ComputerControlPackageManager.java     -- interactor and target package validation
+    ComputerControlConsentController.java  -- per-agent consent + AppInteractionAccess migration
+    allowlist/ComputerControlAllowlistController.java -- AllowlistManager or DeviceConfig lists
     AutomatedPackagesRepository.java       -- which packages an agent may automate
+    ComputerControlAccessibilityProxy.java -- system-owned AccessibilityDisplayProxy
+    ComputerControlCdmMonitor.java         -- CDM monitor for TRUST_TYPE_SCREEN_AUTOMATION
+    ComputerControlPeripheralNotificationController.java -- cross-device peripheral notifications
+    ComputerControlCrossDeviceHostController.java -- host-side cross-device payload relay
+    ComputerControlPowerSynchronizer.java  -- display wake/sleep coordination
+    ComputerControlInteractionPolicy.java  -- local and remote interaction policy hooks
     ComputerControlAudioCapture.java
     ComputerControlAudioInjector.java
-    ComputerControlDataStore.java
     ComputerControlStatsController.java
     InteractiveMirrorImpl.java
     SessionLifecycle.java
     PausableTimer.java
 ```
 
+(The legacy `ComputerControlDataStore.java` lives under
+`frameworks/base/services/core/java/com/android/server/companion/virtual/computercontrol/`.)
+
 ### 52.8.1 Service Integration
 
-`VirtualDeviceManagerService` owns a single `ComputerControlSessionProcessor` and
-an `IComputerControlConsentManager`, both created at construction time:
+`VirtualDeviceManagerService` owns a `ComputerControlSessionProcessor`, an
+`IComputerControlConsentManager`, and an `AutomatedPackagesRepository`, all
+created at construction time:
 
 ```java
 private final ComputerControlSessionProcessor mComputerControlSessionProcessor;
 private final IComputerControlConsentManager mComputerControlConsentManager;
+private final AutomatedPackagesRepository mAutomatedPackagesRepository;
 // ...
 mComputerControlSessionProcessor =
-        new ComputerControlSessionProcessor(context, mLocalService, /* factory */ ...);
+        new ComputerControlSessionProcessor(context, mLocalService,
+                (token, attributionSource, params) ->
+                        new VirtualDeviceManager.VirtualDevice(context,
+                                mImpl.createLocalVirtualDevice(
+                                        token, attributionSource, params,
+                                        VirtualDevice.DEVICE_PROFILE_COMPUTER_CONTROL)));
 ```
 
 Source:
-`VirtualDeviceManagerService.java`, lines 166-167 and 218-219. The processor is
-initialized (`initialize()`) and registered for monitoring during the service's
-boot phase (lines 284 and 319).
+`VirtualDeviceManagerService.java`, lines 191-193 and 255-266. The processor is
+registered for monitoring (`monitor()`) and initialized (`initialize()`) during
+the service's boot phases (lines 324 and 366).
 
 ### 52.8.2 Requesting a Session
 
 A client requests automation through the VDM Binder interface, which forwards to
-`processNewSessionRequest()`. The processor first checks availability and the
-caller's `ACCESS_COMPUTER_CONTROL` permission, then posts session creation onto
-its handler:
+`processNewSessionRequest()`. In Android 17 QPR2, `ComputerControlSessionProcessor`
+enforces target version `>= 5` when `Flags.computerControlSupportV5()` and
+`Flags.computerControlRequireV5()` are both active (`flags.aconfig`, lines 162
+and 230). It validates the caller's `ACCESS_COMPUTER_CONTROL` permission, and
+verifies optional cross-device auth tokens (target version `>= 6`) via
+`AuthenticationPolicyManager.parseCrossDeviceAuthenticationRequest()`:
 
 ```java
 public void processNewSessionRequest(@NonNull ComputerControlSessionRequest request) {
-    // ... validate ...
-    mHandler.post(() -> createSession(request));
-}
-```
-
-Source:
-`ComputerControlSessionProcessor.java`, line 177. Availability is gated by
-`isComputerControlAvailable()` (line 290), which is reached from
-`VirtualDeviceManagerService.java`, line 757.
-
-The relationship between the VDM service, the session processor, the allowlist
-controller, and a live session:
-
-```mermaid
-flowchart TD
-    Client["Agent app<br/>(ACCESS_COMPUTER_CONTROL)"] -->|requestSession| VDMS[VirtualDeviceManagerService]
-    VDMS -->|processNewSessionRequest| CCP[ComputerControlSessionProcessor]
-    CCP -->|"isComputerControlAvailable()"| ALC[ComputerControlAllowlistController]
-    ALC -->|consent + per-agent allowlist| Consent[IComputerControlConsentManager]
-    CCP -->|createSession| Session[ComputerControlSessionImpl]
-    Session -->|hosts| VD[VirtualDeviceImpl]
-    VD -->|virtual display + input| Target["Automated app<br/>on virtual display"]
-    Session -->|"audio capture/inject"| Audio["ComputerControlAudioCapture<br/>ComputerControlAudioInjector"]
-```
-
-### 52.8.3 The Per-Agent Allowlist and Consent
-
-`ComputerControlAllowlistController` enforces which packages a given agent is
-allowed to automate. The processor exposes per-agent allowlist management that an
-agent uses to declare its targets:
-
-```java
-public void addAppToAutomatableAppListForAgent(int agentUid, String agentPackageName, ...);
-public void removeAppFromAutomatableAppListForAgent(int agentUid, ...);
-public void clearAutomatableAppListForAgent(int agentUid, String agentPackageName);
-public String[] getAutomatableAppListForAgent(int agentUid, String agentPackageName);
-```
-
-Source:
-`ComputerControlSessionProcessor.java`, lines 346-392. Before a target can be
-automated, the controller checks two things. The agent must be approved
-(`isPackageApprovedToRunAutomation()`, line 399). The target must be
-automatable (`isPackageTargetableForAutomation()`, line 407). The
-`ACCESS_COMPUTER_CONTROL` permission itself is enforced inside
-`ComputerControlAllowlistController` (see
-`ComputerControlAllowlistController.java`, line 234).
-
-### 52.8.4 Session Lifecycle
-
-A Computer Control session runs on a virtual display. `createSession()` builds a
-`VirtualDeviceImpl` through the injected factory and attaches the agent's input and
-audio paths. It also tracks the session so the VDM service can answer
-`isComputerControlSession(deviceId)` and `isComputerControlDisplay(displayId)`.
-Sessions can be closed by user intent (`closeSessionByUserIntent()`, line 473) and
-support a handover where one mirror display takes over from another. The companion
-audio paths (`ComputerControlAudioCapture` / `ComputerControlAudioInjector`) let
-the agent hear and speak through the session, while `InteractiveMirrorImpl`
-provides the interactive mirror surface the agent drives.
-
-Source:
-`ComputerControlSessionProcessor.java`, lines 424-473;
-`VirtualDeviceManagerService.java`, lines 395 and 599.
-
----
-
-## 52.9 The CrossDeviceSync Service
-
-Everything covered so far lives inside `system_server`. The
-`CrossDeviceSyncController` in section 52.3.7 is a framework component that
-brokers *call* metadata over the CDM transport. Android 17 also ships a
-*separate*, much larger app-layer service. It is the primary production
-consumer of the CDM association/transport machinery for general data sync. It
-lives outside the framework, as its own platform app:
-
-```
-packages/services/CrossDeviceSync/
-```
-
-Despite the similar name, this is not the framework-side controller. It is a
-privileged, platform-signed application (`com.android.crossdevicesync`). Its job
-is to keep arbitrary feature state in sync between a phone and its wearable.
-Examples are airplane mode, contextual "modes", and similar device settings. It
-rides entirely on the CDM secure transport that sections 52.2 and 52.3 build. None of
-its code runs in `system_server`; it talks to CDM through the public
-`CompanionDeviceManager` SDK like any other companion app, just with elevated
-permissions.
-
-### 52.9.1 What It Is and How It Is Packaged
-
-`CrossDeviceSync` is declared as a privileged, platform-certificate
-`android_app`, not a `system_server` jar:
-
-```
-android_app {
-    name: "CrossDeviceSync",
-    defaults: ["platform_app_defaults"],
-    certificate: "platform",
-    privileged: true,
+    if (Flags.computerControlSupportV5()
+            && Flags.computerControlRequireV5()
+            && request.params().getTargetComputerControlVersion() < 5) {
+        dispatchSessionCreationFailed(request, ComputerControlSession.ERROR_UNKNOWN);
+        return;
+    }
+    validateRequest(request);
+    startHandlerThreadIfNeeded();
     // ...
 }
 ```
 
 Source:
-`packages/services/CrossDeviceSync/Android.bp` (the `android_app` block; the
-whole project carries a 2025 copyright and `default_team:
-trendy_team_wear_wear_frameworks`, marking it a new-in-Android-17 wearable
-component).
+`ComputerControlSessionProcessor.java`, lines 438-494. Availability is gated by
+`isComputerControlAvailable()` (line 684), which is reached from
+`VirtualDeviceManagerService.java`, line 1126.
 
-Its manifest declares the app `persistent`, `directBootAware`, and gated behind
-a feature flag. Crucially, it requests the same companion permissions that this
-chapter describes from the framework side:
+#### Computer Control Session Architecture
 
-```xml
-<uses-permission android:name="android.permission.MANAGE_COMPANION_DEVICES" />
-<uses-permission android:name="android.permission.USE_COMPANION_TRANSPORTS" />
-<uses-permission android:name="android.permission.INTERACT_ACROSS_USERS" />
-<uses-permission android:name="android.permission.NETWORK_AIRPLANE_MODE" />
+```mermaid
+flowchart TD
+    Client["Agent app<br/>(ACCESS_COMPUTER_CONTROL)"] -->|requestSession| VDMS[VirtualDeviceManagerService]
+    ConsentMgr["Consent caller<br/>(IComputerControlConsentManager)"] -->|set/getUserConsent| VDMS
+    VDMS -->|processNewSessionRequest| CCP[ComputerControlSessionProcessor]
+    CCP -->|"validateRequest()"| CPM[ComputerControlPackageManager]
+    CPM -->|"allowlist + denylist"| ALC[ComputerControlAllowlistController]
+    CCP -->|"consent check"| CCtrl[ComputerControlConsentController]
+    CCtrl -->|"consent storage"| ConsentStore["AppInteractionAccessServiceInterface<br/>or ComputerControlDataStore"]
+    CCP -->|createSession| Session[ComputerControlSessionImpl]
+    Session -->|"system_server owns"| VD[VirtualDeviceImpl]
+    Session -->|"system_server owns"| A11y[ComputerControlAccessibilityProxy]
+    VD -->|virtual display + input| Target["Automated app<br/>on virtual display"]
+```
+
+### 52.8.3 Allowlists and Consent Migration
+
+`ComputerControlPackageManager` delegates allowlist checks to
+`allowlist/ComputerControlAllowlistController`. Behind
+`Flags.computerControlAllowlistFromAllowlistManager()` (`flags.aconfig`, line
+152), `AllowlistManagerBackend` replaces `DeviceConfig` strings with system
+`AllowlistManager` lists (`ALLOWLIST_ID_COMPUTER_CONTROL_INTERACTOR`,
+`ALLOWLIST_ID_COMPUTER_CONTROL`, and `ALLOWLIST_ID_COMPUTER_CONTROL_DENIED_TARGETS`).
+
+`ComputerControlConsentController` manages per-agent, per-target user consent.
+When `appInteractionAccessControlEnabled()` and
+`Flags.computerControlConsentMigration()` (`flags.aconfig`, line 372) are
+enabled, it delegates consent storage to `AppInteractionAccessServiceInterface`
+instead of the legacy `ComputerControlDataStore`. Before creating or querying
+targets, `ComputerControlSessionProcessor` checks:
+
+```java
+public boolean isPackageApprovedToRunAutomation(@NonNull String packageName, int userId);
+public boolean isPackageTargetableForAutomation(@NonNull String targetPackage,
+        int userId, int callingUid, @NonNull String callingPackageName);
 ```
 
 Source:
-`packages/services/CrossDeviceSync/AndroidManifest.xml`. `USE_COMPANION_TRANSPORTS`
-is exactly the permission that section 52.1.2 lists as the gate for attaching a
-system data transport. `MANAGE_COMPANION_DEVICES` is the administrative
-permission for querying associations across users. The manifest also registers
-two components: the `SyncService` and a `BootReceiver`.
+`ComputerControlSessionProcessor.java`, lines 792-840. Callers must satisfy
+`ComputerControlUtils.hasComputerControlAccessPermission()` and
+`ACCESS_COMPUTER_CONTROL` unless they hold `MANAGE_COMPUTER_CONTROL_CONSENT` or
+are a super-agent.
 
-`BootReceiver` listens for `LOCKED_BOOT_COMPLETED`, so it can start before the
-user unlocks. This is possible because association data lives in Device Encrypted storage, as
-section 52.1.3 explains. The receiver starts the service only for the system user.
-It disables itself on every other user:
+### 52.8.4 Session Lifecycle, Async Execution, and System Ownership
+
+In Android 17 QPR2, `ComputerControlSessionImpl` moves input APIs (`tap`,
+`swipe`, `longPress`, `performAction`, `insertText`) to an async model. The
+same model covers `startShortcut` (`computer_control_start_shortcut`) and
+`handOverApplications` (`ComputerControlSessionImpl.java`, lines 1023-1152;
+`insertText` at lines 1441-1446).
+Each method returns `ICancellationSignal` and reports via
+`IInteractionResultReceiver`. Every call runs through `performAsyncInteraction()`
+(lines 2461-2560), which checks local policy, wakes the display, checks remote
+policy, and serializes one `AsyncInteraction` at a time.
+`requestScreenshot(IInteractionResultReceiver)` (lines 1588-1641) enforces the
+same policy pipeline.
+
+`VirtualDpad` has been removed from `ComputerControlSessionImpl`. For
+`ACTION_GO_BACK`, `sendBackEvent()` injects `KeyEvent.KEYCODE_BACK` directly via
+`InputManagerGlobal.getInstance().injectInputEvent()` (lines 2240-2250).
+
+Two ownership changes harden virtual display and accessibility access in QPR2:
+
+- **System-owned `VirtualDevice` and accessibility proxy:**
+  `ComputerControlSessionImpl` creates its `VirtualDevice` using
+  `AttributionSource.myAttributionSource()` (`system_server`, passing the agent in
+  `setClientAttributionSource()`, lines 722 and 737-740). It also registers a
+  system-owned `ComputerControlAccessibilityProxy` (`AccessibilityDisplayProxy`,
+  lines 809-810). Because `system_server` owns the display,
+  `DisplayLaunchPermissionChecker.isCallerAllowedToLaunchOnDisplay()`
+  (`frameworks/base/services/core/java/com/android/server/wm/DisplayLaunchPermissionChecker.java`,
+  lines 206-220) queries
+  `VirtualDeviceManagerInternal.getComputerControlSessionOwnerForDisplay()` so the
+  original agent UID (or `initiatorUid` for `startShortcut`) can launch apps.
+
+- **Cross-device peripheral notifications:** When
+  `Flags.computerControlCrossDeviceNotifications()` is enabled
+  (`ComputerControlSessionProcessor.java`, lines 270-294),
+  `ComputerControlCdmMonitor` watches `TRUST_TYPE_SCREEN_AUTOMATION`
+  associations. On the host, `ComputerControlCrossDeviceHostController`
+  (lines 57-111) sends session-state payloads via
+  `ComputerControlCdmMonitor.sendPayload()`. `ComputerControlCdmMonitor`
+  (lines 57-59 and 196-223) sends or queues outbound payloads over
+  `MESSAGE_ONEWAY_COMPUTER_CONTROL_CROSS_DEVICE_PAYLOAD`, bounded to
+  `MAX_PENDING_MESSAGES` (`20`) and `MESSAGE_TTL_MS` (`3600000L`). On the
+  peripheral side, `ComputerControlPeripheralNotificationController` (lines
+  64-150) parses incoming payloads and tracks local notifications
+  (`MAX_PENDING_NOTIFICATIONS = 20`, `ENTRY_TTL_MS = 3600000L`).
+
+Sessions close on user intent (`closeSessionByUserIntent()`,
+`ComputerControlSessionProcessor.java`, line 936). When `Flags.vdmAppOps()` is
+enabled, `ComputerControlSessionImpl` skips creating per-session
+`VirtualAudioDevice` capture/injection pipelines (lines 792-804). Otherwise it
+attaches `ComputerControlAudioCapture` and `ComputerControlAudioInjector`, while
+`InteractiveMirrorImpl` provides the interactive mirror surface.
+
+---
+
+## 52.9 The CrossDeviceSync Service
+
+Everything covered in sections 52.1 through 52.8 lives inside `system_server`.
+In Android 17, `CrossDeviceSync` shipped outside the framework as a standalone
+privileged application under `packages/services/CrossDeviceSync/`. In Android 17
+QPR2, that implementation moved **into `system_server`** under CDM:
+
+```
+frameworks/base/services/companion/java/com/android/server/companion/datatransfer/crossdevicesync/
+```
+
+`packages/services/CrossDeviceSync/` now retains only `aconfig.flags` and
+`Android.bp` (documented in `packages/services/CrossDeviceSync/README.md`).
+Inside `system_server`, `CompanionDeviceManagerService` owns a
+`CrossDeviceSyncServiceImpl` instance and starts it when
+`android.companion.flags.start_cdm_sync_service` (`Flags.startCdmSyncService()`)
+is enabled. Its job remains syncing feature state (such as airplane mode and
+contextual modes) between paired devices over the CDM secure transport.
+
+### 52.9.1 Service Hosting and Feature Gating
+
+`CrossDeviceSyncServiceImpl` implements `CrossDeviceSyncService` inside the
+`services.companion` module rather than as an `android_app` APK:
 
 ```java
-if (context.getUser().equals(UserHandle.SYSTEM)) {
-    context.startService(new Intent(context, SyncService.class));
-} else {
-    // disable the boot receiver for non-system users
+mCrossDeviceSyncService = new CrossDeviceSyncServiceImpl(getContext());
+// ... in onBootPhase(PHASE_BOOT_COMPLETED):
+if (Flags.startCdmSyncService()) {
+    mCrossDeviceSyncService.onCreate();
+    LocalServices.addService(CrossDeviceSyncService.class, mCrossDeviceSyncService);
 }
 ```
 
 Source:
-`packages/services/CrossDeviceSync/src/com/android/crossdevicesync/BootReceiver.java`,
-lines 42-61.
+`CompanionDeviceManagerService.java`, lines 277 and 318-321. Because the service
+now runs in `system_server`, it no longer needs its own `AndroidManifest.xml` or
+`BootReceiver` (`packages/services/CrossDeviceSync/aconfig.flags` still defines
+`com.android.crossdevicesync.flags.start_sync_service_on_boot`).
 
-### 52.9.2 SyncService and the Component Graph
+### 52.9.2 CrossDeviceSyncServiceImpl and the Component Graph
 
-`SyncService` is a plain `android.app.Service` -- it is not bindable in
-production (`onBind()` returns `null` outside instrumentation tests). All of its
-work happens in `onCreate()`, which constructs a fixed set of collaborators
-through a `SyncServiceInjector` and initializes each in turn:
+`CrossDeviceSyncServiceImpl.onCreate()` resolves dependencies from
+`CrossDeviceSyncServiceInjectorImpl` and schedules `initialize()` after a 5-second
+`INIT_DELAY_MS` boot delay to avoid startup contention:
 
 ```java
 mNetworkManager.init();
@@ -3034,11 +3151,12 @@ for (var entry : mFeatureManagerSuppliers.entrySet()) {
 ```
 
 Source:
-`packages/services/CrossDeviceSync/src/com/android/crossdevicesync/services/SyncService.java`,
-lines 79-97 (teardown is the mirror image in `onDestroy()`, lines 100-114).
+`frameworks/base/services/companion/java/com/android/server/companion/datatransfer/crossdevicesync/services/CrossDeviceSyncServiceImpl.java`,
+lines 48 and 74-105 (teardown is in `onDestroy()`, lines 108-118).
 
-The `SyncServiceInjectorImpl` wires the whole graph. The pieces, and how each
-maps onto material already covered in this chapter:
+`CrossDeviceSyncServiceInjectorImpl` wires the graph (using Device Encrypted
+storage under `Environment.getDataSystemDeDirectory(UserHandle.USER_SYSTEM)` for
+`cross_device_sync_prefs`):
 
 | Component | Role | CDM hook (covered in) |
 |-----------|------|------------------------|
@@ -3047,31 +3165,30 @@ maps onto material already covered in this chapter:
 | `CompanionActionController` | Asks the companion app to scan/advertise/attach transport | action requests (52.7.1) |
 | `Advertiser` / `Scanner` | Drive `REQUEST_NEARBY_ADVERTISING` / `REQUEST_NEARBY_SCANNING` | action requests (52.7.1) |
 | `MetadataPublisher` | Writes per-user CDM metadata for discovery | DataSync metadata (52.3.6) |
-| `FeatureManager` (x2) | Per-feature sync logic on top of the network | n/a (app-layer) |
-| `SharedDataStore` | Eventually-consistent, Submerge-backed per-feature store | n/a (app-layer) |
+| `FeatureManager` (x2) | Per-feature sync logic on top of the network | n/a (sync plugin) |
+| `SharedDataStore` | Eventually-consistent, Submerge-backed per-feature store | n/a (sync store) |
 
 Source:
-`packages/services/CrossDeviceSync/src/com/android/crossdevicesync/services/SyncServiceInjectorImpl.java`,
-lines 110-204.
+`frameworks/base/services/companion/java/com/android/server/companion/datatransfer/crossdevicesync/services/CrossDeviceSyncServiceInjectorImpl.java`,
+lines 90-211.
 
 ### 52.9.3 Riding on the CDM Transport
 
-The service never opens its own socket. Every collaborator that touches a remote
-device goes through a single `CompanionDeviceManagerProxy`, a thin testable
-wrapper around the public `android.companion.CompanionDeviceManager`. Its method
-list reads like an index of the CDM surface in this chapter:
-`getAllAssociations`, `addOnAssociationsChangedListener`,
-`addOnTransportsChangedListener`, `setOnDevicePresenceEventListener`,
-`sendMessage` / `addOnMessageReceivedListener`, `requestAction` /
-`setOnActionResultListener`, and `setLocalMetadata` / `getLocalMetadata`.
+Even inside `system_server`, every collaborator talks through
+`CompanionDeviceManagerProxyImpl`, a testable wrapper around
+`android.companion.CompanionDeviceManager`. Its method surface matches the CDM
+APIs covered earlier in this chapter: `getAllAssociations`,
+`addOnAssociationsChangedListener`, `addOnTransportsChangedListener`,
+`setOnDevicePresenceEventListener`, `sendMessage` /
+`addOnMessageReceivedListener`, `requestAction` / `setOnActionResultListener`,
+and `setLocalMetadata` / `getLocalMetadata`.
 
 Source:
-`packages/services/CrossDeviceSync/src/com/android/crossdevicesync/common/CompanionDeviceManagerProxy.java`,
-lines 33-110.
+`frameworks/base/services/companion/java/com/android/server/companion/datatransfer/crossdevicesync/common/CompanionDeviceManagerProxyImpl.java`,
+lines 34-115.
 
-`NetworkManager.init()` is where it latches onto the framework. It seeds itself
-with the current associations. Then it subscribes to association changes and
-transport changes, and it registers the messenger's message listener:
+`NetworkManagerImpl.init()` seeds itself with current associations, subscribes
+to association and transport updates, and registers the messenger listener:
 
 ```java
 processAssociationsAndMessagesLocked(
@@ -3086,11 +3203,10 @@ mCompanionActionController.init();
 ```
 
 Source:
-`packages/services/CrossDeviceSync/src/com/android/crossdevicesync/network/NetworkManagerImpl.java`,
-lines 137-152.
+`frameworks/base/services/companion/java/com/android/server/companion/datatransfer/crossdevicesync/network/NetworkManagerImpl.java`,
+lines 137-153.
 
-The actual bytes travel on a single CDM message type. `MessengerImpl` registers
-for, and sends with, `CompanionDeviceManager.MESSAGE_ONEWAY_CROSS_DEVICE_SYNC`:
+The actual bytes travel on `CompanionDeviceManager.MESSAGE_ONEWAY_CROSS_DEVICE_SYNC`:
 
 ```java
 mCompanionDeviceManager.addOnMessageReceivedListener(
@@ -3105,49 +3221,40 @@ mCompanionDeviceManager.sendMessage(
 ```
 
 Source:
-`packages/services/CrossDeviceSync/src/com/android/crossdevicesync/network/messenger/MessengerImpl.java`,
-lines 109-112 and 658-661. The framework defines that constant as
+`frameworks/base/services/companion/java/com/android/server/companion/datatransfer/crossdevicesync/network/messenger/MessengerImpl.java`,
+lines 109-112 and 664-667. `CompanionDeviceManager` defines that constant as
 `MESSAGE_ONEWAY_CROSS_DEVICE_SYNC = 0x43676883` (the `+CDS` tag) in
 `frameworks/base/core/java/android/companion/CompanionDeviceManager.java`,
-line 405. Its top byte `0x43` makes it a *oneway* message under the
-classification in section 52.3.2. So CDM fires it across the
-secure transport and does not expect a response.
+line 530. Its top byte `0x43` marks it as a oneway message under section 52.3.2.
 
-The underlying CDM message is fire-and-forget, so the messenger adds its
-own reliability on top. It batches outbound messages and ACKs into a single
-`BatchedMessage`. It retries on a timer. It uses a remote instance id to drop
-duplicates after a reconnect. The relevant timeouts (`RETRY_DELAY_MS`,
+Because the underlying CDM message is fire-and-forget, `MessengerImpl` batches
+outbound messages and ACKs into `BatchedMessage`. It retries on a timer and drops
+duplicates by remote instance ID. Timeouts (`RETRY_DELAY_MS`,
 `WAITING_FOR_TRANSPORT_TIMEOUT`, `WAITING_FOR_ACK_TIMEOUT`) are declared at
 `MessengerImpl.java`, lines 59-61.
 
-Before any transport exists, the service must coax the companion side into
-existence. `CompanionActionController` uses the Android 17 action-request
-mechanism from section 52.7.1. It issues `REQUEST_TRANSPORT`,
-`REQUEST_NEARBY_SCANNING`, and `REQUEST_NEARBY_ADVERTISING` action requests to
-its associations and watches the results:
+Before a transport attaches, `CompanionActionControllerImpl` issues
+`REQUEST_TRANSPORT`, `REQUEST_NEARBY_SCANNING`, and `REQUEST_NEARBY_ADVERTISING`
+action requests (section 52.7.1) using `SERVICE_NAME = "cross_device_sync"`:
 
 ```java
 mCompanionDeviceManager.requestAction(
         new ActionRequest.Builder(
                         ActionRequest.REQUEST_TRANSPORT, ActionRequest.OP_DEACTIVATE)
                 .build(),
-        mPackageName,
+        SERVICE_NAME,
         associationIds);
 ```
 
 Source:
-`packages/services/CrossDeviceSync/src/com/android/crossdevicesync/network/companion/CompanionActionControllerImpl.java`,
-lines 112-130. So the service is also the canonical client of the new
-`actionrequest/` processor. Section 52.7.1 describes the framework half
-(`ActionRequestProcessor` validates `STATEFUL_ACTIONS`). This is the app
-half that drives it.
+`frameworks/base/services/companion/java/com/android/server/companion/datatransfer/crossdevicesync/network/companion/CompanionActionControllerImpl.java`,
+lines 51 and 113-131.
 
-The end-to-end data flow, from a local feature change down to the CDM transport
-and back:
+#### CrossDeviceSync End-to-End Flow in system_server
 
 ```mermaid
-flowchart TD
-    subgraph App["CrossDeviceSync app (com.android.crossdevicesync)"]
+flowchart LR
+    subgraph CDS["CrossDeviceSync (system_server, crossdevicesync/)"]
         FM["FeatureManager<br/>(airplane mode / contextual mode)"]
         SDS["SharedDataStore<br/>(Submerge, SQLite)"]
         NM[NetworkManager]
@@ -3156,7 +3263,7 @@ flowchart TD
         PROXY[CompanionDeviceManagerProxy]
     end
 
-    subgraph FW["system_server (CDM, sections 52.1-52.3)"]
+    subgraph CDM["CompanionDeviceManagerService (sections 52.1-52.3)"]
         CDMS[CompanionDeviceManagerService]
         TM[CompanionTransportManager]
         ST["SecureTransport<br/>(UKEY2)"]
@@ -3169,7 +3276,7 @@ flowchart TD
     CAC -->|"requestAction(REQUEST_TRANSPORT)"| PROXY
     MSG -->|"MESSAGE_ONEWAY_CROSS_DEVICE_SYNC"| PROXY
     NM -->|"association / transport / presence listeners"| PROXY
-    PROXY -->|"public CompanionDeviceManager SDK"| CDMS
+    PROXY -->|"CompanionDeviceManager API"| CDMS
     CDMS --> TM
     TM --> ST
     ST <-->|"encrypted bytes"| Remote
@@ -3179,73 +3286,171 @@ flowchart TD
 
 ### 52.9.4 Feature Managers and the Shared Data Store
 
-The sync logic is split into independent `FeatureManager` plugins. Android 17
-ships two, registered by name in the injector:
+The sync logic is split into two `FeatureManager` plugins registered in
+`CrossDeviceSyncServiceInjectorImpl`:
 
-- `AirplaneModeSyncManager` ("ApmSyncManager") -- mirrors airplane mode between
+- `AirplaneModeSyncManager` (`"ApmSyncManager"`) -- mirrors airplane mode between
   phone and watch.
 
-- `ContextualModeSyncManager` ("CtxModeSyncManager") -- syncs contextual
-  "modes" (a per-user setting state).
+- `ContextualModeSyncManager` (`"CtxModeSyncManager"`) -- syncs contextual
+  modes per user.
 
 Source:
-`SyncServiceInjectorImpl.java`, lines 183-204.
+`CrossDeviceSyncServiceInjectorImpl.java`, lines 189-211.
 
-Each feature creates a named
-`Network` on the `NetworkManager` (for example the airplane-mode feature uses
-`NETWORK_ID = "apm_sync_network"`). It stores its state in a `SharedDataStore`.
-This store is described as "a data store that is in sync with remote
-devices ... eventually synced across other authorized devices"
-(`SharedDataStore.java`, lines 30-37).
-The concrete implementation, `SubmergeSharedDataStore`, layers Google's
-*Submerge* eventually-consistent sync library over a per-feature SQLite database.
-The global database is `cross_device_sync_global_db`
-(`SyncServiceInjectorImpl.java`, line 77).
-
-The airplane-mode feature also ties back to the per-association
-`systemDataSyncFlags` from section 52.2.1. It keys off
-`CompanionDeviceManager.FEATURE_CROSS_DEVICE_SYNC` and
-`CompanionDeviceManager.FLAG_AIRPLANE_MODE`. It uses them to decide if sync is
-enabled for a given association (`AirplaneModeSyncManager.java`, imports at
-lines 19-23).
-That is the same flag bitmask that the framework-side `DataSyncProcessor`
-(section 52.3.6) and `CHANGE_TYPE_UPDATED_DATA_SYNC_TYPES` (section 52.2.5)
-manage. Through it, the app and the framework agree on which features are active.
-
-Finally, `MetadataPublisher` writes per-user CDM metadata
-(`putBooleanMetaData` / `putIntMetaData` / `putStringMetaData`). The remote
-device can use it to discover what this device supports. That metadata travels on the
-DataSync path from section 52.3.6, via the proxy's `setLocalMetadata` /
-`getLocalMetadata` (`MetadataPublisher.java`, lines 20-37).
+Each feature creates a named `Network` on `NetworkManager` and stores state in a
+`SharedDataStore` (`SharedDataStore.java`, lines 30-37). `SubmergeSharedDataStore`
+layers *Submerge* over a per-feature SQLite database (`cross_device_sync_global_db`,
+`CrossDeviceSyncServiceInjectorImpl.java`, line 80). `AirplaneModeSyncManager`
+keys off `CompanionDeviceManager.FEATURE_CROSS_DEVICE_SYNC` and
+`CompanionDeviceManager.FLAG_AIRPLANE_MODE` (`AirplaneModeSyncManager.java`,
+lines 20-21) to match `DataSyncProcessor` (section 52.3.6). `MetadataPublisher`
+publishes per-user discovery flags via `setLocalMetadata` / `getLocalMetadata`
+(`MetadataPublisher.java`, lines 20-37).
 
 ### 52.9.5 Debug Surface
 
-`SyncService.dump()` doubles as a shell-command entry point on debuggable
-builds. `SyncServiceShellCommand` supports a single maintenance command,
-`reset notifications`, which clears the rate-limited sync notifications:
+Because `CrossDeviceSyncServiceImpl` now runs inside CDM,
+`CompanionDeviceManagerService` delegates `crossdevicesync` commands and dumpsys
+to it. This applies when `Flags.startCdmSyncService()` is enabled
+(`CompanionDeviceManagerService.java`, lines 1185-1189 and 1210-1212):
 
 ```bash
-adb shell dumpsys activity service com.android.crossdevicesync/.services.SyncService \
-    reset notifications
+adb shell cmd companiondevice crossdevicesync reset notifications
 ```
 
-On non-debuggable builds the same `dump()` falls through to printing the
-`NetworkManager`, `MetadataPublisher`, and per-feature state. Source:
-`SyncService.java`, lines 125-140;
-`packages/services/CrossDeviceSync/src/com/android/crossdevicesync/services/SyncServiceShellCommand.java`,
-lines 33-67.
-
-In short, `CrossDeviceSync` is the productized, app-layer counterpart to the
-in-process controllers of sections 52.3.6 and 52.3.7. It is a privileged wearable
-companion app. It turns the raw CDM association, transport, presence, action,
-and metadata primitives into an eventually-consistent, multi-feature sync fabric.
-It adds nothing to `system_server` itself.
+`CrossDeviceSyncServiceImpl.handleShellCommand()` forwards debuggable builds to
+`CrossDeviceSyncServiceShellCommand`, while `dump()` prints `NetworkManager`,
+`MetadataPublisher`, and per-feature state (`CrossDeviceSyncServiceImpl.java`,
+lines 121-144; `CrossDeviceSyncServiceShellCommand.java`, lines 33-60).
 
 ---
 
-## 52.10 Try It
+## 52.10 Generic Ranging and UWB Updates (Android 17 QPR2)
 
-### 52.10.1 Inspect Companion Device Associations
+Companion and cross-device flows rely on proximity signals from Generic Ranging
+(`android.ranging`) and UWB inside `packages/modules/Uwb/`. Android 17 QPR2 adds
+Fused Location Provider (FLP) ranging and Transient Application Key (TAK) setup
+for BLE Channel Sounding. It also adds IEEE 802.15.4ab capabilities, FiRa 4.0
+DL-TDoA elevation, and privileged UCI diagnostics.
+
+### 52.10.1 FLP LocationAdapter
+
+`LocationAdapter` (`packages/modules/Uwb/ranging/service/java/com/android/server/ranging/location/LocationAdapter.java`,
+lines 52-431) adds Fused Location Provider (FLP) as a ranging technology behind
+`com.android.ranging.flags.ranging_location_enabled`
+(`packages/modules/Uwb/ranging/flags/ranging_flags.aconfig`, lines 61-67). It
+subscribes to `LocationManager` updates, enforces `DISALLOW_SHARE_LOCATION` user
+restrictions, and attributes usage through `LocationAppOpsBlamer`. When both coordinates arrive, `computeAndDeliverRangingData()` (lines 342-395)
+computes relative East-North-Up distance and bearing. It delivers those
+measurements as `RangingData` to the fusion engine.
+
+### 52.10.2 BLE Channel Sounding TAK (Off by Default)
+
+To run BLE Channel Sounding without persistent Bluetooth bonding, Android 17 QPR2
+adds `TakClient` (`packages/modules/Uwb/ranging/service/java/com/android/server/ranging/tak/TakClient.java`,
+line 60) and `TakServer` (`TakServer.java`, line 54). This flow is gated by
+`com.android.ranging.flags.ranging_ble_cs_tak_bug_fix_updates_26_q_4`
+(`ranging_flags.aconfig`, lines 51-59) and Bluetooth's
+`encryption_using_transient_application_key`. Both endpoints open an on-demand
+BLE L2CAP Connection-oriented Channel (falling back to GATT when bonded) to
+exchange TAK credentials.
+
+BLE Channel Sounding TAK ships **disabled by default** because certification is
+still pending.
+`packages/modules/Uwb/ranging/service/java/com/android/server/ranging/DeviceConfigFacade.java`
+(lines 109-113) reads `<bool name="ble_cs_tak_enabled">false</bool>` from
+`packages/modules/Uwb/service/ServiceUwbResources/res/values/config.xml`, line 343.
+
+#### Generic Ranging FLP and BLE CS TAK Paths
+
+```mermaid
+flowchart LR
+    RM["RangingServiceManager"] --> RS["RangingSession<br/>(Base / OOB Sessions)"]
+    RS -->|"ranging_location_enabled"| LOC["LocationAdapter<br/>(FLP geodetic to ENU)"]
+    RS -->|"BLE CS OOB"| TAK["TakClient / TakServer<br/>(ble_cs_tak_enabled=false)"]
+    TAK -->|"L2CAP CoC / GATT"| BT["BluetoothDevice TAK<br/>(transient link key)"]
+    RS -->|"UWB technology"| UWB["UwbAdapter /<br/>UwbCapabilitiesAdapter"]
+    UWB -->|"ranging_stack_updates_26_q_4"| NBA["Uwb4abCapabilities +<br/>UwbAnchorLocation"]
+```
+
+### 52.10.3 IEEE 802.15.4ab, FiRa 4.0 DL-TDoA, HUS/CBR, and UCI Passthrough
+
+The UWB subsystem adds four protocol and diagnostic capabilities in Android 17 QPR2:
+
+- **IEEE 802.15.4ab Narrow-Band Assisted (NBA):** `Uwb4abCapabilities`
+  (`packages/modules/Uwb/ranging/framework/java/android/ranging/uwb/Uwb4abCapabilities.java`,
+  lines 35-90) is gated by `ranging_stack_updates_26_q_4`. It exposes supported
+  interleaved and non-interleaved `4abNbMms` ranging modes and PHY parameter
+  sets.
+
+- **FiRa 4.0 DL-TDoA floor elevation:** `UwbAnchorLocation.UwbFloorElevation`
+  (`packages/modules/Uwb/ranging/service/java/com/android/server/ranging/uwb/UwbAnchorLocation.java`,
+  lines 46-120) parses floor sign, floor number, and height above floor. It reads
+  both WGS-84 and relative anchor frames alongside `DlTdoaPacketParser.java`
+  (lines 80 and 342).
+
+- **Privileged UCI passthrough mode:** `com.android.uwb.flags.uci_passthrough_mode`
+  (`packages/modules/Uwb/flags/uwb_flags.aconfig`, lines 52-60) gates
+  diagnostic passthrough. It controls `UwbServiceCore.setUciPassthroughMode()`
+  (`UwbServiceCore.java`, lines 1681-1695),
+  `NativeUwbManager.setUciPassthroughMode()` (line 648), and the `UwbShellCommand`
+  toggle (line 3217).
+
+- **FiRa HUS and Contention-Based Ranging:** `UwbShellCommand.java` (lines 297,
+  404-405, and 442) adds shell support for these modes. `FiraDecoder.java`
+  (lines 613-623) and `FiraEncoder.java` (lines 247 and 483) wire
+  `HYBRID_SCHEDULED_RANGING` and `CONTENTION_BASED_RANGING`.
+
+### 52.10.4 Sensor Fusion and Odometry Deferred to 27Q2
+
+External sensor fusion and odometry interfaces (`Odometry`, `Pose`,
+`SensorFusionService`, and `OemFusionEngine`) were staged in the ranging tree,
+then deferred out of the 26Q4 release train. `SensorFusionService`
+(`packages/modules/Uwb/ranging/framework/java/android/ranging/sensorfusion/SensorFusionService.java`,
+line 87) and its `RangingData` extensions are gated by
+`com.android.ranging.flags.ranging_stack_updates_27_q_2`
+(`ranging_flags.aconfig`, lines 69-75).
+
+---
+
+## 52.11 Nearby Powered Off Finding and D2D Scaffolding
+
+In `packages/modules/Connectivity/nearby/`, Android 17 QPR2 adds power-state
+coordination for Find Hub Powered Off Finding and declares a scaffolded flag for
+future device-to-device (D2D) connectivity.
+
+### 52.11.1 PowerStateManager and CachedEidManager
+
+`NearbyService` (`packages/modules/Connectivity/nearby/service/java/com/android/server/nearby/NearbyService.java`,
+lines 72-77 and 137-146) instantiates `PowerStateManager` and `CachedEidManager`
+when `com.android.nearby.flags.powered_off_finding_callbacks`
+(`packages/modules/Connectivity/common/nearby_flags.aconfig`, line 13) and the
+system property `bluetooth.finder.offload_callback.enabled` are both true.
+
+`PowerStateManager` (`packages/modules/Connectivity/nearby/service/java/com/android/server/nearby/managers/PowerStateManager.java`,
+lines 38-200) registers a Bluetooth `AdapterSuspendCallback` and an
+`Intent.ACTION_SHUTDOWN` receiver. `NearbyService` (`NearbyService.java`, lines
+235-240) gates them on `bluetooth.finder.offload_suspend.enabled` and
+`bluetooth.finder.offload_shutdown.enabled`. On adapter suspend or shutdown, `triggerFindingOffload()` (lines 174-190)
+retrieves ephemeral IDs from `CachedEidManager.getValidEids()`. It sends them to
+the Bluetooth finder HAL via `BluetoothFinderManager.sendEids()` and schedules
+suspend-alarm refreshes. On
+resume, `onResumed()` leaves suspend mode and refreshes EIDs from the client
+app.
+
+### 52.11.2 Scaffolded D2D Connectivity Flag
+
+`packages/modules/Connectivity/nearby/flags/d2d_connectivity.aconfig` (lines
+4-10) defines the exported flag `android.bettertogether.flags.enable_d2d_connectivity_service`.
+In Android 17 QPR2, this flag is scaffolded only; no runtime D2D connectivity
+service implementation in `nearby/` reads it yet.
+
+---
+
+## 52.12 Try It
+
+### 52.12.1 Inspect Companion Device Associations
 
 List all associations for user 0:
 
@@ -3277,14 +3482,19 @@ Association{mId=1,
   mSystemDataSyncFlags=0,
   mTransportFlags=0,
   mDeviceId=null,
+  mAssociationTokenSuffix=...1a2b,
   mPackagesToNotify=[],
   mMetadata=PersistableBundle[{}],
   mTimeMetadataSentMs=Thu Jan 01 00:00:00 GMT 1970,
   mExtraPermissions=null,
-  mRemoteAiAgentSupported=false}
+  mRemoteAiAgentSupported=false,
+  mPackageCertificateDigest=null,
+  mTrustTypes=[],
+  mRequestedTrustTypes=[],
+  mAttestationLevel=0}
 ```
 
-### 52.10.2 Create a Test Association via Shell
+### 52.12.2 Create a Test Association via Shell
 
 Create a self-managed association for testing. The user ID and package name are
 positional arguments, and each option takes an explicit value:
@@ -3298,7 +3508,7 @@ adb shell cmd companiondevice associate 0 com.example.myapp \
 There is no display-name option; the shell command hardcodes the display name
 (`"fakeDisplayName"` in `CompanionDeviceShellCommand.java`).
 
-### 52.10.3 Inspect Virtual Devices
+### 52.12.3 Inspect Virtual Devices
 
 CDM and VDM are two separate dumpable services. For CDM state, use the
 `companiondevice` service. This is the name that `CompanionDeviceManagerService`
@@ -3324,7 +3534,7 @@ name (`Context.VIRTUAL_DEVICE_SERVICE`):
 adb shell dumpsys virtualdevice
 ```
 
-### 52.10.4 Using the VirtualDeviceManager API
+### 52.12.4 Using the VirtualDeviceManager API
 
 To create a virtual device programmatically, an app needs:
 
@@ -3372,7 +3582,7 @@ VirtualTouchscreenConfig touchConfig = new VirtualTouchscreenConfig.Builder(1920
 device.createVirtualTouchscreen(touchConfig);
 ```
 
-### 52.10.5 Debugging Transport Issues
+### 52.12.5 Debugging Transport Issues
 
 To inspect active transports, run the unfiltered CDM dump -- the transport
 manager's state is one of its sections (the dump takes no sub-arguments):
@@ -3383,11 +3593,11 @@ adb shell dumpsys companiondevice
 
 There is no shell command to override the transport type. For tests, the
 `@TestApi` method `CompanionDeviceManager.overrideTransportType(int)`
-(`CompanionDeviceManager.java`, line 2310) forces the type for transports
+(`CompanionDeviceManager.java`, line 2662) forces the type for transports
 that attach later. Use `0` for default, `1` for raw (unencrypted), and `2` for
 secure. It requires the `MANAGE_COMPANION_DEVICES` permission.
 
-### 52.10.6 Inspecting Window Policy
+### 52.12.6 Inspecting Window Policy
 
 To see which activities are blocked on virtual displays:
 
@@ -3402,7 +3612,7 @@ D GenericWindowPolicyController: Virtual device activity launch disallowed
     on display 2, reason: Activity launch disallowed by policy: com.example/.SecretActivity
 ```
 
-### 52.10.7 Testing Sensor Injection
+### 52.12.7 Testing Sensor Injection
 
 Virtual sensors appear in the standard sensor list. To verify:
 
@@ -3413,7 +3623,7 @@ adb shell dumpsys sensorservice
 Virtual sensors created through VDM will show up with the device ID and
 name specified in the `VirtualSensorConfig`.
 
-### 52.10.8 Monitoring Audio Routing
+### 52.12.8 Monitoring Audio Routing
 
 To monitor audio routing changes for virtual devices:
 
@@ -3428,7 +3638,7 @@ I VirtualAudioController: Audio is playing, do not change rerouted apps
 I VirtualAudioController: The last playing app removed, delay change rerouted apps
 ```
 
-### 52.10.9 Camera Access Blocking
+### 52.12.9 Camera Access Blocking
 
 To monitor camera blocking on virtual devices:
 
@@ -3442,7 +3652,51 @@ Look for:
 D CameraAccessController: startBlocking() cameraId: 0 packageName: com.example.camera
 ```
 
-### 52.10.10 Key Source Files Reference
+---
+
+## Summary
+
+The CompanionDeviceManager and VirtualDeviceManager together form a
+comprehensive framework for multi-device Android experiences:
+
+- **CDM** handles the trust relationship: discovery, user consent, association
+  persistence, presence detection, secure transport, and data synchronization.
+  Its modular processor architecture keeps each concern isolated while the
+  `AssociationStore` provides a unified data layer with change notification.
+
+- **VDM** handles the virtual representation. It creates virtual displays with
+  fine-grained activity policies. It injects input from remote hardware and
+  routes audio to/from companion devices. It also provides virtual sensors and
+  controls camera access. The `GenericWindowPolicyController` enforces security at the
+  WindowManager level. It makes sure that only authorized activities can appear on
+  virtual surfaces.
+
+- The **transport layer** ties them together. UKEY2-encrypted channels with
+  attestation verification carry permission sync data, call metadata, task
+  handoff messages, and custom application data between paired devices.
+
+- The **security model** is layered. CDM permissions gate association creation,
+  and device profiles control role grants. Transport encryption protects data
+  in transit. Camera injection blocks unauthorized hardware access. Window
+  policies prevent sensitive activities from leaking to remote displays.
+
+- **Android 17 and QPR2 additions** broaden the framework. CDM replaces the
+  legacy trusted-device flow with `trust_pairing`, BLE OOB pairing, and HKDF
+  resumption (`devicetrust/`) feeding `CrossDeviceTrustManager`, while folding
+  `CrossDeviceSync` into `system_server`. VDM updates Computer Control
+  (`virtual/computercontrol/`) with async interactions, system-owned
+  `VirtualDevice` and accessibility proxy ownership, and `AllowlistManager` /
+  `AppInteractionAccess` integration, alongside `InputManager`'s `VirtualTouchpad`.
+  Generic Ranging adds FLP `LocationAdapter`, default-off BLE CS TAK, 802.15.4ab,
+  FiRa 4.0 DL-TDoA elevation, and UCI passthrough. Nearby adds `PowerStateManager`
+  Powered Off Finding coordination.
+
+This architecture enables use cases from smartwatch pairing to full
+desktop-class app streaming. All of them use the same foundational infrastructure.
+
+---
+
+## Key Source Files Reference
 
 For quick reference, here are all the key source files discussed in this
 chapter, organized by subsystem:
@@ -3494,17 +3748,23 @@ chapter, organized by subsystem:
 | Context sync | `frameworks/base/services/companion/java/com/android/server/companion/datatransfer/contextsync/CrossDeviceSyncController.java` |
 | Task continuity | `frameworks/base/services/companion/java/com/android/server/companion/datatransfer/continuity/TaskContinuityManagerService.java` |
 
-**Android 17 CDM Subsystems:**
+**Android 17 & QPR2 CDM Subsystems:**
 
 | File | Path |
 |------|------|
 | Action requests | `frameworks/base/services/companion/java/com/android/server/companion/actionrequest/ActionRequestProcessor.java` |
-| Trusted devices | `frameworks/base/services/companion/java/com/android/server/companion/devicetrust/TrustedDeviceProcessor.java` |
+| Trust pairing initiator | `frameworks/base/services/companion/java/com/android/server/companion/devicetrust/TrustPairingInitiatorProcessor.java` |
+| BLE OOB pairing initiator | `frameworks/base/services/companion/java/com/android/server/companion/devicetrust/BluetoothOobPairingInitiatorProcessor.java` |
+| Trust resumption | `frameworks/base/services/companion/java/com/android/server/companion/devicetrust/TrustResumptionProcessor.java` |
+| Trust key store | `frameworks/base/services/companion/java/com/android/server/companion/devicetrust/TrustKeyStore.java` |
+| Cross-device trust manager | `frameworks/base/core/java/android/app/trust/crossdevice/CrossDeviceTrustManager.java` |
+| Cross-device trust service | `frameworks/base/services/core/java/com/android/server/trust/crossdevice/primary/CrossDeviceTrustManagerService.java` |
+| CrossDeviceSync service | `frameworks/base/services/companion/java/com/android/server/companion/datatransfer/crossdevicesync/services/CrossDeviceSyncServiceImpl.java` |
 | Power exemptions | `frameworks/base/services/companion/java/com/android/server/companion/powerexemption/CompanionExemptionProcessor.java` |
 | Backup/restore | `frameworks/base/services/companion/java/com/android/server/companion/BackupRestoreProcessor.java` |
 | Shared bundle store | `frameworks/base/services/companion/java/com/android/server/companion/utils/PersistableBundleStore.java` |
 
-**VirtualDeviceManager:**
+**VirtualDeviceManager, Generic Ranging, and Nearby:**
 
 | File | Path |
 |------|------|
@@ -3512,46 +3772,12 @@ chapter, organized by subsystem:
 | Device impl | `frameworks/base/services/companion/java/com/android/server/companion/virtual/VirtualDeviceImpl.java` |
 | Window policy | `frameworks/base/services/companion/java/com/android/server/companion/virtual/GenericWindowPolicyController.java` |
 | Input controller | `frameworks/base/services/companion/java/com/android/server/companion/virtual/InputController.java` |
+| Virtual touchpad | `frameworks/base/core/java/android/hardware/input/VirtualTouchpad.java` |
 | Sensor controller | `frameworks/base/services/companion/java/com/android/server/companion/virtual/SensorController.java` |
 | Camera controller | `frameworks/base/services/companion/java/com/android/server/companion/virtual/CameraAccessController.java` |
 | Audio controller | `frameworks/base/services/companion/java/com/android/server/companion/virtual/audio/VirtualAudioController.java` |
 | Computer Control (Android 17) | `frameworks/base/services/companion/java/com/android/server/companion/virtual/computercontrol/ComputerControlSessionProcessor.java` |
-
----
-
-## Summary
-
-The CompanionDeviceManager and VirtualDeviceManager together form a
-comprehensive framework for multi-device Android experiences:
-
-- **CDM** handles the trust relationship: discovery, user consent, association
-  persistence, presence detection, secure transport, and data synchronization.
-  Its modular processor architecture keeps each concern isolated while the
-  `AssociationStore` provides a unified data layer with change notification.
-
-- **VDM** handles the virtual representation. It creates virtual displays with
-  fine-grained activity policies. It injects input from remote hardware and
-  routes audio to/from companion devices. It also provides virtual sensors and
-  controls camera access. The `GenericWindowPolicyController` enforces security at the
-  WindowManager level. It makes sure that only authorized activities can appear on
-  virtual surfaces.
-
-- The **transport layer** ties them together. UKEY2-encrypted channels with
-  attestation verification carry permission sync data, call metadata, task
-  handoff messages, and custom application data between paired devices.
-
-- The **security model** is layered. CDM permissions gate association creation,
-  and device profiles control role grants. Transport encryption protects data
-  in transit. Camera injection blocks unauthorized hardware access. Window
-  policies prevent sensitive activities from leaking to remote displays.
-
-- **Android 17 additions** broaden the framework. CDM gains persisted
-  trusted-device keys (`devicetrust/`) and consolidated
-  power exemptions (`powerexemption/`). It extends the existing action-request
-  path (`actionrequest/`, carried over from Android 16) with new result
-  constants, and it keeps association backup/restore. VDM
-  gains Computer Control sessions (`virtual/computercontrol/`). These sessions let an approved
-  agent automate apps on a virtual display under explicit per-agent consent.
-
-This architecture enables use cases from smartwatch pairing to full
-desktop-class app streaming. All of them use the same foundational infrastructure.
+| Computer Control a11y proxy | `frameworks/base/services/companion/java/com/android/server/companion/virtual/computercontrol/ComputerControlAccessibilityProxy.java` |
+| Generic Ranging FLP | `packages/modules/Uwb/ranging/service/java/com/android/server/ranging/location/LocationAdapter.java` |
+| BLE CS TAK client | `packages/modules/Uwb/ranging/service/java/com/android/server/ranging/tak/TakClient.java` |
+| Nearby power state | `packages/modules/Connectivity/nearby/service/java/com/android/server/nearby/managers/PowerStateManager.java` |

@@ -76,6 +76,7 @@ graph TB
 | `PrinterDiscoverySession.java` | Same directory | Printer discovery lifecycle |
 | `PrintManagerService.java` | `frameworks/base/services/print/java/com/android/server/print/` | System service entry point |
 | `UserState.java` | Same directory | Per-user print state management |
+| `PrintUserStateStore.java` | Same directory | Persistent per-user print cleanup state in `system_ce` |
 | `RemotePrintSpooler.java` | Same directory | Spooler process proxy |
 | `RemotePrintService.java` | Same directory | Print service process proxy |
 | `PrintSpoolerService.java` | `frameworks/base/packages/PrintSpooler/src/com/android/printspooler/model/` | Spooler-process job store |
@@ -1612,54 +1613,45 @@ Android 17 lets a print service publish a *setup* activity for a printer, in
 addition to the long-standing *info* activity. The motivating case is a printer
 that a service can discover but cannot print to until the user finishes a
 one-time setup step. Examples of such a step are claiming the printer, entering
-credentials, and installing a vendor profile. The feature is guarded by the
-`android.print.flags.enable_setup_activity` aconfig flag:
+credentials, and installing a vendor profile.
 
-```text
-# frameworks/base/core/java/android/print/flags/flags.aconfig
-flag {
-    name: "enable_setup_activity"
-    namespace: "printing"
-    description: "Enable PrintService implementations to provide a printer setup activity"
-    is_exported: true
-}
-```
+Android 17 initially guarded this feature behind the
+`android.print.flags.enable_setup_activity` aconfig flag. In Android 17 QPR2, the
+`@FlaggedApi` annotation and all runtime flag checks were removed from
+`PrinterInfo` and `PrintActivity`. The setup activity contract is now always
+enabled, while `enable_setup_activity` remains declared in
+`frameworks/base/core/java/android/print/flags/flags.aconfig`.
 
 ### 63.23.1 The setup intent on PrinterInfo
 
-`PrinterInfo` gains a nullable `mSetupIntent` (`PendingIntent`) alongside the
+`PrinterInfo` carries a nullable `mSetupIntent` (`PendingIntent`) alongside the
 existing `mInfoIntent`. A print service attaches it from
 `PrinterInfo.Builder.setSetupIntent()`:
 
 ```java
 // frameworks/base/core/java/android/print/PrinterInfo.java
-@FlaggedApi(Flags.FLAG_ENABLE_SETUP_ACTIVITY)
 public @NonNull Builder setSetupIntent(@NonNull PendingIntent setupIntent) {
     mSetupIntent = Objects.requireNonNull(setupIntent);
     return this;
 }
 ```
 
-Every field touchpoint -- the constructor, parceling, `hashCode()`, `equals()`,
-and `toString()` -- is wrapped in `if (Flags.enableSetupActivity())`. So the
-extra `PendingIntent` is read from and written to the parcel only when the flag
-is on. This keeps the wire format compatible with services compiled against the
-flag-off build. The accessor `getSetupIntent()` is deliberately marked `@hide`.
-Only the framework's own print UI is meant to launch the setup screen. A
-third-party app that gets a `PrinterInfo` through other APIs cannot start it.
+The constructor, parceling, `hashCode()`, `equals()`, and `toString()` read and
+write `mSetupIntent` unconditionally in Android 17 QPR2. The accessor
+`getSetupIntent()` is deliberately marked `@hide`. Only the framework's own
+print UI is meant to launch the setup screen. A third-party app that gets a
+`PrinterInfo` through other APIs cannot start it.
 
 ### 63.23.2 How the spooler blocks printing until setup completes
 
 The print dialog (`PrintActivity` in the spooler) treats a printer with a setup
-intent as not-yet-printable. `needsSetup()` returns true only when the flag is
-on and the selected printer carries a setup intent:
+intent as not-yet-printable. `needsSetup()` returns true whenever the selected
+printer carries a non-null setup intent:
 
 ```java
 // frameworks/base/packages/PrintSpooler/src/com/android/printspooler/ui/PrintActivity.java
 private static boolean needsSetup(PrinterInfo printer) {
-    return android.print.flags.Flags.enableSetupActivity()
-            && printer != null
-            && printer.getSetupIntent() != null;
+    return printer != null && printer.getSetupIntent() != null;
 }
 ```
 
@@ -1672,7 +1664,7 @@ required (or has completed) does the spooler fall through to `confirmPrint()`:
 ```mermaid
 flowchart TB
     PRESS["User presses Print"]
-    NEEDS{"needsSetup printer<br/>(flag on AND<br/>setupIntent != null)?"}
+    NEEDS{"needsSetup printer<br/>(setupIntent != null)?"}
     LAUNCH["startIntentSenderForResult<br/>(printer setup activity)"]
     DONE{"Setup result OK?"}
     UPDATE["onSetupActivityResult:<br/>adopt returned printer,<br/>return to dialog"]
@@ -1691,31 +1683,27 @@ A successful setup result does not spool the job directly. `onSetupActivityResul
 only adopts the printer that the setup activity returns. This may be an
 alternate printer, in case the user picks a different one during setup. The
 method then updates the print attributes from the capabilities of that printer
-and returns to the dialog. The user then
-presses Print again, and with the printer no longer needing setup, the spooler
-falls through to `confirmPrint()`.
+and returns to the dialog. The user then presses Print again, and with the
+printer no longer needing setup, the spooler falls through to `confirmPrint()`.
+In Android 17 QPR2, `com.android.printspooler.flags.setup_ui_fixes` (enabled in
+`cp3a` and `cp4a`) hardens `PrintActivity` setup-intent tracking, print button
+enablement, and destination-prompt handling.
 
 ---
 
 ## 63.24 Print Telemetry (Android 17)
 
 Android 17 adds structured statsd metrics to the print spooler so the platform
-can measure print outcomes, discovery, and UI engagement. All logging is gated
-by the `com.android.printspooler.flags.printing_telemetry` flag:
-
-```text
-# frameworks/base/packages/PrintSpooler/flags/flags.aconfig
-flag {
-  name: "printing_telemetry"
-  namespace: "printing"
-  description: "Metrics tracking final print job status, printer discovery, printer capabilities, and major UI actions."
-}
-```
+can measure print outcomes, discovery, and UI engagement. Android 17 initially
+gated this logging behind `com.android.printspooler.flags.printing_telemetry`
+and `com.android.bips.flags.printing_telemetry`. In Android 17 QPR2, both flags
+were removed, so all `Framework*` and `Bips*` statsd atoms are logged
+unconditionally.
 
 ### 63.24.1 The statsd atoms
 
 The atoms live in a dedicated extension file and are emitted by the
-`printspooler` module:
+`printspooler` and `builtinprintservice` modules:
 
 ```text
 # frameworks/proto_logging/stats/atoms/printing/printing_extension_atoms.proto
@@ -1727,7 +1715,7 @@ FrameworkAdvancedOptionsUiLaunched (1074) - advanced options opened
 
 `FrameworkPrintJob` carries these fields:
 
-- the terminal state (completed / failed / canceled)
+- the terminal state (completed / failed / canceled / abandoned)
 - color mode, media size, and horizontal/vertical DPI
 - orientation, duplex mode, and document type
 - whether the output was saved to PDF
@@ -1741,28 +1729,30 @@ more `Bips*` atoms (1075-1078) come from the built-in print service
 ### 63.24.2 Where the events are logged
 
 `PrintSpoolerService.logPrintJobFinalState()` emits a `FrameworkPrintJob` when a
-job reaches a final spooler state. It resolves the print service's UID, reads
-the optional attributes (`PrintAttributes`) and document info
-(`PrintDocumentInfo`), and hands them to an asynchronous logger:
+job reaches a final spooler state. In Android 17 QPR2, it also accepts an
+`isAbandoned` flag so dismissing the print preview (`STATE_CREATED` to
+`STATE_CANCELED`) logs `ABANDONED` (`StatsAsyncLogger.kt:276, 844-847`):
 
 ```java
 // frameworks/base/packages/PrintSpooler/src/com/android/printspooler/model/PrintSpoolerService.java
-private void logPrintJobFinalState(PrinterId printerId, PrintJobInfo printJob) {
-    if (!Flags.printingTelemetry()) {
-        return;
-    }
+private void logPrintJobFinalState(PrinterId printerId, PrintJobInfo printJob,
+        boolean isAbandoned) {
     // ... resolve serviceUId, read PrintAttributes + PrintDocumentInfo ...
     StatsAsyncLogger.INSTANCE.PrintJob(serviceUId, state, colorMode, size,
-            resolution, duplexMode, docType, savedPdf, pageCount);
+            resolution, duplexMode, docType, savedPdf, pageCount, isAbandoned);
 }
 ```
 
 The proto comments name the exact source files for each atom. `FrameworkPrintJob`
 is logged from `PrintSpoolerService.java`. `FrameworkPrinterDiscovery` is logged
 from `PrinterDiscoverySession.java`. The two UI-launch atoms are logged from
-`PrintActivity.java`. To support these atoms, Android 17 added small accessors used by the logger,
-including media-size and document-type lookups read from `PrintAttributes` and
-`PrintDocumentInfo`.
+`PrintActivity.java`.
+
+In Android 17 QPR2, `com.android.printspooler.flags.enable_additional_printing_telemetry`
+(enabled in `cp3a` and `cp4a`) populates `calling_package_uid` on
+`FrameworkMainPrintUiLaunched` (`PrintActivity.java:2348-2359`). Small accessors
+on `PrintAttributes` and `PrintDocumentInfo` supply the media-size and
+document-type fields read by the logger.
 
 ---
 
@@ -1821,10 +1811,173 @@ some users have no spooler.
 
 ---
 
+## 63.26 Print Spooler Lifecycle, UI, and Notification Updates (Android 17 QPR2)
+
+Android 17 QPR2 adds spooler memory-saving hooks, Live Update notifications,
+PDF landscape scaling fixes, and initial Compose preview scaffolding. Several
+of these paths are still staged behind release flags.
+
+### 63.26.1 Idle Spooler Auto-Unbind and Boot-Cleanup Skip
+
+Two `android.print.flags` bugfix flags reduce unnecessary `PrintSpooler`
+process bindings (`frameworks/base/core/java/android/print/flags/flags.aconfig:12-30`).
+Both flags are enabled in `trunk_staging`, but neither is enabled in `cp4a`:
+
+- **Boot cleanup skip (`skip_unneeded_print_cleanup`)**: `PrintUserStateStore`
+  (`frameworks/base/services/print/java/com/android/server/print/PrintUserStateStore.java:42-161`)
+  persists a boolean flag in `print/print_user_state.xml` under the user's
+  `system_ce` directory. When `hasPrintJobsToPrune()` is false,
+  `UserState.removeObsoletePrintJobs()` and
+  `failScheduledPrintJobsForServiceInternal()` return early without binding the
+  spooler (`UserState.java:256-258, 1212-1214`). `UserState` tracks active jobs
+  in `mActivePrintJobs`, treating `STATE_COMPLETED` and `STATE_CANCELED` as
+  terminal while retaining `STATE_FAILED` for user restarts (`UserState.java:285-300`).
+- **Idle auto-unbind (`enable_print_spooler_auto_unbind`)**: After each IPC
+  operation completes, `RemotePrintSpooler.onOperationEndLocked()` checks
+  `mActiveOperationCount == 0` and schedules `mUnbindRunnable` after
+  `UNBIND_SPOOLER_DELAY_TIMEOUT` (15,000 ms, `RemotePrintSpooler.java:87, 221-232`).
+  If no operations or active print jobs remain (`!mHasActivePrintJobs`), the
+  proxy calls `unbindLocked()` so the spooler process can exit (`RemotePrintSpooler.java:107-127`).
+
+### 63.26.2 Live Update Notifications and Job Failure Importance
+
+`NotificationController` (`frameworks/base/packages/PrintSpooler/src/com/android/printspooler/model/NotificationController.java`)
+modernizes print notifications in Android 17 QPR2:
+
+- **Live Update progress (`com.android.printspooler.flags.enable_live_update_notifications`)**:
+  Enabled in `cp4a`, this flag switches active print notifications from
+  legacy progress bars to `Notification.ProgressStyle`
+  (`NotificationController.java:324-330`). It also shows custom printer large
+  icons and posts dismissible notifications when jobs complete
+  (`NotificationController.java:132-160`). For canceled jobs,
+  `PrintSpoolerService` notifies only when `oldState` is not `STATE_CREATED` or
+  `STATE_FAILED`, after queuing or starting (`PrintSpoolerService.java:629-639`,
+  `NotificationController.java:167-195`).
+- **Failure importance (`com.android.printspooler.flags.raise_notification_importance`)**:
+  Enabled in `cp3a` and `cp4a`, this flag elevates failure notifications and
+  removes `setOngoing(true)` on failed jobs so users can dismiss them
+  (`NotificationController.java:94, 313-315, 525-541`). When
+  `enable_print_spooler_auto_unbind` is active, dismissing a failed notification
+  triggers `createCancelIntent()` to clear the failed job (`NotificationController.java:309-311`).
+
+### 63.26.3 Landscape PDF Scaling and Compose Preview Scaffolding
+
+`PdfManipulationService.applyPrintAttributes()`
+(`frameworks/base/packages/PrintSpooler/src/com/android/printspooler/renderer/PdfManipulationService.java:317-366`)
+adds a fix behind `com.android.printspooler.flags.fix_printing_to_pdf`
+(`trunk_staging` only). It updates both media box and crop box to the target
+points and computes uniform scaling. Then it aligns content to the top edge
+(respecting RTL layout) and clips to minimal margins.
+
+Android 17 QPR2 also scaffolds a Jetpack Compose replacement for
+`PrintActivity`: `PrintPreviewActivity.kt` and `PrintPreviewViewModel.kt`
+(`frameworks/base/packages/PrintSpooler/src/com/android/printspooler/ui/`).
+In `AndroidManifest.xml:74, 90`, `PrintPreviewActivity` is gated off by
+default behind `com.android.printspooler.flags.new_print_preview`. A separate
+`RELEASE_INTEGRATED_PRINTSERVICE_ENABLED` build flag
+(`build/release/flag_declarations/RELEASE_INTEGRATED_PRINTSERVICE_ENABLED.textproto:1-7`)
+also defaults to `false`.
+
+---
+
+## 63.27 BuiltInPrintService Updates (Android 17 QPR2)
+
+The platform's default IPP print service (`packages/services/BuiltInPrintService`)
+updates cleartext network configuration, photo media selection, and print flags
+in Android 17 QPR2.
+
+### 63.27.1 Network Security Configuration Migration
+
+To align with Android 17's deprecation of `android:usesCleartextTraffic`,
+`packages/services/BuiltInPrintService/AndroidManifest.xml:43` replaces
+`android:usesCleartextTraffic="true"` with
+`android:networkSecurityConfig="@xml/network_security_config"`. The referenced
+file permits cleartext traffic for local network IPP printers:
+
+```xml
+<!-- packages/services/BuiltInPrintService/res/xml/network_security_config.xml -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
+```
+
+### 63.27.2 Photo Media-Type Selection via `media-col-ready`
+
+Behind `com.android.bips.flags.use_media_col_ready`
+(`packages/services/BuiltInPrintService/flags/flags.aconfig:4-9`, enabled as
+`READ_ONLY` in `cp4a`), `BuiltInPrintService` inspects loaded printer trays
+before printing photos:
+
+1. **Native IPP parsing**: `ippstatus_capabilities.c:72` requests
+   `media-col-ready`, and `parse_getMediaSupported()`
+   (`jni/ipphelper/ipphelper.c:1037-1149`) extracts `(mediaSize, mediaType)`
+   pairs across sheet and roll sources into `printer_capabilities_t`.
+2. **JNI marshaling**: `_convertPrinterCaps_to_Java()`
+   (`jni/lib/wprintJNI.c:1006-1036`) populates
+   `LocalPrinterCapabilities.mMediaColReadySizeTypePairs`
+   (`MediaColReadySizeTypePair[]`, `LocalPrinterCapabilities.java:57`).
+3. **Photo selection**: `StartJobTask.getMediaTypeNew()`
+   (`StartJobTask.java:368-392`) first checks `supportedMediaTypes` for
+   `MEDIA_TYPE_AUTO` and returns `"auto"` when supported. Otherwise, when
+   `mDocInfo.getContentType()` is `PrintDocumentInfo.CONTENT_TYPE_PHOTO`
+   (`StartJobTask.java:351-358`), it calls
+   `MediaTypeUtil.getMediaTypeForPhoto()`
+   (`src/com/android/bips/util/MediaTypeUtil.kt:164-181`). That helper filters
+   loaded pairs by `mediaSize` and delegates multi-type choices to
+   `getPreferredMediaType()` (`MediaTypeUtil.kt:150-162`).
+   `getPreferredMediaType()` checks `preferredPhotoOrder` first, then falls
+   back through cardstock, stationery, labels, envelope, and transparency lists.
+   If no pair matches, `getMediaTypeNew()` falls back to `getMediaTypeOld()`
+   (`StartJobTask.java:395-412`).
+
+### 63.27.3 Graduated Flags
+
+In Android 17 QPR2, `BuiltInPrintService` removes three graduated flags from
+`packages/services/BuiltInPrintService/flags/flags.aconfig`:
+`enable_print_debug_option`, `printing_telemetry`, and `mopria_26q2_fixes`.
+Their behaviors now run unconditionally, leaving `use_media_col_ready` as the
+only declared flag in that file.
+
+---
+
+## 63.28 Data Leak Prevention Printing Checks (Android 17 QPR2)
+
+Android 17 QPR2 introduces the `@SystemApi` surface for checking print jobs
+against Data Leak Prevention (DLP) policies, though enforcement remains
+scaffolded and off by default. Everything sits behind
+`android.app.dataleakprevention.flags.enable_data_leak_prevention`
+(`frameworks/base/core/java/android/app/dataleakprevention/flags.aconfig:4-10`),
+which is absent from `cp4a` and `trunk_staging` and defaults to disabled.
+
+The API and system-server plumbing span four components:
+
+- **`TransferAction.ACTION_TYPE_PRINT`**: Defined with value `3`
+  (`frameworks/base/core/java/android/app/admin/dataleakprevention/TransferAction.java:72`).
+  Its documentation specifies that DLP printing rules match a `SourceMatcher`
+  and `EnforcementAction`, while `DestinationMatcher` rules are ignored.
+- **`DataLeakPreventionManager.checkPrintingAction()`**: A `@SystemApi`,
+  `@UserHandleAware` method requiring `Manifest.permission.CHECK_DATA_LEAK_PREVENTION`
+  (`DataLeakPreventionManager.java:196-206`). It forwards `PrintJobInfo` and
+  the context user ID over `IDataLeakPreventionManager.checkPrintingAction()`
+  (`IDataLeakPreventionManager.aidl:40-41`).
+- **`DataLeakPreventionService.checkPrintingAction()`**: Enforces
+  `CHECK_DATA_LEAK_PREVENTION` (`DataLeakPreventionService.java:255-260`) and
+  delegates to `DataLeakPreventionManagerInternal.checkPrintingAction()`
+  (`DataLeakPreventionManagerInternal.java:270-271`).
+- **Scaffolded stub status**: In Android 17 QPR2,
+  `DataLeakPreventionManagerInternalImpl.checkPrintingAction()`
+  (`DataLeakPreventionService.java:715-719`) returns
+  `new DataLeakPreventionVerdictAllow()` unconditionally (`TODO` stub). Neither
+  `PrintManagerService` nor `PrintSpooler` calls it yet. Enterprise print
+  blocking in production still relies on `UserManager.DISALLOW_PRINTING`
+  (Section 63.20.3).
+
+---
+
 ## Try It
 
-Use a device or emulator running Android 17 to observe the print framework in
-action.
+Use a device or emulator running Android 17 QPR2 to observe the print framework
+in action.
 
 1. **Inspect live print state.** Open any app with print support (Chrome, Files,
    Photos), start a print, then dump the framework state:
@@ -1835,13 +1988,11 @@ action.
    ```
 
    Note the per-user `UserState` sections, the installed and active print
-   services, and any cached print jobs. On a device with secondary users,
-   confirm that the command does not fail. This is true even though the spooler may be absent on some
-   users (Section 63.25).
+   services, and any cached print jobs. On a multi-user device, confirm the
+   command succeeds even when a user lacks the spooler (Section 63.25).
 
 2. **Watch the disabled-services model.** List the print services, then toggle
-   one in Settings and re-read the secure setting that actually persists the
-   choice:
+   one in Settings and re-read the secure setting that persists the choice:
 
    ```bash
    adb shell settings get secure disabled_print_services
@@ -1855,7 +2006,7 @@ action.
    logging on compile-time `DEBUG = false` constants (Section 63.21.2). So
    `setprop log.tag.*` does not help. Instead, poll `dumpsys print` while the
    job progresses. Watch the state field of the cached job change. Also watch
-   the messages that reach logcat unconditionally:
+   messages that reach logcat unconditionally:
 
    ```bash
    adb shell dumpsys print | grep -A3 "print jobs"
@@ -1865,24 +2016,24 @@ action.
    On a self-built image, flip `DEBUG` to `true` in `UserState.java` and
    `RemotePrintSpooler.java` to log every state transition.
 
-4. **Toggle the new flags.** Inspect the Android 17 print flags and their state:
+4. **Inspect Android 17 QPR2 print flags.** Check which printing aconfig flags
+   are enabled on the running build:
 
    ```bash
-   adb shell device_config get printing android.print.flags.enable_setup_activity
-   adb shell device_config get printing com.android.printspooler.flags.printing_telemetry
+   adb shell aflags list | grep printing
    ```
 
-   The `DeviceConfig` keys for aconfig flags are qualified by their aconfig
-   package (`android.print.flags` and `com.android.printspooler.flags`). On
-   recent builds, `adb shell aflags list | grep printing` shows both flags with
-   their current state.
-
-   With `printing_telemetry` on, complete a print and confirm a `FrameworkPrintJob`
-   atom is logged (Section 63.24).
+   Look for `com.android.bips.flags.use_media_col_ready` and
+   `com.android.printspooler.flags.enable_live_update_notifications` in `cp4a`
+   builds. On `trunk_staging` builds, check
+   `android.print.flags.enable_print_spooler_auto_unbind` and
+   `android.print.flags.skip_unneeded_print_cleanup` as well. Because
+   `printing_telemetry` graduated in QPR2, dismissing the print preview logs an
+   `ABANDONED` `FrameworkPrintJob` atom unconditionally (Section 63.24).
 
 5. **Implement a minimal print service.** Build a `PrintService` subclass that
-   reports a single fake printer in `onCreatePrinterDiscoverySession()` and
-   completes jobs in `onPrintJobQueued()`. Attach a setup intent with
+   reports a fake printer in `onCreatePrinterDiscoverySession()` and completes
+   jobs in `onPrintJobQueued()`. Attach a setup intent with
    `PrinterInfo.Builder.setSetupIntent()`. Watch the print dialog block on
    setup before the job is allowed (Section 63.23).
 
@@ -1913,16 +2064,20 @@ including binding lifecycle, timeouts, crash recovery, and deferred command
 queuing. The multi-user architecture ensures complete isolation between
 users while sharing the underlying framework infrastructure.
 
-Android 17 refines several of these layers. Print services can now publish a
-per-printer setup activity (`enable_setup_activity`), which the spooler launches
-to block printing until the user finishes setup.
+Android 17 and 17 QPR2 refine several of these layers. Print services can
+publish a per-printer setup activity (`PrinterInfo.Builder.setSetupIntent()`),
+which graduated to always-on in QPR2. Telemetry also graduated in QPR2, logging
+statsd atoms unconditionally and recording `ABANDONED` preview dismissals.
+The spooler is no longer preinstalled on every user, so `dumpsys print` checks
+package installation first. `PrintManager.print()` returns `null` instead of
+leaking `ActivityNotFoundException` when no dialog activity exists.
 
-A new telemetry layer
-(`printing_telemetry`) emits structured statsd atoms for job outcomes, printer
-discovery, and print-dialog engagement. The persisted service state continues to
-track the *disabled* set in `Settings.Secure.DISABLED_PRINT_SERVICES`, with the
-legacy enabled-list setting surviving only as a one-time migration input.
-The spooler is no longer preinstalled on every user. So framework code such
-as `dumpsys print` now guards spooler access with an install check. Also,
-`PrintManager.print()` returns `null` instead of leaking
-`ActivityNotFoundException` when the dialog activity cannot be resolved.
+In QPR2, `NotificationController` adds Live Update `ProgressStyle`
+notifications and elevated failure alerts, while `RemotePrintSpooler` and
+`PrintUserStateStore` stage idle auto-unbind and boot-cleanup optimizations in
+`trunk_staging`. `BuiltInPrintService` migrates cleartext traffic to a
+`networkSecurityConfig` XML file and selects photo media types from IPP
+`media-col-ready` attributes. `DataLeakPreventionManager.checkPrintingAction()`
+adds `@SystemApi` plumbing behind an off-by-default flag, though its service
+implementation remains a stub while `UserManager.DISALLOW_PRINTING` enforces
+enterprise policy.

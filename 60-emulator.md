@@ -691,6 +691,23 @@ network types as configured in the product makefile:
 PRODUCT_VENDOR_PROPERTIES += ro.telephony.default_network=33
 ```
 
+In Android 17 QPR2, the Goldfish radio HAL adds Dual-SIM Dual-Standby (DSDS)
+and eSIM probing support:
+
+- **Dual-SIM profiles**: `device/generic/goldfish/product/generic.mk:130-131`
+  installs `iccprofile_for_sim1.xml` alongside `iccprofile_for_sim0.xml`.
+
+- **First-port vsock parsing and virtio-console fallback**:
+  `device/generic/goldfish/hals/radio/main.cpp:283-295` guards
+  `ro.boot.modem_simulator_ports` with `#ifdef ON_CUTTLEFISH`. It uses
+  `std::strtol` to parse only the first port from a comma-separated string
+  (such as `"9600,9601"`). It falls back to `vendor.qemu.vport.modem`
+  (`lines 296-299`) and calls `cfmakeraw()` on TTY channels (`lines 254-266`).
+
+- **eSIM ATR and EID queries**: `AtQueryHelper.cpp:32-57` and `atCmds.h:71-72`
+  query `AT+CATR` and `AT+CEID` so `RadioConfig::getSimSlotsStatus()`
+  (`RadioConfig.cpp:92-97`) populates mock ATR and EID values.
+
 #### 60.2.3.6 Fingerprint HAL
 
 **Location:** `device/generic/goldfish/hals/fingerprint/`
@@ -728,8 +745,12 @@ scanner that triggers authentication events through this HAL.
 **Location:** `device/generic/goldfish/hals/hwc3/`
 
 The hardware composer HAL has the richest implementation of all the
-emulator HALs. It supports four composition backends, selected in
-`Device::getComposer` (`device/generic/goldfish/hals/hwc3/Device.cpp`):
+emulator HALs. In Android 17 QPR2, `android.hardware.graphics.composer3-service.ranchu`
+targets Composer3 V6 (`android.hardware.graphics.composer3-V6-ndk` in
+`device/generic/goldfish/hals/hwc3/Android.bp:38`) and implements
+`ComposerClient::getDisplayKnownVsyncSample()` (`ComposerClient.cpp:715-722`,
+returning `HWC3::Error::Unsupported`). It supports four composition backends,
+selected in `Device::getComposer` (`device/generic/goldfish/hals/hwc3/Device.cpp`):
 HostFrameComposer, GuestFrameComposer, ClientFrameComposer, and
 NoOpFrameComposer. The two main ones are:
 
@@ -738,6 +759,12 @@ NoOpFrameComposer. The two main ones are:
 
 2. **GuestFrameComposer** -- performs composition within the guest using DRM
    (Direct Rendering Manager) and libyuv.
+
+In `Display::setPowerMode()` (`device/generic/goldfish/hals/hwc3/Display.cpp:694-711`),
+Goldfish forwards display power mode transitions to the host via
+`rcEnc->rcSetDisplayPowerMode()` when `rcEnc->hasHWCDisplayPowerMode()` is true.
+On Cuttlefish, it writes `VIRTUAL_DEVICE_DISPLAY_POWER_MODE_CHANGED` to
+`/dev/kmsg`.
 
 The host frame composer uses the gfxstream protocol to send composition
 commands to the emulator process:
@@ -1042,15 +1069,27 @@ PRODUCT_PACKAGES += \
     android.hardware.health-service.example \
     android.hardware.health.storage-service.default \
     android.hardware.lights-service.example \
-    com.android.hardware.neuralnetworks \
     com.android.hardware.power \
     com.android.hardware.thermal \
     com.android.hardware.vibrator
 ```
 
-These are minimal implementations that satisfy CTS requirements. They do not
-perform real hardware operations but provide the AIDL service interfaces
-that the framework expects.
+These minimal implementations satisfy CTS requirements. They provide the AIDL
+service interfaces that the framework expects without real hardware operations.
+In Android 17 QPR2, Goldfish removes the NNAPI HAL (`com.android.hardware.neuralnetworks`)
+from `device/generic/goldfish/product/generic.mk:279-288`.
+
+Android 17 QPR2 also updates Goldfish HAL and feature declarations in
+`device/generic/goldfish/product/generic.mk` and `versions.mk`:
+
+- **Bluetooth Channel Sounding**: Installs
+  `android.hardware.bluetooth.ranging-service.default` (`generic.mk:169`) and
+  `android.hardware.bluetooth_le.channel_sounding.xml` (`generic.mk:360`).
+
+- **Graphics and API level**: Advertises Vulkan 1.4
+  (`android.hardware.vulkan.version-1_4.xml`, `generic.mk:369`), OpenGL ES AEP
+  (`android.hardware.opengles.aep.xml`, `generic.mk:372`), and sets
+  `PRODUCT_SHIPPING_API_LEVEL := 37` (`versions.mk:16`).
 
 **Conditional Package Selection:**
 
@@ -1340,17 +1379,20 @@ control encoder. From
 `device/generic/goldfish/hals/hwc3/DisplayFinder.cpp`:
 
 ```cpp
-// Source: device/generic/goldfish/hals/hwc3/DisplayFinder.cpp
-static uint32_t getVsyncHzFromProperty() {
+// Source: device/generic/goldfish/hals/hwc3/DisplayFinder.cpp:30-44
+uint32_t getVsyncHzFromProperty() {
     static constexpr const auto kVsyncProp = "ro.boot.qemu.vsync";
-    const auto vsyncProp =
-        ::android::base::GetProperty(kVsyncProp, "");
 
-    uint64_t vsyncPeriod;
-    if (!::android::base::ParseUint(vsyncProp, &vsyncPeriod)) {
-        return 60;  // default 60 Hz
+    const auto vsyncProp = ::android::base::GetProperty(kVsyncProp, "60");
+    DEBUG_LOG("%s: prop value is: %s", __FUNCTION__, vsyncProp.c_str());
+
+    uint64_t vsyncHz;
+    if (!::android::base::ParseUint(vsyncProp, &vsyncHz) || vsyncHz == 0) {
+        ALOGE("%s: failed to parse vsync frequency '%s', returning default 60",
+              __FUNCTION__, vsyncProp.c_str());
+        return 60;
     }
-    return static_cast<uint32_t>(vsyncPeriod);
+    return static_cast<uint32_t>(vsyncHz);
 }
 
 HWC3::Error findGoldfishPrimaryDisplay(
@@ -1394,7 +1436,9 @@ The display finder queries the host for:
 
 When the host supports multiple display configurations (multi-config mode),
 the display finder enumerates all available configurations and presents them
-to SurfaceFlinger through the HWC3 interface.
+to SurfaceFlinger through the HWC3 interface. Both `findGoldfishPrimaryDisplay()`
+(`DisplayFinder.cpp:51`) and `findGoldfishSecondaryDisplays()` (`DisplayFinder.cpp:159`)
+call `getVsyncHzFromProperty()`, so secondary displays honor `ro.boot.qemu.vsync`.
 
 ### 60.3.4 The Audio Write Thread
 
@@ -1643,10 +1687,11 @@ radio HAL via AT commands. The emulator supports:
 SIM profiles are pre-configured:
 
 ```makefile
-# Source: device/generic/goldfish/product/generic.mk
+# Source: device/generic/goldfish/product/generic.mk:127-132
 PRODUCT_COPY_FILES += \
     device/generic/goldfish/hals/radio/data/apns-conf.xml:$(TARGET_COPY_OUT_VENDOR)/etc/apns/apns-conf.xml \
     device/generic/goldfish/hals/radio/data/iccprofile_for_sim0.xml:data/misc/modem_simulator/iccprofile_for_sim0.xml \
+    device/generic/goldfish/hals/radio/data/iccprofile_for_sim1.xml:data/misc/modem_simulator/iccprofile_for_sim1.xml \
     device/generic/goldfish/hals/radio/data/numeric_operator.xml:data/misc/modem_simulator/etc/modem_simulator/files/numeric_operator.xml \
 ```
 
@@ -1729,6 +1774,27 @@ The gralloc HAL creates host-side GPU resources ("color buffers") through the
 render control encoder, as shown in section 60.2.3.8. This allows efficient
 zero-copy rendering where the guest composes frames that are directly displayed
 by the emulator's window.
+
+In Android 17 QPR2, Gfxstream (`hardware/google/gfxstream`) and Mesa3D
+(`external/mesa3d`) add several transport and Vulkan updates:
+
+- **Display power mode control**: `hardware/google/gfxstream/host/render_control.cpp:1400-1417`
+  and `renderControl_opcodes.h:92` add `rcSetDisplayPowerMode` (`OP_rcSetDisplayPowerMode`)
+  and `rcGetDisplayPowerMode` commands.
+
+- **Protected memory and feature metadata**: `host/features/include/gfxstream/host/features.h:89-115,441-451`
+  adds `U32FeatureInfo`, `VulkanVersionFeatureInfo` (`GuestVulkanMaxApiVersion`),
+  and `VulkanProtectedMemoryEmulation`. `vk_emulated_physical_device_queue.cpp:41-53`
+  and `vk_decoder_global_state.cpp:2057` expose `VK_QUEUE_PROTECTED_BIT` and
+  `VK_EXT_pipeline_protected_access` when emulation is enabled.
+
+- **Vulkan 1.4.350 and macOS Metal host builds**: `third_party/vulkan/include/vulkan/vulkan_core.h:69`
+  updates headers to `VK_HEADER_VERSION 350`. Meson (`meson.build:86`), CMake
+  (`CMakeLists.txt:103`), and Bazel (`build_variables.bzl:46`) add
+  `VK_USE_PLATFORM_METAL_EXT` for macOS host builds.
+
+- **Mesa3D guest format mapping**: `external/mesa3d/src/gfxstream/guest/vulkan_enc/vk_format_info.h:42-44`
+  maps `DRM_FORMAT_ARGB8888` and `DRM_FORMAT_XRGB8888` to `VK_FORMAT_B8G8R8A8_UNORM`.
 
 ---
 
@@ -1991,19 +2057,16 @@ to boot. Additional modules loaded later include:
 
 ### 60.5.4 Kernel Version Selection
 
-In Android 17 the Cuttlefish kernel version is no longer a single hard-coded
-value. `device/google/cuttlefish/shared/BoardConfig.mk` defines a default and
-then selects per-product, with several targets reading their version from
-release-config variables:
+In Android 17 QPR2, `device/google/cuttlefish/shared/BoardConfig.mk` bumps
+`DEFAULT_TARGET_KERNEL_USE` to `6.18` and drops the legacy
+`CLOCKWORK_EMULATOR_PRODUCT` branch:
 
 ```makefile
-# Source: device/google/cuttlefish/shared/BoardConfig.mk
-DEFAULT_TARGET_KERNEL_USE := 6.12
+# Source: device/google/cuttlefish/shared/BoardConfig.mk:25-39
+DEFAULT_TARGET_KERNEL_USE := 6.18
 
 ifneq (,$(findstring cf_gwear_arm,$(PRODUCT_NAME)))
 TARGET_KERNEL_USE ?= 6.6
-else ifeq (true,$(CLOCKWORK_EMULATOR_PRODUCT))
-TARGET_KERNEL_USE ?= 6.1
 else ifneq (,$(findstring x86_tv,$(PRODUCT_NAME)))
 TARGET_KERNEL_USE ?= 6.1
 else ifneq (,$(filter cf_x86_64_desktop,$(PRODUCT_NAME)))
@@ -2017,12 +2080,12 @@ TARGET_KERNEL_USE ?= $(DEFAULT_TARGET_KERNEL_USE)
 endif
 ```
 
-The default for a generic phone target is 6.12. Older form factors are pinned
-to long-term kernels (Wear OS on 6.6, the clockwork emulator and x86 TV on 6.1).
-The most interesting case is the **desktop** target. It reads its version and
-directory from `RELEASE_KERNEL_CUTTLEFISH_*` release-config variables. Then it
-sources its kernel and modules from a separate desktop-specific tree rather
-than the shared prebuilts.
+The default for a generic phone target is `6.18`. Older form factors stay
+pinned to long-term kernels (Wear OS on `6.6` and x86 TV on `6.1`). On `arm64`,
+`shared/BoardConfig.mk:141-144` also stages `pkvm_iommu_temp.ko` in
+`BOARD_VENDOR_RAMDISK_KERNEL_MODULES` to support nested pKVM. The **desktop**
+target reads its version and directory from `RELEASE_KERNEL_CUTTLEFISH_*`
+release-config variables and uses a desktop-specific kernel tree.
 
 Note that the `filter` guards below match the
 non-AOSP product names `cf_x86_64_desktop` / `cf_arm64_desktop` exactly. So
@@ -2126,7 +2189,7 @@ graph TB
 | Multi-instance | Multiple processes | `launch_cvd --num_instances=N` |
 | OTA updates | Not supported | A/B updates supported |
 | Snapshotting | QEMU snapshots | Not a primary feature |
-| Form factors | Phone, Tablet, Foldable, Wear, TV | Phone, Foldable, Tablet (pc), TV, Auto, Wear, Desktop |
+| Form factors | Phone, Tablet, Foldable, Wear, TV | Phone, Foldable, TV, Auto, Wear, Desktop |
 | Architecture | x86_64, ARM64, RISC-V | x86_64, ARM64, RISC-V |
 
 ### 60.6.3 Cuttlefish Device Targets
@@ -2153,31 +2216,38 @@ the Android 17 tree are:
 | `vsoc_riscv64/` | RISC-V 64-bit |
 | `vsoc_riscv64_minidroid/` | Minimal RISC-V |
 
-The form factors fan out from those directories. In Android 17 the catalog has
-grown well past the phone/tablet pair. The `aosp_cf_*` product list now
-spans phone, foldable, tablet (`pc`), TV, Wear, Automotive (several `auto_*`
-layouts), and the new **desktop** target:
+The form factors fan out from those directories. In Android 17 QPR2,
+`aosp_cf_x86_64_pc` is removed (`device/google/cuttlefish/AndroidProducts.mk`).
+The `aosp_cf_*` product list spans phone, foldable, TV, Wear, Automotive
+(several `auto_*` layouts), and **desktop**:
 
 | Product | Device dir | Notes |
 |---------|-----------|-------|
 | `aosp_cf_x86_64_phone` | `vsoc_x86_64/phone/` | The canonical CI reference target |
 | `aosp_cf_x86_64_foldable` | `vsoc_x86_64_only/phone/` | `aosp_cf_foldable.mk` overlay |
-| `aosp_cf_x86_64_pc` | `vsoc_x86_64_only/pc/` | Large-screen / tablet layout |
 | `aosp_cf_x86_64_tv` | `vsoc_x86_64_only/tv/` | Android TV |
 | `aosp_cf_x86_64_wear` | `vsoc_x86_64_only/wear/` | Wear OS |
-| `aosp_cf_x86_64_auto` (+ `auto_md`, `auto_mdnd`, `auto_dd`, `auto_portrait`, ...) | `vsoc_x86_64_only/auto*/` | Automotive, multi-display variants |
-| `aosp_cf_x86_64_desktop` | `vsoc_x86_64_only/desktop/` | New in Android 17 |
+| `aosp_cf_x86_64_auto` (+ `auto_md`, `auto_mdnd`, `auto_dd`, `auto_portrait`, ...) | `vsoc_x86_64_only/auto*/` | Automotive; inherits `sdv_ivi.mk` when `RELEASE_CAR_SDV_ENABLE_INTEGRATION=true` |
+| `aosp_cf_x86_64_desktop` | `vsoc_x86_64_only/desktop/` | Desktop form factor (aligned in QPR2) |
 | `aosp_cf_arm64_phone` / `aosp_cf_arm64_auto` | `vsoc_arm64*/` | ARM equivalents |
 | `aosp_cf_riscv64_phone` / `_wear` / `_slim` | `vsoc_riscv64*/` | RISC-V |
 
-#### The desktop target (Android 17)
+#### The desktop target (Android 17 and QPR2)
 
-`aosp_cf_x86_64_desktop` is a notable Android 17 addition. Its product makefile
-`device/google/cuttlefish/vsoc_x86_64_only/desktop/aosp_cf.mk` inherits a
-desktop-specific vendor stack
-(`device/google/cuttlefish/shared/desktop/common_x86.mk` and
-`aosp_device_vendor.mk`) and sets `PRODUCT_MODEL := Cuttlefish AOSP x86_64
-Desktop`. Two things set it apart from the handheld targets:
+`aosp_cf_x86_64_desktop` was added in Android 17 and aligned with standard
+desktop makefiles in QPR2. Its product makefile
+`device/google/cuttlefish/vsoc_x86_64_only/desktop/aosp_cf.mk` inherits
+`device/google/cuttlefish/shared/desktop/common_x86.mk` and
+`aosp_device_vendor.mk`. It sets `PRODUCT_MODEL := Cuttlefish AOSP x86_64
+Desktop`, installs `DocumentsUIDesktopCuttlefishOverlay` and
+`MediaProviderDesktopCuttlefishOverlay` (`aosp_cf.mk:67-69`), and models an
+external webcam (`shared/desktop/aosp_device_vendor.mk:34-35`).
+
+`device/google/cuttlefish/shared/desktop/common.mk` inherits `desktop_common.mk`
+and `desktop_system.mk` instead of handheld makefiles. It enables HSUM
+(`PRODUCT_USE_HSUM := true`, line 28) and adds `Launcher3QuickStep` (line 110).
+`shared/desktop/config_desktop.json` also adds a `dock` button alongside
+`open_lid` and `close_lid`.
 
 ```makefile
 # Source: device/google/cuttlefish/vsoc_x86_64_only/desktop/aosp_cf.mk
@@ -2224,7 +2294,7 @@ Cuttlefish includes an extensive suite of host-side tools under
 | `secure_env/` | Security environment (KeyMint, Gatekeeper, TPM) |
 | `sensors_simulator/` | Sensor simulation |
 | `vhost_user_input/` | vhost-user input device backend |
-| `casimir_control_server/` | NFC (Casimir) control |
+| `casimir_control_server/` | Migrated stub (redirects to `launch_cvd` / `cvd create`) |
 | `jcardsim/` | Java Card simulator for secure element / eSIM |
 | `health/` | Device health monitoring |
 | `host_bugreport/` | Bug report collection |
@@ -2233,13 +2303,14 @@ Cuttlefish includes an extensive suite of host-side tools under
 | `powerbtn_cvd/` | Power button simulation |
 | `powerwash_cvd/` | Factory reset simulation |
 | `cvd_send_sms/` | SMS injection |
-| `cvd_update_location/` / `cvd_import_locations/` | Location update injection |
+| `cvd_update_location/` | Location update injection |
 
 Note the host-tooling story shifted significantly. The orchestrating `cvd`
-front-end and the Debian packaging no longer live in the AOSP `device/google/cuttlefish`
-tree; they were moved to the separate `github.com/google/android-cuttlefish`
-repository. The first lines of `device/google/cuttlefish/README.md` now point
-developers there:
+front-end, Debian packaging, and `adb_connector` moved to the separate
+`github.com/google/android-cuttlefish` repository. Several migrated helpers
+(`console_forwarder`, `casimir_control_server`, `cvd_import_locations`,
+`tcp_connector`, and `vhost_user_input`) remain as stubs in AOSP. The first
+lines of `device/google/cuttlefish/README.md` point developers there:
 
 ```
 # Source: device/google/cuttlefish/README.md
@@ -2574,7 +2645,7 @@ as `/dev/hvcN` in the guest. In Android 17 the map grew to 20 ports
 the PCI device IDs stay stable:
 
 ```cpp
-// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp:769-945
+// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp:783-962
 ```
 
 | Port | Guest Device | Host Endpoint | Purpose |
@@ -2592,7 +2663,7 @@ the PCI device IDs stay stable:
 | `/dev/hvc10` | OEMLock | OEMLock daemon | OEM bootloader unlock |
 | `/dev/hvc11` | KeyMint | `secure_env` daemon | Rust KeyMint HAL |
 | `/dev/hvc12` | NFC | NFC daemon | NFC emulation |
-| `/dev/hvc13` | (vacant) | sink | Reserved for future use |
+| `/dev/hvc13` | Weaver | `secure_env` daemon | Rust Weaver TA channel |
 | `/dev/hvc14` | MCU control | MCU daemon | Microcontroller control |
 | `/dev/hvc15` | MCU UART | MCU daemon | Microcontroller serial |
 | `/dev/hvc16` | Ti50 TPM | TPM daemon | TPM FIFO commands |
@@ -2600,10 +2671,11 @@ the PCI device IDs stay stable:
 | `/dev/hvc18` | Sensors control | `sensors_simulator` | Sensor enable/config commands |
 | `/dev/hvc19` | Sensors data | `sensors_simulator` | Sensor sample stream |
 
-Two changes stand out versus earlier releases. The single sensors port that
-used to sit at `/dev/hvc13` has been split into a **control** channel
-(`/dev/hvc18`) and a **data** channel (`/dev/hvc19`). Also, `/dev/hvc13` is now
-explicitly left vacant (a comment in the source marks it "feel free to use").
+Two updates stand out in Android 17 and QPR2. The single sensors port that used
+to sit at `/dev/hvc13` split into a **control** channel (`/dev/hvc18`) and a
+**data** channel (`/dev/hvc19`). In QPR2, `/dev/hvc13` now carries the **Weaver**
+channel (`weaver_fifo_vm.out` and `weaver_fifo_vm.in` in
+`crosvm_manager.cpp:914-917`).
 
 Each HVC port is backed by either a pipe or a Unix socket on the host side. The
 builder exposes four helpers, all of which take string FIFO/socket paths:
@@ -2746,6 +2818,7 @@ device/google/cuttlefish/guest/hals/
 ├── audio/           # virtio-snd / audio server
 ├── bluetooth/       # HVC -> root_canal simulator
 ├── camera/          # vsock -> host camera streaming
+├── codec2/          # vendor Codec2 HEVC HAL (new in QPR2)
 ├── confirmationui/  # HVC -> Trusty integration
 ├── gatekeeper/      # HVC -> secure_env daemon
 ├── gralloc/         # Graphics buffer allocation
@@ -2760,8 +2833,9 @@ device/google/cuttlefish/guest/hals/
 ├── oemlock/         # HVC -> OEM unlock
 ├── secure_element/  # eSIM / secure chip access
 ├── vehicle/         # vsock -> automotive VHAL
-├── virtio_media/    # virtio-media V4L2 camera/codec provider
-└── vulkan/          # Graphics support
+├── virtio_media/    # virtio-media V4L2 camera provider
+├── vulkan/          # Graphics support
+└── weaver/          # HVC -> secure_env Weaver TA (Rust, new in QPR2)
 ```
 
 One entry is newly gone in this release. The dedicated `ril/` HAL directory
@@ -2772,8 +2846,8 @@ reaches the host `modem_simulator` over the TCP/vsock ports advertised in
 There is also no `sensors/` directory here,
 but that is much older news. The Cuttlefish guest sensors HAL was deleted
 back in 2019. The sensors bridge is driven from the host `sensors_simulator` over the `/dev/hvc18` and `/dev/hvc19` ports described
-above. The Android 17 additions of note are the **`npu/`** scheduling HAL
-and the **`virtio_media/`** provider.
+above. The Android 17 additions include **`npu/`**, **`virtio_media/`**
+(V4L2 camera provider in QPR2), **`codec2/`** (QPR2), and **`weaver/`** (QPR2).
 
 Each guest HAL typically reads/writes a virtio-console device (`/dev/hvcN`)
 or establishes a vsock connection to its host-side counterpart. The HAL
@@ -2829,29 +2903,60 @@ use lights::LightsService;
 ### 60.6.16 Host Microservice Orchestration
 
 Cuttlefish runs as a collection of host processes orchestrated by `launch_cvd`
-and `run_cvd`. `device/google/cuttlefish/host/commands/` contains roughly 45
-host-tool directories. A given instance spins up the subset its configuration
-requires (the VMM plus the display, modem, GNSS, sensor, security, logging, and
-input daemons):
+and `run_cvd`. `device/google/cuttlefish/host/commands/` contains 43 host-tool
+directories, though several migrated tools (`casimir_control_server`,
+`console_forwarder`, `cvd_import_locations`, `tcp_connector`, and
+`vhost_user_input`) are stubs. A given instance spins up the subset its
+configuration requires (the VMM plus the display, modem, GNSS, sensor,
+security, logging, and input daemons):
+
+#### Cuttlefish host microservice process tree
 
 ```mermaid
 graph TB
-    LAUNCH["launch_cvd<br/>Orchestrator"]
-    LAUNCH --> ASSEMBLE["assemble_cvd<br/>Disk assembly & config"]
-    LAUNCH --> RUN["run_cvd<br/>VM runtime manager"]
+    subgraph HOST["Cuttlefish Host Processes"]
+        direction LR
+        LAUNCH["launch_cvd<br/>Orchestrator"]
+        LAUNCH --> ASSEMBLE["assemble_cvd<br/>Disk assembly & config"]
 
-    RUN --> CROSVM["crosvm<br/>VMM"]
-    RUN --> WEBRTC["webrtc_server<br/>Display streaming"]
-    RUN --> MODEM["modem_simulator<br/>RIL backend"]
-    RUN --> GNSS["gnss_grpc_proxy<br/>Location"]
-    RUN --> SENSORS["sensors_simulator<br/>Accelerometer/gyro"]
-    RUN --> SECURE["secure_env<br/>KeyMint/Gatekeeper"]
-    RUN --> VHINPUT["vhost_user_input<br/>Keyboard/mouse"]
-    RUN --> VHVSOCK["vhost_device_vsock<br/>Host-guest comms"]
-    RUN --> CONSOLE["console_forwarder<br/>Serial I/O"]
-    RUN --> LOGTEE["log_tee<br/>Log routing"]
-    RUN --> TOMB["tombstone_receiver<br/>Crash data"]
-    RUN --> ADB_CONN["adb_connector<br/>ADB over network"]
+        subgraph RUNTIME["Runtime Process Tree"]
+            RUN["run_cvd<br/>VM runtime manager"]
+
+            subgraph VMM["VMM & Display / Input"]
+                CROSVM["crosvm<br/>VMM"]
+                WEBRTC["webrtc_server<br/>Display streaming"]
+                VHINPUT["vhost_user_input<br/>Keyboard/mouse"]
+                VHVSOCK["vhost_device_vsock<br/>Host-guest comms"]
+            end
+
+            subgraph SIM["Hardware & Security Daemons"]
+                MODEM["modem_simulator<br/>RIL backend"]
+                GNSS["gnss_grpc_proxy<br/>Location"]
+                SENSORS["sensors_simulator<br/>Accelerometer/gyro"]
+                SECURE["secure_env<br/>KeyMint/Gatekeeper/Weaver"]
+            end
+
+            subgraph IO["I/O, Logs & Diagnostics"]
+                CONSOLE["console_forwarder<br/>Serial I/O"]
+                LOGTEE["log_tee<br/>Log routing"]
+                TOMB["tombstone_receiver<br/>Crash data"]
+            end
+
+            RUN --> CROSVM
+            RUN --> WEBRTC
+            RUN --> VHINPUT
+            RUN --> VHVSOCK
+            RUN --> MODEM
+            RUN --> GNSS
+            RUN --> SENSORS
+            RUN --> SECURE
+            RUN --> CONSOLE
+            RUN --> LOGTEE
+            RUN --> TOMB
+        end
+
+        LAUNCH --> RUN
+    end
 
     style CROSVM fill:#e8f5e9,stroke:#2e7d32
     style LAUNCH fill:#fff3e0,stroke:#e65100
@@ -3198,23 +3303,30 @@ These XML files configure display properties like:
 - App compatibility overrides (for apps that do not handle
   multi-window/foldable correctly)
 
-### 60.7.11 UWB (Ultra-Wideband) Emulation
+### 60.7.11 UWB and NFC Emulation via `virtserialport`
 
-
-The emulator includes UWB HAL support through VirtIO console:
+In Android 17 QPR2, Goldfish migrates both UWB and NFC from fixed `/dev/hvc*`
+ports to dynamic `virtserialport` discovery in `init.ranchu.rc`:
 
 ```
-# Source: device/generic/goldfish/init/init.ranchu.rc
+# Source: device/generic/goldfish/init/init.ranchu.rc:227-238
 on property:vendor.qemu.vport.uwb=*
-    symlink ${vendor.qemu.vport.uwb} /dev/hvc2
+    symlink ${vendor.qemu.vport.uwb} /dev/uwb0
     start vendor.uwb_hal
 
-service vendor.uwb_hal \
-    /vendor/bin/hw/android.hardware.uwb-service /dev/hvc2
+service vendor.uwb_hal /vendor/bin/hw/android.hardware.uwb-service /dev/uwb0
     class hal
     user uwb
     disabled
+
+on property:vendor.qemu.vport.nfc=*
+    symlink ${vendor.qemu.vport.nfc} /dev/nfc_nci
+    start nfc_hal_service
 ```
+
+`device/generic/goldfish/product/generic.mk:187,197` sets
+`ro.vendor.uwb.dev=/dev/uwb0` and `ro.vendor.nfc.dev=/dev/nfc_nci`, matching the
+symlinks created when `qemu-props` discovers the virtio-serial ports.
 
 ### 60.7.12 Thread Networking
 
@@ -3242,14 +3354,16 @@ the migration of the host launcher tooling out of the AOSP tree.
 ### 60.8.1 The Desktop Product Target
 
 Android 17 adds `aosp_cf_x86_64_desktop` to the Cuttlefish product catalog.
-The board config also carries a kernel branch for a non-AOSP `cf_arm64_desktop`
-product name, but no ARM64 desktop product exists in AOSP. Unlike the handheld targets, the desktop product inherits a
-desktop-specific vendor stack (covered in sections 60.5.4 and 60.6.3). It is
-the virtual reference for the desktop Android form factor. It exercises
-large-screen window management, binary translation in `ndk_translation_only`
-mode, and an uncompressed Chrome WebView. The product is registered in `device/google/cuttlefish/AndroidProducts.mk`
-alongside the long-standing phone, foldable, TV, Wear, and the expanded set of
-automotive (`auto`, `auto_md`, `auto_mdnd`, `auto_dd`, `auto_portrait`) targets.
+In Android 17 QPR2, `aosp_cf_x86_64_pc` is removed and `aosp_cf_x86_64_desktop`
+aligns with standard desktop makefiles (`desktop_common.mk` and
+`desktop_system.mk`). The board config also carries a kernel branch for a
+non-AOSP `cf_arm64_desktop` product name, though no ARM64 desktop product
+exists in AOSP. Unlike handheld targets, the desktop product inherits a
+desktop-specific vendor stack (covered in sections 60.5.4 and 60.6.3). It
+exercises large-screen window management, HSUM, `Launcher3QuickStep`,
+`ndk_translation_only` binary translation, and an uncompressed Chrome WebView.
+The product is registered in `device/google/cuttlefish/AndroidProducts.mk`
+alongside phone, foldable, TV, Wear, and automotive targets.
 
 ### 60.8.2 vkms_controller: Guest-Side Virtual Display Management
 
@@ -3362,8 +3476,8 @@ Android 17's Cuttlefish gains a guest NPU (Neural Processing Unit) HAL under
 `android.hardware.npu` scheduling service. This gives the framework's NPU path
 a virtual surface to exercise (see section 60.6.15 for the source excerpt). The
 HAL ships as its own APEX-packaged service with a VINTF fragment declaring
-`IScheduling/default`. It joins `virtio_media/` as the two notable new guest
-HAL directories this release.
+`IScheduling/default`. It joins `virtio_media/`, `codec2/`, and `weaver/` as
+the new guest HAL directories added across Android 17 and QPR2.
 
 ### 60.8.5 Host Launcher Tooling Migration
 
@@ -3403,12 +3517,158 @@ but it is not the recommended local-launch path.
 
 ---
 
-## 60.9 Try It: Build and Launch a Custom Emulator Image
+## 60.9 Android 17 QPR2 Updates
+
+Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2`) brings substantial updates
+across Cuttlefish, Goldfish, Netsim, Gfxstream, and QEMU Trusty. Goldfish
+updates (Composer3 V6, Bluetooth Channel Sounding, DSDS, `virtserialport`, and
+NNAPI removal) and Gfxstream/Mesa3D changes were folded into sections 60.2 and
+60.3. This section covers the new QPR2 Cuttlefish, Netsim, and Trusty
+subsystems.
+
+### 60.9.1 Vendor Codec2 HEVC HAL and `virtio-media` Camera Provider
+
+Cuttlefish adds two media and camera HALs in QPR2:
+
+- **Vendor Codec2 HEVC HAL**: `device/google/cuttlefish/guest/hals/codec2/`
+  adds the standalone vendor AIDL daemon `android.hardware.media.c2-service-cuttlefish`
+  (`Android.bp:21-61`, `.rc:15-21`). `CuttlefishComponentStore`
+  (`CuttlefishComponentStore.cpp:30-92`) configures `ion-usage` and `dmabuf-usage`
+  params (`system-uncached` and `system` heaps) and registers `c2.cuttlefish.hevc.decoder`.
+
+    In `hevc/C2CuttlefishHevcDec.cpp:43,1252` and
+    `shared/config/media_codecs.xml:89-100`, the decoder is marked
+    `software-codec`. It supports `dynamic-color-aspects` and up to 32
+    concurrent instances, with performance entries in
+    `media_codecs_performance.xml:154`.
+
+- **`virtio-media` V4L2 camera provider**: `device/google/cuttlefish/guest/hals/virtio_media/`
+  adds `android.hardware.camera.provider-virtio-media-service-impl`
+  (`src/provider/Android.bp:17-50`). `ExternalCameraProvider`
+  (`ExternalCameraProvider.cpp:47,74-150`) monitors V4L2 nodes and registers
+  `device@<version>/internal/<id>` devices.
+
+    `VirtioMediaCameraDeviceSession` (`src/device/VirtioMediaCameraDeviceSession.h:42-100`)
+    implements `BnCameraDeviceSession` with multi-planar and concurrent-camera
+    support. The service ships inside the `com.google.emulated.camera.provider.hal.v4l2`
+    APEX (`virtio_media/Android.bp:28-43`).
+
+### 60.9.2 Rust Weaver HAL, KeyMint V6, and Native OMAPI
+
+Cuttlefish expands its Rust security stack while retiring legacy services:
+
+- **Rust Weaver HAL and `secure_env` TA**: `device/google/cuttlefish/guest/hals/weaver/`
+  implements `android.hardware.weaver-service.cuttlefish` (`Android.bp:20-35`),
+  packaged in the `com.android.hardware.weaver.cf` APEX (`lines 50-67`). The
+  guest service opens `/dev/hvc13` in raw mode (`src/main.rs:26,44-86`) and
+  exchanges CBOR messages with the host TA (`host/commands/secure_env/weaver/lib.rs:29-100`).
+
+#### Cuttlefish Weaver HAL and secure_env TA path
+
+```mermaid
+flowchart LR
+    FWK["Framework / LockSettings"] -->|"IWeaver/default"| HAL["android.hardware.weaver-service.cuttlefish<br/>(guest APEX)"]
+    HAL -->|"/dev/hvc13 raw TTY"| HVC["crosvm HVC13<br/>(weaver_fifo_vm)"]
+    HVC -->|"CBOR frames"| TA["secure_env Weaver TA<br/>(Rust, host)"]
+    TA --> STORE["JsonSlotStorage<br/>(64 slots)"]
+```
+
+- **KeyMint V6 and Native OMAPI**: `device/google/cuttlefish/host/commands/secure_env/rust/lib.rs:125-126`
+  adds `KeyMintHalVersion::V6` alongside `V5` in `allowed_aidl_versions`.
+  `guest/hals/keymint/rust/Android.bp:98-114` moves `init_rc` into `prebuilts`
+  for `com.android.hardware.keymint.rust_cf_guest_trusty_nonsecure`, matching the
+  hermetic `prebuilt_etc` pattern at lines 40-44 and 81-96.
+  `shared/device.mk:659-661` binds `build/release/native_omapi/release_config_map.textproto`.
+  `RELEASE_NATIVE_OMAPI_CUTTLEFISH` is `false` by default and `true` in
+  `trunk_staging`.
+
+- **Removed or disabled components**: `shared/device.mk:436-444` removes the
+  default `TRUSTY_SYSTEM_VM` assignment (disabling Trusty VM on Cuttlefish
+  unless opted in) and removes `com.android.hardware.neuralnetworks`.
+  `shared/minidroid/device.mk` also drops `mdnsd`.
+
+### 60.9.3 Nested pKVM Provisioning and Native `android_esp`
+
+Cuttlefish adds nested pKVM provisioning for `arm64` guests and native
+EFI system partition generation:
+
+- **Nested pKVM (`--enable_pkvm`)**: Passing `--enable_pkvm` (`assemble_cvd/flags.cc:478,1835-1841`,
+  restricted to `crosvm` on `arm64`) passes `--nested=on` to `crosvm`
+  (`crosvm_manager.cpp:583-585`). To avoid shadow stage-2 invalidation
+  overhead, `crosvm_manager.cpp:652-657` disables `virtio-pmem`.
+
+    `host/libs/config/kernel_args.cpp:111-115` appends `kvm-arm.mode=protected`
+    and `kvm-arm.protected_modules=pkvm_iommu_temp`. `shared/BoardConfig.mk:141-144`
+    stages `pkvm_iommu_temp.ko` in `BOARD_VENDOR_RAMDISK_KERNEL_MODULES`.
+
+- **`pvmfw` and native `android_esp`**: Phone targets enable `pvmfw`
+  (`PRODUCT_BUILD_PVMFW_IMAGE := true` in `shared/phone/device_vendor.mk:85`)
+  with a 1 MiB partition (`BOARD_PVMFWIMAGE_PARTITION_SIZE := 1048576` in
+  `shared/BoardConfig.mk:269-275`). An A/B `pvmfw` OTA entry stays commented
+  out at lines 514-517.
+
+    `shared/BoardConfig.mk:529-530` configures a 16 MiB `vfat:16` `android_esp`
+    image (`PRODUCT_BUILD_ANDROID_ESP_IMAGE := true` in `shared/device.mk:664-667`).
+    `assemble_cvd/disk_flags.cc:528-544` places `android_esp` first in EFI
+    composite disks.
+
+### 60.9.4 Netsim Cellular and NFC Integration
+
+`tools/netsim` switches Soong and Bazel builds to the Rust `netsim-next`
+daemon (`netsimd`) and CLI (`netsim`) under `tools/netsim/next/`
+(`tools/netsim/next/README.md`). That transition retires `netsimdx` and drops
+legacy targets from `tools/netsim/Android.bp` and `tools/netsim/BUILD`.
+However, `tools/netsim/CMakeLists.txt` still defines CMake targets for
+`netsim` and `netsimd`. `netsim-next` adds `modem-rs` cellular emulation, a
+Casimir NFC bridge, a pure-Rust `slirp` network engine, and Bluetooth Channel
+Sounding.
+
+On Cuttlefish, `--netsim_modem` (`assemble_cvd/flags.cc:242,2010-2015`)
+routes cellular traffic to `netsimd` and disables standalone `modem_simulator`.
+`NetsimServer` (`run_cvd/launch/netsim_server.cpp:232-261`) opens
+`SharedFD::VsockServer` sockets per modem port and passes `"kind":"CELLULAR"`
+chips to `netsimd`.
+
+By contrast, `CF_DEFAULTS_NETSIM_NFC` stays `false`
+(`assemble_cvd/flags_defaults.h:174`) after an earlier flip to `true` was
+reverted. `EnableNetsimNfc()` still gates `--grpc_uds_path` in
+`netsim_server.cpp:119-122`.
+
+### 60.9.5 QEMU Trusty 6.18 GKI and Extended Target
+
+`device/generic/trusty/` upgrades its kernel baseline and adds an AVF-enabled
+extended target:
+
+- **6.18 GKI kernel and `memshare_vm`**: `device/generic/trusty/BoardConfigCommon.mk:48,95-97`
+  switches to `TARGET_KERNEL_USE ?= 6.18` and includes `pkvm-dma-buf-heap.ko`
+  in `RAMDISK_TRUSTY_MODULES`. `custom_vm/memshare_vm/memshare_vm_vendor.mk:22-37`
+  wires `memshare_vm` (off by default via
+  `ro.boot.vendor.apex.com.google.trusty.memshare_vm=none`).
+
+    `IVmCapabilitiesService` (`custom_vm/capabilities_service/default/src/aidl.rs:36-85`)
+    issues `PKVM_VENDOR_IOCTL_ENABLE_SMC` on `/dev/pkvm_dma_buf_heap`.
+    `memshare_launcher` delegates console and log redirection to `virtmgr`
+    (`custom_vm/launcher/src/main_vendor.rs:203`, `main_system.rs:216`).
+
+- **`qemu_trusty_extended_arm64` and hermetic TEE APEXes**:
+  `device/generic/trusty/trusty_extended/qemu_trusty_extended_arm64.mk:15-108`
+  adds a target combining `qemu_trusty_base.mk`, AVF
+  (`packages/modules/Virtualization/apex/product_packages.mk`),
+  `PRODUCT_BUILD_PVMFW_IMAGE := true`, `drm_hwcomposer`, `minigbm`, and
+  `vulkan.pastel` (`ro.hardware.egl=angle`).
+
+    `device/generic/trusty/apex/` makes KeyMint, Gatekeeper, and HwCrypto
+    APEXes and init scripts hermetic. `qemu_trusty_base.mk:208-210` also adds
+    `ENABLE_WV_VM_DECRYPTION` for `widevine-vm` decryption builds.
+
+---
+
+## 60.10 Try It: Build and Launch a Custom Emulator Image
 
 This section walks through building a custom emulator image from source and
 launching it.
 
-### 60.9.1 Building the Emulator System Image
+### 60.10.1 Building the Emulator System Image
 
 ```bash
 # Step 1: Set up the build environment
@@ -3438,7 +3698,7 @@ The build produces images in `$ANDROID_PRODUCT_OUT/`:
 | `ramdisk.img` | Initial ramdisk |
 | `vendor_boot.img` | Vendor boot image |
 
-### 60.9.2 Launching with the Emulator
+### 60.10.2 Launching with the Emulator
 
 ```bash
 # Launch the emulator with the built images
@@ -3454,7 +3714,7 @@ emulator \
     -verbose                # verbose logging
 ```
 
-### 60.9.3 Building and Launching Cuttlefish
+### 60.10.3 Building and Launching Cuttlefish
 
 ```bash
 # Step 1: Choose Cuttlefish target
@@ -3473,7 +3733,7 @@ adb shell
 # Open https://localhost:8443 in a browser
 ```
 
-### 60.9.4 Customizing the Emulator Image
+### 60.10.4 Customizing the Emulator Image
 
 #### Adding a Custom HAL
 
@@ -3510,7 +3770,7 @@ Add custom SELinux policy:
 BOARD_VENDOR_SEPOLICY_DIRS += my/custom/sepolicy
 ```
 
-### 60.9.5 Debugging the Emulator
+### 60.10.5 Debugging the Emulator
 
 #### Kernel Logs
 
@@ -3567,7 +3827,7 @@ adb shell dumpsys wifi
 adb forward tcp:8080 tcp:8080
 ```
 
-### 60.9.6 Performance Tuning
+### 60.10.6 Performance Tuning
 
 #### CPU and Memory
 
@@ -3606,7 +3866,7 @@ emulator -gpu guest
 # (configured automatically via init.ranchu.rc)
 ```
 
-### 60.9.7 Advanced: Running Multiple Instances
+### 60.10.7 Advanced: Running Multiple Instances
 
 #### Emulator
 
@@ -3636,7 +3896,7 @@ launch_cvd --num_instances=3
 # - Console port
 ```
 
-### 60.9.8 Advanced: Custom Kernel
+### 60.10.8 Advanced: Custom Kernel
 
 ```bash
 # Step 1: Check out the kernel source
@@ -3653,7 +3913,7 @@ emulator -kernel /path/to/bzImage \
     -vendor $ANDROID_PRODUCT_OUT/vendor.img
 ```
 
-### 60.9.9 Understanding the Build Product Configuration Chain
+### 60.10.9 Understanding the Build Product Configuration Chain
 
 When building an emulator image, the product configuration follows a specific
 chain of inheritance. Let us trace through the x86_64 phone target:
@@ -3686,7 +3946,7 @@ This layered design means that a new emulator product (e.g., a new form
 factor) needs only a thin top-level makefile. The makefile inherits from the
 appropriate base.
 
-### 60.9.10 Testing HAL Implementations
+### 60.10.10 Testing HAL Implementations
 
 One of the most useful aspects of the emulator for platform developers is
 the ability to test HAL implementations. Here is a workflow for testing a
@@ -3732,7 +3992,7 @@ adb shell start
 adb shell dumpsys media.camera
 ```
 
-### 60.9.11 Tracing Emulator Communication
+### 60.10.11 Tracing Emulator Communication
 
 To debug the communication between guest HALs and the QEMU host, several
 techniques are available:
@@ -3779,7 +4039,7 @@ info mtree
 info ioports
 ```
 
-### 60.9.12 Building Slim Emulator Images
+### 60.10.12 Building Slim Emulator Images
 
 For CI/CD scenarios where boot time and image size matter, the "slim"
 emulator variant strips out unnecessary components:
@@ -3795,7 +4055,7 @@ inherits `base_handheld.mk` plus `generic.mk` but skips `handheld.mk`'s
 `handheld_system_ext.mk` and `aosp_product.mk` layers, resulting in a
 smaller system image that boots faster.
 
-### 60.9.13 Running CTS on the Emulator
+### 60.10.13 Running CTS on the Emulator
 
 The emulator is a supported CTS (Compatibility Test Suite) target:
 
@@ -3822,7 +4082,7 @@ the emulator provides through its virtual HALs. The data injection support
 in the sensors HAL (`SensorFlagBits::DATA_INJECTION` flag on all sensors)
 is specifically designed for CTS compliance.
 
-### 60.9.14 Emulator Console Commands
+### 60.10.14 Emulator Console Commands
 
 The emulator exposes a telnet-based console for direct control:
 
@@ -3891,12 +4151,14 @@ architecture:
    support, foldable simulation, location/battery/telephony simulation, and
    rich console commands.
 
-8. **Android 17 Cuttlefish changes** -- A new `aosp_cf_x86_64_desktop` product
-   and the guest-side `vkms_controller` display utility. The release also adds
-   expanded per-executable seccomp sandboxing of host daemons via
-   `process_sandboxer`. It adds a new Rust NPU scheduling HAL and a 20-port HVC
-   map (sensors split into control/data). The `cvd` launcher and Debian packaging also moved to the
-   external `github.com/google/android-cuttlefish` repository.
+8. **Android 17 and QPR2 virtual-device updates** -- Cuttlefish aligns
+   `aosp_cf_x86_64_desktop`, removes `aosp_cf_x86_64_pc`, and moves to the 6.18
+   kernel. It adds `vkms_controller`, `process_sandboxer`, Rust NPU and Weaver
+   HALs, Codec2 HEVC, `virtio-media` cameras, nested pKVM, `android_esp`, and
+   `--netsim_modem`. Goldfish advances to shipping API 37, HWC3 Composer3 V6,
+   Bluetooth Channel Sounding, DSDS, and `virtserialport` NFC/UWB while removing
+   NNAPI HAL. QEMU Trusty moves to 6.18 GKI and adds
+   `qemu_trusty_extended_arm64` and `memshare_vm`.
 
 The key architectural principle throughout is that the emulator runs _real_
 Android -- the same kernel, the same framework, the same system image format.
@@ -3936,5 +4198,15 @@ physical device or in the emulator.
 | `device/google/cuttlefish/host/commands/process_sandboxer/main.cpp` | Host process sandboxer |
 | `device/google/cuttlefish/guest/commands/vkms_controller/main.cpp` | Guest VKMS display controller (new in 17) |
 | `device/google/cuttlefish/guest/hals/npu/main.rs` | Guest NPU scheduling HAL (new in 17) |
-| `device/google/cuttlefish/shared/device.mk` | Shared device config (installs vkms_controller) |
+| `device/google/cuttlefish/guest/hals/codec2/CuttlefishComponentStore.cpp` | Vendor Codec2 HEVC HAL (new in QPR2) |
+| `device/google/cuttlefish/guest/hals/virtio_media/src/provider/ExternalCameraProvider.cpp` | `virtio-media` V4L2 camera provider (QPR2) |
+| `device/google/cuttlefish/guest/hals/weaver/src/main.rs` | Rust Weaver HAL over `/dev/hvc13` (QPR2) |
+| `device/google/cuttlefish/host/commands/secure_env/weaver/lib.rs` | Host Rust Weaver TA (QPR2) |
+| `device/google/cuttlefish/host/commands/run_cvd/launch/netsim_server.cpp` | `netsimd` cellular/NFC launch wiring (QPR2) |
+| `device/google/cuttlefish/shared/device.mk` | Shared device config (`vkms_controller`, Codec2, Weaver, ESP) |
 | `device/google/cuttlefish/README.md` | Cuttlefish getting started guide (host-tools migration) |
+| `hardware/google/gfxstream/host/render_control.cpp` | `rcSetDisplayPowerMode` renderControl entry point (QPR2) |
+| `external/mesa3d/src/gfxstream/guest/vulkan_enc/vk_format_info.h` | Guest DRM-to-Vulkan format mappings (QPR2) |
+| `tools/netsim/next/README.md` | Rust `netsim-next` daemon and CLI overview (QPR2) |
+| `device/generic/trusty/BoardConfigCommon.mk` | QEMU Trusty 6.18 GKI board config (QPR2) |
+| `device/generic/trusty/trusty_extended/qemu_trusty_extended_arm64.mk` | Extended QEMU Trusty + AVF target (QPR2) |

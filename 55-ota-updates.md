@@ -163,10 +163,10 @@ ro.virtual_ab.compression.xor.enabled=true
 ro.virtual_ab.ublk.enabled=true   # Device configured for UBLK snapshots
 ```
 
-The `ro.virtual_ab.ublk.enabled` property is one of three conditions that
-`IsUblkEnabled()` checks. The check happens before snapshots are served over
-UBLK rather than `dm-user`. The other two conditions are an aconfig flag and a
-kernel version of 6.6 or newer (see section 55.26).
+The `ro.virtual_ab.ublk.enabled` property is one of two conditions that
+`IsUblkEnabled()` checks before snapshots are served over UBLK rather than
+`dm-user`. The other condition is a kernel version of 6.6 or newer, with
+`snapuserd.test.ublk.force_mode` available for test overrides (see section 55.26).
 
 ```
 Source: system/fs/fs_mgr/libsnapshot/capabilities.cpp
@@ -215,7 +215,8 @@ system/update_engine/
         boot_control_interface.h     -- Abstract slot management
         action_processor.cc          -- Action pipeline scheduler
     scripts/
-        brillo_update_payload        -- Shell tool for payload operations
+        paycheck.py                  -- Payload integrity check and offline apply
+        payload_info.py              -- Inspect payload manifest and operations
 
 build/make/tools/releasetools/
     ota_from_target_files.py         -- Primary OTA package generator
@@ -320,6 +321,8 @@ The daemon registers two Binder services:
 `update_engine` uses an *action pipeline* pattern. Each step of the update is an
 `Action` subclass, and they are chained together by an `ActionProcessor`. Data
 flows between actions through type-safe `ActionPipe` connections.
+
+#### Action pipeline sequence
 
 ```mermaid
 flowchart LR
@@ -644,6 +647,8 @@ message InstallOperation {
 ### 55.3.4 Install Operation Types
 
 Each operation transforms source blocks into target blocks:
+
+#### Full and delta install operations
 
 ```mermaid
 flowchart LR
@@ -1233,6 +1238,8 @@ COW operations:
 | `COW_XOR` | Block changed slightly; store XOR delta |
 | `COW_LABEL` | Checkpoint marker for crash recovery |
 
+#### COW binary layout and operation entry
+
 ```mermaid
 flowchart LR
     subgraph "COW File Structure"
@@ -1415,6 +1422,8 @@ COW size by storing XOR deltas instead of full replacement blocks. A block can
 change only slightly (e.g., a timestamp in a header). In this case, the XOR of
 the old and new blocks compresses much better than the full new block.
 
+#### COW storage with and without XOR compression
+
 ```mermaid
 flowchart LR
     subgraph "Without XOR"
@@ -1495,6 +1504,7 @@ OPTIONS.vabc_compression_param = None    # lz4, zstd, none
 OPTIONS.max_threads = None
 OPTIONS.vabc_cow_version = None
 OPTIONS.compression_factor = None        # 4k-256k
+OPTIONS.chunk_size = None                # Overrides generator chunk size
 OPTIONS.enable_replace_zstd = False      # Android 17: zstd for REPLACE ops
 ```
 
@@ -1502,7 +1512,9 @@ The `--enable_replace_zstd` flag (added in Android 17) makes `delta_generator`
 emit `REPLACE_ZSTD` operations instead of plain `REPLACE`. This makes full
 payloads, and the full portions of incremental payloads, smaller. It is passed through to
 the native generator as `--enable_replace_zstd=true` and is mutually disabled by
-`--disable_replace_compression`.
+`--disable_replace_compression`. The `--chunk_size` option (added in Android 17 QPR2) forwards a hard chunk size
+to `delta_generator` to bound diff memory usage. Meanwhile,
+`payload_generation_config.h` bumps the default `soft_chunk_size` to 8 MB.
 
 Key constants referenced during generation:
 
@@ -1545,47 +1557,50 @@ flowchart TD
     K --> OTA
 ```
 
-### 55.7.3 brillo_update_payload
+### 55.7.3 delta_generator CLI and paycheck.py
 
-The lower-level shell script for direct payload manipulation:
+Earlier releases shipped a `brillo_update_payload` wrapper script, which Android
+17 QPR2 removed alongside legacy ChromeOS/Omaha update paths. Direct payload
+hashing, signing, property extraction, and verification now run through
+`delta_generator` and `paycheck.py`:
 
 ```
-Source: system/update_engine/scripts/brillo_update_payload
+Source: system/update_engine/payload_generator/generate_delta_main.cc
+        system/update_engine/scripts/paycheck.py
 ```
 
 Commands:
 ```bash
 # Generate unsigned payload
-brillo_update_payload generate \
-    --payload output.bin \
-    --target_image target.img \
-    [--source_image source.img]   # Omit for full payload
+delta_generator \
+    --out_file=output.bin \
+    --partition_names=system \
+    --new_partitions=target.img \
+    [--old_partitions=source.img]   # Omit for full payload
 
-# Generate hash for signing
-brillo_update_payload hash \
-    --unsigned_payload payload.bin \
-    --signature_size 256 \
-    --payload_hash_file payload_hash \
-    --metadata_hash_file metadata_hash
+# Generate hashes for signing
+delta_generator \
+    --in_file=payload.bin \
+    --signature_size=256 \
+    --out_hash_file=payload_hash \
+    --out_metadata_hash_file=metadata_hash
 
 # Insert signatures
-brillo_update_payload sign \
-    --unsigned_payload unsigned.bin \
-    --payload signed.bin \
-    --signature_size 256 \
-    --payload_signature_file payload.sig \
-    --metadata_signature_file metadata.sig
+delta_generator \
+    --in_file=unsigned.bin \
+    --out_file=signed.bin \
+    --signature_size=256 \
+    --payload_signature_file=payload.sig \
+    --metadata_signature_file=metadata.sig
 
 # Extract properties
-brillo_update_payload properties \
-    --payload signed.bin \
-    --properties_file props.txt
+delta_generator \
+    --in_file=signed.bin \
+    --properties_file=props.txt
 
-# Verify payload
-brillo_update_payload verify \
-    --payload signed.bin \
-    --target_image target.img \
-    [--source_image source.img]
+# Verify payload signature or check integrity offline
+delta_generator --in_file=signed.bin --public_key=ota_pub.pem
+python3 system/update_engine/scripts/paycheck.py --check --report - signed.bin
 ```
 
 ### 55.7.4 delta_generator
@@ -2303,8 +2318,10 @@ Reported fields include:
   backend rather than `dm-user`.
 
 In Android 17 the older `ISnapshotMergeStats` / `snapshot_stats.h` accumulator
-that update_engine used to instantiate was removed. Stats are now read back from
-the persisted merge report instead.
+that `update_engine` used to instantiate was removed. Stats are now read back
+from the persisted merge report instead. In Android 17 QPR2, `ReportMergeStats`
+calls `snapshot_->DeleteMergeReport()` after forwarding the metrics to statsd,
+cleaning up the report file so stale numbers are not re-reported.
 
 ### 55.13.3 Log Locations
 
@@ -2434,6 +2451,8 @@ flowchart TD
 
 A `SOURCE_COPY` is even simpler -- no data blob is needed:
 
+#### SOURCE_COPY execution across A/B and Virtual A/B
+
 ```mermaid
 flowchart LR
     subgraph "A/B"
@@ -2453,6 +2472,8 @@ block from the source partition.
 ### 55.15.3 Data Flow for XOR Operations
 
 When XOR is enabled, small changes generate even smaller COW entries:
+
+#### COW_XOR write and read path
 
 ```mermaid
 flowchart LR
@@ -2487,21 +2508,23 @@ Partial updates are useful for:
 The `untouched_dynamic_partitions` field in `InstallPlan` tracks which
 partitions are left unchanged.
 
-### 55.16.2 Multi-Payload Updates
+### 55.16.2 Secondary Payloads and InstallPlan
 
-`update_engine` supports applying multiple payloads in sequence via the
-`payloads` vector in `InstallPlan`:
+Through Android 17 r1, `InstallPlan` held a `std::vector<Payload> payloads`
+list. In Android 17 QPR2, `update_engine` simplified `InstallPlan` to carry a
+single `Payload payload` per invocation:
 
 ```cpp
+// system/update_engine/payload_consumer/install_plan.h
 struct InstallPlan {
-  std::vector<Payload> payloads;
-  // First payload might update system/vendor
-  // Second payload might update a secondary slot image
+  Payload payload;  // Single payload per update_engine run
 };
 ```
 
-This is used with `--include_secondary` for updating both primary and secondary
-slot images in a staged process.
+When `--include_secondary` is passed to `ota_from_target_files.py`, the
+releasetools pipeline generates a separate `secondary/payload.bin` inside the
+OTA package for secondary slot images (such as `system_other.img`). Clients apply
+that secondary payload in a separate pass.
 
 ### 55.16.3 APEX Updates via OTA
 
@@ -2702,7 +2725,7 @@ Key preference files:
 | `update-state-next-operation` | Resume point (operation index) |
 | `update-state-next-data-offset` | Resume point (data offset) |
 | `update-state-next-data-length` | Expected data length |
-| `update-state-payload-index` | Current payload in multi-payload |
+| `update-state-payload-index` | Legacy multi-payload index (unused by `DownloadAction`) |
 | `manifest-metadata-size` | Cached manifest size |
 | `manifest-signature-size` | Cached signature size |
 | `update-completed-on-boot-id` | Boot ID when update completed |
@@ -2747,8 +2770,6 @@ Source: system/update_engine/common/error_code.h
 enum class ErrorCode : int {
   kSuccess = 0,
   kError = 1,
-  kOmahaRequestError = 2,
-  kOmahaResponseHandlerError = 3,
   kFilesystemCopierError = 4,
   kPostinstallRunnerError = 5,
   kPayloadMismatchedType = 6,
@@ -2827,20 +2848,11 @@ void DownloadAction::PerformAction() {
   install_plan_ = GetInputObject();  // From InstallPlanAction
   install_plan_.Dump();              // Log the plan
 
-  // Calculate total bytes across all payloads
-  bytes_total_ = 0;
-  for (const auto& payload : install_plan_.payloads)
-    bytes_total_ += payload.size;
+  bytes_received_ = 0;
+  bytes_total_ = install_plan_.payload.size;
 
-  // Handle resume: skip already-applied payloads
-  if (install_plan_.is_resume) {
-    int64_t payload_index = 0;
-    if (prefs_->GetInt64(kPrefsUpdateStatePayloadIndex, &payload_index)) {
-      resume_payload_index_ = payload_index;
-      for (int i = 0; i < payload_index; i++)
-        install_plan_.payloads[i].already_applied = true;
-    }
-  }
+  if (!payload_)
+    payload_ = &install_plan_.payload;
 
   // Mark target slot as unbootable during write
   LOG(INFO) << "Marking new slot as unbootable";
@@ -2886,9 +2898,9 @@ The `MultiRangeHttpFetcher` is a simple wrapper around a base `HttpFetcher`.
 The client hands it a list of byte ranges. It fetches each range in turn
 through the same underlying fetcher. `update_engine` uses it mainly to fetch
 the payload starting at an offset (for example when resuming). `DownloadAction`
-sequences the payloads and forwards the received bytes to the `DeltaPerformer`.
-It constructs the fetcher and feeds the performer from its `ReceivedBytes`
-callback.
+queues the manifest and resume byte ranges on the fetcher and forwards received
+bytes to `DeltaPerformer`. It constructs the fetcher and feeds the performer from
+its `ReceivedBytes` callback.
 
 ---
 
@@ -2961,11 +2973,10 @@ Source: system/update_engine/payload_consumer/install_plan.h
 ```cpp
 struct InstallPlan {
   bool is_resume{false};              // Resuming a previous attempt
-  bool vabc_none{false};              // Disable VABC
-  bool disable_vabc{false};           // Another VABC disable path
+  bool vabc_none{false};              // Disable VABC compression via header
   std::string download_url;           // URL for download
 
-  std::vector<Payload> payloads;      // One or more payloads
+  Payload payload;                    // Single payload for this update
   Slot source_slot{kInvalidSlot};     // Running slot
   Slot target_slot{kInvalidSlot};     // Destination slot
   std::vector<Partition> partitions;  // Per-partition info
@@ -3243,7 +3254,7 @@ flowchart TD
     D -->|ublk| E[Use UBLK]
     D -->|dm-user| F[Use dm-user]
     D -->|absent / invalid| G["Auto-detect:<br/>IsUblkEnabled()"]
-    G --> H{"property AND<br/>aconfig flag AND<br/>kernel >= 6.6?"}
+    G --> H{"property AND<br/>kernel >= 6.6?"}
     H -->|Yes| E
     H -->|No| F
     C --> I["Initialize block_server_opener_"]
@@ -3251,7 +3262,7 @@ flowchart TD
     F --> I
 ```
 
-`IsUblkEnabled()` requires three conditions to all hold before UBLK is used:
+`IsUblkEnabled()` requires two conditions to hold before UBLK is used:
 
 ```
 Source: system/fs/fs_mgr/libsnapshot/capabilities.cpp
@@ -3259,19 +3270,24 @@ Source: system/fs/fs_mgr/libsnapshot/capabilities.cpp
 
 ```cpp
 bool IsUblkEnabled() {
-  // ... test-only override elided ...
+  std::string test_mode =
+      android::base::GetProperty("snapuserd.test.ublk.force_mode", "");
   bool property_enabled =
       android::base::GetBoolProperty("ro.virtual_ab.ublk.enabled", false);
-  bool flag_enabled = IsVabcWithUblkSupportEnabledByFlag();   // aconfig
-  bool kernel_support = KernelSupportsUblk();                 // uname >= 6.6
-  return (property_enabled && flag_enabled && kernel_support);
+  if (test_mode == "enabled") {
+    property_enabled = true;
+  } else if (test_mode == "disabled") {
+    property_enabled = false;
+  }
+  bool kernel_support = KernelSupportsUblk();  // uname >= 6.6
+  return (property_enabled && kernel_support);
 }
 ```
 
 `KernelSupportsUblk()` parses `uname()` and returns true only for kernel 6.6 or
-newer. The aconfig flag (`com::android::libsnapshot::vabc_with_ublk_support`) is
-the rollout gate. The build flag `RELEASE_VABC_UBLK_ENABLE_FLAG` drives it. It
-was advanced to true in trunk staging during the 17 cycle.
+newer. Android 17 QPR2 removed `com.android.libsnapshot.vabc_with_ublk_support`
+and `RELEASE_VABC_UBLK_ENABLE_FLAG`. Only `ro.virtual_ab.ublk.enabled` (with
+`snapuserd.test.ublk.force_mode`) and the kernel version check gate UBLK now.
 
 The chosen mode is persisted as a hint file at `/metadata/ota/snapuserd_mode`
 (`kSnapuserdModeHintFile`). This lets the daemon make a consistent choice across
@@ -3549,9 +3565,202 @@ controlled, reversible trial of a whole new system image.
 
 ---
 
-## 55.28 Try It: Hands-On OTA Experiments
+## 55.28 Android 17 QPR2 OTA Updates
 
-### 55.28.1 Inspecting a Payload
+Android 17 QPR2 (`android-17.0.0_r2`) updates the OTA subsystem across four
+areas. It adds an isolated `ota_recovery_ramdisk` target and multi-block-device
+`super` partitions. It also introduces pull-based OTA for host bisection and
+cleans up legacy ChromeOS, Omaha, and VABC fallback paths.
+
+### 55.28.1 Lightweight ota_recovery_ramdisk
+
+Devices can now package a minimal `ota_recovery_ramdisk` image separate from the
+standard `recovery: true` environment. Soong defines `ota_recovery_ramdisk` image
+variants and `ota_recovery_container` packaging (`build/soong/filesystem/ota_recovery.go:25-34`,
+`build/soong/fsgen/ota_recovery.go:33-52`), along with `sign_ota_recovery_image` in
+`build/make/tools/otatools_package/Android.bp:210`.
+
+Core modules built specifically for this ramdisk include:
+
+- **`init_second_stage.ota_recovery` and `libinit.ota_recovery`**
+  (`system/core/init/Android.bp:348-394`): Compiled with
+  `-DRECOVERY -DOVERRIDE_FORCE_NORMAL_BOOT`, excluding `libxml2`,
+  `apex-info-list`, `libbinder`, and `libutils`.
+- **`ForceNormalBoot` override**: `ForceNormalBoot()`
+  (`system/core/init/first_stage_init.cpp:116-122`) checks
+  `ShouldOverrideForceNormalBoot()` (`system/core/init/util.cpp:678-681`) so
+  `androidboot.override_force_normal_boot` can bypass normal-boot forcing. When
+  `OVERRIDE_FORCE_NORMAL_BOOT` is defined, `ExportKernelBootProps()`
+  (`system/core/init/property_service.cpp:1356-1358`) also exports
+  `ro.boot.force_normal_boot` to `ro.force_normal_boot`.
+- **`update_engine_sideload_ota_recovery`**
+  (`system/update_engine/Android.bp:799-805`): Shares
+  `update_engine_sideload_defaults` with `stem: "update_engine_sideload"` and
+  `ota_recovery_ramdisk: true`, dropping `libbrillo-stream`, `libbrillo`, and
+  `libchrome` shared library dependencies.
+- **`linker.ota_recovery`** (`bionic/linker/Android.bp:459-467`): Provides the
+  dynamic linker binary (`stem: "linker"`) for the `ota_recovery_ramdisk`
+  variant.
+- **`cgroups.ota_recovery.json`**
+  (`system/core/libprocessgroup/profiles/Android.bp:32-37`): Configures only
+  the `cpu` (v1) and `cpuset` (v2) controllers for the minimal OTA recovery
+  userspace.
+
+This layout stays opt-in at the product/Soong level for targets (such as desktop
+configurations) that package an `ota_recovery_container` instead of a full
+recovery image.
+
+### 55.28.2 Multi-Block-Device Super Partitions
+
+Earlier `liblp` and flashing tools assumed dynamic partitions lived on a single
+`super` physical block device. Android 17 QPR2 extends `liblp`, `fastboot`,
+`update_engine`, and `init` so logical partitions can span multiple `super`
+backing block devices:
+
+```
+Source: system/fs/fs_mgr/liblp/builder.cpp (MetadataBuilder::AddBlockDevice)
+        system/fs/fs_mgr/liblp/super_layout_builder.cpp
+        system/update_engine/aosp/dynamic_partition_control_android.cc
+        system/core/fastboot/super_flash_helper.cpp
+```
+
+- **`liblp` metadata and layout**: `MetadataBuilder::AddBlockDevice()`
+  (`system/fs/fs_mgr/liblp/builder.cpp:975-1001`) registers additional physical
+  partition names and sizes alongside the primary `super` device.
+  `SuperLayoutBuilder::GetImageLayout()`
+  (`system/fs/fs_mgr/liblp/super_layout_builder.cpp:109-205`) emits a
+  `std::map<std::string, std::vector<SuperImageExtent>>` keyed by block device
+  name rather than a single flat extent list.
+- **`fastboot` flashing**: `SuperFlashHelper::GetSparseLayout()`
+  (`system/core/fastboot/super_flash_helper.cpp:73-134`) builds one sparse
+  image per `super` block device, and `OptimizedFlashSuperTask::Run()`
+  (`system/core/fastboot/task.cpp:279-296`) flashes each device layout in turn.
+- **`update_engine` and `init`**: `DynamicPartitionMetadata` adds
+  `repeated SuperBlockDevice block_devices = 9;`
+  (`system/update_engine/update_metadata.proto:342-348, 398`), populated by
+  `LoadSuperBlockDeviceList()`
+  (`system/update_engine/payload_generator/payload_generation_config.cc:152-177`)
+  from `super_block_devices` and `super_<dev>_device_size`. During OTA
+  application, `DynamicPartitionControlAndroid::UpdateSuperBlockDeviceMetadata()`
+  (`system/update_engine/aosp/dynamic_partition_control_android.cc:965-987`)
+  verifies each device via `ValidateBlockDevice()` (`lines 930-960`) and calls
+  `builder->AddBlockDevice()`. `SnapshotMetadataUpdater::AddBlockDevices()`
+  (`system/fs/fs_mgr/libsnapshot/snapshot_metadata_updater.cpp:203-214`) mirrors
+  those devices into snapshot metadata, and
+  `FirstStageMountAndroid::InitDmLinearBackingDevices()`
+  (`system/core/init/first_stage_mount_android.cpp:125-141`) initializes extra
+  backing block devices during first-stage mount.
+
+### 55.28.3 Pull-Based OTA and reconstruct_target_image
+
+Standard host snapshot creation with `create_snapshot` requires both
+`source.img` and `target.img` on the local machine. Remote bisection and
+incremental updates often lack multi-gigabyte target images locally. Android 17
+QPR2 adds pull-based OTA support to `create_snapshot` alongside the new
+`reconstruct_target_image` host validation binary:
+
+```
+Source: system/fs/fs_mgr/libsnapshot/libsnapshot_cow/PULL_OTA_DESIGN.md
+        system/fs/fs_mgr/libsnapshot/libsnapshot_cow/create_cow.cpp
+        system/fs/fs_mgr/libsnapshot/libsnapshot_cow/reconstruct_target_image.cpp
+```
+
+#### Pull-based OTA and remote bisection flow
+
+```mermaid
+flowchart LR
+    T["Remote target.img"] -->|"1. --extract_verity"| PB["target.pb<br/>(Merkle hashes)"]
+    PB -->|"2. Pull target.pb to host"| DIFF["Host: create_snapshot<br/>--target_merkle_tree<br/>--dump_replace_blocks"]
+    S["Local source.img"] --> DIFF
+    DIFF -->|"3. Send replace_blocks.txt"| EXT["Remote: create_snapshot<br/>--replace_block_list<br/>--extract_replace_blocks"]
+    T --> EXT
+    EXT -->|"4. Pull replace.img"| COW["Host: create_snapshot<br/>--replace_blocks_data"]
+    S --> COW
+    PB --> COW
+    COW --> PATCH["patch.cow"]
+    PATCH --> RECON["Host: reconstruct_target_image<br/>(--source-image + --snapshot-file)"]
+    S --> RECON
+    RECON --> OUT["reconstructed_target.img"]
+```
+
+The five-step workflow minimizes network transfer to the verity hash protobuf
+(`target.pb`) and the packed changed 4 KB blocks (`replace.img`):
+
+1. **Extract target hashes (remote)**: `create_snapshot --source=target.img --extract_verity=target.pb`
+   dumps the per-block SHA-256 verity hashes from the target image.
+2. **Identify `REPLACE` blocks (host)**: `create_snapshot --source=source.img --target=target.pb --target_merkle_tree --dump_replace_blocks=replace_blocks.txt`
+   matches `COPY` and `ZERO` blocks locally and writes ascending indices of
+   changed 4 KB blocks to `replace_blocks.txt`.
+3. **Pack `REPLACE` blocks (remote)**: `create_snapshot --source=target.img --replace_block_list=replace_blocks.txt --extract_replace_blocks=replace.img`
+   (`create_cow.cpp:1131-1181`) extracts only the listed 4 KB blocks into a
+   packed binary file.
+4. **Assemble COW patch (host)**: `create_snapshot --source=source.img --target=target.pb --target_merkle_tree --replace_blocks_data=replace.img --output_file=patch.cow --inplace_copy_ops`
+   produces a standard `.cow` patch file.
+5. **Validate offline (host)**: The host-only `reconstruct_target_image` tool
+   (`system/fs/fs_mgr/libsnapshot/Android.bp:504-547`) copies `--source-image`
+   and replays `kCowZeroOp`, `kCowReplaceOp`, and `kCowCopyOp` entries from
+   `--snapshot-file` into `--target-image` (`reconstruct_target_image.cpp:36-197`).
+   It rejects `kCowXorOp` entries as unsupported.
+
+### 55.28.4 VABC/UBLK Cleanup and update_engine Modernization
+
+Android 17 QPR2 removes transitional UBLK/VABC flags, legacy ChromeOS/Omaha code
+paths, and obsolete snapshot compatibility layers:
+
+- **VABC and UBLK cleanup**: `com.android.libsnapshot.vabc_with_ublk_support`
+  and `RELEASE_VABC_UBLK_ENABLE_FLAG` are removed; `IsUblkEnabled()`
+  (`capabilities.cpp:39-52`) relies directly on `ro.virtual_ab.ublk.enabled`,
+  kernel version >= 6.6, and the `snapuserd.test.ublk.force_mode` test override.
+  `libsnapshot` removes `MapUpdateSnapshot`, the `SnapshotDriver` enum, the
+  `merge_worker_normal_priority` flag, and default `gz` compression (`snapshot.cpp:3572-3577`
+  now defaults to `lz4` and warns on `gz`). `using_snapuserd` is deprecated in
+  `snapshot.proto:98, 205`, while first-stage init switches from `use_snapuserd_`
+  to `snapshots_active_ = sm->AreSnapshotsActive()`
+  (`system/core/init/first_stage_mount_android.cpp:190`, `snapshot.cpp:4500`).
+- **VABC fallback and merge report cleanup**: `update_engine` removes the
+  device-side `disable_vabc` flag and runtime plain-VAB fallback, keeping only
+  `vabc_none` (`install_plan.h:76`). It removes `MapUpdateSnapshot` calls and
+  deletes the merge report via `snapshot_->DeleteMergeReport()`
+  (`cleanup_previous_update_action.cc:547`).
+- **ChromeOS/Omaha removal and `PriorityThreadPool`**: `update_engine` deletes
+  `brillo_update_payload`, removes `kOmahaRequestError` and
+  `kOmahaResponseHandlerError` from `error_code.h`, and drops `ExcluderInterface`.
+  It removes ChromeOS verified-boot and Omaha ping hooks from
+  `HardwareInterface` (`hardware_interface.h`) and refactors `InstallPlan` to a
+  single `Payload` (`install_plan.h:102`).
+- **Parallel payload generation**: `PriorityThreadPool`
+  (`system/update_engine/payload_generator/priority_thread_pool.h:34-183`)
+  parallelizes partition processing (`delta_diff_generator.cc:174-215`), chunk
+  diffing (`delta_diff_utils.cc:877-934`), and `GenerateBestDiffOperation()`
+  (`delta_diff_utils.cc:245-302`). It also parallelizes deflate preprocessing
+  and verity parsing, while bumping default `soft_chunk_size` to 8 MB
+  (`payload_generation_config.h:240`).
+
+### 55.28.5 Avoiding Premature Recovery Data-Wipe on Unverified OTA Boots
+
+When a newly flashed slot fails early in boot (for example from a transient
+`/data` mount failure), recovery can prompt for a factory reset. Doing so with
+`--prompt_and_wipe_data` risks wiping user data before the bootloader exhausts
+its rollback retry counter. Android 17 QPR2 guards against this in `init`:
+
+```
+Source: system/core/init/ota_utils.cpp (AttemptingToBootNewSlot)
+        system/core/init/builtins.cpp (reboot_into_recovery)
+```
+
+`AttemptingToBootNewSlot()` (`ota_utils.cpp:34-44`) reads
+`/metadata/ota/snapshot-boot` and compares it with `fs_mgr_get_slot_suffix()`.
+If the current slot differs from the source slot, `reboot_into_recovery()`
+(`builtins.cpp:168-178`) skips writing `boot-recovery` to the BCB. Instead, it
+calls `trigger_shutdown("reboot,unverified_ota")` (appending any `--reason=`
+value). The device reboots directly so the bootloader can decrement its retry
+count and fall back to the previous working slot without risking user data.
+
+---
+
+## 55.29 Try It: Hands-On OTA Experiments
+
+### 55.29.1 Inspecting a Payload
 
 ```bash
 # Build the OTA tools
@@ -3572,7 +3781,7 @@ python3 system/update_engine/scripts/payload_info.py payload.bin
 #     - Data blob size
 ```
 
-### 55.28.2 Generating a Full OTA
+### 55.29.2 Generating a Full OTA
 
 ```bash
 # After building an image
@@ -3592,7 +3801,7 @@ unzip -l full_ota.zip
 # care_map.pb
 ```
 
-### 55.28.3 Generating an Incremental OTA
+### 55.29.3 Generating an Incremental OTA
 
 ```bash
 # Build source version
@@ -3609,7 +3818,7 @@ python3 build/make/tools/releasetools/ota_from_target_files.py \
     incremental_ota.zip
 ```
 
-### 55.28.4 Applying an OTA via ADB
+### 55.29.4 Applying an OTA via ADB
 
 ```bash
 # On the host, push the OTA package
@@ -3627,7 +3836,7 @@ adb reboot sideload
 adb sideload full_ota.zip
 ```
 
-### 55.28.5 Monitoring Update Progress
+### 55.29.5 Monitoring Update Progress
 
 ```bash
 # Watch update_engine logs
@@ -3646,7 +3855,7 @@ adb shell bootctl is-slot-marked-successful 0
 adb shell bootctl is-slot-marked-successful 1
 ```
 
-### 55.28.6 Observing Virtual A/B Merge
+### 55.29.6 Observing Virtual A/B Merge
 
 ```bash
 # After rebooting into new slot, watch the merge
@@ -3659,7 +3868,7 @@ adb shell snapshotctl dump
 adb shell bootctl get-snapshot-merge-status
 ```
 
-### 55.28.7 Simulating an Update on Cuttlefish
+### 55.29.7 Simulating an Update on Cuttlefish
 
 ```bash
 # Launch Cuttlefish
@@ -3673,7 +3882,7 @@ launch_cvd
 # making it ideal for OTA testing.
 ```
 
-### 55.28.8 Examining Recovery Mode
+### 55.29.8 Examining Recovery Mode
 
 ```bash
 # Boot into recovery
@@ -3689,7 +3898,7 @@ adb pull /cache/recovery/last_log
 adb pull /cache/recovery/last_kmsg
 ```
 
-### 55.28.9 Building a Custom OTA with VABC Options
+### 55.29.9 Building a Custom OTA with VABC Options
 
 ```bash
 # Generate OTA with specific VABC options
@@ -3705,22 +3914,27 @@ python3 build/make/tools/releasetools/ota_from_target_files.py \
     optimized_ota.zip
 ```
 
-### 55.28.10 Payload Verification
+### 55.29.10 Payload Verification
 
 ```bash
-# Verify a payload's integrity
-brillo_update_payload check \
-    --payload payload.bin \
-    --target_image target.img \
-    --source_image source.img
+# Verify a payload signature with delta_generator
+delta_generator \
+    --in_file=payload.bin \
+    --public_key=ota_pub.pem
 
 # Extract payload properties
-brillo_update_payload properties \
-    --payload payload.bin \
-    --properties_file -
+delta_generator \
+    --in_file=payload.bin \
+    --properties_file=props.txt
+
+# Verify payload integrity offline with paycheck.py
+python3 system/update_engine/scripts/paycheck.py \
+    --check \
+    --report - \
+    payload.bin
 ```
 
-### 55.28.11 Checking the Snapshot Backend (Android 17)
+### 55.29.11 Checking the Snapshot Backend (Android 17)
 
 ```bash
 # Is the device configured for UBLK snapshots?
@@ -3739,61 +3953,81 @@ adb shell ls -la /dev/block/ublkb* /dev/ublk* 2>/dev/null
 adb shell cat /metadata/ota/snapuserd_mode    # "ublk" or "dm-user"
 ```
 
+### 55.29.12 Offline COW Validation with reconstruct_target_image
+
+```bash
+# Build host snapshot tools
+m create_snapshot reconstruct_target_image
+
+# Reconstruct and verify target image on host from source + COW patch
+reconstruct_target_image \
+    --source-image=source.img \
+    --snapshot-file=patch.cow \
+    --target-image=reconstructed_target.img
+```
+
 ---
 
-## 55.29 Summary
+## 55.30 Summary
 
 ```mermaid
-mindmap
-  root((OTA Updates))
-    Schemes
-      Non-A/B Legacy
-        Recovery mode
-        In-place patching
-        Brick risk
-      A/B Seamless
-        Dual physical slots
-        Background writes
-        Automatic rollback
-      Virtual A/B
-        COW snapshots
-        snapuserd
-        Post-reboot merge
-        Compression XOR
-        UBLK backend (Android 17)
-        REPLACE_ZSTD (Android 17)
-    update_engine
-      Action Pipeline
-        DownloadAction
-        DeltaPerformer
-        FilesystemVerifier
-        PostinstallRunner
-      Binder Service
-        applyPayload
-        suspend/resume/cancel
-      Boot Control
-        Slot management
-        HAL integration
-    Payload Format
-      CrAU header
-      Protobuf manifest
-      Operations
-        REPLACE variants
-        SOURCE_COPY
-        Diff algorithms
-      Signing
-    Generation
-      ota_from_target_files
-      brillo_update_payload
-      delta_generator
-    Recovery
-      BCB protocol
-      ADB sideload
-      Non-A/B installer
-    Framework
-      UpdateEngine API
-      Error codes
-      Status callbacks
+flowchart LR
+    ROOT(("OTA Updates"))
+
+    ROOT --> SCH["Schemes"]
+    SCH --> NONAB["Non-A/B Legacy"]
+    NONAB --> N1["Recovery mode"]
+    NONAB --> N2["In-place patching"]
+    NONAB --> N3["Brick risk"]
+    SCH --> AB["A/B Seamless"]
+    AB --> A1["Dual physical slots"]
+    AB --> A2["Background writes"]
+    AB --> A3["Automatic rollback"]
+    SCH --> VAB["Virtual A/B"]
+    VAB --> V1["COW snapshots"]
+    VAB --> V2["snapuserd"]
+    VAB --> V3["Post-reboot merge"]
+    VAB --> V4["Compression XOR"]
+    VAB --> V5["UBLK backend (Android 17)"]
+    VAB --> V6["REPLACE_ZSTD (Android 17)"]
+
+    ROOT --> UE["update_engine"]
+    UE --> AP["Action Pipeline"]
+    AP --> AP1["DownloadAction"]
+    AP --> AP2["DeltaPerformer"]
+    AP --> AP3["FilesystemVerifier"]
+    AP --> AP4["PostinstallRunner"]
+    UE --> BS["Binder Service"]
+    BS --> BS1["applyPayload"]
+    BS --> BS2["suspend/resume/cancel"]
+    UE --> BC["Boot Control"]
+    BC --> BC1["Slot management"]
+    BC --> BC2["HAL integration"]
+
+    ROOT --> PF["Payload Format"]
+    PF --> PF1["CrAU header"]
+    PF --> PF2["Protobuf manifest"]
+    PF --> OP["Operations"]
+    OP --> OP1["REPLACE variants"]
+    OP --> OP2["SOURCE_COPY"]
+    OP --> OP3["Diff algorithms"]
+    PF --> PF3["Signing"]
+
+    ROOT --> GEN["Generation"]
+    GEN --> G1["ota_from_target_files"]
+    GEN --> G2["paycheck.py"]
+    GEN --> G3["delta_generator"]
+    GEN --> G4["create_snapshot /<br/>reconstruct_target_image"]
+
+    ROOT --> REC["Recovery"]
+    REC --> R1["BCB protocol"]
+    REC --> R2["ADB sideload"]
+    REC --> R3["Non-A/B installer"]
+
+    ROOT --> FW["Framework"]
+    FW --> F1["UpdateEngine API"]
+    FW --> F2["Error codes"]
+    FW --> F3["Status callbacks"]
 ```
 
 The OTA subsystem is one of Android's most critical yet least visible pieces of
@@ -3819,5 +4053,9 @@ The key source paths for further exploration:
 | snapuserd daemon | `system/fs/fs_mgr/libsnapshot/snapuserd/` |
 | UBLK block server | `system/fs/fs_mgr/libsnapshot/snapuserd/ublk_block_server.cpp` |
 | COW format implementation | `system/fs/fs_mgr/libsnapshot/libsnapshot_cow/` |
+| Host image reconstruction | `system/fs/fs_mgr/libsnapshot/libsnapshot_cow/reconstruct_target_image.cpp` |
+| Multi-device super layout | `system/fs/fs_mgr/liblp/super_layout_builder.cpp` |
+| OTA boot-failure rollback check | `system/core/init/ota_utils.cpp` |
 | zstd REPLACE writer | `system/update_engine/payload_consumer/zstd_extent_writer.cc` |
+| Generator thread pool | `system/update_engine/payload_generator/priority_thread_pool.h` |
 | Framework API | `frameworks/base/core/java/android/os/UpdateEngine.java` |

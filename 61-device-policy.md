@@ -255,15 +255,17 @@ Android Version | Key Enterprise Features
 15              | Enhanced MTE, audit logging, device theft API
 16              | Content protection policy, system authority admins
 17              | Advanced Protection coexistence, multi-user managed provisioning
+17 QPR2         | Per-user security logging, DataLeakPrevention, supervision limits, managed Wi-Fi
 ```
 
 Android 16 added a tri-state content-protection policy
 (`setContentProtectionPolicy`) and the `system:` authority prefix that lets
 trusted platform services act as policy-engine admins. Android 17 builds on
-that foundation.  The new Advanced Protection Mode (AAPM) service drives several
-device policies (MTE, USB, install-unknown-sources) as a *system admin*.  A
-new multi-user managed-device provisioning flow lands properly for headless
-deployments. Both are covered in detail in section 61.8.
+that foundation.  Advanced Protection Mode (AAPM) drives several
+device policies (MTE, USB, install-unknown-sources, debugging features) as a *system admin*.  A
+multi-user managed-device provisioning flow lands for headless deployments.  Android 17 QPR2
+adds per-user `SecurityLogMonitor` buffers, `DataLeakPreventionService`, supervision app limits,
+and streamlined connectivity policies (sections 61.8 and 61.9).
 
 ### 61.1.10  Headless System User Mode
 
@@ -391,7 +393,7 @@ graph TB
 
         subgraph "Policy Engine"
             ENGINE[DevicePolicyEngine]
-            PDEF["PolicyDefinition<br/>~34 policies + user restrictions"]
+            PDEF["PolicyDefinition<br/>Policies + user restrictions"]
             RESOLVE["Resolution Mechanisms<br/>MostRestrictive / TopPriority"]
             ENFORCE["PolicyEnforcerCallbacks<br/>subsystem enforcement"]
         end
@@ -676,11 +678,11 @@ static final MostRestrictive<Boolean> TRUE_MORE_RESTRICTIVE =
         List.of(new BooleanPolicyValue(true), new BooleanPolicyValue(false)));
 ```
 
-Every resolution mechanism subclasses the abstract `ResolutionMechanism<V>`.
-The Android 17 tree ships eight subclasses (all in the
-`com.android.server.devicepolicy` package).  Seven are concrete.  The eighth is
+Every resolution mechanism implements the `ResolutionMechanism<V>` interface (`ResolutionMechanism.java:26`).
+The Android 17 tree ships eight implementations (all in the
+`com.android.server.devicepolicy` package).  Seven are concrete classes.  The eighth is
 the abstract `ListUnion<T>`, which is instantiated through its STRING and
-PACKAGE variants.  `LeastRecent` and `ListUnion` are added in this release:
+PACKAGE variants.  `LeastRecent` and `ListUnion` were added in Android 17:
 
 | Mechanism | Source file | Description | Example Policy |
 |-----------|-------------|-------------|----------------|
@@ -2624,13 +2626,65 @@ graph LR
 Security events include:
 
 - ADB connection/disconnection
-- App process start
-- Keyguard dismissed/secured
-- Media mount/unmount
+- App process start and package install/uninstall failures (`TAG_PACKAGE_INSTALL_FAILED`, `TAG_PACKAGE_UNINSTALL_FAILED`)
+- Keyguard dismissed/secured and user login/logout (`TAG_USER_LOGIN_ATTEMPT`, `TAG_USER_LOGOUT`)
+- Media mount/unmount and Data Leak Prevention events (`TAG_DATA_LEAK_PREVENTION_EVENT`)
 - OS startup/shutdown
 - Password changes/failures
 - Certificate installs
 - Key generation events
+
+#### Per-User Buffers and Streamlined Security Logging in Android 17 QPR2
+
+In Android 17 QPR2, `SecurityLogMonitor` transitions from a single device-wide pending list to
+per-user `UserLogState` buffers (`mUserLogStates` in `SecurityLogMonitor.java:123-164`).
+The `isMultiUserLoggingEnabled()` check gates this path behind both
+`Flags.policyStreamliningSecurityLoggingEnabled()` and `Flags.multiUserManagementReporting()`.
+
+Under policy streamlining (`frameworks/base/core/java/android/app/admin/policy/Reporting.java:193-261`),
+legacy global `SECURITY_LOGGING` splits into two `PolicyIdentifier<Integer>` definitions:
+
+- **`Reporting.USER_SECURITY_LOGGING`** (`POLICY_SCOPE_USER`, `RESOURCE_PER_USER`): requires
+  `MANAGE_DEVICE_POLICY_USER_SECURITY_LOGGING`. It captures only events within the target user or
+  profile boundary.
+
+- **`Reporting.DEVICE_SECURITY_LOGGING`** (`POLICY_SCOPE_DEVICE`, `RESOURCE_DEVICE_WIDE`): requires
+  `MANAGE_DEVICE_POLICY_DEVICE_SECURITY_LOGGING`. It controls global events (such as volume mount or
+  user login and logout) across the device.
+
+`DEVICE_SECURITY_LOGGING` operates in non-redacting mode for Device Owners and Device Controllers
+when all users are affiliated.  It operates in redacting mode for COPE Profile Owners and for
+Device Controllers with non-affiliated users.  A Device Owner enables both
+`DEVICE_SECURITY_LOGGING` and `USER_SECURITY_LOGGING` for full device-scope logging.
+
+In `DevicePolicyManagerService.getSecurityLoggingTargetUserId()`
+(`DevicePolicyManagerService.java:18740-18764`), callers map to distinct `mUserLogStates` entries:
+
+- Device Owner maps to `UserHandle.USER_ALL`.
+
+- Device Controller maps to `UserHandle.USER_SYSTEM` (sharing the buffer with device-wide events).
+
+- COPE Profile Owner maps to its managed profile user ID.
+
+- User Controller on a multi-user managed device maps to the target user ID.
+
+During batch merging, `SecurityLogMonitor.mergeBatchLocked()` (`SecurityLogMonitor.java:673-695`)
+iterates over `mUserLogStates`.  It filters events per buffer with
+`SecurityLog.redactEvents(userLogs, canAccessNonUserSpecificEvent, accessingUser)`
+(`SecurityLog.java:1174-1189`) and assigns each consumer an independent monotonic `mNextId` sequence.
+
+Android 17 QPR2 also adds four `SecurityLog` tags (`SecurityLog.java:676-725`):
+
+- `TAG_USER_LOGIN_ATTEMPT` (`FLAG_USER_LOGIN_ATTEMPT_SECURITY_LOGGING_ENABLED`): logs a user
+  login attempt with a `UserHandle` and an integer success flag (`1` or `0`).
+
+- `TAG_DATA_LEAK_PREVENTION_EVENT` (`FLAG_ENABLE_DATA_LEAK_PREVENTION`): carries a JSON-encoded
+  `DataLeakPreventionEvent` written via `SecurityLog.writeDataLeakPreventionEvent()` (capped at
+  4,000 UTF-8 bytes).
+
+- `TAG_PACKAGE_INSTALL_FAILED` and `TAG_PACKAGE_UNINSTALL_FAILED`
+  (`FLAG_PACKAGE_FAILURE_SECURITY_LOGGING_ENABLED`): record failed app installations or removals
+  with a `UserHandle` and `PackageDetails`.
 
 ### 61.8.2  Audit Logging
 
@@ -3197,6 +3251,8 @@ public static final int FEATURE_ID_DISALLOW_WEP = 3;
 public static final int FEATURE_ID_ENABLE_MTE = 4;
 public static final int FEATURE_ID_DISALLOW_INSECURE_WIFI_AUTOJOIN = 5;
 public static final int FEATURE_ID_RESTRICT_NON_TOOL_A11Y_SERVICES = 6;
+public static final int FEATURE_ID_DISALLOW_DEBUGGING_FEATURES = 7;
+public static final int FEATURE_ID_DISALLOW_STATE_CHANGE_VIA_ADB = 8;
 ```
 
 The bridge into device policy is what ties this chapter together.
@@ -3217,12 +3273,16 @@ policy)`, and DPMS records the value against a
 engine as just another admin's value.  So it coexists with any DPC's MTE policy
 under the normal resolution rules instead of fighting it.
 
-Four concrete hooks (each `extends AdvancedProtectionHook`) ship in the 17 tree:
+Five concrete hooks (each extending `AdvancedProtectionHook`) ship in the
+`features/` directory in Android 17 QPR2:
 `MemoryTaggingExtensionHook`, `DisallowInstallUnknownSourcesAdvancedProtectionHook`,
-`DisallowCellular2GAdvancedProtectionHook`, and `UsbDataAdvancedProtectionHook`.
-Three of them route through DPMS as the `system:` admin, but by two different DPM
-calls.  MTE uses `setMtePolicy(ADVANCED_PROTECTION_SYSTEM_ENTITY, ...)` as shown
-above; the install-unknown-sources and 2G hooks instead pin a *global* user
+`DisallowCellular2GAdvancedProtectionHook`,
+`DisallowDebuggingFeaturesAdvancedProtectionHook` (gated by
+`android.security.Flags.aapmFeatureDisableDebuggingFeatures()`), and
+`UsbDataAdvancedProtectionHook`.  Four of them route through DPMS as the
+`system:` admin, using two different DPM calls.  MTE uses
+`setMtePolicy(ADVANCED_PROTECTION_SYSTEM_ENTITY, ...)` as shown above.  The
+install-unknown-sources, 2G, and debugging-features hooks pin a *global* user
 restriction from the system entity, e.g.
 
 ```java
@@ -3230,12 +3290,14 @@ restriction from the system entity, e.g.
 mDevicePolicyManager.addUserRestrictionGlobally(ADVANCED_PROTECTION_SYSTEM_ENTITY,
         UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY);
 // DisallowCellular2GAdvancedProtectionHook.java -> ...DISALLOW_CELLULAR_2G
+// DisallowDebuggingFeaturesAdvancedProtectionHook.java -> ...DISALLOW_DEBUGGING_FEATURES
 ```
 
 `addUserRestrictionGlobally(systemEntity, ...)` still lands in DPMS.  It records
 the restriction against the same system `EnforcingAdmin`.  So the user-restriction
 sits in the policy engine alongside any DPC's value.  It is not written
-straight into `UserManager`.
+straight into `UserManager`.  Separately, `DisallowStateChangeViaAdbAdvancedProtectionProvider`
+(gated by `aapmEnterpriseIntegration()`) supports `FEATURE_ID_DISALLOW_STATE_CHANGE_VIA_ADB`.
 
 The USB hook is the odd one out: it does **not** set
 a user restriction at all.  On enable it toggles USB *data signaling* via
@@ -3244,24 +3306,29 @@ disables the data line only while the device is locked.  It re-enables the line 
 unlock, by way of `IUsbManagerInternal.enableUsbDataSignal`.  There is no `DISALLOW_USB`
 `UserManager` constant; `FEATURE_ID_DISALLOW_USB` is only the hook's feature id.
 
+#### Advanced Protection Hooks and DevicePolicyManagerService
+
 ```mermaid
 graph LR
     subgraph "AdvancedProtectionService"
         TOGGLE["AAPM toggle<br/>(Settings)"]
-        MTE_HOOK["MemoryTaggingExtensionHook"]
         UIS_HOOK["DisallowInstallUnknownSources<br/>AdvancedProtectionHook"]
         G2_HOOK["DisallowCellular2G<br/>AdvancedProtectionHook"]
+        DBG_HOOK["DisallowDebuggingFeatures<br/>AdvancedProtectionHook"]
+        MTE_HOOK["MemoryTaggingExtensionHook"]
         USB_HOOK["UsbDataAdvancedProtectionHook"]
     end
 
-    TOGGLE --> MTE_HOOK
     TOGGLE --> UIS_HOOK
     TOGGLE --> G2_HOOK
+    TOGGLE --> DBG_HOOK
+    TOGGLE --> MTE_HOOK
     TOGGLE --> USB_HOOK
 
-    MTE_HOOK -- "setMtePolicy (system:)" --> DPMS["DevicePolicyManagerService<br/>(system EnforcingAdmin)"]
-    UIS_HOOK -- "addUserRestrictionGlobally<br/>(system:, DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)" --> DPMS
+    UIS_HOOK -- "addUserRestrictionGlobally<br/>(system:,<br/>DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)" --> DPMS["DevicePolicyManagerService<br/>(system EnforcingAdmin)"]
     G2_HOOK -- "addUserRestrictionGlobally<br/>(system:, DISALLOW_CELLULAR_2G)" --> DPMS
+    DBG_HOOK -- "addUserRestrictionGlobally<br/>(system:, DISALLOW_DEBUGGING_FEATURES)" --> DPMS
+    MTE_HOOK -- "setMtePolicy (system:)" --> DPMS
     USB_HOOK -- "enableUsbDataSignal<br/>(keyguard-gated)" --> USB["IUsbManagerInternal<br/>USB data signaling"]
 
     DPMS --> ENGINE["DevicePolicyEngine<br/>MostRestrictive for user restrictions<br/>TopPriority for MEMORY_TAGGING"]
@@ -3315,8 +3382,14 @@ pins the current schema version:
 
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
-//   DevicePolicyManagerService.java
-static final int DPMS_VERSION = 6;
+//   DevicePolicyManagerService.java (lines 736, 773-777)
+static final int DPMS_VERSION;
+// ...
+if (Flags.useAdminRecord()) {
+    DPMS_VERSION = 7;
+} else {
+    DPMS_VERSION = 6;
+}
 // ... during boot:
 upgrader.upgradePolicy(DPMS_VERSION);
 ```
@@ -3325,7 +3398,11 @@ upgrader.upgradePolicy(DPMS_VERSION);
 == N)` steps from the persisted version up to `DPMS_VERSION`.  At each step it
 rewrites policies and bumps the stored version.  For example, the version 5 -> 6
 step flips the default of a boolean policy.  So a version-5 file loads with the
-field set to the old default, before it is re-persisted at version 6.
+field set to the old default, before it is re-persisted at version 6.  In
+Android 17 QPR2, `PolicyVersionUpgrader.java:137-141` adds a version 6 -> 7 step
+(`upgradeAdminRecords()`) gated by `Flags.useAdminRecord()`.  It migrates
+`mOrganizationId` and `mEnrollmentSpecificId` from `ActiveAdmin` into per-package
+`AdminRecord` entries (`AdminRecord.java`).
 
 A separate
 `PolicyMigrator.migrateV1PoliciesToDevicePolicyEngineLocked()` handles the
@@ -3355,12 +3432,201 @@ then be revoked cleanly when that app changes.  It is not a free-for-all grant.
 
 ---
 
-## 61.9  Try It
+## 61.9  Android 17 QPR2 Enterprise Extensions
+
+Android 17 QPR2 expands device management beyond DPMS into dedicated services and
+Mainline modules.  Key additions include `DataLeakPreventionService`, updated
+`SupervisionService` protections and app limits, XDR telemetry hooks, streamlined
+connectivity policies, and offline `DeviceLock` provisioning.
+
+### 61.9.1  DataLeakPreventionService and Policy Enforcement
+
+`DataLeakPreventionService` (`frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java`)
+centralizes policy evaluation and reporting for enterprise Data Leak Prevention (DLP).
+`SystemServer.java:1720-1724` starts `DataLeakPreventionService.Lifecycle` when
+`android.app.dataleakprevention.flags.Flags.enableDataLeakPrevention()` is enabled.
+
+The client manager, `DataLeakPreventionManager`
+(`frameworks/base/core/java/android/app/admin/dataleakprevention/DataLeakPreventionManager.java:40-44`),
+registers under `Context.DATA_LEAK_PREVENTION_SERVICE` (`"data_leak_prevention"`).  It
+exposes `@SystemApi` methods guarded by `CHECK_DATA_LEAK_PREVENTION`:
+
+- `isDataLeakPreventionEnabled()`: uses a client `IpcDataCache` for fast user-level checks.
+
+- `checkContentUriAccess()` and `checkContentUriOperation()`: evaluate content URI reads,
+  grants, and copy/move/zip operations under `UI_HANDLING_MODE_SILENT`,
+  `UI_HANDLING_MODE_SYSTEM_OWNED`, or `UI_HANDLING_MODE_CALLER_OWNED`.
+
+- `checkPrintingAction()`: checks print jobs against active DLP rules.
+
+Admins push rules through `DevicePolicyManager.setDataLeakPreventionRules(DataLeakPreventionRules)`
+(`DevicePolicyManager.java:19913`, requiring `MANAGE_DEVICE_POLICY_DATA_LEAK_PREVENTION`).
+`PolicyDefinition.DATA_LEAK_PREVENTION_RULES` (`PolicyDefinition.java:418-424`) uses
+`LeastRecent` resolution.  `PolicyEnforcerCallbacks.setDataLeakPreventionRules()`
+(`PolicyEnforcerCallbacks.java:556-573`) forwards updates to
+`DataLeakPreventionManagerInternal.onDataLeakPreventionRulesPolicyChanged()`.
+
+`PolicyEnforcerCallbacks.setScreenCaptureDisabled()` (`PolicyEnforcerCallbacks.java:542-548`)
+also calls `setScreenCaptureDisallowedUser()`.  When no DLP screen-capture rules apply,
+`DataLeakPreventionService` falls back to that Android Enterprise restriction.
+
+Inside `system_server`, multiple subsystems query `DataLeakPreventionManagerInternal`:
+
+- **WindowManagerService**: calls `checkScreenCaptureAction()`,
+  `checkScreenRecordingAction()`, and `isScreenCaptureDisallowed()`.
+
+- **UriGrantsManagerService**: calls `checkContentUriPermissionGrant()` and
+  `checkContentUriPermissionCheck()`.
+
+- **ActivityTaskManager**: registers `DataLeakPreventionActivityInterceptorCallback`
+  (`DataLeakPreventionService.java:1453-1461`) at `PHASE_ACTIVITY_MANAGER_READY` to call
+  `checkIntentSharingAction()`.
+
+- **Clipboard and drag-and-drop**: call `isCheckOnClipboardReadRequired()`,
+  `precheckClipboardReadAction()`, `checkClipboardReadAction()`, and
+  `checkDragAndDropAction()`.
+
+When a rule enables reporting and `SecurityLog.isLoggingEnabled()` is true,
+`DataLeakPreventionEventReporter` (`DataLeakPreventionEventReporter.java:76-96`)
+serializes events to JSON via `DataLeakPreventionEventCodec`.  It logs them through
+`SecurityLog.writeDataLeakPreventionEvent()` (`TAG_DATA_LEAK_PREVENTION_EVENT`).  Separately,
+`android.app.admin.policy.DataLeakPrevention` (`DataLeakPrevention.java`) defines streamlined
+`PolicyIdentifier<Integer>` constants (`SCREEN_CAPTURE`, `ASSIST_CONTENT`,
+`CONTENT_CAPTURE`, `UNIVERSAL_CLIPBOARD`, `PHYSICAL_MEDIA_ACCESS`).
+
+#### Data Leak Prevention Policy and Enforcement Flow
+
+```mermaid
+flowchart LR
+    DPC["DPC / Admin"] -->|"setDataLeakPreventionRules()"| DPMS["DevicePolicyManagerService<br/>(DATA_LEAK_PREVENTION_RULES)"]
+    DPMS -->|"onDataLeakPreventionRulesPolicyChanged()"| DLP["DataLeakPreventionService<br/>(DataLeakPreventionManagerInternal)"]
+    WMS["WindowManagerService"] -->|"checkScreenCaptureAction()"| DLP
+    UGMS["UriGrantsManagerService"] -->|"checkContentUriPermission*"| DLP
+    ATM["ActivityTaskManager"] -->|"DataLeakPreventionActivity<br/>InterceptorCallback"| DLP
+    DLP -->|"writeDataLeakPreventionEvent()"| SECLOG["SecurityLog<br/>(TAG_DATA_LEAK_PREVENTION_EVENT)"]
+```
+
+### 61.9.2  SupervisionService Updates and App Limits
+
+`SupervisionService` (`frameworks/base/services/supervision/java/com/android/server/supervision/SupervisionService.java`)
+manages platform parental controls (`Context.SUPERVISION_SERVICE`).  In Android 17 QPR2,
+listener registration and teardown receive tighter enforcement:
+
+- **Listener permissions**: `registerSupervisionListener()` and
+  `unregisterSupervisionListener()` (`SupervisionService.java:537-567`) call
+  `enforceCallerCanRegisterListener()` (`:1527-1532`), requiring system UID, `QUERY_USERS`,
+  or `MANAGE_USERS` (plus `INTERACT_ACROSS_USERS` for cross-user calls).
+
+- **Settings protection**: `ProtectedPackages.isSupervisionPackage()`
+  (`frameworks/base/services/core/java/com/android/server/pm/ProtectedPackages.java:260-268`)
+  protects the Settings app package while supervision is active for the user when
+  `Flags.enableSupervisionPackageUsageApis()` is enabled.
+
+- **Teardown unsuspension**: `clearAllDevicePoliciesAndSuspendedPackages()`
+  (`SupervisionService.java:1288-1292`) calls
+  `PackageManagerInternal.unsuspendForSuspendingPackage()` for
+  `SupervisionManager.SUPERVISION_SYSTEM_ENTITY` when supervision is disabled.
+
+Supervision also integrates per-app daily usage limits behind
+`android.app.supervision.flags.Flags.enableSupervisionPackageUsageApis()`.
+`SupervisionService.applyTimeLimitPolicy()` (`SupervisionService.java:716-763`) registers
+limits with `UsageStatsManagerInternal.addAppUsageLimit()` under
+`SUPERVISION_SYSTEM_ENTITY`.  When `LIMIT_REACHED_MS` (`0`) is hit, it suspends the app
+via `PackageManagerInternal.setPackagesSuspendedBySystemEntity()`.  In Settings,
+`SupervisionManageAllAppsScreen` (`packages/apps/Settings/src/com/android/settings/supervision/applimits/view/SupervisionManageAllAppsScreen.kt:63-64`)
+and `SupervisionAppLimitEditorScreen` (`SupervisionAppLimitEditorScreen.kt:58-59`)
+provide the Catalyst UI for these limits.
+
+### 61.9.3  Advanced Security Telemetry (XDR) and FlatBuffers
+
+Android 17 QPR2 adds internal telemetry hooks for extended detection and response (XDR).
+`DevicePolicyManagerInternal` (`DevicePolicyManagerInternal.java:417-456`) defines
+`AdvancedSecurityTelemetrySource` and `AdvancedSecurityTelemetrySourceType`
+(`SECURITY_LOGS` and `NETWORK_LOGS`).  Privileged callers register and unregister pull
+sources through `registerAdvancedSecurityTelemetrySource()` and
+`unregisterAdvancedSecurityTelemetrySource()`.
+
+In `DevicePolicyManagerService.java:16420-16465`, both methods are gated by
+`android.app.admin.flags.Flags.xdrReportingEnabled()`.  The `NETWORK_LOGS` path passes
+the source to `mNetworkLogger`.  For `SECURITY_LOGS`, `SecurityLogMonitor.setAdvancedSecurityTelemetrySource()`
+(`SecurityLogMonitor.java:263-265`) remains a `TODO` placeholder in QPR2.
+
+Companion schema definitions move from protobuf into FlatBuffers at
+`system/security/security_telemetry/flatbuffer/security_telemetry.fbs` (namespace
+`android.app.admin.advanced_security_telemetry`).  The schema models `TcbAttributes`
+(`SecurityChipKind`), `NativeProcess` and `AppProcess` (inside `union Process`),
+`AgentStartEvent`, `AgentHeartbeatEvent`, `ProcessExecEvent`, `ProcessTerminateEvent`,
+`NetworkFlowEvent`, `NetworkSocketListenEvent`, and root table `SecurityTelemetryBatch`.
+
+### 61.9.4  Streamlined Connectivity Policies and Managed Wi-Fi
+
+`DeviceConnectivityManagement`
+(`frameworks/base/core/java/android/app/admin/policy/DeviceConnectivityManagement.java`)
+defines streamlined `PolicyIdentifier<Integer>` constants used with
+`DevicePolicyManager.setPolicy()` and `getResolvedDeviceWidePolicy()`.  Two new Wi-Fi
+policies target enterprise connectivity in Android 17 QPR2:
+
+- **`Wifi.WIFI_NETWORK_SELECTION`** (`DeviceConnectivityManagement.java:435-436`, gated by
+  `FLAG_POLICY_STREAMLINING_WIFI_NETWORK_SELECTION`): defines three values --
+  `WIFI_NETWORK_SELECTION_NO_RESTRICTION` (`1`),
+  `WIFI_NETWORK_SELECTION_MANAGED_WHEN_AVAILABLE` (`2`), and
+  `WIFI_NETWORK_SELECTION_MANAGED_ONLY` (`3`).
+
+    In `packages/modules/Wifi`, `WifiDevicePolicyChangeManager`
+    (`WifiDevicePolicyChangeManager.java:106-134`, gated by `managed_wifi_for_mum`,
+    `Flags.policyStreamlining()`, and `policy_streamlining_wifi_network_selection`) registers a
+    `ResolvedDeviceWidePolicyCallback`.  `WifiPermissionsUtil.getWifiNetworkSelectionPolicy()`
+    (`WifiPermissionsUtil.java:1468-1483`, checking the same three flags),
+    `WifiNetworkSelector.isNetworkSelectionNeededForPolicy()`
+    (`WifiNetworkSelector.java:463-495`), and `WifiServiceImpl.onWifiSelectionPolicyChange()`
+    (`WifiServiceImpl.java:10535-10549`) enforce managed-network selection and disconnect
+    unmanaged networks under `MANAGED_ONLY`.  `WifiTrackerLib` exposes matching checks in
+    `WifiEntry.isManaged()` and `WifiEntry.isForceManagedWifiOnly()` (`WifiEntry.java:339-343`).
+
+- **`Wifi.WIFI_TETHERING_MINIMUM_SECURITY_LEVEL`** (`DeviceConnectivityManagement.java:572-573`,
+  gated by `FLAG_POLICY_STREAMLINING_WIFI_TETHERING_MINIMUM_SECURITY_LEVEL`): defines four
+  minimum SoftAp security tiers -- `_ANY` (`1`), `_WPA2_PERSONAL` (`2`),
+  `_WPA2_WPA3_PERSONAL` (`3`), and `_WPA3_PERSONAL` (`4`).
+
+    In Android 17 QPR2, `RestrictedLockUtilsInternal.checkIfWifiTetheringSecurityLevelIsRestricted()`
+    (`RestrictedLockUtilsInternal.java:1170-1208`) and Settings
+    (`WifiTetherSecurityPreferenceController.java:109-121`, `WifiHotspotSecurityViewModel.java:77-84`)
+    restrict disallowed hotspot security options in UI.  SoftAp enforcement in
+    `packages/modules/Wifi` is not yet wired to this identifier in QPR2.
+
+### 61.9.5  Cross-Profile AppSearch and Offline DeviceLock Kiosk Provisioning
+
+Two adjacent modules tighten enterprise boundaries and provisioning in Android 17 QPR2:
+
+- **AppSearch `ENTERPRISE_ACCESS` policy check**: this rule lives in
+  `packages/modules/AppSearch/service/java/com/android/server/appsearch/visibilitystore/VisibilityCheckerImpl.java:444-457`.
+  When `Flags.enableRestrictEnterpriseAccessWithoutPolicy()` is active, a schema may declare
+  `SetSchemaRequest.ENTERPRISE_ACCESS` without an approved enterprise policy (such as
+  `MANAGED_PROFILE_CONTACTS_ACCESS`).  In that case, the caller must hold
+  `INTERACT_ACROSS_USERS_FULL`.
+
+- **DeviceLock offline secondary-user kiosk provisioning**: in
+  `packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/ProvisionHelperImpl.java:164-218,375-376,515-546`,
+  `GlobalParametersService.setTrustedKioskInstalled()` (`GlobalParametersService.java:126-129`,
+  called at `ProvisionHelperImpl.java:215,375-376`) records whether a trusted kiosk app was
+  provisioned over the network.  `GlobalParametersService.isTrustedKioskInstalled()`
+  (`GlobalParametersService.java:122-124`) reports that state.  When true,
+  `canEnsurePackageInstalledForCurrentUser()` checks `isPackageInstalledForAnyUser()`
+  (`PackageManager.MATCH_ANY_USER`) and installs it via `installExistingPackage()`, letting
+  secondary users provision offline during Setup Wizard.  QPR2 also marks five legacy flags
+  `[DEPRECATED]` in `packages/modules/DeviceLock/flags/flags.aconfig:4-52`:
+  `notify_kiosk_setup_finished`, `device_id_type_serial`, `get_enrollment_type`,
+  `extra_device_lock_version`, and `clear_device_restrictions`.  QPR2 removes their code
+  references and tests while retaining the flag declarations for exported container compatibility.
+
+---
+
+## 61.10  Try It
 
 This section provides hands-on exercises to explore the Device Policy
 framework using the AOSP source code and Android development tools.
 
-### 61.9.1  Exercise 1: Inspect the DPMS Source
+### 61.10.1  Exercise 1: Inspect the DPMS Source
 
 Examine the scale of the Device Policy Manager Service:
 
@@ -3382,7 +3648,7 @@ grep "MANAGE_DEVICE_POLICY_" \
     | wc -l
 ```
 
-### 61.9.2  Exercise 2: Explore the DPM Client API
+### 61.10.2  Exercise 2: Explore the DPM Client API
 
 ```bash
 # Count public API methods in DevicePolicyManager
@@ -3403,7 +3669,7 @@ grep "ACTION_PROVISION" \
     frameworks/base/core/java/android/app/admin/DevicePolicyManager.java
 ```
 
-### 61.9.3  Exercise 3: Build a Minimal Device Admin
+### 61.10.3  Exercise 3: Build a Minimal Device Admin
 
 Create a minimal device admin app to understand the admin component lifecycle.
 
@@ -3529,7 +3795,7 @@ public class AdminActivity extends Activity {
 }
 ```
 
-### 61.9.4  Exercise 4: Set Up a Test Device Owner
+### 61.10.4  Exercise 4: Set Up a Test Device Owner
 
 Use ADB to explore device owner functionality on an emulator:
 
@@ -3551,7 +3817,7 @@ adb shell cat /data/system/device_owner_2.xml
 adb shell cat /data/system/users/0/device_policies.xml
 ```
 
-### 61.9.5  Exercise 5: Create and Inspect a Work Profile
+### 61.10.5  Exercise 5: Create and Inspect a Work Profile
 
 ```bash
 # On an emulator with the DPC test app installed:
@@ -3583,7 +3849,7 @@ adb shell am stop-user 10
 adb shell am start-user 10
 ```
 
-### 61.9.6  Exercise 6: Explore Managed Configurations
+### 61.10.6  Exercise 6: Explore Managed Configurations
 
 ```bash
 # Query the Settings.System device_provisioned flag
@@ -3601,7 +3867,7 @@ adb shell dumpsys device_policy | grep -A 20 "Active Admins"
 adb shell dumpsys device_policy | grep -A 10 "application-restrictions"
 ```
 
-### 61.9.7  Exercise 7: Examine Policy Engine Resolution
+### 61.10.7  Exercise 7: Examine Policy Engine Resolution
 
 Study how the policy engine resolves conflicting policies:
 
@@ -3621,7 +3887,7 @@ grep "static.*CompletableFuture" \
     | head -20
 ```
 
-### 61.9.8  Exercise 8: Security and Network Logging
+### 61.10.8  Exercise 8: Security and Network Logging
 
 ```bash
 # Enable security logging (requires device owner)
@@ -3642,7 +3908,7 @@ wc -l frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy
 wc -l frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/NetworkLogger.java
 ```
 
-### 61.9.9  Exercise 9: Trace a Policy Call Through the Stack
+### 61.10.9  Exercise 9: Trace a Policy Call Through the Stack
 
 Follow the `setCameraDisabled()` call from the client API through to
 enforcement:
@@ -3673,7 +3939,7 @@ grep -rn "DevicePolicyCache\|isCameraDisabled\|CAMERA_DISABLED" \
     frameworks/base/services/core/ --include="*.java" | head -10
 ```
 
-### 61.9.10  Exercise 10: Build a Complete DPC with Managed Config
+### 61.10.10  Exercise 10: Build a Complete DPC with Managed Config
 
 Create a DPC that demonstrates managed configurations:
 
@@ -3759,7 +4025,7 @@ private void registerForChanges() {
 }
 ```
 
-### 61.9.11  Exercise 11: Explore the Ownership Transfer API
+### 61.10.11  Exercise 11: Explore the Ownership Transfer API
 
 Device and profile ownership can be transferred between DPC apps:
 
@@ -3788,7 +4054,7 @@ static final String ADMIN_TYPE_DEVICE_OWNER = "device-owner";
 static final String ADMIN_TYPE_PROFILE_OWNER = "profile-owner";
 ```
 
-### 61.9.12  Exercise 12: ADB Device Policy Commands
+### 61.10.12  Exercise 12: ADB Device Policy Commands
 
 The DPMS provides a shell command interface:
 
@@ -3821,7 +4087,7 @@ frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
     DevicePolicyManagerServiceShellCommand.java
 ```
 
-### 61.9.13  Exercise 13: Cross-Profile Communication
+### 61.10.13  Exercise 13: Cross-Profile Communication
 
 Test cross-profile intent resolution:
 
@@ -3863,7 +4129,7 @@ dpm.addCrossProfileIntentFilter(admin, filter,
     DevicePolicyManager.FLAG_PARENT_CAN_ACCESS_MANAGED);
 ```
 
-### 61.9.14  Exercise 14: Implement Password Complexity Enforcement
+### 61.10.14  Exercise 14: Implement Password Complexity Enforcement
 
 ```java
 // DPC: enforcing password complexity
@@ -3895,7 +4161,7 @@ public void enforcePasswordPolicy(ComponentName admin) {
 }
 ```
 
-### 61.9.15  Exercise 15: Device Attestation Verification
+### 61.10.15  Exercise 15: Device Attestation Verification
 
 ```java
 // DPC: generate an attested key pair
@@ -3935,7 +4201,7 @@ private byte[] generateServerChallenge() {
 }
 ```
 
-### 61.9.16  Exercise 16: Work Profile with Managed Config End-to-End
+### 61.10.16  Exercise 16: Work Profile with Managed Config End-to-End
 
 This exercise combines profile creation, app installation, and managed
 configuration in a complete flow:
@@ -3990,7 +4256,7 @@ private void configureWorkProfile(UserHandle workProfile) {
 }
 ```
 
-### 61.9.17  Key Source Files Reference
+### 61.10.17  Key Source Files Reference
 
 For further exploration, here are the critical source files:
 
@@ -4015,6 +4281,13 @@ For further exploration, here are the critical source files:
 | `frameworks/base/core/java/android/app/admin/FullyManagedDeviceProvisioningParams.java` | Full management provisioning params |
 | `frameworks/base/core/java/android/content/pm/CrossProfileApps.java` | Cross-profile interaction API |
 | `frameworks/base/core/java/android/app/admin/FactoryResetProtectionPolicy.java` | FRP configuration |
+| `frameworks/base/core/java/android/app/admin/policy/Reporting.java` | Streamlined `USER_SECURITY_LOGGING` and `DEVICE_SECURITY_LOGGING` |
+| `frameworks/base/core/java/android/app/admin/policy/DeviceConnectivityManagement.java` | Streamlined Wi-Fi, USB, VPN, and SIM policies |
+| `frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java` | Data Leak Prevention system service |
+| `frameworks/base/services/supervision/java/com/android/server/supervision/SupervisionService.java` | Platform supervision and app usage limits |
+| `system/security/security_telemetry/flatbuffer/security_telemetry.fbs` | XDR security telemetry FlatBuffers schema |
+| `packages/modules/Wifi/service/java/com/android/server/wifi/WifiDevicePolicyChangeManager.java` | Managed Wi-Fi policy listener |
+| `packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/ProvisionHelperImpl.java` | DeviceLock kiosk provisioning helper |
 
 ---
 
@@ -4032,7 +4305,7 @@ Here are the key architectural insights:
 2. **DevicePolicyManagerService** is the central policy broker and one of
    AOSP's largest system services.  It validates
    caller permissions and delegates to the policy engine for resolution.  It
-   persists versioned state to XML (`DPMS_VERSION = 6` in Android 17).  It also
+   persists versioned state to XML (`DPMS_VERSION` is `7` with `AdminRecord`, or `6`).  It also
    notifies subsystems of policy changes.
 
 3. **The DevicePolicyEngine** (introduced in Android 14) brings formal
@@ -4040,7 +4313,7 @@ Here are the key architectural insights:
    `MostRestrictive`, `TopPriority`, `MostRecent`, `LeastRecent`,
    `PackageSetUnion`, `ListUnion`, `FlagUnion`, and `StringSetIntersection`.
    It also has four admin authority
-   kinds (`enterprise`, `device_admin`, `role:`, and the newer `system:`).  This
+   kinds (`enterprise`, `device_admin`, `role:`, and `system:`).  This
    lets DPC admins, role-based admins, legacy device admins, and trusted system
    services such as Advanced Protection Mode coexist on the same policies.
 
@@ -4049,12 +4322,18 @@ Here are the key architectural insights:
    communication is tightly controlled through intent filters, provider
    access policies, and the `CrossProfileApps` API.
 
-5. **Security infrastructure** includes security logging (events from logd),
-   network logging (DNS and TCP events via netd), hardware-backed device
-   attestation, certificate management, and compliance checking.  All of these
-   give enterprises verifiable assurance about device state.
+5. **Security infrastructure** includes per-user `SecurityLogMonitor` buffers
+   (`USER_SECURITY_LOGGING` and `DEVICE_SECURITY_LOGGING`), network logging,
+   hardware-backed device attestation, `DataLeakPreventionService`, and XDR
+   telemetry schemas (`security_telemetry.fbs`).
 
-6. **The permission model** has evolved from requiring a specific admin
+6. **Supervision and connectivity extensions** in Android 17 QPR2 tighten listener
+   permissions, Settings protection, and per-app usage limits in `SupervisionService`.
+   They also add streamlined `WIFI_NETWORK_SELECTION` and
+   `WIFI_TETHERING_MINIMUM_SECURITY_LEVEL` policies, `AppSearch` `ENTERPRISE_ACCESS` checks,
+   and offline secondary-user `DeviceLock` kiosk provisioning.
+
+7. **The permission model** has evolved from requiring a specific admin
    `ComponentName` to fine-grained `MANAGE_DEVICE_POLICY_*` permissions.
    Non-DPC apps can now participate in device management through roles
    and delegation.

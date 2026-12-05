@@ -958,6 +958,20 @@ source is a plugin that produces trace packets in protobuf format.
 but it is registered by gpuservice's `GpuMemTracer` as an independent
 Perfetto producer, not by `traced_probes`.)
 
+In Android 17 QPR2, `ActivityManagerService` also registers
+`ProcessStateDataSource` under `"android.process_state"`
+(`frameworks/base/services/core/java/com/android/server/am/ProcessStateDataSource.java`).
+When a tracing session stops, it snapshots every running process's
+`proc_state`, OOM score, and capability flags into
+`AndroidProcessStateSnapshot` packets.  It also records freezer residency into
+`AndroidFreezerStateSnapshot` packets.  In Perfetto's `android_process_state`
+plugin
+(`external/perfetto/src/trace_processor/plugins/android_process_state/android_process_state_tracker.cc:171-225,247-261`),
+`ComputeInitialProcessStates()` joins `AndroidProcessStateSnapshot` with the
+earliest process-state deltas to reconstruct initial process states.  For
+freezer state, `EmitInitialFreezerRow()` emits initial rows solely from
+`freezer_dump_` (`unfreeze_reason`) without joining `AndroidFreezerEvent`.
+
 **Framework data sources** (atrace-integrated):
 
 | Category tag | Framework component |
@@ -1227,7 +1241,20 @@ Key protobuf types in the trace format:
 | `clock_snapshot.proto` | Clock synchronization data |
 | `profiling/profile_packet.proto` | CPU/heap profile data |
 | `android/packages_list.proto` | Android package metadata |
+| `android/recovered_trace_info.proto` | Post-reboot trace recovery metadata |
 | `power/battery_counters.proto` | Battery counter data |
+
+In Android 17 QPR2, AOSP updates Perfetto to the `v58.2`/`v58.3` release line
+(`external/perfetto/CHANGELOG`).  `TracePacket` adds field `138`
+(`recovered_trace_info`) to record the raw file size and truncated byte count
+after an unexpected reboot.  `ObfuscatedClass.MergedClasses` in
+`profiling/deobfuscation.proto` (`:63-68`) adds the schema for R8 merged-class
+metadata.  `ProguardParser` (`deobfuscator.cc:466`) parses
+`com.android.tools.r8.mergedClasses` JSON comments, and
+`MakeDeobfuscationPackets()` (`deobfuscator.cc:545-572,616`) serializes them
+into `DeobfuscationMapping` packets.  However,
+`DeobfuscationTracker::DeobfuscateHeapGraph()` (`deobfuscation_tracker.cc:322-416`)
+does not yet consume `merged_classes` for heap dumps.
 
 The trace processor imports all these packet types and builds a relational
 database from them, which is then queryable via SQL.
@@ -2405,6 +2432,13 @@ python3 development/tools/winscope/src/adb/winscope_proxy.py
 # Connect to the proxy for direct device interaction
 ```
 
+Winscope also extracts its trace configuration logic into a headless TypeScript
+core package (`development/tools/winscope/src/trace_collection/core/`).  It
+exposes `PerfettoConfigBuilder` and `populateDefaultDataSourceConfig()` for
+the browser collector and downstream CLI trace collectors.  Its
+`UiTraceTarget.CUJ` preset captures ftrace, atrace, process stats, and frame
+timeline data for Jank CUJ tracing.
+
 ### 58.7.3 Winscope Features
 
 Winscope provides several analysis views:
@@ -2416,8 +2450,21 @@ Winscope provides several analysis views:
 | **Layer hierarchy** | SurfaceFlinger layer tree with properties |
 | **Surface visualization** | 2D/3D rendering of visible surfaces |
 | **Transitions** | Shell transition animations |
+| **Jank CUJs** | Critical User Journey latency and CUJ tag inspection (`ViewerJankCujs`) |
 | **Properties** | Detailed properties for selected item |
 | **Input** | Input event dispatch visualization |
+
+For large traces, `TraceProcessorFactory.initHttpRpcEngine()`
+(`development/tools/winscope/src/trace_processor/trace_processor_factory.ts`)
+connects via `HttpRpcEngine` over WebSocket to an external `trace_processor`
+daemon alongside the default WASM engine.  Winscope also defines an
+**Assistant** plugin contract
+(`development/tools/winscope/src/app/plugins/assistant_interface.ts:128-153`)
+with `AssistantInterface`, `ConversationHistoryItem`, and
+`ASSISTANT_SERVICE_TOKEN`.  That token defaults to `null`, so concrete
+assistant implementations live downstream of AOSP.  Android 17 QPR2 removes the
+legacy `abt_chrome_extension` fallback because Winscope fetches attachments
+directly via Issue Tracker parameters.
 
 ### 58.7.4 Common Winscope Use Cases
 
@@ -4076,9 +4123,11 @@ SDK 37) is a substantial step. It adds the system-side **anomaly detector**
 (Section 58.18.5). It also adds result-delivery acknowledgement plus automatic
 cleanup of stale result files.
 
-All of the new behavior is guarded by aconfig
-flags in `packages/modules/Profiling/flags/flags.aconfig`. For that reason, an
-OTA of the module turns features on without a platform release.
+In Android 17 QPR2, core triggers, delivery acknowledgement, and
+`AnomalyDetectorService` ship unflagged (Sections 58.18.5, 58.18.7, and 58.19.2).
+Newer additions such as `old_files_cleanup` and `profiling_26q4` remain guarded
+by aconfig flags in `packages/modules/Profiling/flags/flags.aconfig`.  A module
+OTA can therefore enable those guarded features without a platform release.
 
 ### 58.18.1  Motivation
 
@@ -4300,10 +4349,9 @@ The background trace runs periodically (default ~24 hours, jittered between
 The trigger type constants are defined in
 `packages/modules/Profiling/framework/java/android/os/ProfilingTrigger.java`.
 Android 15 shipped two triggers (`APP_FULLY_DRAWN` and `ANR`).  Android 17
-expands the set to twelve.  The newer triggers are gated behind aconfig flags
-in `packages/modules/Profiling/flags/flags.aconfig` (for example
-`profiling_trigger_oom`, `profiling_trigger_cold_start`, and
-`profiling_trigger_kill_excessive_cpu_usage`):
+expands the set to twelve.  In QPR2, `ProfilingTrigger` drops the runtime
+`@FlaggedApi` guards on those triggers, though legacy declarations remain in
+`packages/modules/Profiling/flags/flags.aconfig`:
 
 | Trigger (`TRIGGER_TYPE_*`) | Value | When it fires | Since |
 |----------------------------|-------|---------------|-------|
@@ -4320,10 +4368,11 @@ in `packages/modules/Profiling/flags/flags.aconfig` (for example
 | `APP_COMPAT` | 11 | App-compat change applied to the app | 17 |
 
 (`TRIGGER_TYPE_NONE = 0` is the sentinel for "not trigger-initiated".)
-`ProfilingTrigger.isAppAddableTriggerType()` decides which of these an app may
-register for itself versus which the system raises on its behalf, and that
-gating is itself flag-controlled.  The `ANOMALY` trigger is the bridge to the
-anomaly-detector subsystem added in Android 17, covered in Section 58.19.
+Without any flag guard, `ProfilingTrigger.isValidRequestTriggerType()`
+(`ProfilingTrigger.java:278-290`) accepts all eleven non-zero trigger types.
+`ProfilingService.addTrigger()` (`ProfilingService.java:3317`) enforces the
+same check.  The `ANOMALY` trigger is the bridge to the anomaly-detector
+subsystem added in Android 17, covered in Section 58.19.
 
 ### 58.18.6  Rate Limiting Details
 
@@ -4372,20 +4421,22 @@ when a result is ready (common for system-triggered profiling), the service
 When the app next registers a global listener via
 `registerForAllProfilingResults()`, queued callbacks are delivered.
 
-Android 17 tightens this loop with two refinements, both flag-guarded:
+Android 17 tightens this loop with two refinements.  The first ships
+unconditionally in QPR2, while the second remains flag-guarded:
 
-- **Delivery acknowledgement** (`notify_result_delivered`).  After the app's
-  callback consumes a queued result, `ProfilingManager` calls back into the
-  service (`mProfilingService.notifyResultDelivered(...)`, see
+- **Delivery acknowledgement**.  After the app's callback consumes a queued
+  result, `ProfilingManager` calls back into the service
+  (`mProfilingService.notifyResultDelivered(...)`, see
   `packages/modules/Profiling/framework/java/android/os/ProfilingManager.java`).
-  As a result, the service knows that the app actually received the result.  It can
-  stop retrying and drop the result from the queue.  It does not have to rely
-  only on the retry/retention ceiling.
+  QPR2 removes the `notify_result_delivered` flag guard so this
+  acknowledgement always runs.  As a result, the service knows that the app
+  received the result and drops it from the queue instead of retrying to the
+  retention ceiling.
 
-- **Old-file cleanup** (`old_files_cleanup`).  Delivered result files
-  are garbage-collected on both the service side and the app side.  So
-  trigger-driven traces that pile up over days do not leak disk in the app's
-  private storage.
+- **Old-file cleanup** (`old_files_cleanup`).  When `Flags.oldFilesCleanup()`
+  is enabled, delivered result files are garbage-collected on both the service
+  side and the app side.  Trigger-driven traces that pile up over days then do
+  not leak disk in the app's private storage.
 
 ### 58.18.8  Practical Usage Patterns
 
@@ -4487,6 +4538,12 @@ Profiling module handles:
 | APEX config | `packages/modules/Profiling/apex/Android.bp` |
 | AnomalyDetectorService | `packages/modules/Profiling/anomaly-detector/service/java/.../AnomalyDetectorService.java` |
 
+For local diagnostics, `ProfilingService` registers a `dumpsys profiling_service`
+handler (`ProfilingService.java:4809-4826`, gated by `Flags.profiling26q4()`)
+for state inspection.  `ProfilingShellCommand.java` adds action commands
+(`add-trigger`, `trigger`, `request-profiling`, `clear-queue`, `enable-logs`,
+and `enable-long-dumpsys`).
+
 ---
 
 ## 58.19 The Anomaly Detector
@@ -4521,8 +4578,11 @@ plumbing from Section 58.18.
 The public surface is `AnomalyDetectorManager`
 (`packages/modules/Profiling/anomaly-detector/framework/java/android/os/profiling/anomaly/AnomalyDetectorManager.java`),
 a `@SystemApi` system service registered under
-`Context.ANOMALY_DETECTOR_SERVICE` ("`anomaly_detector`") and gated by the
-`anomaly_detector_core_c` aconfig flag.  It exposes a single primary call:
+`Context.ANOMALY_DETECTOR_SERVICE` ("`anomaly_detector`").  In Android 17 QPR2,
+`SystemServer` starts `AnomalyDetectorService` unconditionally
+(`frameworks/base/services/java/com/android/server/SystemServer.java:3100-3105`),
+and all `@FlaggedApi` and runtime checks for `anomaly_detector_core_c` are
+removed.  It exposes a single primary call:
 
 ```java
 // AnomalyDetectorManager (SystemApi, PRIVILEGED_APPS, requires
@@ -4544,14 +4604,14 @@ Important properties baked into the API contract:
 
 A `Rule`
 (`packages/modules/Profiling/anomaly-detector/framework/java/android/os/profiling/anomaly/Rule.java`)
-is built with a name and a *condition*.  Android 17 ships one condition type,
-`CONDITION_TYPE_BINDER_SPAM`.  It is parameterized through a bundle with keys
-such as `BUNDLE_KEY_CONDITION_BINDER_SPAM_INTERFACE_NAME`,
-`..._METHOD_NAME`, `..._CALL_LIMIT`, and
-`..._BINDER_CALL_INTERVAL_MILLIS`.  In other words, "more than N calls to this
-interface/method within this interval is an anomaly".  Rules cross the binder
-boundary to the service as `RuleParcel` objects via
-`IAnomalyDetectorService.setRules()`.
+is built with a name and a *condition*.  Android 17 ships
+`CONDITION_TYPE_BINDER_SPAM`, parameterized through bundle keys such as
+`BUNDLE_KEY_CONDITION_BINDER_SPAM_INTERFACE_NAME`, `..._METHOD_NAME`,
+`..._CALL_LIMIT`, and `..._BINDER_CALL_INTERVAL_MILLIS`.  In other words,
+"more than N calls to this interface/method within this interval is an anomaly".
+Android 17 QPR2 adds `CONDITION_TYPE_FLEXIBLE_RULE` behind a beta flag for
+general AST-based rules (Section 58.19.6).  Rules cross the binder boundary to
+the service as `RuleParcel` objects via `IAnomalyDetectorService.setRules()`.
 
 ### 58.19.3 Detector Architecture
 
@@ -4648,6 +4708,46 @@ adb shell dumpsys anomaly_detector
 | ProfileAnomalyHandler | `packages/modules/Profiling/anomaly-detector/service/java/com/android/os/profiling/anomaly/handler/ProfileAnomalyHandler.java` |
 | AnomalyRules.proto | `packages/modules/Profiling/anomaly-detector/proto/com/android/server/anomaly/AnomalyRules.proto` |
 
+### 58.19.6 Flexible Rule Engine and Treatments
+
+Android 17 QPR2 adds a configurable AST-based rule engine behind the beta
+aconfig flag `android.os.profiling.anomaly.beta.flags.anomaly_detector_rule_engine`
+(`packages/modules/Profiling/anomaly-detector/flags/beta_flags.aconfig:20-26`).
+Unlike `CONDITION_TYPE_BINDER_SPAM`, `Rule.CONDITION_TYPE_FLEXIBLE_RULE`
+carries a UTF-8 JSON `config` byte array and a 64-bit `ruleId` across
+`RuleParcel.aidl`.  `FlexibleRuleParser` (`.../detector/FlexibleRuleParser.java`)
+parses that payload into internal `RuleDataSource` subscriptions and an
+`AstNode` tree (`.../core/RuleDataSource.java`, `.../core/AstNode.java`).
+
+`EvaluationNodeFactory` (`.../engine/EvaluationNodeFactory.java`) compiles
+`AstNode` trees into executable `EvaluationNode` graphs covering math, logic,
+relational comparisons, sliding-window aggregations, and `SystemConstantNode`
+device properties.  `FlexibleRuleDetector` (`.../detector/FlexibleRuleDetector.java`)
+evaluates those graphs against push/pull signals such as `StatsdAtomCollector`
+(`android.profiling.statsd_atom_collector`).  `dumpsys anomaly_detector` also
+prints flexible rule configurations and rule IDs.
+
+QPR2 also adds two active treatment types on `Rule`: `ACTION_TYPE_CRASH` and
+`ACTION_TYPE_KILL` (`Rule.java:75-87`).  `CrashAnomalyHandler` and
+`KillAnomalyHandler` register under `anomaly_detector_rule_engine`, but
+execution requires a second platform flag,
+`android.app.Flags.anomalyTreatmentsPlatform()`.  When both flags are true,
+they call `ActivityManagerLocal.crashApplication()` or `killApplication()` with
+`ApplicationExitInfo.REASON_ANOMALY` for application UIDs.
+
+#### Flexible rule AST evaluation and treatment pipeline
+
+```mermaid
+flowchart LR
+    RULE["RuleParcel<br/>(ruleId + JSON config)"] --> PARSER["FlexibleRuleParser"]
+    PARSER --> SRC["RuleDataSource<br/>(StatsdAtomCollector)"]
+    PARSER --> AST["AstNode tree"]
+    AST --> FACTORY["EvaluationNodeFactory<br/>(math, logic, windows)"]
+    SRC --> DET["FlexibleRuleDetector"]
+    FACTORY --> DET
+    DET -->|"AnomalyReport"| HANDLERS["Profile / Log /<br/>Crash / Kill Handlers"]
+```
+
 ## 58.20 UprobeStats: Dynamic Instrumentation
 
 The other profiling-adjacent Mainline module that matured in Android 17 is
@@ -4709,42 +4809,61 @@ graph TB
 ```
 
 The module is split across directories that mirror this flow.
-`config/` defines `UprobestatsConfig` (`config.proto`).  `bpf_progs/` holds the
-BPF program sources.  `bpfloader/` is `uprobestatsbpfload`, the module's own BPF
-loader (an APEX must ship its own loader).  `daemon/` is the Rust userspace
-daemon (`daemon/uprobestats.rs` and the `daemon/android/` helpers).  Its README
+`config/` defines `UprobestatsConfig` (`config.proto`).  `bpf/progs/` (and
+legacy `bpf_progs/`) holds the BPF program sources.  `bpf/loader/` holds the
+Rust `libbpf-rs` loader (`uprobestatsbpfload.rs`), while `bpfloader/` holds
+`uprobestatsbpfload_legacy`.  `daemon/` is the Rust userspace daemon
+(`daemon/uprobestats.rs`, `daemon/core/`, and `daemon/android/`).  Its README
 says that this daemon holds "the majority of the logic for the module".
 
-### 58.20.2 Android 17 Additions
+### 58.20.2 Android 17 and QPR2 Additions
 
-Three things changed in 17, all visible in the module's commit history and
-its current API surface:
+Android 17 and QPR2 expand UprobeStats across both the Java surface and the
+BPF/Rust runtime:
 
-- **A binder-transaction probe.** `config.proto` gained a
-  `BinderTransactionFilter` and the BPF/handler side learned to capture binder
-  interface/method invocations and to write binder-transaction events to
-  statsd.
-  This is the same raw signal the anomaly detector's binder-spam rule consumes
-  conceptually, but here it is a configurable, fleet-wide statistic.
+- **Binder-transaction probe.** `config.proto` adds `BinderTransactionFilter`
+  so BPF probes capture binder interface and method calls and emit
+  binder-transaction events to statsd.  This exposes the same conceptual signal
+  as the anomaly detector's binder-spam rule as a configurable fleet statistic.
 
-- **An app-facing event API.** Android 17 (`CINNAMON_BUN`, SDK 37) adds the
-  `dynamic_instrumentation` system service and a `@SystemApi`
+- **App-facing event API.** Android 17 (`CINNAMON_BUN`, SDK 37) adds the
+  `dynamic_instrumentation` system service and `@SystemApi`
   `DynamicInstrumentationEventService`
   (`packages/modules/UprobeStats/framework/java/android/service/uprobestats/DynamicInstrumentationEventService.java`)
-  that privileged apps extend to receive `DynamicInstrumentationEvent`s.
-  Event delivery into the service is guarded by the
-  `SEND_DYNAMIC_INSTRUMENTATION_EVENTS` permission.  Registering and
-  configuring instrumentation via `UprobeStatsBridgeService` requires
-  `DYNAMIC_INSTRUMENTATION`.  Events are delivered
-  through a renamed bridge service,
-  `UprobeStatsBridgeService`/`UprobeStatsBridgeServiceImpl`
-  (formerly "uprobestats_service"), which batches events and only operates at
-  SDK level 37 and above (`@RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)`).
+  for privileged apps.  `SEND_DYNAMIC_INSTRUMENTATION_EVENTS` guards delivery,
+  while `DYNAMIC_INSTRUMENTATION` guards registration.
+  `UprobeStatsBridgeServiceImpl` batches events at SDK 37+ and starts
+  unconditionally in `SystemServer.java:3122-3123`.
 
-- **Hardened error reporting.** The BPF attach/load path now returns granular
-  error codes (a `UprobeStatsError` type).  It also drains ring buffers before
-  attachment.  It persists ring-buffer handles to avoid duplicate events.  This
-  reliability work matters once the data feeds production statistics.
+- **Rust `libbpf-rs` loader.** In QPR2, `bpf/loader/uprobestatsbpfload.rs`
+  replaces the legacy C++ loader when `RELEASE_UPROBESTATS_LIBBPF` is `true`
+  (false by default in `build/release/flag_declarations/RELEASE_UPROBESTATS_LIBBPF.textproto`,
+  set to `true` in `cp4a`).  It pins `.bpf` programs and maps under
+  `/sys/fs/bpf/uprobestats/` with `AID_UPROBESTATS` ownership and
+  `execve()`s `/system/bin/bpfloader`.
+
+- **JIT attach-cookie filtering.** `should_filter_probe()`
+  (`bpf/headers/include/uprobestats_java_helpers.h:300-323`) checks
+  `bpf_get_attach_cookie(ctx)` and strips ARM64 TBI/MTE pointer tag bits using
+  `UPROBE_COOKIE_ID_MASK` (`0x00FFFFFFFFFFFFFFULL`).  On JIT probes, it matches
+  the cookie against the runtime `ArtMethod*` on the stack to eliminate
+  cross-talk across multiplexed JIT stubs.
+
+- **`GenericInstrumentationV2` and `AidlMethodMapping`.** Gated behind
+  `com.android.uprobestats.flags.generic_instrumentation`
+  (`flags/uprobestats-flags.aconfig:12-17`), `bpf/progs/GenericInstrumentationV2.c`
+  extracts primitive, `String`, and array arguments directly from registers or
+  ART stack frames.  `ProbeConfig.aidl_method_mapping` (`config.proto:51`) and
+  `AidlMethodMapping` (`config.proto:159-164`) correlate AIDL transactions to
+  extract `calling_uid`.
+
+- **Unconditional `NfcTransceive`.** QPR2 removes the `nfc_transceive` flag.
+  `NfcTransceive.c` and `com.android.nfc.NfcService$TagService.transceive` are
+  now allowlisted on user builds (`daemon/core/config_resolver/guardrail.rs:14,36`).
+
+- **Hardened error reporting.** The attach and load path returns granular
+  `UprobeStatsError` codes, drains ring buffers before attachment, and
+  persists ring-buffer handles to prevent duplicate events.
 
 ### 58.20.3 Relationship to the Other Tools
 
@@ -4762,9 +4881,11 @@ this chapter's tools at a different altitude:
 | Component | Path |
 |-----------|------|
 | Module README | `packages/modules/UprobeStats/README.md` |
+| Architecture guide | `packages/modules/UprobeStats/ARCHITECTURE.md` |
 | Config schema | `packages/modules/UprobeStats/config/config.proto` |
 | Daemon (Rust) | `packages/modules/UprobeStats/daemon/uprobestats.rs` |
-| BPF loader | `packages/modules/UprobeStats/bpfloader/` |
+| BPF loader (libbpf-rs) | `packages/modules/UprobeStats/bpf/loader/uprobestatsbpfload.rs` |
+| Legacy BPF loader | `packages/modules/UprobeStats/bpfloader/` |
 | DynamicInstrumentationEventService (SystemApi) | `packages/modules/UprobeStats/framework/java/android/service/uprobestats/DynamicInstrumentationEventService.java` |
 | Bridge service | `packages/modules/UprobeStats/service/java/com/android/uprobestats/UprobeStatsBridgeServiceImpl.java` |
 | Bridge AIDL | `packages/modules/UprobeStats/service/aidl/com/android/uprobestats/IUprobeStatsBridgeService.aidl` |
@@ -4773,22 +4894,24 @@ this chapter's tools at a different altitude:
 
 ## 58.21 dmesgd: Kernel-Log to DropBox Bridge
 
-`dmesgd` (`system/dmesgd/`) is a small native daemon (a few hundred lines of
-C++).  It bridges the kernel ring buffer into the same crash-report pipeline as
-tombstones and ANRs.  On startup it runs `popen("dmesg", "r")` and feeds each
-line into a `DmesgParser` (`system/dmesgd/dmesg_parser.h`).  The parser
-recognizes kernel `WARNING`/`ERROR` stanzas and strips sensitive data such as
-64-bit addresses.  It also assembles a per-fault report with a title and a
-report type.
+`dmesgd` (`system/dmesgd/`) is a small native daemon that bridges the kernel
+ring buffer into the same crash-report pipeline as tombstones and ANRs.  On
+startup it runs `popen("dmesg", "r")` and feeds each line into a `DmesgParser`
+(`system/dmesgd/dmesg_parser.h`).  The parser recognizes kernel `WARNING`/`ERROR`
+stanzas, strips sensitive data such as 64-bit addresses, and assembles a
+per-fault report with a title and type.
 
 When a report is ready, `dmesgd` posts it to `DropBoxManager`
 (`system/dmesgd/dmesgd.cpp` includes `<android/os/DropBoxManager.h>` and calls
-`addText()`) under a tag such as `SYSTEM_<type>_ERROR_REPORT`.  This is exactly
-the tag space that `dumpstate` scrapes when it builds a bugreport
-(section 58.8).  To avoid duplicate reports across boots, it remembers report
-titles in `/data/misc/dmesgd/sent_reports.txt` and caps the number of reports
-per run.  The kernel side of this path -- how messages reach the `dmesg` ring
-buffer and persist across reboots via `pstore` -- is covered in Chapter 5.
+`addText()`) under a tag such as `SYSTEM_<type>_ERROR_REPORT`.  This is the tag
+space that `dumpstate` scrapes when building a bugreport (Section 58.8).  To
+avoid duplicates across boots, it records report titles in
+`/data/misc/dmesgd/sent_reports.txt` and caps reports per run.  In Android 17
+QPR2, `system/dmesgd/` adds a Rust rewrite (`dmesgd.rs`, `dmesg_parser.rs`)
+gated by `RELEASE_DMESGD_RUST_BACKEND` (`false` by default in
+`build/release/flag_declarations/RELEASE_DMESGD_RUST_BACKEND.textproto`,
+enabled in `trunk_staging`).  Chapter 5 covers the kernel `dmesg` ring buffer
+and `pstore` persistence across reboots.
 
 ## 58.22 liburingutils: io_uring Socket Helper
 
@@ -4797,25 +4920,47 @@ buffer and persist across reboots via `pstore` -- is covered in Chapter 5.
 (`system/liburingutils/include/IOUringSocketHandler/IOUringSocketHandler.h`).
 The class receives datagrams from a socket through io_uring's multishot
 `recvmsg`.  This is the class `logd`'s `LogListener` holds in its
-`uring_listener_` member (section 58.2.5) to ingest log records at high
-throughput.  The library is also packaged into the statsd APEX (`system/liburingutils/Android.bp`) for the same
-asynchronous, batched socket-receive pattern.
+`uring_listener_` member (Section 58.2.5) to ingest log records at high
+throughput.  The `statsd` APEX also packages `liburingutils`
+(`system/liburingutils/Android.bp`), and in QPR2 `statsd` activates its
+`io_uring` socket listener unconditionally on API 37+ when the kernel supports
+it.
 
 ---
 
-## 58.23 New Traceur Trace Categories
+## 58.23 Traceur Trace Categories and Capture Updates
 
-Traceur (`packages/apps/Traceur/`), the system tracing UI, adds two
-toggleable Perfetto categories in Android 17, both defined in
+Traceur (`packages/apps/Traceur/`), the system tracing UI, adds two toggleable
+Perfetto categories in Android 17, both defined in
 `packages/apps/Traceur/src_common/com/android/traceur/PerfettoUtils.java` with
-their user-visible labels in `TraceUtils.java`. The `wattson` category
-("Wattson power estimation") feeds the on-device power model. It enables the
-`linux.sys_stats` data source for periodic cpufreq and cpuidle samples. It also
-enables a set of `linux.ftrace` events, such as `power/cpu_frequency`,
-`power/cpu_idle`, `power/suspend_resume`, `sched/sched_switch`, and the
-`cpuhp/*` hotplug tracepoints. The `mq` category ("messagequeue tracing")
-turns on a `track_event` data source scoped to the `mq` category. This data
-source captures Looper and `MessageQueue` dispatch.
+user-visible labels in `TraceUtils.java`.  The `wattson` category ("Wattson
+power estimation") feeds the on-device power model via `linux.sys_stats`
+cpufreq/cpuidle sampling and `linux.ftrace` power, scheduler, and `cpuhp/*`
+hotplug tracepoints.  The `mq` category ("messagequeue tracing") enables a
+`track_event` data source scoped to `mq` to capture Looper and `MessageQueue`
+dispatch.
+
+Android 17 QPR2 updates Traceur's Perfetto config builder and capture options:
+
+- **Direct `TraceConfig` protos.** Behind `com.android.traceur.flags.use_trace_config_protos`
+  (`packages/apps/Traceur/flags.aconfig`), `PerfettoUtils.java` constructs
+  `TraceConfig` protobuf objects directly rather than building textproto
+  strings (`PerfettoUtils.java:168,202-235`).
+
+- **Centralized memory budget.** `packages/apps/Traceur/Android.bp:26` includes
+  `:Traceur-budget-manifest` so Traceur participates in the platform's
+  `MemoryBudgetManager` limits (`frameworks/native/include/android/memory_budget_manager.h`).
+
+- **Default metadata and `buddyinfo`.** `PerfettoUtils.java:280-293` appends the
+  `android.aflags` data source to every trace.  `sys_stats` enables
+  `buddyinfo_period_ms: 1000` (`PerfettoUtils.java:1067,1347`), and Winscope
+  input tracing adds a higher-detail `TRACE_LEVEL_COMPLETE` evdev mode when
+  explicitly requested (`PerfettoUtils.java:1446-1452`).
+
+- **Opt-in display video recording.** A "Record display video" preference
+  (`res/xml/main.xml:52-54`, gated by `debug.video_tracing_allowed` in
+  `TraceService.java:47-48`) records `android.display.video` into a dedicated
+  `display_video` buffer (`PerfettoUtils.java:101-103`).
 
 ---
 
@@ -4925,19 +5070,90 @@ Android library, with `app/` and `tradeinmode/` as the shipping artifacts.
 
 ---
 
-## 58.25 Try It: Debug a Real Performance Issue
+## 58.25 StatsD: Platform Telemetry and Journey Metrics
+
+`StatsD` (`packages/modules/StatsD/`) is Android's on-device telemetry daemon.
+It ingests pushed atoms from `libstatssocket` and `StatsEvent`, evaluates
+metric producers against `StatsdConfig`, and emits aggregated reports.
+Android 17 QPR2 updates its socket ingestion, adds Critical User Journey
+tracking, and offloads pull and state work off the main lock.
+
+### 58.25.1 Unconditional `io_uring` Ingestion on API 37+
+
+QPR2 removes the runtime check for `use_iouring_socket_listener` (still
+declared in `packages/modules/StatsD/flags/statsd_flags.aconfig:33-37`).  In
+`packages/modules/StatsD/statsd/src/main.cpp:49-50,113-122`, `statsd` checks
+`IOUringSocketHandler::IsIouringSupported()` unconditionally on API level 37+
+and instantiates `StatsSocketListenerIoUring` when supported, falling back to
+`StatsSocketListener` on older kernels.
+
+### 58.25.2 `JourneyMetricProducer`: Multi-Step CUJ Tracking
+
+`JourneyMetricProducer` (`statsd/src/metrics/JourneyMetricProducer.h`) tracks
+multi-step Critical User Journeys across pushed atoms (`JourneyMetric` in
+`statsd/src/statsd_config.proto:595-633`).  A `JourneyStartEvent` defines a
+`join_key` and optional `uid_fields`.  `JourneyLinkedEvent` entries map `end`
+and `intermediary` events back to that start session.  They also support
+`and_required_groups` (up to 64 groups) and `excluded_events`.
+
+Guardrails bound memory and lifetime per metric.  `time_out_ms` defaults to 10 minutes
+(`600000` ms), and `max_active_journeys` defaults to `800`.
+`max_events_per_journey` defaults to `100` (clamped between `2` and `1000`).
+
+#### JourneyMetric event correlation and terminal states
+
+```mermaid
+flowchart TB
+    START["JourneyStartEvent<br/>(join_key + uid_fields)"] --> ACTIVE["Active Journey<br/>(max 800 active, 100 events)"]
+    ACTIVE -->|"intermediary /<br/>and_required_groups"| ACTIVE
+    ACTIVE -->|"end + all required"| OK["SUCCESS"]
+    ACTIVE -->|"time_out_ms elapsed"| TO["TIME_OUT"]
+    ACTIVE -->|"missing required at end"| MISS["INVALID_MISSING_REQUIRED"]
+    ACTIVE -->|"excluded_events matched"| EXCL["INVALID_CONTAINING_EXCLUDED"]
+```
+
+### 58.25.3 `AsyncTaskQueue`, Suspend Awareness, and Timestamp Overrides
+
+- **`AsyncTaskQueue` lock offload.** `AsyncTaskQueue`
+  (`statsd/src/async/AsyncTaskQueue.h`) uses a single-reader FIFO queue to run
+  pulled-metric alarms and `onStateChanged` tasks asynchronously when
+  `com.android.os.statsd.flags.async_pulls` is enabled.  Under that flag,
+  `OnConfigUpdated()` (`StatsLogProcessor.cpp:649-664`) delegates to
+  `OnConfigUpdatedAsync()` (lines 666-677), which holds `mMetricsMutex` while
+  calling `pushSynchronous()`.  Report dumps (`StatsLogProcessor.cpp:855-860`)
+  call `waitForAsyncQueueAndDumpReport()` (lines 872-896), which does not hold
+  `mMetricsMutex` across `pushSynchronous()`.  Inside that queued task,
+  `onDumpReport(..., ProtoOutputStream*)` (lines 786-792) acquires
+  `mMetricsMutex`.
+
+- **Suspend and wakeup awareness.** `SuspendCallback`
+  (`statsd/src/suspend/SuspendCallback.h`) registers with `"suspend_control"`
+  (`StatsService.cpp:1235-1248`) and records wakeups in
+  `StatsdStats::noteSystemWakeup()`, exposing wakeup counts and sleep
+  histograms in `dumpsys stats`.
+
+- **Backfilled atom timestamps.** `AStatsEvent_setTimestampNanos()`
+  (`lib/libstatssocket/include/stats_event.h:122`, `__INTRODUCED_IN(38)`) and
+  `StatsEvent.Builder.setTimestampNanos()`
+  (`framework/java/android/util/StatsEvent.java:363-371`, gated by
+  `stats_event_overwrite_timestamp`) let ambient or MCU callers supply
+  `CLOCK_BOOTTIME` nanosecond timestamps while ignoring future timestamps.
+
+---
+
+## 58.26 Try It: Debug a Real Performance Issue
 
 This section walks through a complete debugging workflow for a realistic
 performance problem.  An application exhibits jank (dropped frames)
 during list scrolling.
 
-### 58.25.1 Problem Statement
+### 58.26.1 Problem Statement
 
 A user reports that a RecyclerView-based application stutters when scrolling
 quickly.  The app displays a list of items with images and text.  The
 stutter is reproducible on a Pixel device.
 
-### 58.25.2 Step 1: Confirm the Problem with gfxinfo
+### 58.26.2 Step 1: Confirm the Problem with gfxinfo
 
 ```bash
 # Reset frame stats
@@ -4966,7 +5182,7 @@ HISTOGRAM:
 The 16.63% jank rate confirms the problem.  For smooth 60fps scrolling,
 frame rendering must complete within 16.67ms.
 
-### 58.25.3 Step 2: Capture a Perfetto System Trace
+### 58.26.3 Step 2: Capture a Perfetto System Trace
 
 ```bash
 # Create trace config
@@ -5019,7 +5235,7 @@ adb shell perfetto -c /data/local/tmp/scroll_trace.pbtxt \
 adb pull /data/misc/perfetto-traces/scroll_trace.perfetto-trace .
 ```
 
-### 58.25.4 Step 3: Analyze in Perfetto UI
+### 58.26.4 Step 3: Analyze in Perfetto UI
 
 Open the trace in `ui.perfetto.dev` or Perfetto embedded in Android Studio.
 
@@ -5049,7 +5265,7 @@ flowchart TD
     O -- "Complex layout" --> R["Simplify layout hierarchy"]
 ```
 
-### 58.25.5 Step 4: CPU Profile the Hot Path
+### 58.26.5 Step 4: CPU Profile the Hot Path
 
 The Perfetto trace shows that `onBindViewHolder` is taking 25ms on some
 frames.  Let us use simpleperf to understand why:
@@ -5081,7 +5297,7 @@ Overhead  Command     Shared Object       Symbol
 The CPU profile reveals that JPEG decompression (`jpeg_decompress()`) is
 happening synchronously on the main thread during view binding.
 
-### 58.25.6 Step 5: Check for Memory Issues
+### 58.26.6 Step 5: Check for Memory Issues
 
 The GC activity in the trace suggests memory pressure.  Let us profile
 allocations:
@@ -5131,7 +5347,7 @@ LIMIT 10;
 **Expected finding**: Large allocations from bitmap decoding during each
 scroll event.
 
-### 58.25.7 Step 6: Verify with dumpsys meminfo
+### 58.26.7 Step 6: Verify with dumpsys meminfo
 
 ```bash
 # Before scrolling
@@ -5159,7 +5375,7 @@ Total PSS:         35,678    48,321   +12,643 KB
 The significant growth in both Java and Native heap during scrolling
 confirms that the app decodes images and does not cache them properly.
 
-### 58.25.8 Step 7: Root Cause and Fix
+### 58.26.8 Step 7: Root Cause and Fix
 
 The debugging workflow reveals:
 
@@ -5171,7 +5387,7 @@ The debugging workflow reveals:
    - Decoded bitmaps are not cached, causing repeated allocation/GC cycles.
    - The GC pauses compound the rendering latency.
 
-**Fix strategy:**
+#### Fix strategy
 
 ```mermaid
 flowchart LR
@@ -5187,7 +5403,7 @@ flowchart LR
     D --> E
 ```
 
-### 58.25.9 Step 8: Verify the Fix
+### 58.26.9 Step 8: Verify the Fix
 
 After implementing the fix, re-run the same measurements:
 
@@ -5215,7 +5431,7 @@ The Perfetto trace should show:
 - No GC pauses during scroll
 - Smooth Choreographer frame cadence
 
-### 58.25.10 Debugging Checklist
+### 58.26.10 Debugging Checklist
 
 Use this checklist when debugging performance issues:
 
@@ -5279,17 +5495,21 @@ integrated with the platform.  The key takeaways from this chapter:
 
 9. **The Profiling Mainline module** (`packages/modules/Profiling/`) wraps
    Perfetto, heapprofd, and simpleperf behind a safe, rate-limited app API and
-   delivers redacted results.  Android 17 grows its trigger catalog to twelve
-   types and adds result-delivery acknowledgement and old-file cleanup.  It
-   also introduces the **anomaly detector** (`anomaly-detector/`).  This is a
-   rule-driven subsystem that watches signals such as binder spam and
-   automatically captures a redacted trace through the `TRIGGER_TYPE_ANOMALY`
-   path.
+   delivers redacted results.  Android 17 provides twelve trigger types and
+   unconditional result-delivery acknowledgement, plus `AnomalyDetectorService`
+   on by default.  QPR2 adds the flag-gated `FlexibleRuleDetector` AST engine
+   and `ACTION_TYPE_CRASH` / `ACTION_TYPE_KILL` treatments.
 
-    **UprobeStats** (`packages/modules/UprobeStats/`) sits alongside it.  It
-    provides server-configured uprobe + eBPF instrumentation of system
-    processes.  In 17 it adds a binder-transaction probe and the
-    `dynamic_instrumentation` event API.
+    **UprobeStats** (`packages/modules/UprobeStats/`) sits alongside it for
+    server-configured uprobe + eBPF instrumentation.  In Android 17 and QPR2,
+    it adds the binder-transaction probe, `dynamic_instrumentation`, the
+    `libbpf-rs` loader (`RELEASE_UPROBESTATS_LIBBPF`), JIT attach-cookie
+    filtering, `GenericInstrumentationV2`, and unconditional `NfcTransceive`.
+
+10. **StatsD** (`packages/modules/StatsD/`) anchors platform telemetry with
+    unconditional `io_uring` socket ingestion on API 37+,
+    `JourneyMetricProducer` CUJ tracking, `AsyncTaskQueue` pull offload,
+    `SuspendCallback` wakeup tracking, and `setTimestampNanos()` overrides.
 
 The tools are designed to work together:
 
