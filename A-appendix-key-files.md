@@ -395,6 +395,10 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/core/java/android/view/ViewGroup.java` | Container for child views |
 | `frameworks/base/core/java/android/view/SurfaceView.java` | Separate-surface view component |
 | `frameworks/base/services/core/java/com/android/server/wm/WindowManagerNativeService.java` | Native-friendly Window Manager Binder service |
+| `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/StageCoordinator.java` | Legacy two-stage split-screen coordinator |
+| `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitMode.kt` | Tree-based `ContainerHierarchy` split-screen mode |
+| `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitHierarchyManager.kt` | Per-display split root and child node-root container lifecycle |
+| `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitLayoutManager.kt` | Recursive `SplitLayoutNode` bounds and multi-divider layout engine |
 
 ## Display System (Chapter 24)
 

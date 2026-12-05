@@ -577,9 +577,12 @@ frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/
 │   ├── MixedTransitionHandler.java  — Cross-feature transitions
 │   └── RemoteTransitionHandler.java — Launcher remote transitions
 ├── splitscreen/                      — Split-screen feature
-│   ├── StageCoordinator.java        — Split layout management
+│   ├── StageCoordinator.java        — Legacy two-stage layout management
 │   ├── SplitScreenController.java   — API surface
-│   └── SplitScreenTransitions.java  — Split-specific animations
+│   ├── SplitScreenTransitions.java  — Split-specific animations
+│   ├── SplitMode.kt                 — Tree-based split mode (ContainerHierarchy)
+│   └── SplitLayoutManager.kt        — Recursive split layout engine
+├── hierarchy/                        — ContainerHierarchy and Mode framework
 ├── pip/                              — Picture-in-Picture
 │   ├── PipTaskOrganizer.java        — PiP task management
 │   ├── PipTransition.java           — PiP transition handler
@@ -1209,7 +1212,7 @@ SNAP_TO_2_10_90  // First stage small
 SNAP_TO_2_90_10  // First stage large
 ```
 
-Split screen can also operate in flexible mode (section 23.12.4), where more than two tasks can participate and divider positions are more fluid.
+Split screen also evolves into flexible mode and tree-based `SplitMode` (section 23.12.4), generalizing layout geometry and multi-pane task partitioning.
 
 Exit reasons are enumerated to track why split screen was dismissed:
 
@@ -2993,7 +2996,7 @@ Bubbles use `SurfaceControlViewHost` for embedded window rendering, which allows
 
 **Directory:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/`
 
-Split screen divides the display into two (or more) stages:
+Split screen divides the display into two (or more) stages.
 
 Core components:
 
@@ -3003,6 +3006,8 @@ Core components:
 - `StageTaskListener` -- Per-stage task lifecycle listener
 - `SplitScreenTransitions` -- Enter/exit/dismiss animations
 - `SplitLayout` -- Divider geometry, snap points, parallax
+- `LayoutEngine.kt` -- Flexible split bounds via `calculateFlexibleSplit()` (section 23.12.4)
+- `SplitMode.kt`, `SplitHierarchyManager.kt`, `SplitLayoutManager.kt`, `SplitLayoutNode.kt` -- Tree-based `ContainerHierarchy` split mode supporting up to three tasks (section 23.12.4)
 
 Split screen supports multiple entry mechanisms:
 
@@ -3322,6 +3327,7 @@ The following table lists the most important source files for each section of th
 | `InsetsStateController.java` | 23.9 (Insets) |
 | `InputMonitor.java` | 23.6 (Input) |
 | `StageCoordinator.java` | 23.4 (Split screen) |
+| `SplitMode.kt`, `SplitHierarchyManager.kt`, `SplitLayoutManager.kt` | 23.12.4 (Tree-based split) |
 | `PipTaskOrganizer.java` | 23.4 (PiP) |
 | `DesktopTasksController.kt` | 23.4 (Desktop) |
 | `BackAnimationController.java` | 23.10 (Predictive back) |
@@ -3470,11 +3476,77 @@ Caption bars (the title bars on freeform/desktop windows from section 23.10.9) g
 
 Together these tighten the section 23.9 insets model for the desktop/caption case. Caption insets become a core-owned insets source with an explicit consume policy and an app opt-out.
 
-### 23.12.4 Flexible Split
+### 23.12.4 Flexible Split and Tree-Based Split (`SplitMode`)
 
 The two-pane split from section 23.4.2 generalizes to flexible layouts in Android 17 (graduated in QPR2 from `enable_flexible_split` and `enable_flexible_two_app_split`).
 
 `LayoutEngine.kt` (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/LayoutEngine.kt`) computes flexible-split bounds from a node tree via `calculateFlexibleSplit()`. `SplitStatusBarHider.kt` coordinates status-bar visibility for two-app flexible split ratios such as 10:90 and 90:10. This evolves the `StageCoordinator` / `SplitLayout` model in section 23.4.2 while keeping the stage and listener structure intact.
+
+Alongside flexible split, Android 17 QPR2 prototypes a separate tree-based split architecture under `SplitMode`.
+
+**Key source files (tree-based `SplitMode`):**
+
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitMode.kt`
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitHierarchyManager.kt`
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitLayoutManager.kt`
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitLayoutNode.kt`
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitTreeGenerator.kt`
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitDividerController.kt`
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/StandardSplitBranchLayoutStrategy.kt`
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitModeLaunchRequestExecutor.kt`
+
+`SplitMode` (`SplitMode.kt:45-57`) implements WMShell's `ContainerHierarchy` `Mode` interface (`onDisplayAdded`, `onDisplayRemoved`, `containersChanged`). It replaces the fixed two-stage coordinator with a recursive layout tree supporting up to `MAX_ALLOWED_TASKS = 3` concurrent tasks (`SplitLayoutManager.kt:301`).
+
+**Container ownership (`SplitHierarchyManager`).** `SplitHierarchyManager.createSplitModeContainers()` (`SplitHierarchyManager.kt:35-80, 125`) manages containers per display. It allocates one fullscreen `SplitMode_{displayId}` root container and `MAX_ALLOWED_CONTAINERS = 3` multi-window child node roots (`SplitMode_NodeRoot_{i}_display_{displayId}`) via `HierarchyUpdateRequester`. On initial setup (`SplitMode.kt:135-155`), `SplitMode` reparents all node roots under the split root. It then calls `WindowContainerTransaction.setAdjacentRoots()` and `setLaunchAdjacentFlagRoot()`.
+
+**Tree generation and recursive layout.** `DefaultSplitTreeGenerator.getLayoutTree()` (`SplitTreeGenerator.kt:44-98`) builds a partition tree from `SplitLayoutNode` nodes (`SplitLayoutNode.kt:29-128`). Internal `SplitLayoutNode.Branch` nodes define a left-right or top-bottom split, while `SplitLayoutNode.Leaf` nodes represent weighted app slots. `Branch.computeLayout()` delegates partitioning to `StandardSplitBranchLayoutStrategy` (`StandardSplitBranchLayoutStrategy.kt:25`) and recurses into child nodes. Each traversal returns a `RecursionLayoutResult` carrying calculated `leafBounds`, `verticalDividers`, and `horizontalDividers`.
+
+**Divider cropping, transaction updates, and Android 18 evolution.** `SplitLayoutManager.initLaunchLayout()` (`SplitLayoutManager.kt:92-120`) maps `SplitLaunchRequest.Leaf` weights (`SplitModeLaunchRequestExecutor.kt:32`) into initial divider positions. Next, `calculateLayout()` (`SplitLayoutManager.kt:212-285`) evaluates the tree, crops secondary dividers at the primary divider intersection (`lines 256-266`), and emits `LayoutResult`. `layoutChildren()` (`lines 173-194`) applies changed task bounds via `WindowContainerTransaction.setBounds()` and calls `SplitDividerController.updateDividersLayout()` (`SplitDividerController.kt:41, 69-70, 263`). Android 18 Beta 1 promotes these classes into a dedicated `com.android.wm.shell.splitscreen.splitmode` package. It also splits divider interaction into `SplitDividerDragController` and `SplitDividerPresenterImpl` (Appendix F, Section F.7).
+
+| Dimension | Legacy Stage-Based Split (`StageCoordinator`) | Tree-Based Split (`SplitMode`) |
+| --- | --- | --- |
+| **Container model** | Fixed `MainStage` and `SideStage` root tasks (`StageTaskListener`) | `SplitHierarchyManager` root container plus `N` `NodeRoot` child containers under `ContainerHierarchy` |
+| **Layout engine** | `SplitLayout` divider position and snap ratios | Recursive `SplitLayoutNode` (`Branch` and `Leaf`) tree via `DefaultSplitTreeGenerator` |
+| **Pane capacity** | Fixed two-stage layout (two active stages) | Generalized N-way tree (`MAX_ALLOWED_TASKS = 3` default) |
+| **Divider model** | Single shared divider bar owned by `SplitLayout` | `SplitDividerController` tracks multiple vertical and horizontal `DividerState` bars with intersection crops |
+| **Lifecycle & multi-display** | `StageCoordinator` task listeners per display split pair | `ContainerHierarchy` `Mode` callbacks (`onDisplayAdded`, `onDisplayRemoved`, `containersChanged`) via `HierarchyUpdateRequester` |
+
+#### Legacy Stage-Based Split vs. Tree-Based Split (`SplitMode`)
+
+```mermaid
+flowchart LR
+    subgraph LEG["Legacy Stage-Based Split (StageCoordinator)"]
+        direction LR
+        LSSC["SplitScreenController"] --> LSC["StageCoordinator"]
+        LSC --> LSL["SplitLayout<br/>(single divider)"]
+        LSC --> LMS["MainStage<br/>(StageTaskListener A)"]
+        LSC --> LSS["SideStage<br/>(StageTaskListener B)"]
+        LMS --> LTA["Root Task A<br/>App Task A"]
+        LSS --> LTB["Root Task B<br/>App Task B"]
+    end
+    subgraph TREE["Tree-Based Split (SplitMode)"]
+        direction LR
+        TSM["SplitMode<br/>(ContainerHierarchy Mode)"] --> TSH["SplitHierarchyManager<br/>(SplitMode root + 3 NodeRoots)"]
+        TSM --> TLM["SplitLayoutManager"]
+        TLM --> TTREE["DefaultSplitTreeGenerator<br/>(SplitLayoutNode Branch / Leaf)"]
+        TTREE --> TSDC["SplitDividerController<br/>(multi-divider + crop)"]
+        TTREE --> TWCT["WCT setBounds<br/>(App Tasks 0..2)"]
+        TSH -.->|"node roots"| TWCT
+    end
+```
+
+#### Recursive 3-App `SplitLayoutNode` Tree (Left-Right Split)
+
+```mermaid
+flowchart TB
+    ROOT["Branch (isLeftRight = true)<br/>Primary vertical divider"] --> SUB["Branch (isLeftRight = false)<br/>Cropped horizontal divider"]
+    ROOT --> L2["Leaf(2, w2)<br/>Right pane"]
+    SUB --> L0["Leaf(0, w0)<br/>Top-left pane"]
+    SUB --> L1["Leaf(1, w1)<br/>Bottom-left pane"]
+    L0 --> RES["computeLayout -> LayoutResult<br/>childBounds[0..2] + vertical/horizontal DividerState"]
+    L1 --> RES
+    L2 --> RES
+```
 
 ### 23.12.5 SurfaceControlViewHost and Surface Mirroring
 
@@ -3643,7 +3715,7 @@ The window system is evolving in several clear directions:
 
 4. **Multi-display maturity**: `DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT`, cross-display desk handlers (`DesktopModeMoveToDisplayTransitionHandler`, `DisplayDisconnectTransitionHandler`), and `InputReader::onDisplayTopologyChanged()` advance multi-display computing and topology-synchronized input beyond simple mirroring (section 23.12).
 
-5. **Flexible split and desktop Shell polish**: `LayoutEngine.kt` (`calculateFlexibleSplit()`) and desktop rotation tiling (`enable_window_repositioning_on_rotation`) advance multi-window layouts. Removal of the desktop status bar input layer (`remove_status_bar_input_layer_on_desktop`) simplifies desktop input handling.
+5. **Flexible split, `SplitMode`, and desktop Shell polish**: Flexible Split (`LayoutEngine.kt`) and tree-based `SplitMode` (`ContainerHierarchy` with `SplitLayoutNode`, section 23.12.4) advance multi-window layouts. Desktop rotation tiling (`enable_window_repositioning_on_rotation`) and removing the desktop status bar input layer (`remove_status_bar_input_layer_on_desktop`) simplify desktop input handling.
 
 6. **Lightweight native and embedded plumbing**: `WindowManagerNativeService` (`"window_native"`) exposes per-display focus to native daemons like `hidservice`. `VirtualTouchpad` adds trackpad emulation, and `WindowInfosUpdate.aidl` moves surface-to-input snapshots onto structured AIDL.
 
