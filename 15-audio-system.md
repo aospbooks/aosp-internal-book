@@ -275,10 +275,19 @@ Android supports a wide range of audio formats:
 | Compressed lossless | FLAC, ALAC |
 | Spatial | Dolby Atmos, DTS:X (passthrough) |
 | Voice | AMR-NB, AMR-WB, AMR-WB+, EVRC |
+| Broadcast / Next-gen | Dolby AC-4, Dolby AC-4 Level 4 (`ENCODING_AC4_L4`) |
 
 PCM formats flow through the mixer and effects chain. Compressed formats
 may be decoded in software (via MediaCodec) before reaching AudioTrack,
 or sent directly to the HAL for hardware decode (offload path).
+
+`AudioFormat.ENCODING_AC4_L4`
+(`frameworks/base/media/java/android/media/AudioFormat.java:418,554-555`, value
+`32`) adds the AC-4 Level 4 sync frame transport format behind
+`android.media.audio.dolby_ac4_level4_encoding_api` (`ENABLED`, `READ_ONLY` in
+`cp4a`). `AidlConversionCppNdk`
+(`frameworks/av/media/audioaidlconversion/AidlConversionCppNdk.cpp:768-769`)
+maps native `AUDIO_FORMAT_AC4_L4` to `audio/ac4;version=02.01.04`.
 
 ---
 
@@ -1998,6 +2007,88 @@ A related Android 17 capture-side addition is the
 assistant or accessibility component capture audio concurrently with a phone call.
 It also allows capture alongside another sensitive capture session that would
 otherwise hold the microphone exclusively.
+
+### 15.3.14 Multi-Zone Audio in Product Strategies
+
+Multi-zone routing scopes product strategies and volume groups by zone ID.
+Flag `android.media.audiopolicy.multi_zone_audio` (`ENABLED`, `READ_ONLY` in
+`cp4a`; `frameworks/av/media/audio/aconfig/audiopolicy_framework.aconfig:35-40`)
+controls this feature.
+
+On the Java side, `AudioProductStrategy`
+(`frameworks/base/media/java/android/media/audiopolicy/AudioProductStrategy.java:69,76,535`)
+defines `DEFAULT_ZONE_ID` (`0`), `INVALID_ZONE_ID` (`-1`), and `getZoneId()`.
+Zone-aware helpers include `getZoneIdForAudioVolumeGroupId()`,
+`getAudioProductStrategyForAudioAttributes(AudioAttributes, int, boolean)`,
+`getVolumeGroupIdForAudioAttributes(AudioAttributes, int, boolean)`, and
+`supportsAudioAttributes(AudioAttributes, int)`.
+When `multiZoneAudio()` returns true, `isDefaultMatchScore()`
+(`AudioProductStrategy.java:358`) treats `MATCH_ON_ZONE_ID_SCORE` as a default
+fallback score. `getLegacyStreamTypeForAudioAttributes()`
+(`AudioProductStrategy.java:592`) matches attributes against the strategy's
+`mZoneId`.
+
+In the native `AudioPolicy` engine, `EngineInterface`
+(`frameworks/av/services/audiopolicy/engine/interface/EngineInterface.h:140,167,308,319`)
+adds `uid` parameters to `getProductStrategyForAttributes()` and
+`getOutputDevicesForAttributes()`. It also declares
+`setProductStrategiesZoneIdForUserId()` and
+`resetProductStrategiesZoneIdForUserId()` to bind a user ID to an audio zone.
+`EngineBase` (`frameworks/av/services/audiopolicy/engine/common/src/EngineBase.cpp:90-97,428-438`)
+stores user-to-zone mappings in `mUserIdZoneCriteria` and resolves `uid` to a
+zone ID during strategy lookup. The configurable `Engine`
+(`frameworks/av/services/audiopolicy/engineconfigurable/src/Engine.cpp:549-551`)
+resets `uid` to `0` when the flag is off.
+
+`ProductStrategy::dump()` prints each strategy's `ZoneId` when
+`audio_flags::multi_zone_audio()` is true
+(`frameworks/av/services/audiopolicy/engine/common/src/ProductStrategy.cpp:180`).
+`ProductStrategyMap::initialize()` selects the default volume group using
+`DEFAULT_ZONE_ID` (`ProductStrategy.cpp:491`). At the Binder boundary, `AudioPolicyService`
+(`frameworks/av/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp:2551,2564`)
+returns `INVALID_OPERATION` from the user-zone mapping calls unless
+`audio_flags::multi_zone_audio()` returns true. `AudioPolicyManager::enforceUid()`
+(`frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:10423`)
+likewise forwards `uid` only when multi-zone audio is active.
+
+### 15.3.15 Multi-Device Support, Ringtone Haptics, and Hotword Capture
+
+Three additional audio framework flags govern device-category queries, ringtone
+vibration customization, and hotword capture concurrency:
+
+- **Multi-device support queries**: Behind
+  `android.media.audio.multi_device_support_api` (`ENABLED`, `READ_ONLY` in
+  `cp4a`; `frameworks/av/media/audio/aconfig/audio_framework.aconfig:305-310`),
+  `AudioManager`
+  (`frameworks/base/media/java/android/media/AudioManager.java:7963-8029,8090,9946-9975,11323,11349`)
+  exposes `AUDIO_DEVICE_CATEGORY_*` constants,
+  `setBluetoothAudioDeviceCategory(String, int, boolean)`,
+  `getModeSessionSupport()`, `shouldSonificationPlay(AudioAttributes)`, and the
+  deprecated `shouldNotificationSoundPlay(AudioAttributes)`. `AudioService`
+  (`frameworks/base/services/core/java/com/android/server/audio/AudioService.java:12804-12811,17346-17392`)
+  reports `MODE_SESSION_SUPPORT_MULTI_DEVICE` and gates sonification playback on
+  muted streams, always-ring devices, and active exclusive focus recordings.
+
+- **Ringtone haptics customization**: Flag
+  `android.media.audio.enable_ringtone_haptics_customization` (`ENABLED`,
+  `READ_ONLY` in `cp3a`; `audio_framework.aconfig:181-185`) enables custom
+  ringtone vibration patterns. `Ringtone`
+  (`frameworks/base/media/java/android/media/Ringtone.java:504,564,603`) parses
+  a looping `VibrationEffect` in `setUri()`, drives the vibrator in `play()`,
+  and cancels it in `stop()`. `RingtoneManager`
+  (`frameworks/base/media/java/android/media/RingtoneManager.java:1325,1553`)
+  recognizes default URIs carrying vibration parameters and mutes embedded audio
+  haptic channels when a custom non-synchronized vibration pattern applies.
+
+- **Concurrent `HOTWORD` capture**: Flag
+  `com.android.media.audioserver.enable_hotword_concurrent_recording`
+  (`ENABLED`, `READ_ONLY` in `cp4a`;
+  `frameworks/av/media/audio/aconfig/audioserver.aconfig:32-36`) relaxes
+  concurrent capture restrictions. `AudioPolicyService::updateUidStates_l()`
+  (`frameworks/av/services/audiopolicy/service/AudioPolicyService.cpp:1230`)
+  lets `AUDIO_SOURCE_HOTWORD` clients continue capturing during non-sensitive
+  concurrent recordings when no top sensitive capture and no phone call are
+  active.
 
 ---
 

@@ -857,8 +857,25 @@ graph LR
 In Android 17 QPR2, `WifiInjector` (`WifiInjector.java:399-414`) wires `Nl80211Native`
 and `Nl80211Proxy` to replace `wificond` when `config_wificondMigrationEnabled`
 is set or `init.svc.wificond` is empty. Behind `com.android.wifi.flags.wificond_replacement_apis`
-(enabled in `cp4a`), `DeviceWiphyCapabilities` and `WifiSignalPollResults` become
-`@SystemApi` classes in `packages/modules/Wifi/framework/java/android/net/wifi/`.
+(enabled and `READ_ONLY` in `cp4a`), `DeviceWiphyCapabilities`,
+`WifiSignalPollResults`, `TxPacketCounters`, and `WifiScanResultInterceptor`
+replace legacy `WifiNl80211Manager` functionality in
+`packages/modules/Wifi/framework/java/android/net/wifi/`:
+
+- **Scan result interception:** `WifiManager.registerScanResultInterceptor()` and
+  `unregisterScanResultInterceptor()`
+  (`packages/modules/Wifi/framework/java/android/net/wifi/WifiManager.java:2139-2164`)
+  register a privileged `WifiScanResultInterceptor` callback backed by
+  `IWifiScanResultInterceptor.aidl` (`IWifiScanResultInterceptor.aidl:23-27`).
+  `Nl80211Native.interceptScanResultsIfEnabled()` (`Nl80211Native.java:2558`)
+  invokes this interceptor synchronously with the scan results and parameter
+  `Bundle` before dispatching results upward.
+- **TX packet counters:** `WifiManager.queryTxPacketCounters()`
+  (`WifiManager.java:5316-5329`) returns a `TxPacketCounters` parcelable
+  (`TxPacketCounters.aidl:19`, `TxPacketCounters.java:35-61`) with
+  `getTxPacketSucceeded()` and `getTxPacketFailed()`. On the service side,
+  `Nl80211Native.getTxPacketCounters()` (`Nl80211Native.java:1979-2013`) reads
+  station TX counts from nl80211 or falls back to `WifiNl80211Manager`.
 
 ### 35.3.5 wpa_supplicant Integration
 
@@ -912,6 +929,19 @@ when `Flags.policyStreamliningSubscriptions()` is enabled. Behind
 matching `WifiTrackerLib`'s `WifiEntry.isManaged()` and `isForceManagedWifiOnly()`
 (`frameworks/opt/net/wifi/libs/WifiTrackerLib/src/com/android/wifitrackerlib/WifiEntry.java:339-343`).
 
+When Android Advanced Protection Mode (AAPM) is active, Android 17 QPR2 blocks
+auto-join to insecure networks (open, WEP, and OWE). Flag
+`com.android.wifi.flags.disable_insecure_wifi_autojoin_when_aapm_on` (enabled
+and `READ_ONLY` in `cp4a`) gates this behavior. `WifiManager.getAvailableAdvancedProtectionFeatures()`
+(`WifiManager.java:13986`) exposes `FEATURE_ID_DISALLOW_INSECURE_WIFI_AUTOJOIN`
+for `AdvancedProtectionManager`. In `WifiNetworkSelector.selectNetwork()`
+(`WifiNetworkSelector.java:1271-1291`), the selector checks
+`WifiDeviceStateChangeManager.isAapmEnabled()` and
+`isDisableInsecureWifiAutojoinEnabled()`. When both are true and
+`!config.isAutoJoinInAdvancedProtectionModeEnabled()`, it skips candidate networks
+whose time since `config.lastDisconnected` exceeds `AAPM_IGNORE_TIMEOUT_MILLIS`
+(10 minutes).
+
 ### 35.3.7 SoftAP (Mobile Hotspot)
 
 `SoftApManager` handles the mobile hotspot functionality, managing the AP
@@ -942,6 +972,19 @@ SoftAP features include:
 - **Auto-shutdown**: Configurable idle timeout when no clients are connected
 - **WPA3-SAE**: Support for WPA3 security in hotspot mode
 - **MAC randomization**: Privacy-preserving MAC for AP BSSID
+
+Behind `com.android.wifi.flags.softap_traffic_monitor` (enabled and `READ_ONLY`
+in `cp4a`), `SoftApManager` also monitors active hotspot packet traffic. When the
+first client connects (`SoftApManager.java:1869-1881`), it clears a four-slot
+`mPacketCounts` window and starts `CMD_POLL_PACKETS`. The `CMD_POLL_PACKETS`
+handler (`SoftApManager.java:2425-2453`) sums `getTxPackets()` and
+`getRxPackets()` on `mApInterfaceName`. If the delta over the idle window stays
+at or below `mSoftApIdleTrafficThresholdPackets`, it shuts down the SoftAP with
+`WifiManager.SAP_DISABLE_REASON_CODE_IDLE_SESSION`. `SoftApManager.updateApState()`
+(`SoftApManager.java:815-828`) surfaces `SAP_DISABLE_REASON_CODE_GENERAL`,
+`SAP_DISABLE_REASON_CODE_INACTIVE_SESSION`, `SAP_DISABLE_REASON_CODE_IDLE_SESSION`,
+and `SAP_DISABLE_REASON_CODE_INTERFACE_ERROR` (`WifiManager.java:1402-1423`) via
+`SoftApState.getReason()`.
 
 ### 35.3.8 Wi-Fi Direct (P2P)
 
@@ -994,6 +1037,22 @@ import android.net.wifi.MloLink;
 
 MLO enables simultaneous transmission across multiple channels and bands,
 significantly improving throughput and latency.
+
+### 35.3.10 WifiPowerStatsManager
+
+`WifiPowerStatsManager`
+(`packages/modules/Wifi/service/java/com/android/server/wifi/WifiPowerStatsManager.java:43,178`)
+retrieves chip-wide Wi-Fi power statistics from the driver on behalf of
+`WifiMetrics`. `WifiInjector` constructs it with `Nl80211Native` and
+`ActiveModeWarden` (`WifiInjector.java:685`).
+
+When `isPowerStatsApiSupported()` (`Flags.powerStatsApi()`, enabled and
+`READ_ONLY` in `cp4a`) and `Nl80211Native.isGetChipStatsSupported()` both hold,
+`getWlanPwrStats()` calls `Nl80211Native.getWifiChipStats()` on the active
+interface. It then parses the little-endian TLV payload into an immutable
+`WifiChipStats` snapshot containing `CoreRadioStats`, `TxRateStats`,
+`RxRateStats`, and `ChipPowerState`. When the new API is unavailable, it converts
+legacy `WifiLinkLayerStats` snapshots into `WifiChipStats` instead.
 
 ---
 
@@ -2188,7 +2247,7 @@ network security settings in a declarative XML format. This includes
 certificate pinning, custom trust anchors, and cleartext traffic policies.
 
 **Framework source:**
-`frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/`
+`external/conscrypt/nsc/src/android/security/net/config/`
 
 ### 35.8.2 XML Configuration Format
 
@@ -2233,10 +2292,10 @@ The `NetworkSecurityConfig` class is the runtime representation of the security
 configuration:
 
 **Source file:**
-`frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/NetworkSecurityConfig.java`
+`external/conscrypt/nsc/src/android/security/net/config/NetworkSecurityConfig.java`
 
 ```java
-// Source: frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/NetworkSecurityConfig.java
+// Source: external/conscrypt/nsc/src/android/security/net/config/NetworkSecurityConfig.java
 public final class NetworkSecurityConfig {
     public static final boolean DEFAULT_CLEARTEXT_TRAFFIC_PERMITTED = true;
     public static final boolean DEFAULT_HSTS_ENFORCED = false;
@@ -2263,10 +2322,10 @@ The `XmlConfigSource` class parses the XML configuration and creates
 the runtime `NetworkSecurityConfig` objects:
 
 **Source file:**
-`frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/XmlConfigSource.java`
+`external/conscrypt/nsc/src/android/security/net/config/XmlConfigSource.java`
 
 ```java
-// Source: frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/XmlConfigSource.java
+// Source: external/conscrypt/nsc/src/android/security/net/config/XmlConfigSource.java
 public class XmlConfigSource implements ConfigSource {
     private static final int CONFIG_BASE = 0;
     private static final int CONFIG_DOMAIN = 1;
@@ -2401,7 +2460,7 @@ The change is wired as a compatibility change plus an aconfig flag. The
 C+". The matching `@ChangeId` lives in `ManifestConfigSource`:
 
 ```java
-// frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/ManifestConfigSource.java
+// external/conscrypt/nsc/src/android/security/net/config/ManifestConfigSource.java
 @ChangeId
 @Disabled
 static final long DEPRECATE_USES_CLEARTEXT_TRAFFIC = 415007211L;
@@ -2438,6 +2497,62 @@ below governs apps that supply neither the manifest flag nor an XML config.
 | 28+ (Android 9) | Blocked | Not trusted | No |
 | 36 (BAKLAVA) | Blocked | Not trusted | No |
 | 37+ (CINNAMON_BUN) | Blocked | Not trusted | Yes (default); `usesCleartextTraffic` manifest flag ignored |
+
+### 35.8.12 Dynamic Network Security Policy
+
+Historically, apps declared Network Security Config statically in XML at build
+time. Behind `com.android.org.conscrypt.net.flags.dynamic_network_security_policy`
+(enabled and `READ_ONLY` in `cp4a`), Android adds public builders so apps can
+construct and update `NetworkSecurityPolicy` instances at runtime
+(`external/conscrypt/api/nsc/current.txt:13-45`).
+
+- **`NetworkSecurityPolicy.Builder`:** Declared in
+  `external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java:239-344`,
+  the builder accepts `Builder(Context)` for SDK defaults or
+  `Builder(Context, boolean inheritNetworkSecurityConfig)` to start from the
+  app's XML policy. Callers customize rules via `setBaseConfig()`,
+  `setLocalhostConfig()`, and `addDomainConfig(Domain, NetworkSecurityConfig)`.
+  Calling `build()` returns an immutable `NetworkSecurityPolicyImpl`
+  (`external/conscrypt/nsc/src/android/security/NetworkSecurityPolicyImpl.java:32-83`).
+- **`NetworkSecurityConfig.Builder` and `Domain`:**
+  `NetworkSecurityConfig.Builder` (`NetworkSecurityConfig.java:338-560`) lets
+  apps configure `setCleartextTrafficPermitted()`,
+  `setCertificateTransparencyVerificationRequired()`, and
+  `setDomainEncryptionMode()`. Static factories `createBaseConfig(Context)` and
+  `createLocalhostConfig()` supply starting configs, while `Domain` pairs a
+  lowercase hostname with subdomain matching.
+- **Conscrypt integration:** `NetworkSecurityPolicy.toConscryptNetworkSecurityPolicy()`
+  (`NetworkSecurityPolicy.java:73-96`) wraps the policy as a
+  `ConscryptNetworkSecurityPolicy` for `ConscryptX509TrustManager.setNetworkSecurityPolicy()`
+  (`external/conscrypt/api/platform/current.txt:66-67`). Dynamic instances do not
+  mutate process-wide static config; `setCleartextTrafficPermitted()` and
+  `handleTrustStorageUpdate()` throw `UnsupportedOperationException` on
+  `NetworkSecurityPolicyImpl`.
+
+### 35.8.13 Encrypted Client Hello (ECH) Modes
+
+`NetworkSecurityPolicy.getDomainEncryptionMode()`
+(`external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java:220-222`)
+exposes per-domain Encrypted Client Hello (ECH) settings. Apps targeting after
+`BAKLAVA` default to `DOMAIN_ENCRYPTION_MODE_ENABLED` via the
+`ENABLE_DEFAULT_ENCRYPTED_CLIENT_HELLO` compatibility change
+(`NetworkSecurityConfig.java:81-83, 256-260`).
+
+Behind `com.android.org.conscrypt.net.flags.encrypted_client_hello_modes`
+(enabled and `READ_ONLY` in `cp4a`), Android adds a strict fail-closed mode and
+deprecates the older opportunistic constant
+(`external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java:167, 189-210`;
+`external/conscrypt/api/nsc/current.txt:13-15`):
+
+- **`DOMAIN_ENCRYPTION_MODE_REQUIRED` (`4`):** Mapped from `"required"` in XML
+  (`<domainEncryption mode="required" />`, `NetworkSecurityConfig.java:521`),
+  this mode requires ECH for the domain. The TLS connection fails if DNS SVCB
+  or HTTPS records lack a valid `ECHConfigList`.
+- **`DOMAIN_ENCRYPTION_MODE_ENABLED` (`3`):** Uses ECH when the server supports
+  it and falls back to GREASE otherwise.
+- **`DOMAIN_ENCRYPTION_MODE_OPPORTUNISTIC` (`2`, deprecated):** Deprecated in
+  favor of `DOMAIN_ENCRYPTION_MODE_ENABLED`.
+- **`DOMAIN_ENCRYPTION_MODE_DISABLED` (`1`):** Disables both ECH and GREASE.
 
 ---
 
@@ -4929,6 +5044,12 @@ HAL, RTT ranging, and discovery auto-pairing:
   automates NAN bootstrapping and pairing setup during discovery. Each
   `AutoPairingSession` caches the subscriber's pending datapath request (`sessionEndMsg`)
   and dispatches it once pairing completes.
+- **Aware slot scheduling:** `AwareScheduleManager`
+  (`packages/modules/Wifi/service/java/com/android/server/wifi/aware/AwareScheduleManager.java:30-45`)
+  runs inside `WifiAwareStateManager` (`WifiAwareStateManager.java:503, 556`).
+  It tracks DBS capability, usable channels, STA frequency, and peer `NDLSchedule`
+  entries, then generates local `NDLSchedule[]` arrays for `initiateDataPath()`
+  and `respondToDataPathRequest()` (`WifiAwareStateManager.java:4940-5009`).
 
 ---
 
@@ -5095,6 +5216,13 @@ NSD answers "what services are reachable on the network I am already on". USD
 answers the earlier question "what devices and services are nearby over the air,
 before any network exists". The two sit at adjacent layers of the
 service-discovery story.
+
+Behind `com.android.wifi.flags.proximity_ranging_impl`
+(`UsdManager.IS_PROXIMITY_RANGING_IMPL`, `UsdManager.java:76`, enabled and
+`READ_ONLY` in `cp3a`), `UsdManager` also populates `DiscoveryResult` with
+`ProximityRangingInfo` and the peer's device identity key on Android 17+
+(`UsdManager.java:184-188, 282-285`). Callers can then pass the USD peer ID into
+continuous Wi-Fi RTT ranging (§35.31.1).
 
 ---
 
@@ -5393,6 +5521,15 @@ in two ways:
 `getSecureRangingConfig()` accessor. The `fromScanResult()` factory inspects the
 capabilities of the scan result. When it sees PASN support, it fills in a secure
 configuration automatically.
+
+For USD-based continuous ranging (`responder.getUsdPeerId() != -1`),
+`RttServiceImpl.validateAndUpdateContinuousRangingRequest()`
+(`packages/modules/Wifi/service/java/com/android/server/wifi/rtt/RttServiceImpl.java:2448-2502`)
+requires `Flags.proximityRangingImpl()` (enabled and `READ_ONLY` in `cp3a`). When
+the responder omits a MAC address, `RttServiceImpl` resolves the MAC address from
+`UsdRequestManager.getMacAddressFromUsdPeerId()`. After measurement,
+`postProcessContinuousRangingResults()` (`RttServiceImpl.java:2644-2648`) maps
+the result back to the caller using `builder.setUsdPeerId(peer.getUsdPeerId())`.
 
 ### 35.31.2 802.11az Secure Ranging: PASN and Frame Protection
 
@@ -5913,6 +6050,8 @@ leaf pinning.
 | MlConnectedScorer2 | `packages/modules/Wifi/service/java/com/android/server/wifi/ml_connected_scorer2/MlConnectedScorer2.java` |
 | WifiDevicePolicyChangeManager | `packages/modules/Wifi/service/java/com/android/server/wifi/WifiDevicePolicyChangeManager.java` |
 | WifiAwareAutoPairingManager | `packages/modules/Wifi/service/java/com/android/server/wifi/aware/WifiAwareAutoPairingManager.java` |
+| WifiPowerStatsManager | `packages/modules/Wifi/service/java/com/android/server/wifi/WifiPowerStatsManager.java` |
+| AwareScheduleManager | `packages/modules/Wifi/service/java/com/android/server/wifi/aware/AwareScheduleManager.java` |
 | NetdNativeService | `system/netd/server/NetdNativeService.h` |
 | Controllers | `system/netd/server/Controllers.cpp` |
 | BandwidthController | `system/netd/server/BandwidthController.cpp` |
@@ -5930,8 +6069,9 @@ leaf pinning.
 | IpServer | `packages/modules/Connectivity/Tethering/src/android/net/ip/IpServer.java` |
 | NetworkMonitor | `packages/modules/NetworkStack/src/com/android/server/connectivity/NetworkMonitor.java` |
 | ApfController | `packages/modules/NetworkStack/src/android/net/apf/ApfController.java` |
-| NetworkSecurityConfig | `frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/NetworkSecurityConfig.java` |
-| XmlConfigSource | `frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/XmlConfigSource.java` |
+| NetworkSecurityPolicy | `external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java` |
+| NetworkSecurityConfig | `external/conscrypt/nsc/src/android/security/net/config/NetworkSecurityConfig.java` |
+| XmlConfigSource | `external/conscrypt/nsc/src/android/security/net/config/XmlConfigSource.java` |
 | PacCoordinator | `packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/PacCoordinator.java` |
 | MultiProxyTracker | `packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/MultiProxyTracker.java` |
 | ProfileProxyConfig | `packages/modules/Connectivity/framework/src/android/net/ProfileProxyConfig.java` |

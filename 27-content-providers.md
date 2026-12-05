@@ -3364,7 +3364,17 @@ flowchart LR
 Queries must pass structured `Bundle` arguments via `QUERY_ARG_QUERIES`
 (`PeopleContract.java:221-236`). Calls to `insert()`, `update()`, `delete()`,
 and string-selection `query()` throw `UnsupportedOperationException`
-(`PeopleProvider.java:155-233`). When cached rows in `people_cache.db`
+(`PeopleProvider.java:155-233`).
+
+The hidden helper `PeopleContractInternal`
+(`frameworks/base/core/java/android/provider/PeopleContractInternal.java:39-312`,
+also gated by `enable_people_contract`) validates directory URIs and parses sub-queries at
+the IPC boundary. It defines the `UriType` enum (`PERSON`, `GROUP`, and `DIRECTORIES`) and
+enforces allowed selection types per URI. It also converts `QUERY_ARG_QUERIES` bundles to
+and from typed `SubQuery` records (`PeopleContract.java:438-442`), which `ContactsProvider`'s
+`people/core/` helpers reuse.
+
+When cached rows in `people_cache.db`
 (`PeopleCacheDbHelper.java:35`) are missing or expired,
 `PeopleMaintenanceScheduler` schedules `PeopleMaintenanceJobService` via
 `JobScheduler` to backfill from directory providers (`PeopleMaintenanceJobService.java:38-102`).
@@ -3515,6 +3525,79 @@ the new `packages/modules/Files` Mainline module:
   intent-filter priorities (`130` for `ACTION_GET_CONTENT` and `110` for
   document picker actions vs. `120` and `100` in `DocumentsUI`). Note that
   `LocalDocumentsProvider` in `FilesApp` is still partially stubbed in QPR2.
+
+### 27.14.6 `PeopleService` Entity Linkage and PWM Inference
+
+Under `frameworks/base/services/people/`, Android adds an entity-linkage graph and
+configurable inference registry alongside the legacy conversation prediction code.
+`EntityLinkageManager`
+(`frameworks/base/services/people/java/com/android/server/people/prediction/linkage/EntityLinkageManager.java:38-53`)
+maintains a per-user singleton backed by `EntityEdgeDbHelper`. Its `getEntityLinkages()`
+method (`:75-125`) resolves shortcut-to-app mappings in memory when possible. Otherwise,
+`getEdgesFromDb()` (`:127-166`) runs a two-hop read-only SQLite expansion across contact,
+shortcut, and app-package edge tables.
+
+`EntityLinkageSyncManager`
+(`frameworks/base/services/people/java/com/android/server/people/prediction/linkage/EntityLinkageSyncManager.java:58-245`)
+keeps that database current per user. It registers a `ContentObserver`
+(`ContactSyncObserver`) on `ContactsContract.Contacts.CONTENT_URI` and a
+`LauncherApps.Callback` (`ShortcutSyncCallback`). After a five-second debounce
+(`DEBOUNCE_DELAY_MS = 5000L`), it normalizes names, phone numbers, and email addresses. It
+then writes changed contacts in 900-row batches (`CONTACT_BATCH_SIZE = 900`) and applies
+per-package shortcut snapshots to `EntityLinkageManager`.
+
+On the configuration side, `ServerConfigRegistry`
+(`frameworks/base/services/people/java/com/android/server/people/prediction/config/ServerConfigRegistry.java:38-218`)
+tracks per-UID `PeopleInferenceConfig` sessions in bounded LRU caches (`MAX_APPS = 10`,
+`MAX_SESSIONS_PER_APP = 10`). It deduplicates custom `RankingSpec` instances through a
+`WeakHashMap` interner pool. Its `getSessionConfig()`, `getRankingSpec()`, and `dump()`
+methods (`:164-216`) resolve predefined specs through
+`VanillaConfigs.getPredefinedRankingSpec()` and report active sessions in dumpsys output.
+
+In `frameworks/base/core/java/android/app/people/`, four `@SystemApi` request
+parcelables and matching AIDL declarations back this inference pipeline:
+
+- `GetPeopleByIdRequest.aidl` (`GetPeopleByIdRequest.java:44-147`): Looks up up to 2,048
+  `EntityId` keys using common `RequestParams`.
+- `ListTopPeopleRequest.aidl` (`ListTopPeopleRequest.java:46-157`): Requests top-ranked
+  `Entity` results with a default limit of 10 and a maximum of 10,000 (`MAX_LIMIT`).
+- `PeopleEventReportRequest.aidl` (`PeopleEventReportRequest.java:39-150`): Reports
+  `PeopleEvent` records bound to a `PeopleEventSessionId`.
+- `PeopleInferenceConfig.aidl` (`PeopleInferenceConfig.java:38-142`): Associates a session
+  identifier with a `RankingSpec`.
+
+All four parcelables carry `@FlaggedApi(Flags.FLAG_ENABLE_PWM_SERVICE)`. The flag
+`android.app.people.flags.enable_pwm_service`
+(`frameworks/base/core/java/android/app/people/flags.aconfig:5`) currently has no enabled
+override in `build/release/aconfig/`. `PeopleService.java` and `IPeopleManager.aidl` do
+not yet expose the inference RPCs at runtime.
+
+### 27.14.7 `DocumentsProvider` Subtree Search and SQLite Memory Trim
+
+Two additional framework updates target document subtree queries and SQLite cache memory:
+
+- **`DocumentsProvider` search-by-document API:** `DocumentsProvider` registers
+  `MATCH_SEARCH_DOCUMENT` (`document/*/search`) and `MATCH_SEARCH_TREE`
+  (`tree/*/document/*/search`) URI routes (`DocumentsProvider.java:210, 213`). When
+  `android.provider.enable_documentsprovider_search_by_document_api`
+  (`frameworks/base/core/java/android/provider/flags.aconfig:149`, `ENABLED` and
+  `READ_ONLY` in `cp3a` and `trunk_staging`) is active, `query()`
+  (`DocumentsProvider.java:1121-1131`) checks `enforceSearchByDocumentArguments()`
+  (`:253-273`). That guard requires the parent to have `Document.MIME_TYPE_DIR` and
+  `Document.FLAG_SUPPORTS_SUBTREE_SEARCH` (`1 << 18`, `DocumentsContract.java:741`). It then
+  dispatches to `querySearchDocuments(String, Bundle, CancellationSignal)` or
+  `querySearchDocuments(String, String, String[], CancellationSignal)` overrides
+  (`DocumentsProvider.java:851-917`). Callers construct target URIs with
+  `DocumentsContract.buildSearchDocumentsUri(Uri, String)`
+  (`DocumentsContract.java:1360`).
+- **SQLite memory release on trim:** `ActivityThread.handleTrimMemory()`
+  (`frameworks/base/core/java/android/app/ActivityThread.java:8170-8173`) checks
+  `android.database.sqlite.Flags.sqliteReleaseMemoryOnTrim()`
+  (`frameworks/base/core/java/android/database/sqlite/flags.aconfig:30`, `ENABLED` and
+  `READ_ONLY` in `cp4a` and `trunk_staging`). When `level >=
+  ComponentCallbacks2.TRIM_MEMORY_BACKGROUND`, `ActivityThread` calls
+  `SQLiteDatabase.releaseMemory()` after component trim callbacks run. This reclaims
+  SQLite page-cache memory across backgrounded app and provider processes.
 
 ## 27.15 Try It Yourself
 
@@ -3879,14 +3962,17 @@ foundations to its concrete implementations.  The key takeaways:
    `Secure`/`System` settings gained a documented device-aware path.
 
 8. **Android 17 QPR2 expanded system providers** -- `ContactsProvider` added
-   `PeopleProvider` (`PeopleContract`), `COLOR`/`COLOR_FLAGS` columns, and
-   programmatic `onCreate()` permission checks with `MANAGE_CONTACTS` fallback.
+   `PeopleProvider` (`PeopleContract` and `PeopleContractInternal`), `COLOR`/`COLOR_FLAGS`
+   columns, and programmatic `onCreate()` permission checks with `MANAGE_CONTACTS` fallback.
    `ContactsPicker` migrated to `MANAGE_CONTACTS` and hardened forwarding.
    `DownloadProvider` added `ACCESS_LOCAL_NETWORK`, `USE_LOOPBACK_INTERFACE`,
    and a network security config. `MediaProvider` added `queryDeletedFiles()`,
    `HAS_GAIN_MAP`, and `Signature` inside its APEX. `DocumentsUI` added
    `HomeScreenFileOperationProvider` and async query sequence numbers while
    coexisting with the off-by-default `packages/modules/Files` module.
+   `DocumentsProvider` gained subtree search (`enable_documentsprovider_search_by_document_api`),
+   `ActivityThread` gained `sqlite_release_memory_on_trim`, and `PeopleService` added
+   entity-linkage sync and `enable_pwm_service` inference parcelables.
 
 ### Key Source Files Referenced
 
@@ -3902,6 +3988,12 @@ foundations to its concrete implementations.  The key takeaways:
 | `frameworks/base/core/java/android/provider/DocumentsProvider.java` | SAF base class |
 | `frameworks/base/core/java/android/provider/DocumentsContract.java` | SAF contract constants |
 | `frameworks/base/core/java/android/provider/PeopleContract.java` | PeopleProvider contract |
+| `frameworks/base/core/java/android/provider/PeopleContractInternal.java` | PeopleProvider IPC URI and sub-query validator |
+| `frameworks/base/core/java/android/app/ActivityThread.java` | Process trim handler releasing SQLite cache memory |
+| `frameworks/base/core/java/android/app/people/PeopleInferenceConfig.aidl` | PWM inference request and config parcelables |
+| `frameworks/base/services/people/java/.../linkage/EntityLinkageManager.java` | Contact and shortcut entity-linkage graph |
+| `frameworks/base/services/people/java/.../linkage/EntityLinkageSyncManager.java` | Debounced contacts and shortcuts sync |
+| `frameworks/base/services/people/java/.../config/ServerConfigRegistry.java` | Per-UID inference session config cache |
 | `frameworks/base/core/java/android/provider/ContactsPickerSessionContract.java` | System contacts picker contract |
 | `packages/providers/MediaProvider/src/.../MediaProvider.java` | MediaStore implementation |
 | `packages/providers/MediaProvider/src/.../LocalUriMatcher.java` | Media URI routing |

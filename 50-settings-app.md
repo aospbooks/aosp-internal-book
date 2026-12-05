@@ -696,7 +696,15 @@ flowchart TD
     R --> S[Developer options visible in System settings]
 ```
 
-Once enabled, the method writes to `Settings.Global.DEVELOPMENT_SETTINGS_ENABLED`:
+Once enabled, the method writes to `Settings.Global.DEVELOPMENT_SETTINGS_ENABLED`.
+Before showing the lock-screen confirmation prompt, `handleCountdown()`
+(`packages/apps/Settings/src/com/android/settings/deviceinfo/BuildNumberPreferenceController.java:221-237`)
+checks `Flags.unknownCallDeveloperOptionsBlocking()`
+(`aconfig/settings_sensitive_actions_blocking.aconfig:5`, enabled in `cp4a`).
+When active, it queries `EnhancedConfirmationManager.isRestricted(...)` for
+`Settings.Global.DEVELOPMENT_SETTINGS_ENABLED` (such as during an unknown call).
+If restricted, it opens `createRestrictedSettingDialogIntent(...)` and resets
+`mDevHitCountdown` to `TAPS_TO_BE_A_DEVELOPER`.
 
 ```java
 // BuildNumberPreferenceController.java
@@ -2627,13 +2635,27 @@ the master flag is on, handing the generated factory map to the global
 ```java
 // SettingsApplication.java
 if (Flags.catalyst()) {
-    PreferenceScreenRegistry.INSTANCE.setPreferenceScreenMetadataFactories(
-            preferenceScreenFactories()); // returns PreferenceScreenCollector.get()
+    FixedArrayMap<String, PreferenceScreenMetadataFactory> factories =
+            preferenceScreenFactories(); // returns PreferenceScreenCollector.get()
+    PreferenceScreenRegistry.INSTANCE.setUiPreferenceScreenFactories(factories);
+    if (com.android.settingslib.catalyst.flags.Flags.settingsCatalystInfraUpdate26q4()) {
+        PreferenceScreenRegistry.INSTANCE.setApiPreferenceScreenFactories(
+                ApiAdapterUtils.wrapFactories(factories));
+    } else {
+        PreferenceScreenRegistry.INSTANCE.setApiPreferenceScreenFactories(factories);
+    }
     PreferenceScreenRegistry.INSTANCE.setPreferenceUiActionMetricsLogger(
             new SettingsMetricsLogger(this));
     PreferenceBindingFactory.setDefaultFactory(new SettingsPreferenceBindingFactory());
 }
 ```
+
+When `settings_catalyst_infra_update_26q4`
+(`frameworks/base/packages/SettingsLib/aconfig/settingslib_catalyst_flag_declarations.aconfig:12`,
+enabled in `cp4a`) is true, `ApiAdapterUtils.wrapFactories(factories)`
+(`frameworks/base/packages/SettingsLib/Metadata/src/com/android/settingslib/metadata/preferencesapi/adapter/PreferencesApiScreenFactoryAdapter.kt:78-93`)
+adapts legacy v1 factories into `PreferencesApiScreenFactoryAdapter` wrappers for
+the API registry.
 
 `PreferenceScreenRegistry` (in `settingslib/metadata`) is an `object` singleton
 holding `preferenceScreenMetadataFactories: FixedArrayMap<String,
@@ -3339,6 +3361,19 @@ before it does anything user-visible. The `isUserSetupComplete` check quoted in
 Section 50.6.6 is not defensive programming. It is the flow contract. During
 setup, the user should see only the screen that the wizard put there.
 
+In `cp4a`, `enable_setuplib_in_a11y_setup_page`
+(`packages/apps/Settings/aconfig/accessibility/accessibility_flags.aconfig:89`)
+migrates Accessibility Setup Wizard flows to SetupLib templates.
+`AndroidManifest.xml:2832-2914` switches `ACTION_ACCESSIBILITY_SETTINGS_FOR_SUW`
+from `AccessibilitySettingsForSetupWizardActivity` and its `<activity-alias>`
+entries to `AccessibilitySetupWizardActivity`
+(`src/com/android/settings/accessibility/setupwizard/AccessibilitySetupWizardActivity.kt:33-77`)
+and `TextReadingSetupWizardActivity`. These activities host
+`BaseSetupWizardFragment` (`BaseSetupWizardFragment.kt:33-65`) on a
+`GlifRecyclerLayout` styled with `ThemeHelper`.
+`AccessibilityEditShortcutsActivity.kt:42` also branches on
+`Flags.enableSetuplibInA11ySetupPage() && !isUserSetupCompleted(this)`.
+
 ---
 
 ## 50.20 Desktop Settings Reorganization
@@ -3529,6 +3564,88 @@ expand in Android 17 QPR2:
   and vibrate toggles, and battery percentage behind `android.app.status_bar_settings`.
   `StatusBarAgentIconPreferenceController` adds a digital assistant icon toggle
   behind `android.app.status_bar_agent_icon`.
+
+### 50.21.7 Cellular Security Information and Timeline
+
+The cellular security information and timeline screens live under
+`packages/apps/Settings/src/com/android/settings/network/telephony/cellularsecurity/`.
+The `com.android.internal.telephony.flags.key_enable_cellular_security_api`
+flag (`frameworks/opt/telephony/flags/network.aconfig:126`) gates these screens
+and is `ENABLED` and `READ_ONLY` in `cp4a`.
+
+`AndroidManifest.xml:4806-4811` registers `SecurityEventReceiver`
+(`SecurityEventReceiver.kt:32-41`) for `Intent.ACTION_BOOT_COMPLETED`. When
+`Flags.keyEnableCellularSecurityApi()` is true (`SecurityEventReceiver.kt:34`),
+it initializes the singleton `CellularSecurityManager`
+(`CellularSecurityManager.kt:43-270`). `CellularSecurityManager` observes
+subscription changes and registers a `SecurityTelephonyCallback`
+(`CellularSecurityManager.kt:120-250`) implementing `SecurityAlgorithmsListener`,
+`CellularIdentifierDisclosedListener`, and `NetworkSecurityEventsListener`. It
+stores per-subscription `SecurityAlgorithmUpdate` snapshots in
+`securityAlgorithmSparseArray` and keeps recent disclosures and alerts in
+bounded `EvictingQueue<CellularSecurityTimeline>` buffers.
+
+In `res/xml/cellular_security.xml:38-43`, `CellularSecurityAlgorithmController`
+(`CellularSecurityAlgorithmController.kt:32-50`) gates the `"security_timeline"`
+preference using `MobileNetworkUtils.isCellularSecurityAlgorithmSupported(...)`.
+`SecurityTimelineFragment` (`SecurityTimelineFragment.kt:29-69`) renders the
+per-SIM timeline via `SimSpinnerPreferenceController` and
+`SecurityTimelineCategoryController`. `SecurityInformationFragment`
+(`SecurityInformationFragment.kt:36-75`, linked from
+`Enable2gToggleListController.java:146`) displays per-network encryption details
+through `SecurityInfoPreferenceCategoryController`. `SettingsGateway.java:484-485`
+allowlists both fragments.
+
+### 50.21.8 Pre-Reset E-Money Workflow, App Info, Hearing Devices, and Connected Devices
+
+Additional `cp3a` and `cp4a` controllers cover factory reset, App Info,
+Special Access, connected devices, and hearing devices:
+
+- **Pre-factory-reset e-money workflow (`owl_v2_enabled`, `cp3a`)**:
+  `FactoryResetPreferenceController`
+  (`src/com/android/settings/system/FactoryResetPreferenceController.java:127-173`)
+  inserts an e-money wipe step (`executeEmoneyOrSystemReset()`) before
+  `Settings$FactoryResetActivity`. When `owl_v2_enabled`
+  (`aconfig/settings_globalintl_flag_declarations.aconfig:12`) is true and
+  `RegionalCustomizationFeatureProvider.isEmoneyResetServiceAvailable(mContext)`
+  returns true, it launches `getEmoneyResetIntent()` via `mEmoneyResetLauncher`
+  and logs `ACTION_FACTORY_RESET_ERASE_EMONEY_SERVICES_RESULT` before starting
+  system reset.
+- **Agent app-interaction access (`ManageAgentAppInteractionAccessPreferenceController`)**:
+  Wired in `res/xml/app_info_settings.xml:160`,
+  `ManageAgentAppInteractionAccessPreferenceController`
+  (`src/com/android/settings/applications/appinfo/ManageAgentAppInteractionAccessPreferenceController.kt:40-65`)
+  defaults to `CONDITIONALLY_UNAVAILABLE` to avoid ANRs. When
+  `AppInteractionAccessUtil.isAppInteractionAccessEnabled(...)`
+  (`AppInteractionAccessUtil.kt:26-34`, gated by
+  `android.permission.flags.app_interaction_access_control_enabled`) is true, it
+  observes `AppInteractionManager` listeners inside `repeatOnLifecycle` and
+  reports the allowed target app count.
+- **Registered app store details (`RegisteredAppStoreDetailsPreferenceController`)**:
+  `RegisteredAppStoreDetailsPreferenceController`
+  (`src/com/android/settings/applications/appinfo/RegisteredAppStoreDetailsPreferenceController.java:35-50`,
+  `res/xml/app_info_settings.xml:223`) checks `Flags.registeredAppStore()` and
+  `PackageManager.isQualifiedRegisteredAppStore(mPackageName)` to link to the
+  store's `RegisteredAppStoreInfo` developer URI.
+- **Peripheral customization (`PeripheralCustomizationController`)**:
+  `PeripheralCustomizationController`
+  (`src/com/android/settings/spa/app/specialaccess/PeripheralCustomizationController.kt:24-27`,
+  `res/xml/special_access.xml:215`) gates its Special Access entry behind
+  `com.android.hardware.input.Flags.enablePoemInputCustomization()` and opens
+  `PeripheralCustomizationAppListProvider.getAppListRoute()` in `SpaActivity`.
+- **Associated device screen automation (`AssociatedDeviceScreenAutomationController`)**:
+  `AssociatedDeviceScreenAutomationController`
+  (`src/com/android/settings/connecteddevice/associateddevice/AssociatedDeviceScreenAutomationController.java:36,124`,
+  `res/xml/associated_device_details_fragment.xml:39`) toggles
+  `CompanionDeviceManager.TRUST_TYPE_SCREEN_AUTOMATION` on an
+  `AssociationInfo`. Availability requires `android.companion.Flags.trustPairing()`
+  and `AssociatedDeviceUtil.hasRequestedTrustType(...)`.
+- **Hearing device control API screen (`hearing_device_control_api_screen`,
+  `cp4a`)**: `HearingDeviceControlApiScreen`
+  (`src/com/android/settings/accessibility/hearingdevices/ui/HearingDeviceControlApiScreen.kt:50-105`)
+  exposes a parameterized `PreferencesApiScreen` keyed by Bluetooth address. It
+  manages presets and ambient volume behind `SettingsFlag.catalystMigration26q3()`
+  and `A11yFlag.hearingDeviceControlApiScreen()`.
 
 ---
 
@@ -3900,7 +4017,7 @@ Key takeaways:
     Desktop builds add top-level Bluetooth, reorganized Device & accessories
     categories, and password-by-default LSKF. New flag-gated screens cover PCC
     Audit Logs, App Lock, Binary Transparency, Color Filter, Supervision App
-    Limits, and USB Device Details.
+    Limits, USB Device Details, and Cellular Security Information and Timeline.
 
 The next chapter examines AI, AppFunctions, and Computer Control.
 It shows how Android exposes app capabilities to on-device AI. It also shows
@@ -3929,6 +4046,16 @@ discussed in this chapter:
 | `packages/apps/Settings/src/com/android/settings/development/DevelopmentSettingsDashboardFragment.java` | Developer options page |
 | `packages/apps/Settings/src/com/android/settings/development/DisableUserspaceAoaPreferenceController.java` | Developer toggle to disable userspace AOA |
 | `packages/apps/Settings/src/com/android/settings/deviceinfo/BuildNumberPreferenceController.java` | 7-tap easter egg controller |
+| `packages/apps/Settings/src/com/android/settings/system/FactoryResetPreferenceController.java` | Pre-reset preparation and e-money wipe workflow |
+| `packages/apps/Settings/src/com/android/settings/network/telephony/cellularsecurity/CellularSecurityManager.kt` | Per-subscription cellular security state and timeline cache |
+| `packages/apps/Settings/src/com/android/settings/network/telephony/cellularsecurity/SecurityInformationFragment.kt` | Per-network cellular encryption details fragment |
+| `packages/apps/Settings/src/com/android/settings/network/telephony/cellularsecurity/SecurityTimelineFragment.kt` | Per-SIM cellular security timeline fragment |
+| `packages/apps/Settings/src/com/android/settings/applications/appinfo/ManageAgentAppInteractionAccessPreferenceController.kt` | App Info agent app-interaction access controller |
+| `packages/apps/Settings/src/com/android/settings/applications/appinfo/RegisteredAppStoreDetailsPreferenceController.java` | App Info registered app store link controller |
+| `packages/apps/Settings/src/com/android/settings/connecteddevice/associateddevice/AssociatedDeviceScreenAutomationController.java` | Companion device screen-automation trust toggle |
+| `packages/apps/Settings/src/com/android/settings/spa/app/specialaccess/PeripheralCustomizationController.kt` | Special Access peripheral customization controller |
+| `packages/apps/Settings/src/com/android/settings/accessibility/setupwizard/AccessibilitySetupWizardActivity.kt` | SetupLib-based Accessibility Setup Wizard host |
+| `packages/apps/Settings/src/com/android/settings/accessibility/hearingdevices/ui/HearingDeviceControlApiScreen.kt` | Parameterized Catalyst screen for hearing device control |
 | `packages/apps/Settings/src/com/android/settings/search/BaseSearchIndexProvider.java` | Search index data provider base |
 | `packages/apps/Settings/src/com/android/settings/search/SettingsSearchIndexablesProvider.java` | ContentProvider for search indexing |
 | `packages/apps/Settings/src/com/android/settings/search/SearchFeatureProvider.java` | Search feature abstraction |

@@ -4442,6 +4442,13 @@ lines 25-59) defines five panel and SoC features: `PIXEL_SHIFT`,
 (`frameworks/base/media/java/android/media/tv/flags/media_tv.aconfig`, lines
 177-181).
 
+`IMediaQuality` also adds `getDolbyAudioProcessingCapabilities()`
+(`IMediaQuality.aidl:301`) and `getDtsVirtualXCapabilities()` (`IMediaQuality.aidl:321`).
+These methods return `DolbyAudioProcessingCapabilities`
+(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.aidl`,
+lines 24-38) and `DtsVirtualXCapabilities` (`DtsVirtualXCapabilities.aidl`,
+lines 22-45) to advertise supported sound modes and audio effects.
+
 For location services, `android.hardware.gnss` advances to `2-8`
 (`compatibility_matrix.202704.xml`, lines 249-255;
 `hardware/interfaces/gnss/aidl/Android.bp:73`, unfrozen).
@@ -4520,6 +4527,120 @@ the BPF call fails.  In those cases, `getKernelWakelockStats()` trims any
 partial entries and falls back to `getKernelWakelockStatsSysfs()` (lines
 620-625 and 684-707).  This preserves compatibility on older kernels without
 sysfs overhead on supported ones.
+
+`SystemSuspend` also supports aborting suspend during kernel filesystem sync.
+When `suspend_service.flags.enable_pm_fs_abort`
+(`system/hardware/interfaces/suspend/aidl/default/flags.aconfig`, lines 19-23)
+is active, `SystemSuspend` writes `"Y"` to
+`/sys/module/suspend/parameters/pm_fs_abort` at startup
+(`SystemSuspend.cpp`, lines 77 and 192-196).  The `cp3a` and `trunk_staging`
+release configs enable this flag (`enable_pm_fs_abort`) as `ENABLED` and
+`READ_ONLY` in `cp3a`.
+
+### 10.7.9 Framework HAL Additions: `debugfileupload` and `stats` Pull Callbacks
+
+Two `@VintfStability` framework HALs under `frameworks/hardware/interfaces/`
+expand telemetry and debug-report transport without widening manifest
+permissions.
+
+**`android.frameworks.debugfileupload`.**
+This new `@VintfStability` AIDL HAL
+(`frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl`,
+lines 32-43) defines a single one-way upload contract.  Its build definition
+(`frameworks/hardware/interfaces/debugfileupload/aidl/Android.bp`, lines 20-22)
+sets `vendor_available: true` and keeps the interface unfrozen with Java, NDK,
+and Rust backends.  `IDebugFileUploadService.upload()` accepts a `category`, a
+`ParcelFileDescriptor`, and a 16-byte `uuid` under `@RequiresNoPermission`.
+
+Instead of manifest permissions, both endpoints enforce dynamic trust checks.
+Before binding, `ProfcollectForwardingService`
+(`frameworks/base/services/profcollect/src/com/android/server/profcollect/ProfcollectForwardingService.java`,
+lines 598-602 and 627-628) verifies `PackageManager.SIGNATURE_MATCH` against
+`"android"`.  It then creates a pipe, passes the read end to `upload()`, and
+streams the profile file on a worker thread.  The receiver must verify that the
+caller UID is `Process.SYSTEM_UID` (`1000`) or holds a platform signature.
+The `trunk_staging` release config enables
+`com.android.server.profcollect.enable_profcollect_service_uploader`
+(`frameworks/base/services/profcollect/flags.aconfig`, line 5) to gate this path.
+
+**`android.frameworks.stats` vendor pulled-atom callbacks.**
+Previously, `IStats` only supported pushed vendor atoms through
+`reportVendorAtom()`.  `IStats`
+(`frameworks/hardware/interfaces/stats/aidl/android/frameworks/stats/IStats.aidl`,
+lines 45-56) now adds `setPullAtomCallback()` (line 47) and
+`clearPullAtomCallback()` (line 56).  Three supporting `@VintfStability` files
+live alongside it:
+
+- `IVendorPullAtomCallback.aidl` (lines 25-31): defines
+  `oneway void onPullAtom(int atomTag, IVendorPullAtomResultReceiver resultReceiver)`.
+- `IVendorPullAtomResultReceiver.aidl` (lines 25-31): delivers results back via
+  `oneway void pullFinished(int atomTag, VendorPullAtomReturnCode code, in List<VendorAtom> result)`.
+- `VendorPullAtomMetadata.aidl` (lines 23-48): configures `coolDownMillis`,
+  `timeoutMillis`, and optional `additiveFields` for UID-attributed atoms.
+
+The native `StatsHal` implementation
+(`frameworks/native/services/stats/StatsAidl.cpp`, lines 195-289) enforces
+`android.permission.REGISTER_STATS_PULL_ATOM` via
+`APermissionManager_checkPermission()`.  It scopes one registration per UID and
+atom tag in `PullCallbackRegistry`, then registers a trampoline with
+`AStatsManager_setPullAtomCallback()`.  The flag `com.android.server.stats_hal.vendor_pulled_atoms_enabled`
+(`frameworks/hardware/interfaces/stats/aidl/flags/stats_hal_flags.aconfig`,
+lines 4-9) gates the mechanism and stays `ENABLED` (`READ_WRITE`) in `trunk_staging`.
+
+### 10.7.10 Pure-Rust AIDL V2 NFC HAL
+
+The default reference NFC HAL (`hardware/interfaces/nfc/aidl/default/`) runs as
+a pure-Rust `rust_binary` implementing `android.hardware.nfc.INfc/default`
+(`V2`).  Its Soong module `android.hardware.nfc-service`
+(`hardware/interfaces/nfc/aidl/default/Android.bp`, lines 20-49) links
+`libbinder_tokio_rs`, `libpdl_runtime`, and generated NCI packet definitions
+(`casimir_nci_packets_rust_gen`).
+
+At startup, `main.rs` (lines 59-70) initializes a multi-threaded Tokio runtime
+and binds `NfcService` via `BnNfc::new_async_binder()` with `TokioRuntime`.
+The service lives inside the vendor APEX `com.android.hardware.nfc` (`Android.bp`,
+lines 64-81).  Its init script
+(`hardware/interfaces/nfc/aidl/default/nfc-service.rc`, lines 1-5) starts
+`/apex/com.android.hardware.nfc/bin/hw/android.hardware.nfc-service` with
+`--virtio-dev-path /dev/nfc_nci` under `user nfc`, `group nfc`, and `disabled`.
+
+### 10.7.11 Bluetooth Multi-Transport, LE Audio Offload, and Thermal Skin Forecast
+
+Several subsystems refine existing AIDL HAL transport and framework integration
+under release-gated flags.
+
+**`bluetooth_hal_multi_transport`.**
+`TransportFactory`
+(`hardware/interfaces/bluetooth/bluetooth_hal/transport/transport_factory.cc`,
+lines 44-84 and 141-186) replaces a single `main_transport_` pointer with a map
+keyed by `TransportType`.  In `HciRouterAsync::SendToTransport()`
+(`hardware/interfaces/bluetooth/bluetooth_hal/hci_router_async.cc`, line 465),
+the router inspects `packet.GetTransport()` and dispatches each packet to
+`GetMainTransport()` or `GetTransport(dest_type)`.  It also initializes inactive
+transports on demand.  `com.android.bluetooth.bluetooth_hal.flags.bluetooth_hal_multi_transport`
+(`bluetooth_hal.aconfig`, lines 4-9) is `ENABLED` and `READ_ONLY` in `cp4a`.
+
+**`leaudio_bidirectional_sw_offload`.**
+`BluetoothAudioSession.cpp`
+(`hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothAudioSession.cpp`,
+lines 374 and 779) updates `resolveOffloadAudioConfiguration()` and
+`IsSessionReady()` for bidirectional LE Audio software offload.  When active,
+the session tracks both TX encoding (`is_using_tx_swoffload_`) and RX decoding
+(`is_using_rx_swoffload_`) offload states.
+`com.android.btaudio.hal.flags.leaudio_bidirectional_sw_offload`
+(`hardware/interfaces/bluetooth/audio/flags/btaudiohal.aconfig`, lines 25-30) is
+`ENABLED` and `READ_ONLY` in `cp4a`.
+
+**Thermal HAL skin-temperature forecast.**
+`ThermalManagerService`
+(`frameworks/base/services/core/java/com/android/server/power/thermal/ThermalManagerService.java`,
+line 303) checks `Flags.allowThermalHalSkinForecast()` alongside
+`mHalWrapper.forecastSkinTemperature(10)` when one `SKIN` severe threshold exists.
+When both succeed, `getThermalHeadroom()` delegates forecasts to
+`IThermal.forecastSkinTemperature()` instead of extrapolating samples in Java.
+`android.os.allow_thermal_hal_skin_forecast`
+(`frameworks/base/core/java/android/os/flags.aconfig`, lines 72-78) is `ENABLED`
+and `READ_ONLY` in `cp4a`.
 
 ---
 
@@ -5562,6 +5683,9 @@ The key files for further exploration:
 | `hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml` | Staged Android 18 framework compatibility matrix (QPR2 bumps) |
 | `hardware/interfaces/bluetooth/bluetooth_hal/rust/src/lib.rs` | Flag-gated async Rust Bluetooth HAL crate (`libbluetooth_hal_rust`) |
 | `system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp` | `SystemSuspend` BPF wakeup-source stats with sysfs fallback |
+| `frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl` | `@VintfStability` debug file upload HAL with dynamic signature checks |
+| `frameworks/hardware/interfaces/stats/aidl/android/frameworks/stats/IStats.aidl` | Framework stats HAL with vendor pulled-atom callback registration |
+| `hardware/interfaces/nfc/aidl/default/src/main.rs` | Pure-Rust AIDL V2 NFC HAL (`libbinder_tokio_rs` + `libpdl_runtime`) |
 
 ### 10.9.5 What Happens When You Press the Power Button: A HAL Trace
 

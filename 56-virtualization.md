@@ -260,6 +260,13 @@ AttestationExtension ::= SEQUENCE {
 }
 ```
 
+In Android 17 QPR2, `RELEASE_AVF_ENABLE_UDS_CERTS_IN_VM_ATTESTATION2` is `true`
+in `cp4a`. `packages/modules/Virtualization/build/Android.bp:70-73` maps this
+flag to the `uds_certs_in_vm_attestation` Rust `cfg` feature. When enabled,
+`generate_certificate_request()` (`android/virtualizationservice/src/rkpvm.rs:86-111`)
+reads `UDS_CERTS_PATH` and includes `uds_certs` in `GenerateCertificateRequestParams`
+for the non-accessor attestation path.
+
 ### 56.1.8 Source Repository Structure
 
 The AVF repository at `packages/modules/Virtualization/` is organized as:
@@ -940,6 +947,16 @@ The configuration specifies:
 - **Console** -- `hvc0` for virtio console I/O
 
 Android 17 QPR2 also adds `android17-6.18` GKI guest kernel support in `packages/modules/Virtualization/build/microdroid/microdroid_gki-android17-6.18.json:1-20` and `build/apex/Android.bp:155-160`. The build selects the variant when `avf_microdroid_guest_gki_version` (`RELEASE_AVF_MICRODROID_KERNEL_VERSION` in `build/Android.bp:41-48`) is `"android17_618"`. In `android-17.0.0_r2`, both `cp4a` and `trunk_staging` still keep `RELEASE_AVF_MICRODROID_KERNEL_VERSION` set to `"android16_612"`.
+
+Android 17 QPR2 also enables vGIC ITS in protected Microdroid VMs behind the
+`microdroid_pvm_gic_its` flag
+(`packages/modules/Virtualization/build/avf_flags.aconfig:45-50`), which is
+`ENABLED` and `READ_ONLY` in `cp4a`. In `virtmgr`,
+`android/virtmgr/src/virtualmachine/config.rs:438` assigns
+`vm_config.allowVgicItsInPvm` from `avf_aconfig::microdroid_pvm_gic_its()`.
+On AArch64, `android/virtmgr/src/crosvm/args.rs:411-412` passes
+`--irqchip=kernel[allow-vgic-its={allow_vgic_its}]` when the guest is
+non-protected or `allowVgicItsInPvm` is `true`.
 
 ### 56.4.4 Boot Process
 
@@ -2034,6 +2051,13 @@ At startup, `virtmgr` merges profiles from five locations in precedence order (`
 
 Later files override earlier definitions of the same profile name. This lets OEMs tune vCPU pinning and boosting per hardware target. Clients select a profile via `VirtualMachineConfig.Builder.setProfileName()` (`VirtualMachineConfig.java:1532`, guarded by `Flags.FLAG_ADD_VM_PROFILES_API`) or `AVirtualMachineRawConfig_setProfileName()` (`libs/libavf/include/android/virtualization.h:257`, `__INTRODUCED_IN(38)`). The `vm` CLI adds `--profile` and `vm list profiles` (`android/vm/src/main.rs:84-86,519,566-573`). Inside `virtmgr`, `android/virtmgr/src/crosvm/args.rs:341-373` translates `vcpu_affinity` into `--cpu-affinity=...` and `boost_uclamp` into `--boost-uclamp`.
 
+Clients can also request UClamp boosting directly via `CpuOptions.boostUclamp`
+(`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationservice/CpuOptions.aidl:33`).
+In `virtmgr`, `from_aidl_cpu_options()` (`android/virtmgr/src/virtualmachine/mod.rs:1041,1051`)
+copies `cpu_options.boostUclamp` into `VmSchedProfile.boost_uclamp` for both
+`MatchHost` and `CpuCount` topologies, which `crosvm/args.rs:370` translates
+into `--boost-uclamp`.
+
 ---
 
 ## 56.7 Hardware Capabilities
@@ -2864,6 +2888,28 @@ sequenceDiagram
         PVMFW->>PVMFW: Reject device assignment
     end
 ```
+
+### 56.12.5 Host Device Selection and VFIO Binding Guards
+
+Android 17 QPR2 refactors host device selection and VFIO driver lifetime management
+around typed AIDL selectors and RAII binder guards:
+
+- **Typed device selectors**: `AssignableDeviceSelector`
+  (`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationservice/AssignableDeviceSelector.aidl:22-28`)
+  is an AIDL union with `byLabel` (DTBO label) and `byPath` (sysfs path)
+  variants. Both `VirtualMachineAppConfig.CustomConfig`
+  (`VirtualMachineAppConfig.aidl:135`) and `DeviceAssignmentConfig`
+  (`DeviceAssignmentConfig.aidl:25`) accept `AssignableDeviceSelector[]` arrays.
+- **Guard-backed VFIO binding**: `virtmgr` calls
+  `IVirtualizationServiceInternal.prepareAssignableDevices()`
+  (`IVirtualizationServiceInternal.aidl:102`;
+  `android/virtmgr/src/crosvm/args.rs:976`), which resolves selectors in
+  `VirtualizationService` (`android/virtualizationservice/src/aidl.rs:657-706`).
+  For devices with a sysfs path, `VirtualizationService` calls
+  `IVfioHandler.bindDevicesToVfioDriver()` (`IVfioHandler.aidl:30`) to obtain an
+  `IVfioBindingGuard` (`IVfioBindingGuard.aidl:23`) per bound device. Dropping
+  the guard unbinds the device and restores the host driver
+  (`vfio_handler/src/vfio.rs:39-58`).
 
 ---
 
@@ -3761,6 +3807,24 @@ let storage = if let Some(ref path) = config.storage {
 ```
 
 Default size is 10 MiB, configurable via `--storage-size`.
+
+### 56.19.5 Per-User Encrypted Storage State Callbacks
+
+Microdroid notifies guest payloads of per-user encrypted storage transitions
+through `IVmUserStorageStateCallback`
+(`packages/modules/Virtualization/guest/microdroid_manager/aidl/android/system/virtualization/payload/IVmUserStorageStateCallback.aidl:24-29`).
+Its one-way `onUserStorageStateChanged(userId, state)` method delivers
+`UserStorageState` values (`UNLOCKED = 0` or `LOCKING = 1`;
+`UserStorageState.aidl:23-28`).
+
+Payloads register or clear this callback through
+`IVmPayloadService.setUserStorageStateCallback()` (`IVmPayloadService.aidl:226`)
+or `AVmPayload_setUserStorageStateCallback()`
+(`libs/libvm_payload/src/lib.rs:730-785`). In `microdroid_manager`,
+`UserStorageStateManager`
+(`guest/microdroid_manager/src/vm_payload_service.rs:50-100,362-375`) tracks
+per-user states, replays current states on registration, and notifies active
+callbacks on each transition.
 
 ---
 

@@ -933,6 +933,35 @@ These tests verify:
 - Callback delivery for events and data
 - `powerCycle()` properly resets the controller
 
+### 38.3.12 Pure-Rust Default AIDL V2 NFC HAL
+
+AOSP provides a pure-Rust default AIDL V2 NFC HAL at
+`hardware/interfaces/nfc/aidl/default/`. Originally built as Cuttlefish's
+NFC HAL (`src/main.rs:15,31`), it moves into `hardware/interfaces/nfc/` as the
+reference `android.hardware.nfc.INfc/default` service.
+
+`hardware/interfaces/nfc/aidl/default/Android.bp:20-55` builds the
+`android.hardware.nfc-service` `rust_binary` and packages its init script
+(`nfc-service.rc`) into the `com.android.hardware.nfc` vendor APEX:
+
+- **Async Binder + Tokio runtime**: `Android.bp:25-39` links
+    `libbinder_tokio_rs`, `libtokio`, and `android.hardware.nfc-V2-rust`. In
+    `src/main.rs:15-55`, `main()` initializes `android_logger`, configures the
+    minimum Binder thread pool (`set_thread_pool_max_thread_count(0)`), and
+    starts a multi-threaded Tokio `Runtime` before wrapping `NfcService` with
+    `BnNfc::new_async_binder()` (`src/main.rs:64-65`).
+- **PDL NCI codecs from Casimir**: `Android.bp:36,47` links `libpdl_runtime`
+    and compiles `:casimir_nci_packets_rust_gen`
+    (`packages/modules/Nfc/libnfc-nci/tools/casimir/Android.bp:20`) alongside
+    `src/main.rs`. `src/nci.rs:21` includes the generated `nci_packets.rs` so
+    `src/nfc.rs:188-207` can decode and log NCI data and control packets.
+- **Virtio-console transport**: `nfc-service.rc:1-5` starts
+    `/apex/com.android.hardware.nfc/bin/hw/android.hardware.nfc-service --virtio-dev-path /dev/nfc_nci`
+    as `user nfc` and `group nfc`. `src/main.rs:34-38,62-63` parses
+    `--virtio-dev-path` and passes it to `NfcService::new()`. That constructor
+    opens `/dev/nfc_nci`, sets raw console mode when `isatty` is true, and
+    spawns separate async read and `mpsc` write tasks (`src/nfc.rs:112-185`).
+
 ---
 
 ## 38.4 NDEF: NFC Data Exchange Format
@@ -4511,7 +4540,9 @@ discovery, card emulation, and routing table updates.
 **NFC HAL** -- the AIDL HAL (`android.hardware.nfc.INfc`) provides an 11-method
 interface for NCI host operations.  `NfcConfig` carries hardware-specific
 routing and configuration.  The callback (`INfcClientCallback`) delivers NCI
-data and lifecycle events.
+data and lifecycle events.  `hardware/interfaces/nfc/aidl/default/` provides a
+pure-Rust AIDL V2 reference implementation (`android.hardware.nfc-service`) over
+`libbinder_tokio_rs`, `libpdl_runtime`, and `/dev/nfc_nci`.
 
 **NDEF** -- the NFC Data Exchange Format encodes typed payloads (URIs, text,
 MIME, custom) into `NdefMessage`/`NdefRecord` structures.  The 3-bit TNF field
@@ -4570,3 +4601,4 @@ The key source files to study:
 | UprobeStats NfcTransceive | `packages/modules/UprobeStats/bpf/progs/NfcTransceive.c`, `packages/modules/UprobeStats/daemon/core/bpf_handler/nfc_transceive.rs` |
 | INfc.aidl | `hardware/interfaces/nfc/aidl/aidl_api/android.hardware.nfc/current/android/hardware/nfc/INfc.aidl` |
 | NfcConfig.aidl | `hardware/interfaces/nfc/aidl/aidl_api/android.hardware.nfc/current/android/hardware/nfc/NfcConfig.aidl` |
+| Default Rust NFC HAL | `hardware/interfaces/nfc/aidl/default/src/main.rs` |

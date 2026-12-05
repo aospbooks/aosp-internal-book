@@ -4250,6 +4250,55 @@ under `com.android.internal.camera.flags.lazy_cameraserver`
 `IBinder::FrozenStateChangeCallback` to avoid sending callbacks to frozen
 non-vendor clients, matching the `SensorService` freezer pattern (12.11.3).
 
+### 12.12.5 ImageDecoderSandboxService: Isolated Native Image Decoding
+
+Parsing untrusted images in an app or system process exposes Skia codecs to
+memory-corruption bugs.  Android addresses this with `ImageDecoderSandboxService`,
+an isolated native Android service declared in the framework manifest
+(`frameworks/base/core/res/AndroidManifest.xml`, lines 11753-11763).
+
+The manifest configures `android.graphics.ImageDecoderSandboxService` with
+`android:nativeService="true"`, `android:isolatedProcess="true"`, and
+`android:externalService="true"` in `:image_decoder_sandbox`.  It points
+ActivityManager to the native library `"libimagedecoder_sandbox.so"` and entry
+point `"native_service_createService"`.  At build time,
+`frameworks/base/services/imagedecoder/Android.bp` (lines 21-60) builds
+`libimagedecoder_sandbox` against `libbinder_ndk`,
+`imagedecoder_aidl_interface-ndk`, `libhwui_static`, and `libskia`.
+
+When the isolated process binds, `native_service_createService()`
+(`frameworks/base/services/imagedecoder/ImageDecoderService.cpp`, lines
+435-439) registers the codecs and installs `native_service_onBind()`.  That
+callback returns a `BnImageDecoderService` binder (`ImageDecoderService`, lines
+17-65 and 263-356) implementing `IImageDecoderService`
+(`frameworks/base/graphics/aidl/android/graphics/IImageDecoderService.aidl`,
+lines 28-51):
+
+- `ping()` and `crash()` support health checks and recovery testing.
+- `createDecoder()` duplicates the input `ParcelFileDescriptor`, opens an
+    `SkCodec`, and returns an `ImageDecoderHandle` (`IImageDecoder`) inside
+    `ImageDecoderInfo`.
+- `ImageDecoderHandle::decodeBitmap()` (`ImageDecoderService.cpp`, lines
+    119-256) decodes pixels into `Bitmap::allocateAshmemBitmap()` and returns
+    `DecodedBitmap` (`DecodedBitmap.aidl:24-34`) with `ashmemPfd`.
+
+On the client side, `ImageDecoder`
+(`frameworks/base/graphics/java/android/graphics/ImageDecoder.java`, lines
+735-769 and 2827-2870) binds using `BIND_EXTERNAL_SERVICE`.  For in-memory
+inputs, it copies encoded bytes into read-only `SharedMemory` (`memfd`-backed
+`ParcelFileDescriptor`) before calling `createDecoder()`.  After decoding, it
+maps `ashmemPfd` and seals immutable bitmaps with `nSeal()` (line 2343).  HEIF
+and AVIF inputs return `kHeifAvifImageFormat` so `ImageDecoder` falls back to
+already-sandboxed `MediaCodec` decoders.
+
+The flag `com.android.graphics.hwui.flags.image_decoder_sandbox`
+(`frameworks/base/libs/hwui/aconfig/hwui_flags.aconfig`, lines 249-254) gates
+this feature.  When enabled, `ImageDecoder.shouldSandbox()`
+(`ImageDecoder.java:2920-2937`) routes untrusted decodes in system apps through
+the sandbox automatically, and apps can opt in with `setSandboxEnabled(true)`.
+See **Chapter 13 (Graphics and Render Pipeline)** and **Chapter 25 (View System
+and Input Dispatch)** for HWUI rendering and UI bitmap consumption.
+
 ---
 
 ## 12.13 Try It
@@ -4886,6 +4935,7 @@ All source paths referenced in this chapter are relative to the AOSP root:
 | `hidservice` | `frameworks/native/services/hidservice/` |
 | `storaged` | `system/core/storaged/` |
 | `aoad` | `system/usb/aoa/daemon/` |
+| `ImageDecoderSandboxService` | `frameworks/base/services/imagedecoder/` |
 | dumpsys | `frameworks/native/cmds/dumpsys/` |
 
 The next chapters describe specific subsystems in more detail. They cover

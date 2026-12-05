@@ -4905,6 +4905,58 @@ fail open when `DataLeakPreventionService` or user DLP policy is inactive. Stora
 for `checkContentUriAccessInternal()` and system-owned block UI scheduling remain marked `TODO`
 in r2 (`DataLeakPreventionService.java:785-787, 849-851, 903-905`).
 
+### 34.27.5 MediaProvider, Photo Picker, and ExternalStorageProvider Updates
+
+Android 17 QPR2 (`cp3a` and `cp4a`) adds four `MediaProvider` / Photo Picker
+updates and a fast path in `ExternalStorageProvider`:
+
+- **Photo Picker location metadata sharing (`enable_picker_location_metadata_api`)**:
+  `com.android.providers.media.flags.enable_picker_location_metadata_api` is
+  `ENABLED` and `READ_ONLY` in `cp3a`. Calling apps pass
+  `MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS`
+  (`packages/providers/MediaProvider/apex/framework/java/android/provider/MediaStore.java:1487-1488`)
+  with `ACTION_PICK_IMAGES` (or `setRequestLocationMetadata()` on
+  `EmbeddedPhotoPickerFeatureInfo.Builder`) to request unredacted location
+  metadata (`Intent.kt:291-316`, ignored for `ACTION_GET_CONTENT`).
+  `LocationSharingManager`
+  (`packages/providers/MediaProvider/photopicker/src/com/android/photopicker/features/locationmetadata/LocationSharingManager.kt:27-49`)
+  and `LocationSharingManagerImpl` (`LocationSharingManagerImpl.kt:29-94`)
+  persist per-app `(uid, packageName)` user consent in Room via
+  `LocationButtonDefaultStateDao`.
+- **Asynchronous thumbnail generation (`enable_async_thumbnails`)**: Enabled
+  `READ_ONLY` in `cp3a`. On a thumbnail cache miss,
+  `MediaProvider.Thumbnailer.ensureThumbnail()`
+  (`packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java:9854-9856`)
+  calls `executeAsyncThumbnail()` (`MediaProvider.java:9918-9936`). That method
+  returns a reliable pipe `ParcelFileDescriptor` immediately and runs
+  `backgroundThumbnailWorker()` (`MediaProvider.java:9941-9979`) on
+  `ThumbnailBackgroundThread.getExecutor()`. That bounded pool uses 4 core
+  threads, up to 8 max threads, and a 5,000-task queue at
+  `THREAD_PRIORITY_FOREGROUND` (`ThumbnailBackgroundThread.java:37-50`).
+- **Multi-box XMP redaction (`enable_multi_box_xmp_redaction`)**: Enabled
+  `READ_ONLY` in `cp4a`. `XmpDataParser.getRedactionRanges(IsoInterface)`
+  (`packages/providers/MediaProvider/src/com/android/providers/media/util/XmpDataParser.java:175-188`)
+  calls `XmpData.extractXmpDataList(isoInterface)` and collects redaction
+  ranges across every XMP box in an ISO container rather than only the first
+  box.
+- **Removed-user xattr cleanup (`enable_xattr_removal_for_removed_users`)**:
+  Enabled `READ_ONLY` in `cp3a`. `MediaProvider`
+  (`MediaProvider.java:1028-1032, 2147-2154`) lets user 0 invoke
+  `mDatabaseBackupAndRecovery.removeRecoveryDataForUserId()` and
+  `removeRecoveryDataExceptValidUsers()` on regular devices, not only retail
+  demo devices.
+- **`ExternalStorageProvider` path-restriction fast path (`esp_performance_optimizations`)**:
+  `com.android.internal.content.storage.flags.esp_performance_optimizations`
+  (`frameworks/base/core/java/com/android/internal/content/storage/flags.aconfig:19-23`)
+  is `ENABLED` and `READ_ONLY` in `cp3a`. In
+  `ExternalStorageProvider.isRestrictedPath()`
+  (`frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java:459-463`),
+  `ExternalStorageProvider` replaces per-parent `Files.isSameFile()` disk
+  checks with `normalizeAndFilterDefaultIgnorableCodepoints()` and
+  case-insensitive prefix matching in `isRestrictedPathFast()`
+  (`ExternalStorageProvider.java:516-539`) for `Android/data`, `Android/obb`,
+  `Android/sandbox`, and `.trash-storage`.
+
 ---
 
 ## 34.28 Try It
@@ -5201,3 +5253,6 @@ The key source files for this chapter are:
 | HomeScreenFileOperationProvider | `packages/apps/DocumentsUI/src/com/android/documentsui/provider/HomeScreenFileOperationProvider.kt` |
 | VerityFecReporter | `system/vold/VerityFecReporter.cpp` |
 | DataLeakPreventionService | `frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java` |
+| XmpDataParser | `packages/providers/MediaProvider/src/com/android/providers/media/util/XmpDataParser.java` |
+| Photo Picker LocationSharingManager | `packages/providers/MediaProvider/photopicker/src/com/android/photopicker/features/locationmetadata/LocationSharingManager.kt` |
+| ExternalStorageProvider | `frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java` |

@@ -2038,6 +2038,36 @@ sequenceDiagram
     end
 ```
 
+### 16.4.7 Screen Recording Service and Layer Exclusion
+
+MediaProjection adds two flagged capabilities for system-managed recording and
+overlay layer filtering:
+
+- **System screen recorder launch**:
+  `MediaProjectionManager.startScreenRecorder(ScreenRecordingConfig)`
+  (`frameworks/base/media/java/android/media/projection/MediaProjectionManager.java:321`)
+  starts the device's configurable system screen recorder on behalf of a
+  foreground app. Flag
+  `com.android.media.projection.flags.screen_recording_as_a_service`
+  (`frameworks/base/media/java/android/media/flags/projection.aconfig:54`,
+  `ENABLED` and `READ_WRITE` in `trunk_staging`) controls this API. Callers pass a parcelable
+  `ScreenRecordingConfig`
+  (`frameworks/base/media/java/android/media/projection/ScreenRecordingConfig.java:36`,
+  `ScreenRecordingConfig.aidl:18`) with an optional save `Uri` and a completion
+  `PendingIntent` that receives the saved `Uri` in `Intent.getData()`.
+
+- **Overlay stop-at-layer filtering**: Behind
+  `com.android.media.projection.flags.recording_overlay_stop_at_layer`
+  (`ENABLED`, `READ_ONLY` in `cp4a`; `projection.aconfig:46`),
+  `MediaProjection.setCaptureLayersBelow(WindowId)`
+  (`frameworks/base/media/java/android/media/projection/MediaProjection.java:392`)
+  specifies the lowest excluded overlay window. During recording setup,
+  `ContentRecorder.isRecordingOverlayWindow()`
+  (`frameworks/base/services/core/java/com/android/server/wm/ContentRecorder.java:605`)
+  matches the `TYPE_APPLICATION_OVERLAY` window whose `IWindowId` binder matches
+  `mContentRecordingSession.getLowestExcludedLayer()`, excluding that overlay
+  and layers above it from capture.
+
 ---
 
 ## 16.5 Camera Service
@@ -2316,6 +2346,25 @@ Two additional Android 17 QPR2 capabilities sit in `CameraService` and Camera2 e
   and `frameworks/base/core/java/android/hardware/camera2/CaptureResult.java:6265-6294` expose
   `android.extension.subjectSegmentationPath` and `subjectSegmentationPathData` for
   subject-segmentation paths in camera extensions.
+
+- **Injected session-parameter caching**: Behind
+  `com.android.internal.camera.flags.cache_injected_session_params` (`ENABLED`,
+  `READ_ONLY` in `cp4a`; `camera_platform.aconfig:369`),
+  `CameraService::injectSessionParamsN()`
+  (`frameworks/av/services/camera/libcameraservice/CameraService.cpp:1291,1343`)
+  caches injected parameters per `(userId, cameraId, packageName)` in
+  `InjectedSessionParamManager`
+  (`frameworks/av/services/camera/libcameraservice/InjectedSessionParamManager.cpp:51-71`).
+  When the package later opens that camera, `CameraService` looks up and
+  applies the cached parameters (`CameraService.cpp:2863-2881`).
+
+- **Physical camera ID on `OutputConfiguration`**: Flag
+  `com.android.internal.camera.flags.output_configuration_get_physical_camera_id`
+  (`ENABLED`, `READ_ONLY` in `cp4a`; `camera_platform.aconfig:296`) enables
+  physical-sensor lookup. `OutputConfiguration.getPhysicalCameraId()`
+  (`frameworks/base/core/java/android/hardware/camera2/params/OutputConfiguration.java:1893`)
+  returns the target physical camera ID for a logical multi-camera output, or
+  `null` otherwise.
 
 ### 16.5.6 Camera NDK
 
@@ -4383,6 +4432,16 @@ extractor dependency and tightens `MediaSession2` isolation:
   `MediaParser.java` (`lines 1654, 1725, 2054`) wraps `androidx.media3.extractor.*` and
   `androidx.media3.common.DrmInitData` behind the existing `MediaParser` public API.
 
+- **Track-aware `MediaParser.SeekMap`**: Behind
+  `com.android.media.mainline.flags.mediaparser_track_aware_seeking` (`ENABLED`,
+  `READ_ONLY` in `cp4a`; `packages/modules/Media/flags/flags.aconfig:22`),
+  `MediaParser.SeekMap.trackHasSeekPoints(int)`
+  (`packages/modules/Media/apex/framework/java/android/media/MediaParser.java:258`)
+  checks whether a wrapped `TrackAwareSeekMap` exposes per-track cue points.
+  `MediaParser.SeekMap.getSeekPoints(long, int)` (`MediaParser.java:313`)
+  looks up cue points using `mTrackIds[trackIndex]` and falls back to
+  container-level `getSeekPoints(long)` when a track lacks its own seek points.
+
 - **PCC `MediaSession2` restriction**: In
   `packages/modules/Media/apex/service/java/com/android/server/media/MediaCommunicationService.java:325-333`,
   `notifySession2Created()` rejects Private Compute Core (PCC) callers when
@@ -4410,6 +4469,36 @@ extractor dependency and tightens `MediaSession2` isolation:
 - **Signature in APEX**: `packages/providers/MediaProvider/apex/Android.bp:26-30` bundles
   the `Signature` app inside `com.android.mediaprovider`, gated by
   `com.android.signature.flags.enable_signature` (`signature/signature_flags.aconfig:6-12`).
+
+- **Async thumbnails**: Behind
+  `com.android.providers.media.flags.enable_async_thumbnails` (`ENABLED`,
+  `READ_ONLY` in `cp3a`; `packages/providers/MediaProvider/mediaprovider_flags.aconfig:557`),
+  `MediaProvider.Thumbnailer.ensureThumbnail()`
+  (`packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java:9854`)
+  delegates cache misses to `executeAsyncThumbnail()` (`MediaProvider.java:9918`).
+  It schedules `backgroundThumbnailWorker()` onto
+  `ThumbnailBackgroundThread.getExecutor()`
+  (`ThumbnailBackgroundThread.java:29-65`) and immediately returns the read end
+  of a reliable pipe (`ParcelFileDescriptor.createReliablePipe()`).
+
+- **Multi-box XMP location redaction**: Flag
+  `com.android.providers.media.flags.enable_multi_box_xmp_redaction` (`ENABLED`,
+  `READ_ONLY` in `cp4a`) expands ISO XMP scanning.
+  `XmpDataParser.getRedactionRanges(IsoInterface)`
+  (`packages/providers/MediaProvider/src/com/android/providers/media/util/XmpDataParser.java:176`)
+  extracts all XMP boxes via `XmpData.extractXmpDataList()` and collects
+  sensitive byte ranges across every box in the ISO file.
+
+- **`PdfRenderer` page-object flags**: Flag
+  `android.graphics.pdf.flags.enable_render_page_object_flags` (`ENABLED`,
+  `READ_ONLY` in `cp4a`;
+  `packages/providers/MediaProvider/pdf/framework/pdf_viewer_flags.aconfig:87`)
+  adds selective page-object exclusion.
+  `RenderParams.Builder.setRenderPageObjectFlags(int)`
+  (`packages/providers/MediaProvider/pdf/framework/java/android/graphics/pdf/RenderParams.java:281`)
+  accepts a bitmask of `RENDER_PAGE_OBJECT_EXCLUDE_PATH`,
+  `RENDER_PAGE_OBJECT_EXCLUDE_IMAGE`, and `RENDER_PAGE_OBJECT_EXCLUDE_TEXT`
+  (or `RENDER_PAGE_OBJECT_EXCLUDE_NONE`) to skip objects during rendering.
 
 ### 16.9.3 Photo Picker Updates
 
@@ -4440,6 +4529,36 @@ in Android 17 QPR2:
   adds grid aspect ratios and selection-bar visibility control. At runtime,
   `photopicker/src/com/android/photopicker/core/configuration/PhotopickerFlags.kt:69-70` pairs
   `enable_embedded_picker_v2_apis` with `enable_embedded_picker_v2`.
+
+### 16.9.4 MediaMetrics and MediaSession Updates
+
+Two flagged system-server changes extend playback telemetry and media-key
+listener initialization:
+
+- **Extended bundle metrics and playback UID**:
+  `android.media.metrics.enable_extended_bundle_metrics` (`ENABLED`,
+  `READ_ONLY` in `cp4a`;
+  `frameworks/av/media/aconfig/media_reliability.aconfig:7`) exposes
+  `reportBundleMetrics(PersistableBundle)` on `PlaybackSession`
+  (`frameworks/base/media/java/android/media/metrics/PlaybackSession.java:83-87`),
+  `EditingSession`, `RecordingSession`, and `TranscodingSession`. Separately,
+  flag `com.android.media.playback.flags.add_uid_to_media_metrics_playback`
+  (`ENABLED`, `READ_ONLY` in `cp3a`;
+  `frameworks/base/media/java/android/media/flags/playback.aconfig:5`) adds UID
+  attribution to playback telemetry. `MediaMetricsManagerService`
+  (`frameworks/base/services/core/java/com/android/server/media/metrics/MediaMetricsManagerService.java:407,503,521,554`)
+  appends the caller UID (or `0` below `LOGGING_LEVEL_EVERYTHING`) to playback
+  state, error, network, and track-change statsd atoms.
+
+- **Media-key session push on listener registration**: Flag
+  `com.android.media.mediasession.flags.push_media_key_event_session_from_service_on_add`
+  (`ENABLED`, `READ_ONLY` in `cp4a`;
+  `frameworks/base/media/java/android/media/flags/mediasession.aconfig:38`)
+  updates listener registration.
+  `MediaSessionService.SessionManagerImpl.addOnMediaKeyEventSessionChangedListenerLocked()`
+  (`frameworks/base/services/core/java/com/android/server/media/MediaSessionService.java:1402`)
+  immediately invokes `pushAddressedPlayerChangedLocked(listener)` so new
+  listeners receive the current addressed media-key session right away.
 
 ---
 

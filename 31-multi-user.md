@@ -670,7 +670,8 @@ private static final String ATTR_CONVERTED_FROM_PRE_CREATED = "convertedFromPreC
 Pre-created users have storage prepared but are not yet associated with a real person.
 When a new user is needed, the system converts a pre-created user instead of creating
 one from scratch. This avoids the latency of storage preparation and package
-installation.
+installation. In Android 17 QPR2 (`cp4a`), `disable_precreated_users` retires
+this mechanism (§31.10.10).
 
 ### 31.3.4 User Starting and Running States
 
@@ -2930,7 +2931,8 @@ headless system user serves as a login screen. It checks
 `com.android.internal.R.bool.config_hsuAsLoginScreen` (`config.xml:3496`,
 `false` by default). `UserManagerServiceShellCommand` exposes this check via
 `adb shell cmd user is-headless-system-user-login-screen`
-(`UserManagerServiceShellCommand.java:546-554`).
+(`UserManagerServiceShellCommand.java:546-554`). For devices shipping the
+standalone HSUM login screen today, see `packages/apps/Login` (§31.10.8).
 
 ### 31.10.2 CE Storage Locking for Stopped Users
 
@@ -3078,6 +3080,115 @@ framework side, `UserProperties` adds the `acceptSharedTokens` property
 auto-provisions and auto-starts mapped passenger zones at boot, and syncs
 driver app uninstallations via `CarPackageManagerService`. See Chapter 62
 (Device Form Factors, Section 62.1.4) for the full AAOS implementation.
+
+### 31.10.8 Standalone HSUM Login App (packages/apps/Login)
+
+Alongside the scaffolded SystemUI `UserSelectionScene` (§31.10.1), AOSP adds a
+standalone `Login` application under `packages/apps/Login/`
+(`packages/apps/Login/README.md:1-18`). It presents a login screen on HSUM
+devices that have completed Setup Wizard so people can select an OS user and
+authenticate.
+
+- **System-ext installation and manifest routing**: `Android.bp` builds `Login`
+  for `system_ext`, and
+  `target/product/sysconfig/preinstalled-packages-platform-hsu-as-login.xml`
+  pre-installs it for the `SYSTEM` user type (`README.md:11-17`).
+  `packages/apps/Login/app/src/main/AndroidManifest.xml:20-53` sets
+  `android:directBootAware="true"` and `android:defaultToDeviceProtectedStorage="true"`,
+  and registers `LoginLauncherActivity` as `LAUNCHER_APP` (priority `100`) and
+  `HOME` (priority `4`).
+- **Privileged permissions**: `packages/apps/Login/app/src/main/com.android.login.xml:1-10`
+  allowlists `MANAGE_USERS`, `RECEIVE_BOOT_COMPLETED`,
+  `WRITE_SECURE_SETTINGS`, `INTERACT_ACROSS_USERS_FULL`, and
+  `REPORT_UI_LATENCY_STATS`. The manifest (`AndroidManifest.xml:64-67`) also
+  requests `LAUNCH_ACCESSIBILITY_SHORTCUT_CHOOSER_DIALOG` and guards
+  `REPORT_UI_LATENCY_STATS` behind `ui_latency_stats_service`.
+- **User-0 self-isolation**: `LoginLauncherActivity`
+  (`packages/apps/Login/app/src/main/java/com/android/login/LoginLauncherActivity.kt:49-97`)
+  uses Hilt + Jetpack Compose (`LoginContent()`). If launched under any user
+  other than `UserHandle.USER_SYSTEM`, `onCreate()` disables the component with
+  `COMPONENT_ENABLED_STATE_DISABLED` and finishes (`LoginLauncherActivity.kt:74-83`).
+- **Cross-user add-user enforcement (`login_add_user_enforcement`)**:
+  `android.os.login_add_user_enforcement`
+  (`frameworks/base/core/java/android/os/flags.aconfig:552`) is `ENABLED` and
+  `READ_ONLY` in `cp3a`. `UserRepositoryImpl.isUserAdditionUnrestricted()`
+  (`UserRepositoryImpl.kt:123-134, 248-256`) hides user creation on the login
+  screen if any `USER_TYPE_FULL_SECONDARY` user has `DISALLOW_ADD_USER`.
+  `ActionDisabledByAdminControllerFactory.createInstance()`
+  (`ActionDisabledByAdminControllerFactory.java:49-50, 76-95`) returns
+  `SupervisedDeviceActionDisabledByAdminController` when another supervised user
+  enforces `DISALLOW_ADD_USER`, and `RestrictionUtils.getUsersWithRestriction()`
+  (`RestrictionUtils.java:105-107`) includes secondary users in restriction
+  lookups.
+
+### 31.10.9 Lifting Main-User Profile Restrictions
+
+Three `android.multiuser` flags marked `ENABLED` and `READ_ONLY` in `cp3a` relax
+the legacy rule that restricted profiles to the single main user:
+
+- **`private_profiles_for_all`**: As `multiuser.aconfig:181-185` notes, this flag
+  and `profiles_for_all` have swapped names relative to their scope.
+  `private_profiles_for_all` enables profiles for any regular user when
+  `config_isMainUserPermanentAdmin` is false or
+  `config_supportProfilesOnNonMainUser` is true (`UserInfo.java:559-567`). It
+  also raises `USER_TYPE_PROFILE_PRIVATE`'s `maxAllowed` from `1` to
+  `getMaxSwitchableUsers()` (`UserTypeFactory.java:325-326`). In
+  `UserManagerService`, private-space auto-lock observers, timers, and
+  keyguard-locked listeners iterate across all users instead of querying only
+  `getMainUserIdUnchecked()` (`UserManagerService.java:702-908, 1099-1114`).
+- **`profiles_for_all`**: Allows non-main regular users to host managed
+  profiles (`USER_TYPE_PROFILE_MANAGED`) when
+  `config_supportManagedProfileOnNonMainUser` is true (`UserInfo.java:546-557`).
+- **`restricted_profiles_for_admins`**: Allows any admin user (`isAdmin()`) to
+  host a `USER_TYPE_FULL_RESTRICTED` profile instead of requiring
+  `isMainUnlogged()` (`UserInfo.java:535-539`,
+  `UserManagerService.java:3746-3751`).
+
+### 31.10.10 HSUM Hardening, Pre-Created User Retirement, Compliance Logger, and Admin Broadcast
+
+Android 17 QPR2 (`cp3a` and `cp4a`) lands additional HSU isolation, user
+lifecycle cleanup, compliance diagnostics, and admin state broadcasts:
+
+- **HSUM provisioning (`hsu_device_provisioner`, `cp3a` `ENABLED`/`READ_ONLY`)**:
+  `HsumBootUserInitializer` (`HsumBootUserInitializer.java:111-113, 373-376`)
+  delegates provisioning observation to `HsuDeviceProvisioner`. Until
+  provisioning completes, `HsuDeviceProvisioner` temporarily disables the HSU
+  activities allowlist. Once provisioned, it marks `USER_SETUP_COMPLETE` on
+  user 0, disables Setup Wizard home for user 0, and copies
+  `BUGREPORT_IN_POWER_MENU` from the first full admin
+  (`HsuDeviceProvisioner.java:77-244`).
+- **HSUM runtime hardening (`cp3a` `ENABLED`/`READ_ONLY`)**:
+  `hsu_app_management` enables HSU app badging and management
+  (`UserTypeFactory.java:532-542`, `UserManager.java:6094-6096`).
+  `hsu_denied_location` revokes location access on HSU and restricted profiles
+  (`UserTypeFactory.java:459-513`, `UserManagerService.java:7331`). In SystemUI,
+  `HsuCoordinator` (`HsuCoordinator.kt:67-75`) filters HSU notifications under
+  `hsu_disable_notifications` and logs post status under
+  `hsu_allowlist_notifications`. In backup,
+  `BackupManagerService.isBackupActivatedForUser()`
+  (`BackupManagerService.java:384`) activates backup for all non-guest full
+  users under `backup_activated_for_all_users`.
+- **Retiring pre-created users (`disable_precreated_users`, `cp4a` `ENABLED`/`READ_ONLY`)**:
+  `UserManagerService.preCreateUserWithThrow()` throws
+  `UnsupportedOperationException` (`UserManagerService.java:6559-6562`).
+  `readUserLP()` converts any persisted `preCreated` record into a `partial`
+  user so `cleanupPartialUsers()` deletes it at boot
+  (`UserManagerService.java:6437-6445`).
+- **Compliance logger service (`multiuser_compliance_logger_service`, `cp4a` `ENABLED`/`READ_ONLY`)**:
+  `UserManagerService.LifeCycle.onStart()` publishes
+  `MultiuserComplianceLogger` as the `"multiuser_compliance_logger"` binder
+  service (`UserManagerService.java:1314-1317`,
+  `MultiuserComplianceLogger.java:76-78`). It tracks deprecated main-user calls,
+  userless context issues, HSU activities, and HSU notifications, and
+  `MultiuserComplianceLogger.reset()` (`MultiuserComplianceLogger.java:625-627`)
+  requires ADB shell identity (`ensureCalledByAdb()`).
+- **Admin status change broadcast (`user_admin_status_changed_broadcast`, `cp4a` `ENABLED`/`READ_ONLY`)**:
+  `UserManagerService.setUserAdminInternal()` (`UserManagerService.java:2868-2870`)
+  and `revokeUserAdminInternal()` (`UserManagerService.java:2925-2927`) call
+  `sendUserAdminStatusChangedBroadcast()` (`UserManagerService.java:2932-2939`).
+  That helper broadcasts `UserManager.ACTION_USER_ADMIN_STATUS_CHANGED` with
+  `Intent.EXTRA_USER` to `UserHandle.ALL` under
+  `Manifest.permission.QUERY_USERS`.
 
 ---
 

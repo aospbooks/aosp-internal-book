@@ -217,6 +217,43 @@ breadth-first strategies are mutually exclusive with each other and with the
 hybrid strategy; combining incompatible strategies triggers an
 `IllegalArgumentException`.
 
+### 46.1.7 SelectionPosition and Offset Types
+
+Under `android.view.accessibility.a11y_selection_position_offset_types` (enabled
+read-only in `cp4a`), `AccessibilityNodeInfo.SelectionPosition` distinguishes text
+character indices from child-boundary positions (`frameworks/base/core/api/current.txt:59091-59113`,
+`AccessibilityNodeInfo.java:5952-6131`):
+
+- **`OFFSET_TYPE_TEXT` (`0`)**: `getOffset()` indexes into the text returned by
+    `AccessibilityNodeInfo.getText()`. This is the default when no offset type is set.
+- **`OFFSET_TYPE_CHILD` (`1`)**: `getOffset()` marks a position between children of the
+    node, from `0` (before the first child) to `getChildCount()` (after the last child).
+
+Callers read the mode via `SelectionPosition.getOffsetType()`. They construct typed
+positions with `SelectionPosition.Builder` (`current.txt:59107-59113`), which wraps a
+node, `View`, or virtual descendant and exposes `setOffsetType(int)` and `build()`.
+
+### 46.1.8 Window Association in AccessibilityWindowInfo
+
+Under `android.view.accessibility.a11y_window_info_association` (enabled read-only in
+`cp4a`), `AccessibilityWindowInfo` exposes control relationships between windows
+(`current.txt:59215-59217`, `AccessibilityWindowInfo.java:355-432`):
+
+- **`getControllingWindow()`**: Returns the `TYPE_WINDOW_CONTROL` window that controls
+    this window, or `null` if none exists.
+- **`getControlledWindowsCount()`**: Returns the number of windows controlled by this
+    window.
+- **`getControlledWindow(int)`**: Returns the controlled `AccessibilityWindowInfo` at the
+    specified index.
+
+In `system_server`, `AccessibilityWindowsPopulator`
+(`frameworks/base/services/core/java/com/android/server/wm/AccessibilityWindowsPopulator.java:181-193`)
+links embedded `TYPE_APPLICATION_CAPTION_BAR` windows to their task windows via
+`attachedByWindowTokens` and `attachedToWindowToken`. `AccessibilityWindowManager`
+(`AccessibilityWindowManager.java:1103-1121`) resolves those binder tokens to window IDs
+under `Flags.a11yWindowInfoAssociation()` and calls `setControllingWindowId()` and
+`addControlledWindow()`.
+
 ---
 
 ## 46.2 AccessibilityManagerService
@@ -2837,6 +2874,20 @@ per-display `TouchExplorer` instances. On a device with multiple screens,
 touch exploration operates independently on each display. An example is an
 automotive device with a center console and rear-seat displays.
 
+### 46.8.14 Shared Input Looper
+
+Under `com.android.server.accessibility.input_shared_looper` (enabled read-only in
+`cp4a`), `AccessibilityInputFilter.enableFeaturesForDisplay()` places touch exploration
+and motion injection on its own `mHandler` looper (`AccessibilityInputFilter.java:858-863,918-928`).
+
+When `Flags.inputSharedLooper()` is true, `AccessibilityInputFilter` passes `mHandler`
+into `new TouchExplorer(displayContext, mAms, null, handler)` instead of `null`, which
+otherwise creates a main-thread handler (`TouchExplorer.java:198-201`). It also passes
+`mHandler.getLooper()` instead of `mContext.getMainLooper()` into
+`new MotionEventInjector(looper, mAms.getTraceManager())`. Sharing `mHandler`'s looper
+keeps delayed touch-exploration messages and injected motion events serialized on the
+same input filter thread.
+
 ---
 
 ## 46.9 Accessibility Shortcuts
@@ -4428,7 +4479,8 @@ the accessibility subsystem.
 |------|---------|
 | `frameworks/base/services/accessibility/.../AccessibilityManagerService.java` | Central system service |
 | `frameworks/base/core/.../accessibility/AccessibilityEvent.java` | Event definitions |
-| `frameworks/base/core/.../accessibility/AccessibilityNodeInfo.java` | Node info |
+| `frameworks/base/core/.../accessibility/AccessibilityNodeInfo.java` | Node info and `SelectionPosition` |
+| `frameworks/base/core/.../accessibility/AccessibilityWindowInfo.java` | Window info and window association API |
 | `frameworks/base/core/.../accessibility/AccessibilityManager.java` | Client-side manager |
 | `frameworks/base/core/.../accessibilityservice/AccessibilityService.java` | Service base class |
 | `frameworks/base/services/accessibility/.../AccessibilitySecurityPolicy.java` | Security enforcement |

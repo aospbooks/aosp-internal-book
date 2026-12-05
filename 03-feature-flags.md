@@ -1765,6 +1765,31 @@ During platform initialization, `apply_staged_ota_flags()` adds a bugfix flag,
 back to `/metadata/aconfig/flags/ota.pb` instead of dropping them
 (`storage_files_manager.rs:452-467`).
 
+**Bootloader and kernel-cmdline flag sync:** `aconfigd` can also propagate
+next-boot flag overrides to the bootloader for flags that shape kernel startup.
+The `com.android.aconfig_new_storage.enable_bootloader_sync` flag
+(`system/server_configurable_flags/aconfigd/new_aconfig_storage.aconfig:52-58`)
+gates this path and ships `ENABLED` and `READ_ONLY` in `cp3a` and `cp4a`
+(`build/release/aconfig/cp3a/com.android.aconfig_new_storage/enable_bootloader_sync_flag_values.textproto:1-6`).
+When `enable_bootloader_sync()` is true, `StorageFilesManager::update_bootloader()`
+(`packages/modules/ConfigInfrastructure/aconfigd/src/storage_files_manager.rs:606-666`)
+reads the `kcmdline.loaded` system property.
+
+If `kcmdline.loaded` equals `"1"`, `update_bootloader()` walks the
+`kcmdline_flags` mapping (lines 622-623) for bootloader-consumed flags such as
+`com.android.kcmdline.rust_binder`
+(`system/extras/kcmdlinectrl/kcmdline.aconfig:1-8`). For each flag, it resolves
+the next-boot value in precedence order: `local_value`, then `server_value`,
+then `default_value`. It maps `"true"` to `"rust"` and other values to
+`"unset"`, then updates `kcmdline.binder` when the property differs. That
+property update triggers `kcmdlinectrl store binder`
+(`system/extras/kcmdlinectrl/kcmdlinectrl.rc:20-22`), persisting the choice to
+`misc` for the next kernel boot. `aconfigd` runs `update_bootloader()` during
+`aconfigd-mainline` initialization
+(`packages/modules/ConfigInfrastructure/aconfigd/src/aconfigd_commands.rs:69`)
+and after storage resets or overrides
+(`storage_files_manager.rs:294,388,525,535`).
+
 The `/metadata/aconfig/` directory structure at runtime:
 
 ```
@@ -3657,6 +3682,12 @@ The runtime daemon and CLI saw significant QPR2 cleanup and additions:
 - **OTA writeback:** `writeback_unstaged_ota_flags` (enabled in `cp4a`)
   preserves failed non-read-only OTA overrides in `/metadata/aconfig/flags/ota.pb`
   (`storage_files_manager.rs:452-467`).
+- **Bootloader and kernel-cmdline sync:** `enable_bootloader_sync` (enabled
+  `READ_ONLY` in `cp3a` and `cp4a`, `new_aconfig_storage.aconfig:52-58`) enables
+  `StorageFilesManager::update_bootloader()`
+  (`storage_files_manager.rs:606-666`).  When `kcmdline.loaded == "1"`, it syncs
+  next-boot overrides for `com.android.kcmdline.rust_binder` to
+  `kcmdline.binder` (`"rust"` or `"unset"`) for the next kernel boot.
 - **`aflags` CLI:** `--format proto` is now unconditional
   (`aflags/src/main.rs:584-592`), and `aflags list` defaults to group tree view
   with `--plain` fallback.  Member overrides are rejected client-side, and
@@ -4274,10 +4305,11 @@ continuous development cadence while the platform stays stable.
 | `build/make/tools/aconfig/aconfig_flags/flags.aconfig` | `enable_aconfig_flag_grouping` gate |
 | `system/server_configurable_flags/aconfigd/aconfigd.rc` | `aconfigd-system` init service and `boot_count.pb` cleanup |
 | `system/server_configurable_flags/aconfigd/src/aconfigd_commands.rs` | `aconfigd-system` command handlers (`platform_storage_records.pb`) |
-| `system/server_configurable_flags/aconfigd/new_aconfig_storage.aconfig` | Daemon flags (`enable_boot_loop_detector`, `writeback_unstaged_ota_flags`) |
+| `system/server_configurable_flags/aconfigd/new_aconfig_storage.aconfig` | Daemon flags (`enable_boot_loop_detector`, `writeback_unstaged_ota_flags`, `enable_bootloader_sync`) |
 | `packages/modules/ConfigInfrastructure/aconfigd/src/aconfigd.rs` | Platform storage init and `check_and_increment_boot_count()` |
 | `packages/modules/ConfigInfrastructure/aconfigd/src/storage_files.rs` | Group cache (`.group.pb`) and `apply_grouping_overrides()` |
-| `packages/modules/ConfigInfrastructure/aconfigd/src/storage_files_manager.rs` | `CannotOverrideMemberFlag` guard and OTA flag writeback |
+| `packages/modules/ConfigInfrastructure/aconfigd/src/storage_files_manager.rs` | `CannotOverrideMemberFlag` guard, OTA writeback, and `update_bootloader()` |
+| `system/extras/kcmdlinectrl/kcmdline.aconfig` | Kernel-cmdline flag `com.android.kcmdline.rust_binder` synced by `aconfigd` |
 | `packages/modules/ConfigInfrastructure/aconfigd/proto/aconfigd.proto` | `GroupMapping`, `BootLoopMetadata`, and socket query messages |
 | `packages/modules/ConfigInfrastructure/aflags/src/main.rs` | Updatable `aflags` CLI (group tree view, `--plain`, `--format proto`) |
 | `packages/modules/ConfigInfrastructure/aflags/proto/aflags.proto` | `FlagList` proto (`VALUE_PICKED_FROM_GROUP`, `FlagType`) |

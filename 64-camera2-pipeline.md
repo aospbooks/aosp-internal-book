@@ -838,6 +838,35 @@ torch strength levels and calls `notifyMonitoredUids()`. Both Java
 `CameraManager` and NDK `CameraManagerGlobal` implement
 `onStatusChangedBatched()` to reconcile their local caches in one pass.
 
+### 64.2.13 Injected Session Parameter Caching (Android 17 QPR2)
+
+Android 17 QPR2 adds persistent caching for injected camera session parameters.
+This feature is gated by `com.android.internal.camera.flags.cache_injected_session_params`, which
+ships enabled `READ_ONLY` in `cp4a`.
+
+```
+Source: frameworks/av/camera/camera_platform.aconfig, lines 367-375
+        frameworks/av/services/camera/libcameraservice/CameraService.cpp, lines 1282-1370, 2863-2881
+        frameworks/av/services/camera/libcameraservice/InjectedSessionParamManager.h, lines 34-90
+        frameworks/av/services/camera/libcameraservice/InjectedSessionParamManager.cpp, lines 23-113
+```
+
+`CameraService::injectSessionParamsN()` (`CameraService.cpp:1282-1370`) guards entry with
+`flags::cache_injected_session_params()` at line 1291 and verifies the caller's permission.
+It calls `mInjectedSessionParamManager->canInjectAndSetToken(token)` so only one injector client
+holds the active `mCameraInjectionToken`, and it rejects virtual cameras.
+If a matching active client (`packageName` and `clientUserId`) holds the camera, the method injects
+the parameters immediately.
+Otherwise, non-empty `sessionParams` are cached by `<userId, cameraId, packageName>` via
+`setSessionParam()`, while empty parameters erase the entry via `clearSessionParam()`.
+
+When a client later opens the camera, `CameraService` checks
+`flags::cache_injected_session_params()` (`CameraService.cpp:2863-2881`).
+It queries `mInjectedSessionParamManager->getSessionParam()` with `(userId, originalCameraId,
+clientPackageName)` and injects any cached metadata before returning.
+If the injector binder dies, `InjectedSessionParamManager::binderDied()` clears the token and wipes
+all cached parameter entries.
+
 ---
 
 ## 64.3 Capture Pipeline
@@ -1666,6 +1695,13 @@ SessionConfiguration sessionConfig = new SessionConfiguration(
     executor, stateCallback
 );
 ```
+
+In Android 17 QPR2, `OutputConfiguration.getPhysicalCameraId()`
+(`frameworks/base/core/java/android/hardware/camera2/params/OutputConfiguration.java:1892-1895`)
+becomes a public `@FlaggedApi` method behind `output_configuration_get_physical_camera_id`.
+That flag (`frameworks/av/camera/camera_platform.aconfig:294-303`) ships enabled `READ_ONLY` in
+`cp4a`.
+The getter returns `mPhysicalCameraId`, or `null` when the output does not target a physical camera.
 
 Physical camera result metadata is accessed through `TotalCaptureResult`. Older
 code used `getPhysicalCameraResults()`, which returns a `Map<String,
@@ -3509,14 +3545,16 @@ key architectural insights from this chapter:
    retouch, portrait relight) as HAL-reported controls.
 
 10. **Android 17 QPR2 operational refinements** -- `cameraserver` adds
-    `TARGET_LAZY_CAMERASERVER` on-demand startup for USB cameras and
-    `camera_freeze_aware` callback suppression with `onStatusChangedBatched()`.
+    `TARGET_LAZY_CAMERASERVER` on-demand startup for USB cameras,
+    `camera_freeze_aware` callback suppression with `onStatusChangedBatched()`, and
+    `cache_injected_session_params` caching in `InjectedSessionParamManager`.
     `FwkOnlyMetadataTags.h` filters `kFwkOnlyDynamicKeys` for
-    `EXTENSION_SUBJECT_SEGMENTATION`, and `IBLASTBufferQueue` hands `SurfaceView`
-    buffer submission directly to SurfaceFlinger. `camera1_disable` targets
-    SDK 37+ alongside `LegacyCamera` removal. `hardware/google/camera` adds
-    `kVendorMode0` and splits EmulatedCamera from Lyric, while Cuttlefish adds
-    a `virtio-media` V4L2 camera provider.
+    `EXTENSION_SUBJECT_SEGMENTATION`, `OutputConfiguration.getPhysicalCameraId()`
+    becomes public, and `IBLASTBufferQueue` hands `SurfaceView` buffer submission
+    directly to SurfaceFlinger. `camera1_disable` targets SDK 37+ alongside
+    `LegacyCamera` removal. `hardware/google/camera` adds `kVendorMode0` and
+    splits EmulatedCamera from Lyric, while Cuttlefish adds a `virtio-media`
+    V4L2 camera provider.
 
 The next chapter is the Custom ROM Guide -- the capstone that ties
 together everything in the book.  It shows how to build, customize, and ship

@@ -3069,7 +3069,9 @@ of a full-immersive state, via `moveTaskToImmersive()`. In this state the task
 fills the display and the status bar is transient. `DesktopHomeScreenPeekController`
 (`.../desktopmode/homescreenpeeking/DesktopHomeScreenPeekController.kt`) shifts
 the desktop windows toward a screen edge to peek at the home screen behind them,
-gated by `enable_home_screen_peeking`.
+gated by `enable_home_screen_peeking`. `DesktopHomeScreenPeekTouchMonitorManager`
+(`.../desktopmode/homescreenpeeking/DesktopHomeScreenPeekTouchMonitorManager.kt:41-120`)
+manages one `DesktopHomeScreenPeekTouchMonitor` per desktop display and reparents it across desks.
 
 First-run onboarding for the desktop
 gestures lives in `education/`. `AppHandleEducationController` introduces the
@@ -3503,6 +3505,8 @@ Alongside flexible split, Android 17 QPR2 prototypes a separate tree-based split
 
 **Divider cropping, transaction updates, and Android 18 evolution.** `SplitLayoutManager.initLaunchLayout()` (`SplitLayoutManager.kt:92-120`) maps `SplitLaunchRequest.Leaf` weights (`SplitModeLaunchRequestExecutor.kt:32`) into initial divider positions. Next, `calculateLayout()` (`SplitLayoutManager.kt:212-285`) evaluates the tree, crops secondary dividers at the primary divider intersection (`lines 256-266`), and emits `LayoutResult`. `layoutChildren()` (`lines 173-194`) applies changed task bounds via `WindowContainerTransaction.setBounds()` and calls `SplitDividerController.updateDividersLayout()` (`SplitDividerController.kt:41, 69-70, 263`). Android 18 Beta 1 promotes these classes into a dedicated `com.android.wm.shell.splitscreen.splitmode` package. It also splits divider interaction into `SplitDividerDragController` and `SplitDividerPresenterImpl` (Appendix F, Section F.7).
 
+In Android 17 QPR2, `SplitDragController.kt` (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitDragController.kt:31-95`) updates divider bounds and crops via `SurfaceControl.Transaction` during drag and applies `WindowContainerTransaction` layout changes on release.
+
 | Dimension | Legacy Stage-Based Split (`StageCoordinator`) | Tree-Based Split (`SplitMode`) |
 | --- | --- | --- |
 | **Container model** | Fixed `MainStage` and `SideStage` root tasks (`StageTaskListener`) | `SplitHierarchyManager` root container plus `N` `NodeRoot` child containers under `ContainerHierarchy` |
@@ -3641,6 +3645,100 @@ Additional QPR2 changes refine desktop Shell input handling, rotation tiling, ta
 - **Desktop tiling on rotation and task minimization.** `DesktopTasksController.kt:1436` preserves left/right tiled sessions across display rotations behind `enable_window_repositioning_on_rotation` (`lse_desktop_experience.aconfig:1383`). For task lifecycle, `minimizeTask()` (`DesktopTasksController.kt:2586, 2608`) honors `restore_tiling_on_unminimize` (`lse_desktop_experience.aconfig:1742`). Meanwhile, `closeTask()` (`DesktopTasksController.kt:2804, 2815, 2838`) gates policy checks with `enable_close_task_policy_check_bugfix` (`lse_desktop_experience.aconfig:360`) and routes hide-then-remove via `desktop_hide_and_remove` (`lse_desktop_experience.aconfig:82`).
 - **Task-level letterbox cleanup.** Behind `app_compat_refactoring_use_activity_leash_for_letterboxing` (`large_screen_experiences_app_compat.aconfig:113`), Shell letterbox controllers clean up task-level letterbox surfaces when a task vanishes. Specifically, `MultiSurfaceLetterboxController`, `SingleSurfaceLetterboxController`, `RoundedCornersLetterboxController`, and `LetterboxInputController` remove task surfaces while keeping task-level spy input detectors when individual activities close.
 - **PiP overlay actions.** `PictureInPictureParams` (`frameworks/base/core/java/android/app/PictureInPictureParams.java:208`, flag `android.app.enable_pip_overlay_actions`) and `PipOverlayMenuView` (`PipOverlayMenuView.java:142`) add always-visible primary and secondary overlay CTA actions independent of PiP menu visibility.
+
+### 23.12.10 Cross-Process Shared-Surface Transitions (WM Core and Client Registry)
+
+`com.android.window.flags.shared_surface_transition_animation`
+(`frameworks/base/core/java/android/window/flags/windowing_frontend.aconfig:468-472`, `ENABLED` and
+`READ_WRITE` in `trunk_staging`) gates cross-process shared-surface transitions. With this flag on,
+WM Core and client windows coordinate animation handoff (see Chapter 14, section 14.7.12 for Shell
+playback):
+
+- **Client dispatcher (`SharedAnimationController`)**:
+    `SharedAnimationController`
+    (`frameworks/base/core/java/android/window/sharedsurface/SharedAnimationController.java:41-150`)
+    implements `SharedSurfaceDispatcher`. When a provider registers before window attachment, it
+    queues the provider in `mPendingProviders`. Once attached, it posts registration over
+    `IWindowSession.addSharedAnimationProvider()` with `ISharedAnimationProvider`
+    (`frameworks/base/core/java/android/window/sharedsurface/ISharedAnimationProvider.aidl:24-27`)
+    and `SharedAnimationParams`.
+
+- **`Session` and `WindowManagerService` registration**: `WindowManagerService` constructs
+    `mSharedSurfaceAnimationManager` at `WindowManagerService.java:1611`. `Session`
+    (`Session.java:829-858`) checks `INTERNAL_SYSTEM_WINDOW` or `START_TASKS_FROM_RECENTS`, tracks
+    binders in `mSharedAnimationProviders`, and delegates add, remove, and binder-death cleanup to
+    `SharedSurfaceAnimationManager`.
+
+- **WM Core provider matching (`SharedSurfaceAnimationManager`)**:
+    `SharedSurfaceAnimationManager`
+    (`frameworks/base/services/core/java/com/android/server/wm/SharedSurfaceAnimationManager.java:39-145`)
+    implements `IBinder.DeathRecipient` and indexes `SharedAnimationProviderRecorder` entries by
+    binder token. During closing-task transitions, `Transition` (`Transition.java:3991`) calls
+    `getMatchFilterProviderIfExist()`. It filters live providers present in `sortedTargets` and
+    scores matching `SharedAnimationFilter` entries by launch cookie, component, and package. At
+    transition end, Shell signals teardown through `ISharedSurfaceHandler.onRemoveSharingSurface()`
+    (`frameworks/base/core/java/android/window/sharedsurface/ISharedSurfaceHandler.aidl:21-23`).
+
+### 23.12.11 Cross-Display Transitions, Multi-Desk IDs, and Engagement Control
+
+Android 17 QPR2 updates cross-display transitions, global multi-desk identifiers, engagement control,
+and display-management permissions:
+
+- **Cross-display transition v2 (`cross_display_transition_v2`)**: Enabled (`READ_ONLY`) in `cp4a`
+    (`windowing_frontend.aconfig:489-496`), `Flags.crossDisplayTransitionV2()` refines cross-display
+    animations on two fronts. In `Transitions.java:813, 865`, `setUpSurface()` shows leashes for
+    `TRANSIT_CHANGE` windows carrying `FLAG_MOVED_TO_TOP`, and `shouldAnimateOpening()` skips
+    zero-alpha initialization for wallpapers and opaque-covered windows. In
+    `DefaultTransitionHandler.java:466, 511`, cross-display `TRANSIT_CHANGE` tasks bypass
+    child-in-parent cropping and launch `startDisplayMoveAnimation()`.
+
+- **Global desk IDs (`unique_global_desk_ids`)**: Enabled (`READ_ONLY`) in `cp3a`
+    (`lse_desktop_experience.aconfig:1864-1871`), `RootTaskDesksOrganizer.kt:92-1191` replaces the
+    deprecated per-desk `users` set on `DeskRoot` with a single `userId` and `isClaimed` state.
+    Warm-up checks, desk creation, and `dumpsys` output isolate desks per user across displays.
+
+- **WMS Engagement Control API (`engagement_control_api`)**: Enabled (`READ_ONLY`) in `cp4a`
+    (`windowing_sdk.aconfig:100-105`), `WindowManagerService` (`WindowManagerService.java:11868,
+    11931, 11942`) exposes `requestEngagementControlState()`,
+    `registerEngagementControlRequestConsumer()`, and `unregisterEngagementControlRequestConsumer()`.
+    WMS validates the caller's window or context token under `mGlobalLock`, resolves display and
+    task IDs server-side, and forwards requests to `MANAGE_DISPLAYS` consumers.
+
+- **`MANAGE_DISPLAYS` role permission (`manage_displays_role_permission`)**: Enabled (`READ_ONLY`)
+    in `cp4a` (`windowing_sdk.aconfig:171-177`), `frameworks/base/core/res/AndroidManifest.xml:10312-10314`
+    expands `android.permission.MANAGE_DISPLAYS` from `signature` to `signature|role`.
+
+### 23.12.12 Shell Utilities, Capture Exclusion, Strict Occlusion, and Synced IME Back
+
+Additional QPR2 updates strengthen Shell developer tooling, screen-capture filtering, presentation
+occlusion checks, and predictive-back IME synchronization:
+
+- **Shell runtime tuning (`TuningManager.kt`)**:
+    `TuningManager`
+    (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/common/tuning/TuningManager.kt:35-129`)
+    wraps `DynamicConfigManager` on debuggable builds. Paired with `TuningCommandHandler.kt`, it
+    registers typed keys and accepts `adb shell` `"tuning"` overrides for Shell animation and
+    feature parameters.
+
+- **Screen-capture exclusion flags (`screen_capture_exclusion_flags`)**: Enabled (`READ_ONLY`) in
+    `cp3a` (`window_surfaces.aconfig:96-101`), `SurfaceControl.Transaction.setCompositionFilterFlag()`
+    (`SurfaceControl.java:5870-5881`) tags surface layers with `CompositionFilterFlag` values.
+    `WindowState` (`WindowState.java:1260-1262, 3689-3698`) automatically marks `TYPE_STATUS_BAR`
+    and `TYPE_INPUT_METHOD` windows so screen capture and screenshots can filter them.
+
+- **Strict presentation occlusion (`trusted_presentation_strict_occlusion`)**: Enabled (`READ_ONLY`)
+    in `cp4a` (`window_surfaces.aconfig:103-109`), `TrustedPresentationThresholds`
+    (`TrustedPresentationThresholds.java:44-52`) adds `SIGNAL_MODE_STRICT_OCCLUSION`. In
+    `TrustedPresentationListenerController.computeTpl()`
+    (`TrustedPresentationListenerController.java:380-446`), opaque windows contribute to
+    `mStrictCoveredRegionsAboveByDisplay` even when `canOccludePresentation` is false.
+
+- **Predictive-back synced IME animation (`predictive_back_synced_ime_animation`)**: Enabled
+    (`READ_ONLY`) in `cp4a` (`windowing_frontend.aconfig:481-486`),
+    `ImeBackAnimationController.java:85, 202, 291` enables predictive-back IME animations on
+    `SOFT_INPUT_ADJUST_RESIZE` windows when `syncedInsetsAnimation()` is active. `InsetsController.java:1988`
+    and `InsetsAnimationControlImpl.java:436` preserve callback metadata and synced playback across
+    the back gesture.
 
 ---
 

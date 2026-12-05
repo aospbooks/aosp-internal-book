@@ -3588,7 +3588,16 @@ Text and font loading receive several updates across `frameworks/base`,
   (`frameworks/base` commit `57b41843fc8e`).  Companion `hb_font` lazy
   initialization in `frameworks/minikin` was also reverted (`f93ea31e`).
   `MinikinFontSkia` (`frameworks/base/libs/hwui/hwui/MinikinSkia.cpp:37-46`)
-  continues to hold an eager `sk_sp<SkTypeface>`.
+  continues to hold an eager `sk_sp<SkTypeface>`. An unused `lazy_font_loading2`
+  textproto exists in `trunk_staging`, with no active `lazy_font_loading` code
+  in `frameworks/base` or `frameworks/minikin`.
+- **Internal font-family AIDLs**: `SystemFontConfig.aidl`
+  (`frameworks/base/core/java/android/text/internal/SystemFontConfig.aidl:25-43`),
+  `SystemNamedFamilyList.aidl` (`SystemNamedFamilyList.aidl:22-31`), and
+  `SystemFontFamilyAlias.aidl` (`SystemFontFamilyAlias.aidl:20-29`) define
+  parcelable font-configuration records. `FontConfig.Alias` and
+  `FontConfig.NamedFamilyList` (`FontConfig.java:592,677,1062,1158`) convert
+  between runtime objects and these AIDL parcelables.
 - **Supplemental font updates**: `FontUpdateRequest.TYPE_UPDATE_SUPPLEMENTAL_FONT_FILE`
   (`frameworks/base/core/java/android/graphics/fonts/FontUpdateRequest.java:50`)
   and `FontFamilyUpdateRequest.FontFamily.TYPE_FALLBACK_SUPPLEMENTAL`
@@ -3631,6 +3640,116 @@ Text and font loading receive several updates across `frameworks/base`,
   `comic-sans` to `comedic-sans`.  It also maps `arial` variants to `arimo`
   (or `arvos` under `RELEASE_ENABLE_ARVOS_FONT`), and `wingdings`--`wingdings-4`
   to `whendings-1`--`whendings-4`.
+
+### 25.13.5 Sandboxed ImageDecoderService
+
+To isolate untrusted image parsers from app and system processes, Android
+introduces an out-of-process `ImageDecoderService`. Cross-reference Chapter 12
+for native Binder service architecture and Chapter 13 for HWUI decoding.
+`frameworks/base/core/res/AndroidManifest.xml:11753-11763` declares
+`android.graphics.ImageDecoderSandboxService` with
+`android:isolatedProcess="true"`, `android:externalService="true"`,
+`android:nativeService="true"`, and `android:process=":image_decoder_sandbox"`.
+It loads `libimagedecoder_sandbox.so`
+(`frameworks/base/services/imagedecoder/Android.bp:21-26`), whose
+`native_service_onBind()` (`ImageDecoderService.cpp:414-430`) returns an
+`ImageDecoderService` binder.
+
+Inside `ImageDecoderService` (`frameworks/base/services/imagedecoder/ImageDecoderService.cpp:263-412`),
+`createDecoder()` (`:277-356`) opens an `SkFILEStream` from the client's
+`ParcelFileDescriptor` via `createStreamFromPfd()` (`:359-411`). It probes
+`SkCodec::MakeFromStream()` and `SkAndroidCodec`, extracts nine-patch metadata
+and color space into `ImageDecoderInfo`, and returns an `ImageDecoderHandle`.
+For `"image/heif"` and `"image/avif"`, it returns
+`SandboxError::kHeifAvifImageFormat` (`:312-318`) because `MediaCodec` already
+sandboxes those formats.
+
+On the Java side, `ImageDecoder.createRemoteImageDecoder()`
+(`frameworks/base/graphics/java/android/graphics/ImageDecoder.java:195-229`)
+invokes `IImageDecoderService.createDecoder()` and falls back to `nCreate()` on
+`HEIF_AVIF_IMAGE_FORMAT`. `ImageDecoder.setSandboxEnabled()` and
+`enableSandboxing()` (`ImageDecoder.java:2807-2871`) bind
+`ImageDecoderSandboxService` under `com.android.graphics.hwui.flags.image_decoder_sandbox`
+(`hwui_flags.aconfig:249-254`). System apps enable sandboxing automatically
+inside `shouldSandbox()` (`:2931-2934`). Separately,
+`image_decoder_allocation_limit` (`hwui_flags.aconfig:187-192`, enabled
+read-only in `cp4a`) exposes `ImageDecoder.setAllocationLimit()`
+(`ImageDecoder.java:1814-1827`, default `536900000` bytes at `:1269`), enforced
+in `ImageDecoder::setAllocationLimit()` (`libs/hwui/hwui/ImageDecoder.cpp:211-216,549-586`).
+
+### 25.13.6 SystemUI-Hosted Text Selection Toolbar
+
+Text selection toolbars move from `system_server` mediation into direct
+session-based SystemUI hosting behind two flags enabled read-only in `cp4a`.
+`android.permission.flags.system_selection_toolbar_session_enabled`
+(`frameworks/base/core/java/android/permission/flags.aconfig:659-663`) lets
+`FloatingToolbarPopup.createInstance()` (`FloatingToolbarPopup.java:122-129`)
+select `RemoteFloatingToolbarPopup2` (`RemoteFloatingToolbarPopup2.java:75`),
+while `SystemServer` (`SystemServer.java:3174-3177`) skips starting
+`SelectionToolbarManagerService`.
+
+`SelectionToolbarProviderFactory` (`SelectionToolbarProviderFactory.java:64-90`)
+binds directly to `SelectionToolbarRenderService2`
+(`frameworks/base/core/java/android/service/selectiontoolbar/SelectionToolbarRenderService2.java:115-156,249-254`)
+using `ISelectionToolbarService.aidl`
+(`frameworks/base/core/java/android/view/selectiontoolbar/ISelectionToolbarService.aidl:29-36`).
+That `oneway` interface defines `openSession()`, `updateSession()`,
+`hideSession()`, `closeSession()`, `selectTextSession()`, and
+`clearTextSelectionSession()`. In SystemUI,
+`SysUiSelectionToolbarRenderService2` (`SysUiSelectionToolbarRenderService2.kt:44-59`)
+creates a `SelectionToolbarSession` (`SelectionToolbarSession.kt:41-116`) backed
+by `RemoteSelectionToolbar` when `forward_text_selection_to_systemui`
+(`view_flags.aconfig:254-259`, enabled read-only in `cp4a`) is true.
+
+In text widgets, `Editor` (`frameworks/base/core/java/android/widget/Editor.java:4820-4827,4882-4885`)
+calls `mode.setTextSelection()` in `onPrepareActionMode()` and
+`mode.clearTextSelection()` in `onDestroyActionMode()` when
+`forwardTextSelectionToSystemui()` is enabled and the view uses the platform
+text classifier. `SelectionActionModeHelper.shouldForwardTextSelectionToRemote()`
+(`SelectionActionModeHelper.java:279-283`) gates forwarding on both
+`isRemoteSelectionToolbarSessionEnabled()` and
+`forwardTextSelectionToSystemui()`.
+
+### 25.13.7 ContentCaptureProcessingService and Single-Buffer Memory
+
+`ContentCaptureProcessingService`
+(`frameworks/base/services/contentcapture/java/com/android/server/contentcapture/processing/ContentCaptureProcessingService.java:16-55,66-90`)
+provides in-process content-capture processing inside `system_server`.
+`ContentCapturePerUserService.updateRemoteServiceLocked()`
+(`ContentCapturePerUserService.java:182-197`) instantiates it per user when no
+external `ContentCaptureService` component is configured and
+`enable_content_capture_processing_service` is enabled. The service hosts
+modular processors (`EphemeralMemoryModule`, `ConversationProcessingModule`) and
+forwards `ContextHint` results through `PersonalContextManagerInternal`.
+
+For low-overhead UI tree sharing, `ContentCaptureSingleBuffer`
+(`ContentCaptureSingleBuffer.java:75-88`) pairs with
+`ContentCaptureSingleBufferMemoryManager`
+(`frameworks/base/core/java/android/view/contentcapture/ContentCaptureSingleBufferMemoryManager.java:163-331`).
+The allocator manages a contiguous `ByteBuffer` using an O(1) fixed-size node
+cache (`mNodeFreeList`) and a single-free-list first-fit general allocator
+(`mGeneralFreeList`). It tracks free lists in Java-heap `IntArray` structures so
+the consumer reads nodes lock-free without scanning heap state.
+
+### 25.13.8 IME Animation Liberation and Configurable Duration
+
+`DisplayImeController` (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/common/DisplayImeController.java`)
+relaxes IME animation state guards under
+`android.view.inputmethod.display_ime_controller_animation_liberation`
+(`frameworks/base/core/java/android/view/inputmethod/flags.aconfig:103-110`,
+enabled read-only in `cp4a`). Hide animations continue even if
+`mImeSourceControl.getLeash()` becomes null (`:418-423,612-619`).
+`setImeRequestedVisible()` starts animations without requiring prior
+`mImeShowing` state (`:519-530`), and the controller skips `setAnimating()`
+updates during animation start and end (`:756-762,824-830`).
+
+Companion flag `configurable_ime_animation_duration`
+(`frameworks/base/core/java/android/view/inputmethod/flags.aconfig:42-47`,
+enabled read-only in `cp4a`) lets apps override IME transition durations.
+`InputMethodManager.setImeShowAnimationDurationOverrideMillis()` and
+`setImeHideAnimationDurationOverrideMillis()` (`InputMethodManager.java:2806-2861`)
+store per-controller durations inside `InsetsController`
+(`InsetsController.java:755,2097-2115,2298-2315`).
 
 ---
 
@@ -4463,8 +4582,9 @@ View System, covering:
 
 - **Android 17 QPR2 Updates** (Section 25.13): Public `setBackdropRenderEffect`
   APIs, `BlurRegion` migration, HWUI Rust PNG and ADPF timeline hooks, and
-  scaffolded `GestureIntentService` tunneling.  Also covers supplemental font
-  updates, Minikin scoring, and `external/gf-fonts`.
+  scaffolded `GestureIntentService` tunneling. Also covers `ImageDecoderService`
+  sandboxing, SystemUI text-selection toolbars, `ContentCaptureProcessingService`,
+  IME animation controls, and font-config AIDLs.
 
 The view system is where every line of application UI code ultimately
 executes.  Understanding its internals is essential to build high-performance Android

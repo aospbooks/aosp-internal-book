@@ -2488,6 +2488,27 @@ boundaries, and cross-device security:
   (`computer_control_support_v5`, `computer_control_require_v5`,
   `computer_control_v6`, `computer_control_v7`) govern extension compatibility.
 
+- **VirtualDeviceManager visibility, default device ID, and service-binding association.**
+  Three `cp4a`-enabled `android.companion.virtualdevice.flags` rules govern how
+  Computer Control virtual devices appear in
+  `frameworks/base/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java`.
+  `normalize_computer_control` (`:767-780`) hides `DEVICE_PROFILE_COMPUTER_CONTROL`
+  devices in `isDeviceVisibleToUid()` unless the caller holds
+  `ACCESS_ALL_VIRTUAL_DEVICES` or is Recents.
+  `computer_control_default_device_id` (`:1155-1158`) makes
+  `getContextDeviceIdForDisplayId()` return `Context.DEVICE_ID_DEFAULT` for
+  Computer Control displays. `computer_control_from_service_bindings` (`:1491`)
+  extends `isUidAssociatedWithDevice()` to UIDs with an active service binding or
+  content-provider use (`hasServiceBindingOrProviderUse()`) to the device owner.
+- **Dynamic target addition and source-device info.**
+  `ComputerControlSession.addPackagesForAutomation()`
+  (`ComputerControlSession.java:1361`) uses
+  `frameworks/base/core/java/android/companion/virtual/computercontrol/ITargetPackagesAdditionCallback.aidl:26`
+  to stream pending consent `IntentSender`s, successes, and failures.
+  `frameworks/base/core/java/android/security/authenticationpolicy/extensions/ComputerControlSourceDeviceInfo.aidl`
+  adds a parcelable extension to `CrossDeviceAuthenticatedMessage` carrying
+  originating-device eligibility and error details.
+
 ---
 
 ## 51.4 OnDeviceIntelligence
@@ -4207,6 +4228,39 @@ The CDD (Compatibility Definition Document) requires that:
 - The service must be declared by the device manufacturer
 - Third-party apps cannot replace the intelligence service
 
+### 51.7.13 Android 17 QPR2: ContentCaptureProcessingService and Single-Buffer Shared Memory
+
+Android 17 QPR2 adds an in-`system_server` processing pipeline when no OEM
+`ContentCaptureService` package is overlaid:
+
+- **`SystemServer` and flag gating.** In
+  `frameworks/base/services/java/com/android/server/SystemServer.java:3814-3820`,
+  `startContentCaptureService()` checks `Flags.enableContentCaptureProcessingService()`
+  (`trunk_staging` enabled) alongside `DeviceConfig` property
+  `DEVICE_CONFIG_PROPERTY_ENABLE_CONTENT_CAPTURE_PROCESSING` and
+  `R.bool.config_enableContentCaptureProcessing`. When both are enabled, Content
+  Capture starts even without `config_defaultContentCaptureService`.
+- **`ContentCaptureProcessingService` in `system_server`.**
+  `frameworks/base/services/contentcapture/java/com/android/server/contentcapture/processing/ContentCaptureProcessingService.java:66,138,254-333`
+  is instantiated per user by `ContentCapturePerUserService` when no remote
+  service component resolves. It registers `EphemeralMemoryModule` and
+  `ConversationProcessingModule`, tracks `ContentCaptureProcessingSession`
+  instances (`:330-333`), exposes `IContentCaptureDirectManager`, and routes
+  `TargetedHint` outputs to `PersonalContextManagerInternal.publishTriggeringHint()`
+  (`:254-302`).
+- **`ContentCaptureProcessingConfigurationProviderService`.**
+  `frameworks/base/core/java/android/service/contentcapture/ContentCaptureProcessingConfigurationProviderService.java:52-54`
+  defines the `@SystemApi` `@FlaggedApi` service (bound with
+  `BIND_CONTENT_CAPTURE_PROCESSING_CONFIGURATION_PROVIDER` from packages listed in
+  `config_contentCaptureProcessingConfigurationProviders`) that supplies
+  allowlists and `ContentCaptureProcessingRule` sets to
+  `ContentCaptureConfigurationFetcher`.
+- **`ContentCaptureSingleBufferMemoryManager`.**
+  `frameworks/base/core/java/android/view/contentcapture/ContentCaptureSingleBufferMemoryManager.java:32`
+  implements a Single Free List First-Fit allocator with an *O(1)* node cache
+  (`mNodeFreeList`) inside a contiguous `ByteBuffer`. Four-byte boundary tags
+  isolate producer heap allocations from stateless consumer scans.
+
 ---
 
 ## 51.8 AppSearch
@@ -4885,6 +4939,18 @@ maintenance, pagination, and access checks:
   `enable_restrict_enterprise_access_without_policy` (`appsearch.aconfig:971`),
   `VisibilityCheckerImpl.java:447-452` requires `INTERACT_ACROSS_USERS_FULL` when
   accessing `ENTERPRISE_ACCESS` schemas without an enterprise policy permission.
+- **Package-level AppFunctions caps, blocking migration, delete propagation, and schema deduping.**
+  Four `cp3a`/`cp4a` flags in `packages/modules/AppSearch/flags/appsearch.aconfig`
+  harden indexing and storage. `enable_app_functions_package_level_limit` (`cp3a`
+  enabled, `:818`) enforces the per-package AppFunctions cap cumulatively across
+  all XML resources in `AppFunctionsIndexerUtil.java:283,308`.
+  `enable_isolated_storage_blocking_migration` (`cp4a` enabled, `:863`)
+  switches `AppSearchUserInstanceManager` (`:1191,1269`) to blocking
+  `getUserInstance()` during forward and reverse migration to eliminate races.
+  `enable_delete_propagation_rw` (`cp4a` enabled, `:717`) enables read-write
+  delete propagation in `IcingOptionsConfig`, `VisibilityStore`, and
+  `HandleExpiredDocumentsAlarmListener`. `enable_schema_definition_deduping`
+  (`cp4a` enabled, `:803`) deduplicates property definitions in `IcingOptionsConfig`.
 
 #### AppSearch VM Backend Migration Path in Android 17 QPR2
 
@@ -6266,31 +6332,98 @@ Android 17 QPR2 adds zero-copy DMA buffer sharing into the AiSeal VM behind
 
 ## 51.14 PersonalContext: On-Device Personal Context in the PCC
 
-> **Android 17 QPR2 status: `packages/apps/PersonalContext` emptied.** In
-> Android 17 QPR2, all application sources, manifests, protos, `src-aicore`
-> bindings, and tests were deleted from `packages/apps/PersonalContext/`
-> (only `OWNERS` remains). The framework `@SystemApi` contract under
+> **Android 17 QPR2 status: active `system_server` service; reference app emptied.**
+> In Android 17 QPR2, the privileged reference app under
+> `packages/apps/PersonalContext/` was emptied (only `OWNERS` remains). However,
+> the platform personal-context framework under
 > `frameworks/base/core/java/android/service/personalcontext/`,
-> `DeviceConfig.NAMESPACE_PERSONAL_CONTEXT` (`"personal_context"`), and
-> `PccSandboxManagerService` (`SystemServer.java:1886-1888`) remain in the
-> platform. Subsections 51.14.1–51.14.3 describe the Android 17 r1 reference
-> app architecture for historical context.
+> `android.app.personalcontext`, and `PersonalContextManagerService` in
+> `system_server` remain active and receive major QPR2 surface, allowlisting,
+> public-API, and attribution updates.
 
-Where AiSeal seals AI compute inside a VM, **PersonalContext** targeted
-Android's *Private Compute Core* (PCC) sandbox. It was built to seal a
-structured store of personal context on-device. In Android 17 r1,
-`packages/apps/PersonalContext/` (package `com.android.personalcontext`) shipped
-as a privileged, platform-signed app. It observed conversations, notifications,
-and contacts and distilled them into searchable "memories."
+Where AiSeal seals AI compute inside a VM, **PersonalContext** coordinates
+on-device contextual hints, understanders, and insight rendering inside
+Android's *Private Compute Core* (PCC) model. It connects passive capture
+sources (such as Content Capture and notifications) with platform-authorized
+understanders and surface-specific renderers.
 
-### 51.14.1 What PersonalContext Was
+### 51.14.1 PersonalContextManagerService in `system_server`
 
-In Android 17 r1, PersonalContext served as the reference implementation of the
-personal-context framework whose `@SystemApi` surface remains under
-`frameworks/base/core/java/android/service/personalcontext/`. It registered three
-`ContextUnderstanderService` subclasses
+`SystemServer` starts `PersonalContextManagerService` when
+`R.bool.config_enablePersonalContextManagerService` is enabled
+(`frameworks/base/services/java/com/android/server/SystemServer.java:2720-2722`):
+
+- **Dual binder publication and internal service.**
+  `PersonalContextManagerService`
+  (`frameworks/base/services/core/java/com/android/server/personalcontext/PersonalContextManagerService.java:165,487-497,3010`)
+  extends `SystemService` and implements `AccessController.EventListener`. In
+  `onStart()`, it publishes `Context.PERSONAL_CONTEXT_SERVICE` (`BinderService`
+  implementing `frameworks/base/core/java/android/service/personalcontext/IPersonalContextManager.aidl`)
+  and, when `Flags.publicApis()` is enabled, `Context.APP_PERSONAL_CONTEXT_SERVICE`
+  (`AppBinderService` implementing
+  `frameworks/base/core/java/android/app/personalcontext/IPersonalContextManager.aidl`).
+  Its `LocalService` (`:3010`) publishes `PersonalContextManagerInternal` for
+  in-process callers such as `ContentCaptureProcessingService`.
+- **App-facing adapter (`AppBinderService`).**
+  `frameworks/base/services/core/java/com/android/server/personalcontext/AppBinderService.java:55-119`
+  handles `Context.APP_PERSONAL_CONTEXT_SERVICE` calls, enforcing permissions
+  such as `CHANGE_PERSONAL_CONTEXT_MODE` and translating app-layer metadata,
+  events, and insights via `InsightConversionUtils.toService()` before
+  forwarding to `BinderProxy`.
+- **Allowlist resolution (`UnderstanderAllowlistManager`).**
+  `frameworks/base/services/core/java/com/android/server/personalcontext/UnderstanderAllowlistManager.java`
+  resolves eligible agent understanders per user by querying
+  `AllowlistManager.ALLOWLIST_ID_PERSONAL_CONTEXT_AGENT_UNDERSTANDERS` (when
+  `allow_understander_registration` is enabled), falling back to `DeviceConfig`
+  (`KEY_AGENT_UNDERSTANDER_ALLOWLIST`) and
+  `R.array.config_allowlistPersonalContextAgentUnderstanders`.
+
+### 51.14.2 Surface Workflows, Attribution, and QPR2 Flags
+
+Under QPR2's `surface_based_workflows` refactor, `PersonalContextManagerService`
+routes hints and rendered insights across typed destination surfaces and adds a
+dedicated provenance service:
+
+- **Typed destination surfaces.**
+  `frameworks/base/services/core/java/com/android/server/personalcontext/ScreenWhisperSurface.java`
+  binds an `ActivityTaskInfo` to `ScreenWhisperDestinationSpec`.
+  `frameworks/base/services/core/java/com/android/server/personalcontext/RemoteAutofillSurface.java`
+  pairs an `AutofillId` and `ActivityTaskInfo` with
+  `RemoteAutofillDestinationSpec` for floating suggestions.
+- **Embedded visualizer rendering.**
+  `frameworks/base/services/core/java/com/android/server/personalcontext/embedded/SurfaceEmbeddedInsightRenderer.java`
+  manages `InsightSurfaceClientInfo` registrations, binds `IVisualizerViewHost`,
+  and forwards hints directly to active visualizer sessions instead of falling
+  back to full workflow discovery.
+- **PCC-confined attribution (`AttributionHandlerService`).**
+  `frameworks/base/core/java/android/service/personalcontext/attribution/AttributionHandlerService.java:71-73`
+  is a `@SystemApi` `@FlaggedApi(Flags.FLAG_ENABLE_PERSONAL_CONTEXT_ATTRIBUTION_SUPPORT)`
+  abstract `Service` for displaying insight data provenance. Subclasses must
+  run inside the PCC sandbox or a PCC-trusted component and declare
+  `BIND_CONTEXT_COMPONENT_SERVICE` alongside `PERSONAL_CONTEXT_HANDLE_ATTRIBUTION`.
+- **`cp3a` and `cp4a` `android.service.personalcontext` flags.**
+  In `frameworks/base/core/java/android/service/personalcontext/flags.aconfig`,
+  `cp3a` enables (`READ_ONLY`) `enforce_personal_context_pcc_access_control`,
+  `enforce_personal_context_role_access_control`, `allow_null_autofill_value_in_hint`,
+  `debounce_component_service_unbind`, `force_stop_client_unbind`,
+  `service_client_cleanup`, and `use_shared_package_monitor_in_embedded_renderer`.
+  `cp4a` enables (`READ_ONLY`) `public_apis`, `surface_based_workflows`,
+  `allow_understander_registration`, `enable_egress_validation_for_understander`,
+  `enable_personal_context_app_functions_support`,
+  `enable_augmented_autofill_destination`, `enable_top_level_setting`,
+  `hint_serialization_by_parcel`, `insight_serialization_by_parcel`,
+  `per_app_setting_resource_default`, `restrict_legacy_understander_api`,
+  `service_executor`, `unbind_on_unregister`, and `client_memory_leak_fix`.
+
+### 51.14.3 Historical Reference App (`packages/apps/PersonalContext` in Android 17 r1)
+
+In Android 17 r1, `packages/apps/PersonalContext/` (package
+`com.android.personalcontext`) shipped as the privileged reference client
+implementing `ContextUnderstanderService` before its sources were removed in
+QPR2. It registered three `ContextUnderstanderService` subclasses
 (`ChatUnderstanderService`, `NotificationUnderstanderService`, and
-`ContextMenuUnderstanderService`, all deleted in QPR2):
+`ContextMenuUnderstanderService`), each protected by
+`BIND_CONTEXT_COMPONENT_SERVICE`:
 
 | Service | Hint it consumed |
 |---------|------------------|
@@ -6298,38 +6431,17 @@ personal-context framework whose `@SystemApi` surface remains under
 | `NotificationUnderstanderService` | Posted-notification hints |
 | `ContextMenuUnderstanderService` | Context-menu / selection hints |
 
-Each extended the platform base
-`android.service.personalcontext.understander.ContextUnderstanderService`,
-declared the action `android.service.personalcontext.UnderstanderService`, and was
-protected by `BIND_CONTEXT_COMPONENT_SERVICE` so only the platform could bind it.
-An understander overrode `onInitializeFilter()` to declare which hint types it
-needed (for example, `ChatUnderstanderService` required
-`ContentCaptureConversationHint`). It overrode `onUnderstand(hints)` to turn
-those hints into `ContextInsight` objects. These objects were displayable recalls
-or actionable suggestions.
+Each understander overrode `onInitializeFilter()` to declare hint filters (such
+as `ContentCaptureConversationHint`) and `onUnderstand(hints)` to emit
+`ContextInsight` objects. In Android 17 r1, the deleted app was gated by
+`enable_osi` alongside the platform's `enable_personal_context_service` flag.
 
-In Android 17 r1, the app was gated by the product-container flag `enable_osi`
-("on-device system intelligence") in the now-deleted
-`packages/apps/PersonalContext/aconfig/personal_context.aconfig`. Next to it sits
-the platform feature flag `enable_personal_context_service`, which still guards the
-framework permissions and `@SystemApi` surface.
-
-### 51.14.2 Where It Sat in the PCC / On-Device-Intelligence Model
-
-In Android 17 r1, PersonalContext ran as a Private Compute Core app. Every one of its components
-carried `android:privateComputeCore="@bool/enable_personal_context_pcc"` in its
-manifest. These components were the understander services, the WorkManager
-plumbing, and the initialization receiver. The platform default product overlay
-set that boolean to `true`.
-
-The `privateComputeCore` manifest attribute
-(`frameworks/base/core/res/res/values/attrs_manifest.xml`) marks a component as
-running inside the PCC sandbox. In the sandbox, the component is denied general
-network egress. Data leaves only through the narrow, audited PCC egress APIs.
-
-The permissions PersonalContext held are all signature-level
-(`signature|privileged`, with `PERSONAL_CONTEXT_READ_SETTINGS` additionally
-`recents`) and carry the `allowedInPrivateComputeCore` permission flag
+Every component of the r1 reference app carried
+`android:privateComputeCore="@bool/enable_personal_context_pcc"` in its manifest.
+This attribute placed the app in the PCC sandbox (`attrs_manifest.xml`), denying
+general network egress so data left only through audited PCC egress APIs. Its
+signature-level (`signature|privileged`, with `PERSONAL_CONTEXT_READ_SETTINGS`
+also `recents`) permissions carry `allowedInPrivateComputeCore`
 (`frameworks/base/core/res/AndroidManifest.xml`):
 
 | Permission | Role |
@@ -6339,27 +6451,10 @@ The permissions PersonalContext held are all signature-level
 | `PERSONAL_CONTEXT_READ_SETTINGS` | Read personal-context settings |
 | `USE_ON_DEVICE_INTELLIGENCE` | Drive the on-device inference path (see 51.4) |
 
-That last permission was the link back to the rest of this chapter. In Android
-17 r1, PersonalContext acted as a *consumer* of OnDeviceIntelligence (51.4). It
-used the sandboxed inference path to run the language models that summarized a
-conversation or ranked a recall. It indexed the results, not the raw source
-data, for retrieval.
-
-The hint inputs themselves originated from the same
-passive-intelligence layer described in 51.7. For instance, a
-`ContentCaptureConversationHint` was built from Content Capture of a messaging
-surface. PersonalContext thus stitched together three subsystems that this
-chapter already covered. Content Capture was the source, OnDeviceIntelligence was
-the reasoning engine, and AppSearch was the store. Together they formed one
-personal-context pipeline.
-
-The store was AppSearch-backed. PersonalContext converted understood data into
-AppSearch `GenericDocument`s and indexed them through its deleted `MemoryIndexManager`
-(`packages/apps/PersonalContext/src/com/android/personalcontext/storage/appsearch/MemoryIndexManager.kt`).
-It previously retrieved them at query time through a `MemorySearchAgent`
-(`.../search/MemorySearchAgentImpl.kt`) that combined keyword and embedding-based
-semantic search. The following diagram shows how data flowed into and out of the
-context store in Android 17 r1.
+In Android 17 r1, PersonalContext acted as a *consumer* of OnDeviceIntelligence
+(51.4) to summarize and rank recalls. It also stored derived `GenericDocument`s
+in AppSearch via `MemoryIndexManager` and `MemorySearchAgent` (both removed in
+QPR2). The following diagram shows that Android 17 r1 reference-app pipeline:
 
 ```mermaid
 graph LR
@@ -6388,29 +6483,22 @@ graph LR
     US -->|"publish insights"| CONS
 ```
 
-### 51.14.3 Privacy Posture
+### 51.14.4 Privacy Posture
 
-In Android 17 r1, PersonalContext's privacy model was the PCC model, applied to a
-deliberately sensitive data set. Three properties held it together. First, **sandbox
-confinement**: because its components were `privateComputeCore`, the app could not
-reach the network with the raw context it had gathered. The only sanctioned way
-out was the PCC egress path. The only things it published were
-derived `ContextInsight`s, not source content.
+PersonalContext's platform privacy posture rests on the PCC model enforced by
+`PersonalContextManagerService` and `PccSandboxManagerService` (51.16):
 
-Second, **on-device reasoning**: all summarization and ranking ran through
-OnDeviceIntelligence's sandboxed inference (51.4). So the personal data was
-processed locally rather than shipped to a server. Third, **access gating**:
-every hint, insight, and settings permission is `signature|privileged` and
-additionally flagged `allowedInPrivateComputeCore`, so only platform-signed
-components can participate. Previously, the entire reference app could also be
-disabled by clearing `enable_osi`.
-
-The data store was the user's own AppSearch database, subject to the same
-per-user visibility and access controls described in 51.8. The net effect
-mirrored AiSeal's goal from the other direction. AiSeal seals *compute* in a VM,
-while PersonalContext sealed *data and its processing* in the PCC sandbox. Together,
-the two represented Android 17 r1's complementary answers to one question: how to
-run intelligence over private data without leaking it.
+1. **Sandbox confinement.** Understander components and `AttributionHandlerService`
+   run in `privateComputeCore` or PCC-trusted processes (`enforce_personal_context_pcc_access_control`),
+   preventing arbitrary network egress and routing outbound assistant queries
+   through PCC egress validation.
+2. **Role and allowlist gating.** `UnderstanderAllowlistManager` and
+   `AccessController` verify caller roles (`enforce_personal_context_role_access_control`),
+   `AllowlistManager` membership, and `signature|privileged` permissions flagged
+   with `allowedInPrivateComputeCore`.
+3. **User and per-app controls.** `enable_top_level_setting` and
+   `per_app_setting_resource_default` give users global and per-package switches
+   over which apps supply personal-context hints.
 
 ## 51.15 ContentSafety: On-Device Content-Safety Inference
 
@@ -6491,7 +6579,111 @@ In the agentic landscape this is the on-device guardrail. An assistant or AppFun
 consult it before it surfaces or acts on generated/processed content. The classification model
 is sandboxed, and the content never leaves the device.
 
-## 51.16 Try It
+## 51.16 Private Compute Core (PCC) Framework v2
+
+Android 17 QPR2 upgrades the **Private Compute Core** (PCC) sandbox infrastructure
+into a full v2 platform framework. It spans audited SQLite storage, screened
+assistant egress, non-PCC data migration, and crash-backoff service recovery.
+
+### 51.16.1 `PccSandboxManagerService` and `PccSandboxManagerServiceImpl`
+
+`SystemServer` unconditionally starts `PccSandboxManagerService` during
+`startOtherServices()` (`frameworks/base/services/java/com/android/server/SystemServer.java:1886-1887`):
+
+- **Lifecycle and wiring (`PccSandboxManagerService`).**
+  `frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java:30-100`
+  initializes `PccEgressDatabaseHelper`, `EgressValidationHelper`, and
+  `EgressReminderHandler` when `Flags.enablePccAssistantEgress()` is enabled.
+  `onStart()` publishes `Context.PCC_SANDBOX_SERVICE` (`mServiceImpl`), native
+  binder `pcc_sandbox_native`, and `PccSandboxManagerInternal`. `onBootPhase()`,
+  `onUserUnlocking()`, `onUserStopped()`, and `onUserUnlocked()` drive egress
+  cleanup jobs, reminder receivers, and per-user audit databases.
+- **Core binder implementation (`PccSandboxManagerServiceImpl`).**
+  `frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerServiceImpl.java`
+  implements `IPccSandboxManager.Stub`. It enforces a 10 KB query payload cap
+  (`MAX_EGRESS_QUERY_SIZE_BYTES`) and tracks up to 1,000 consumed session IDs
+  per user. It also schedules 12-hour audit log cleanup jobs and exposes
+  `cmd pcc_sandbox` shell diagnostics.
+
+### 51.16.2 SQLite Auditability v2 (`AuditLogDatabaseManager` and `AuditLogDataEntry`)
+
+Under `enable_pcc_auditability_updates`, PCC audit logging moves from flat files
+to per-user SQLite databases with three user-facing states (`STATUS_OFF`,
+`STATUS_LIMITED`, and `STATUS_ALL` on `PccSandboxManager`):
+
+- **Lazy per-user manager (`AuditLogDatabaseManager`).**
+  `frameworks/base/services/core/java/com/android/server/privatecompute/AuditLogDatabaseManager.java:51-98`
+  lazily creates one `UserDatabaseHandler` per user under CE storage
+  (`Environment.getDataMiscCeDirectory(userId)`). Each handler serializes writes
+  on a single-thread executor and enforces a 10 MB default cap
+  (`PccProperties.audit_mode_log_file_max_size_kb()`).
+- **Eviction and retention (`SqliteAuditLogDatabase`).**
+  `frameworks/base/services/core/java/com/android/server/privatecompute/SqliteAuditLogDatabase.java`
+  checks size every 10 inserts and evicts the oldest 10% of rows when full
+  (`DB_EVICTION_PERCENTAGE = 0.10`). It retains `STATUS_ALL` entries for 12
+  hours (`RETENTION_MODE_ALL_MILLIS`) and limited entries for 72 hours
+  (`RETENTION_MODE_LIMITED_MILLIS`).
+- **Dashboard parcelable (`AuditLogDataEntry.aidl`).**
+  `frameworks/base/core/java/android/app/privatecompute/AuditLogDataEntry.aidl`
+  and `AuditLogDataEntry.java` define the `@SystemApi` record returned to the
+  Settings dashboard via `AuditLogDataQuery` pagination tokens. Entries cover
+  binder transactions, PCC gateway network calls, and proactive assistance
+  queries.
+
+### 51.16.3 Assistant Egress Validation, Rate Limiting, Content Screening, and Data Migration
+
+Under `enable_pcc_assistant_egress`, PCC sandbox components send assistant queries
+outside the sandbox through a multi-stage validation pipeline:
+
+- **Hint session validation (`AssistantQueryEgressValidationProcessor`).**
+  `frameworks/base/services/core/java/com/android/server/privatecompute/AssistantQueryEgressValidationProcessor.java`
+  tracks up to 100 active `userId:sessionId` sessions (`ACTIVE_SESSION_LIMIT`).
+  It keeps at most 500 hints in memory (`IN_MEMORY_HINT_LIMIT`) before flushing
+  payloads to `EgressValidationDatabase` while preserving fast validation counts.
+- **Per-package rate limiting (`AssistantQueryEgressRateLimiter`).**
+  `frameworks/base/services/core/java/com/android/server/privatecompute/AssistantQueryEgressRateLimiter.java`
+  maintains a 100-entry LRU cache of 24-hour rolling windows keyed by
+  `userId/packageName`. Each window caps usage at 200 attempts and 100 successes
+  (plus a 10-slot in-flight buffer).
+- **Fail-closed content screening (`ContentProtectionHandler`).**
+  `frameworks/base/services/core/java/com/android/server/privatecompute/ContentProtectionHandler.java`
+  downloads and runs OnDeviceIntelligence `ContentProtectionModel` with a
+  1,000 ms timeout (`SCAN_CONTENT_TIMEOUT_MS`) and a 3-hour check cooldown.
+  Under `enable_intent_classification`, `PccSandboxManagerServiceImpl` fails
+  closed and rejects egress if screening times out, throws, or flags sensitive
+  content.
+- **Proxy delivery and reminders (`EgressReceiverService` and `EgressReminderHandler`).**
+  `frameworks/base/core/java/android/app/privatecompute/EgressReceiverService.java:47-96`
+  and `frameworks/base/core/java/android/app/privatecompute/IEgressReceiver.aidl`
+  define the partner agent proxy service (bound with `BIND_PCC_EGRESS_SERVICE`)
+  that receives `AssistantQueryRequest` calls in `onQueryReceived()`.
+  `frameworks/base/services/core/java/com/android/server/privatecompute/EgressReminderHandler.java`
+  schedules user reminder notifications on a 180-day interval
+  (`REMINDER_INTERVAL_MILLIS`).
+- **Non-PCC data migration (`DataMigrationToPccService`).**
+  `frameworks/base/core/java/android/app/privatecompute/DataMigrationToPccService.java`
+  (action `android.app.privatecompute.DataMigrationToPccService`, permission
+  `BIND_DATA_MIGRATION_FOR_PRIVATECOMPUTE`, `MIGRATION_TIMEOUT_MS = 60_000`) lets
+  non-PCC components migrate state into PCC storage. `PccSandboxManagerServiceImpl`
+  verifies that the bound service is not marked as a PCC component and sanitizes
+  returned extras through `PccBundleSanitizationUtil`.
+
+### 51.16.4 PCC Framework v2 Flags (`cp4a`)
+
+All six core v2 flags in
+`frameworks/base/core/java/android/app/privatecompute/flags/flags.aconfig` ship
+enabled (`READ_ONLY`) in `cp4a`:
+
+| Flag | Purpose |
+|------|---------|
+| `enable_pcc_framework_support_v2` | Enables v2 PCC framework checks, per-package `trusted-instrumented-clients`, and `BlobMetadata` gating |
+| `enable_pcc_assistant_egress` | Enables audited assistant egress validation, rate limiting, `EgressReceiverService`, and `EgressReminderHandler` |
+| `enable_pcc_auditability_updates` | Enables SQLite-backed `AuditLogDatabaseManager`, three audit states, `AuditLogDataEntry`, and user lifecycle hooks |
+| `implement_backoff_on_pcc_service_crash_v2` | Defers unbinding crashed PCC services (`TextClassificationManagerService`, `RemoteSearchUiService`, `RemoteContentSuggestionsService`, `HotwordDetectionConnection`) with backoff |
+| `pcc_caller_checks_changes` | Exposes `Process.areUidsForSameApplication()`, `getAppUidForPrivateComputeCoreUid()`, `getPrivateComputeCoreUidForAppUid()`, and `ApplicationInfo.pccUid` |
+| `pcc_permission_changes_v2` | Enables `usesPermissionFlags="privateComputeCoreOnly"` enforcement in `PermissionPolicy`, `PermissionService`, `AppOpsService`, and `PackageInfoUtils` |
+
+## 51.17 Try It
 
 ### Exercise 51-1: Inspect AppFunction Metadata in AppSearch
 
@@ -7324,9 +7516,15 @@ reverse-registered `IAiSealInternalService`. Android 17 QPR2 adds DMA buffer
 donation (`DonateMemoryBufferRequest`), while Chapter 56 covers the
 protected-VM machinery.
 
-**PersonalContext** (introduced in Android 17 r1) had its reference app under
-`packages/apps/PersonalContext/` emptied in Android 17 QPR2, while the platform
-`android.service.personalcontext` APIs and `PccSandboxManagerService` remain.
+**PersonalContext and Private Compute Core (PCC) v2** split responsibilities cleanly.
+In Android 17 QPR2, `PersonalContextManagerService` remains active in
+`system_server` with `AppBinderService`, `SurfaceEmbeddedInsightRenderer`, and
+`AttributionHandlerService`, even though Android 17 QPR2 emptied
+`packages/apps/PersonalContext/`. Beside it, **PCC Framework v2**
+(`PccSandboxManagerService` and `PccSandboxManagerServiceImpl`) adds SQLite-backed
+`AuditLogDatabaseManager` logging, screened `EgressReceiverService` assistant
+egress (`ContentProtectionHandler`, `AssistantQueryEgressRateLimiter`, and
+`EgressReminderHandler`), and `DataMigrationToPccService`.
 
 **ContentSafety** pairs a privileged broker (`ContentSafetyService`) with an
 isolated inference sandbox (`ContentSafetySandboxedService`), adding
@@ -7412,6 +7610,15 @@ gates, and with the system server mediating all cross-boundary communication.
 | `IAiSealSystemInternalService.aidl` | `frameworks/native/services/aisealhostservice/aidl/com/android/internal/aiseal/IAiSealSystemInternalService.aidl` |
 | `aisealhostservice.rc` | `frameworks/native/services/aisealhostservice/aisealhostservice.rc` |
 | `ContextUnderstanderService` (framework) | `frameworks/base/core/java/android/service/personalcontext/understander/ContextUnderstanderService.java` |
+| `PersonalContextManagerService` | `frameworks/base/services/core/java/com/android/server/personalcontext/PersonalContextManagerService.java` |
+| `AppBinderService` (PersonalContext) | `frameworks/base/services/core/java/com/android/server/personalcontext/AppBinderService.java` |
+| `AttributionHandlerService` | `frameworks/base/core/java/android/service/personalcontext/attribution/AttributionHandlerService.java` |
+| `PccSandboxManagerService` | `frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java` |
+| `PccSandboxManagerServiceImpl` | `frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerServiceImpl.java` |
+| `AuditLogDatabaseManager` | `frameworks/base/services/core/java/com/android/server/privatecompute/AuditLogDatabaseManager.java` |
+| `EgressReceiverService` | `frameworks/base/core/java/android/app/privatecompute/EgressReceiverService.java` |
+| `DataMigrationToPccService` | `frameworks/base/core/java/android/app/privatecompute/DataMigrationToPccService.java` |
+| `ContentCaptureProcessingService` | `frameworks/base/services/contentcapture/java/com/android/server/contentcapture/processing/ContentCaptureProcessingService.java` |
 | `ContentSafetyManager` | `frameworks/base/core/java/android/app/contentsafety/ContentSafetyManager.java` |
 | `ContentSafetyManagerService` | `frameworks/base/services/core/java/com/android/server/contentsafety/ContentSafetyManagerService.java` |
 

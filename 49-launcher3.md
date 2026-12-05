@@ -291,6 +291,24 @@ defines the binding contract:
 Model writes go through `ModelWriter`, obtained via `LauncherModel.getWriter()`.
 All database mutations happen on the model thread, ensuring consistency.
 
+When `bind_model_using_repository` (`aconfig/launcher.aconfig:473-477`, enabled in
+`cp3a`) is active, `LauncherModel.useModelRepositoryBinding()`
+(`src/com/android/launcher3/LauncherModel.kt:398-400`) switches binding to a
+reactive repository model. `Launcher` calls `mModel.activate()` instead of
+`addCallbacksAndLoad()`, and `ModelCallbacks.bindWorkspaceDataModel()`
+(`src/com/android/launcher3/Launcher.java:483-488`,
+`src/com/android/launcher3/ModelCallbacks.kt:78-112`) subscribes to
+`HomeScreenRepository.workspaceState`
+(`src/com/android/launcher3/model/repository/HomeScreenRepository.kt:37-57`) for
+`AddEvent`, `RemoveEvent`, `UpdateEvent`, and `FullRefresh` updates.
+
+Backup and restore state across model loading and widget rebinding lives in
+`RestoreStateManager`
+(`src/com/android/launcher3/provider/RestoreStateManager.kt:29-102`), active in
+`cp4a` restore workflows. It tracks `RESTORE_DEVICE`, `IS_RESTORE_DEFERRED`, and
+pending `APP_WIDGET_IDS` mappings for `LauncherBackupAgent.java:72`,
+`RestoreDbTask.kt:64`, and `RestoreAppWidgetIdsImpl.kt:40`.
+
 ### 49.1.7 State Machine
 
 `StateManager` is a generic state machine that drives animated transitions between
@@ -346,6 +364,19 @@ public class StateManager<S extends BaseState<S>, T extends StatefulContainer<S>
 State handlers (`StateHandler<S>[]`) are responsible for applying state-specific
 property changes. For example, `AllAppsTransitionController` adjusts the vertical
 position and alpha of the all-apps panel during transitions.
+
+The `packages/apps/Launcher3/protolog/` module wraps `ProtoLog` tracing behind
+static proxy classes registered under `QuickstepProtoLogGroup`
+(`protolog/src/com/android/quickstep/util/QuickstepProtoLogGroup.java:29-36`).
+`StateManagerProtoLogProxy`
+(`protolog/src/com/android/launcher3/util/StateManagerProtoLogProxy.java:33-36`)
+records state-manager transitions when `enable_state_manager_proto_log` (`cp3a`
+enabled) is active. `RecentsSurfaceProtoLogProxy`
+(`protolog/src/com/android/quickstep/util/RecentsSurfaceProtoLogProxy.java:42-46`)
+traces surface-hosted overview events under `enable_recents_window_proto_log`
+(`cp3a` enabled). `OverviewCommandHelperProtoLogProxy`
+(`protolog/src/com/android/launcher3/util/OverviewCommandHelperProtoLogProxy.java:32`)
+logs command-queue execution.
 
 ### 49.1.8 Dependency Injection with Dagger
 
@@ -577,6 +608,14 @@ public static final int DISPLAY_TASKBAR = 5;
 public static final int DISPLAY_SEARCH_RESULT = 6;
 public static final int DISPLAY_SEARCH_RESULT_SMALL = 7;
 ```
+
+Long-pressing an icon opens a popup container populated by
+`QuickstepLauncher.getSupportedShortcuts(...)`
+(`quickstep/src/com/android/launcher3/uioverrides/QuickstepLauncher.java:555-586`).
+When `android.security.Flags.appLockApis()` and `Flags.enableAppLockShortcut()`
+(`aconfig/launcher.aconfig:504-508`, enabled in `cp4a`) are true, it adds
+`APP_LOCK`, backed by `AppLockShortcut`
+(`src/com/android/launcher3/popup/AppLockShortcut.kt:41-180`).
 
 ### 49.2.5 Hotseat: The Bottom Row
 
@@ -1457,6 +1496,19 @@ the Jetpack Compose `TaskHeader` composable
 (`quickstep/src/com/android/quickstep/views/composable/TaskHeader.kt:68-86`) in a
 `ComposeView` instead.
 
+Within Overview, `TaskViewDragController`
+(`quickstep/src/com/android/quickstep/dragdrop/TaskViewDragController.kt:40-94`)
+handles intra-overview task drag-and-drop behind
+`enable_tasks_drag_and_drop_in_overview`
+(`aconfig/launcher_overview.aconfig:50`, enabled in `trunk_staging`).
+`DesktopTaskView`
+(`quickstep/src/com/android/quickstep/views/DesktopTaskView.kt:416-426,749-754`)
+attaches `recentsView.taskViewDragController` as its `OnDragListener` and calls
+`recentsView.startTaskDrag(...)` on task-content long press.
+`TaskViewDragController.startDrag(...)` builds a `ClipData` payload with the
+task ID and user handle and starts a system drag using
+`DesktopTaskDragShadowBuilder`.
+
 ### 49.5.6 Launcher State Transitions for Recents
 
 The `OVERVIEW` state is added by the Quickstep module:
@@ -1586,7 +1638,10 @@ whose `enableLauncherOverviewInWindow` and `enableFallbackOverviewInWindow`
 machinery described in section 49.6. The matching gesture handler is
 `RecentsSurfaceSwipeHandler`
 (`quickstep/src/com/android/quickstep/window/RecentsSurfaceSwipeHandler.java`),
-the surface-hosted counterpart to `AbsSwipeUpHandler`.
+the surface-hosted counterpart to `AbsSwipeUpHandler`. Surface state changes log
+through `RecentsSurfaceProtoLogProxy`
+(`protolog/src/com/android/quickstep/util/RecentsSurfaceProtoLogProxy.java:43-46`)
+when `enable_recents_window_proto_log` (`cp3a` enabled) is on.
 
 ### 49.5.9 Desktop App-Launch Transitions
 
@@ -1933,6 +1988,56 @@ sizing), mounts `AmbientCueContainer` in a `ComposeView` and binds
 `AmbientCueRepositoryImpl`
 (`quickstep/src/com/android/quickstep/cuebar/data/repository/AmbientCueRepositoryImpl.kt:114`).
 
+### 49.6.10 Taskbar Threading, Transitions, and Customization
+
+Four `cp3a` and `cp4a` flags modernize taskbar concurrency, animations, recent
+tasks, and container layout:
+
+- **Dedicated `@TaskbarUi` thread (`enable_taskbar_ui_thread`, `cp3a`)**:
+  `TaskbarUi`
+  (`modules/concurrent/src/com/android/launcher3/concurrent/annotations/TaskbarUi.kt:23-26`)
+  qualifies executors and coroutine dispatchers backed by
+  `Executors.getTaskbarUiThread()`
+  (`src/com/android/launcher3/util/Executors.java:87-88,140-142`). When
+  `enable_taskbar_ui_thread` (`aconfig/launcher.aconfig:287-291`) is true,
+  taskbar UI work runs on a dedicated `TASKBAR_UI_THREAD` instead of
+  `MAIN_EXECUTOR`. Cross-thread bridges reverse the hop: `TaskbarInteractor`
+  (`quickstep/src/com/android/launcher3/taskbar/TaskbarInteractor.kt:41-99`)
+  dispatches onto `getTaskbarUiThread()`, while `LauncherInteractor`
+  (`quickstep/src/com/android/launcher3/LauncherInteractor.kt:54`) posts
+  `QuickstepLauncher` calls onto `MAIN_EXECUTOR` (or `IMMEDIATE_EXECUTOR` when
+  disabled). Shared app-singleton state such as
+  `DesktopVisibilityController.displaysDesksConfigsMap`
+  (`quickstep/src/com/android/launcher3/statehandlers/DesktopVisibilityController.kt:255-264`)
+  synchronizes reads and writes under `enableTaskbarUiThread()`.
+- **`TransitionManager`-based animations (`enable_taskbar_transition_manager`,
+  `cp4a`)**: `TaskbarViewController`
+  (`quickstep/src/com/android/launcher3/taskbar/TaskbarViewController.java:492-495,657-660,1064-1066,1605-1662`)
+  replaces `LayoutTransition` factories with `TaskbarTransitionProvider`
+  (`quickstep/src/com/android/launcher3/taskbar/TaskbarTransitionProvider.kt:49-92`)
+  and `TransitionManager.beginDelayedTransition(...)`. It skips pinning
+  X-translation updates while `mIsTransitionRunning` is true and cancels active
+  transitions in `onDestroy()`.
+- **Recent apps in taskbar (`enable_recents_in_taskbar`, `cp3a`)**:
+  `TaskbarRecentAppsController`
+  (`quickstep/src/com/android/launcher3/taskbar/TaskbarRecentAppsController.kt:91,527-529`)
+  and `TaskbarFeatureEvaluator`
+  (`quickstep/src/com/android/launcher3/taskbar/customization/TaskbarFeatureEvaluator.kt:62-63`)
+  read `com.android.systemui.shared.Flags.enableRecentsInTaskbar()`. When enabled,
+  the taskbar displays recent tasks outside desktop mode and cancels pending
+  icon requests during `fetchIcons()`. `QuickstepTransitionManager.java:2218` and
+  `DeviceProfile.kt:483` also adjust animations and spacing for taskbar recents.
+- **Taskbar customization framework (`enable_taskbar_customization`, `cp3a`)**:
+  The `taskbar/customization/` package
+  (`aconfig/launcher.aconfig:68-72`) defines `CustomizableTaskbarView`
+  (`quickstep/src/com/android/launcher3/taskbar/customization/CustomizableTaskbarView.kt:29-40`),
+  `TaskbarContainers` (`TaskbarContainers.kt:20-27`), and
+  `TaskbarIconContainersCoordinator`
+  (`TaskbarIconContainersCoordinator.kt:25-74`). The coordinator uses a priority
+  queue over `TaskbarRecentsAppsIconContainer` and
+  `TaskbarPinnedAppIconContainer` to assign overflowing icon counts per
+  container.
+
 ---
 
 ## 49.7 Search Integration
@@ -2078,6 +2183,14 @@ the `AllAppsSearchUiDelegate` interface, which controls:
 
 The `qsb/` package provides the Quick Search Bar integration on the workspace,
 which is a separate search entry point that typically launches Google Search.
+
+To resolve the active on-device search engine, `Modules.provideSearchRoleApi()`
+(`quickstep/src/com/android/launcher3/dagger/Modules.kt:288-294`) checks
+`Flags.useSearchRoleForOse()` (`aconfig/launcher.aconfig:933-937`, enabled in
+`cp4a`). When enabled, Dagger provides `SearchRoleApiImpl`
+(`src/com/android/launcher3/qsb/SearchRoleApi.kt:90-130`), which queries
+`RoleManager.ROLE_SEARCH_ENGINE` and `SearchManager`, instead of
+`SecureSettingsRoleApiImpl` (which reads `Settings.Secure`).
 
 ### 49.7.7 App Prediction and the AppPredictionService
 
@@ -2573,6 +2686,21 @@ fades Launcher's `dragLayer` and `workspace` during entry and exit animations.
 (`src/com/android/launcher3/organizer/ui/view/WorkspacePreviewLoader.kt:30-59`)
 captures each `CellLayout` page into a hardware `RenderNode` on the UI
 coroutine context.
+
+`OrganizerActivity` (`OrganizerActivity.kt:89,114`) drives window blur and dim
+through `BlurController`
+(`src/com/android/launcher3/organizer/ui/view/BlurController.kt:28-90`). Calling
+`Window.setBackgroundBlurRadius()` on every animation frame triggers synchronous
+120 Hz `ViewRootImpl.relayoutWindow` Binder IPCs and causes wallpaper flashes.
+Instead, `BlurController` acquires a `BackgroundBlurDrawable` from
+`decorView.viewRootImpl?.createBackgroundBlurDrawable()`.
+It layers that drawable behind a dim drawable and updates blur radius and alpha
+directly on VSYNC via `updateBlurAndDim(progress)`. Elsewhere in Launcher3,
+`BlurBackgroundHelper.isHomescreenBlurFlagEnabled()`
+(`src/com/android/launcher3/util/BlurBackgroundHelper.kt:73-74`) gates broader
+home-screen blur behind `blur_on_more_surfaces`
+(`aconfig/launcher.aconfig:404-408`, enabled in `cp3a`) and
+`config_enableBlurExpansion`.
 
 #### Home Organizer Flow and Signal Pipeline
 
@@ -3081,6 +3209,17 @@ All paths relative to `packages/apps/Launcher3/` unless prefixed otherwise:
 | BubbleTextView | `src/com/android/launcher3/BubbleTextView.java` |
 | Hotseat | `src/com/android/launcher3/Hotseat.java` |
 | LauncherModel | `src/com/android/launcher3/LauncherModel.kt` |
+| HomeScreenRepository | `src/com/android/launcher3/model/repository/HomeScreenRepository.kt` |
+| RestoreStateManager | `src/com/android/launcher3/provider/RestoreStateManager.kt` |
+| StateManagerProtoLogProxy | `protolog/src/com/android/launcher3/util/StateManagerProtoLogProxy.java` |
+| RecentsSurfaceProtoLogProxy | `protolog/src/com/android/quickstep/util/RecentsSurfaceProtoLogProxy.java` |
+| AppLockShortcut | `src/com/android/launcher3/popup/AppLockShortcut.kt` |
+| SearchRoleApi | `src/com/android/launcher3/qsb/SearchRoleApi.kt` |
+| BlurController | `src/com/android/launcher3/organizer/ui/view/BlurController.kt` |
+| TaskViewDragController | `quickstep/src/com/android/quickstep/dragdrop/TaskViewDragController.kt` |
+| TaskbarUi annotation | `modules/concurrent/src/com/android/launcher3/concurrent/annotations/TaskbarUi.kt` |
+| TaskbarTransitionProvider | `quickstep/src/com/android/launcher3/taskbar/TaskbarTransitionProvider.kt` |
+| TaskbarIconContainersCoordinator | `quickstep/src/com/android/launcher3/taskbar/customization/TaskbarIconContainersCoordinator.kt` |
 | LauncherAppState | `src/com/android/launcher3/LauncherAppState.kt` |
 | InvariantDeviceProfile | `src/com/android/launcher3/InvariantDeviceProfile.java` |
 | DeviceProfile | `src/com/android/launcher3/DeviceProfile.kt` |

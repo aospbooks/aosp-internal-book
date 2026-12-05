@@ -2841,6 +2841,32 @@ syscall emulation for both across Berberis's syscall tables.
 variables via `MangleGuestEnvp` before calling host `__NR_execveat`.  This
 prevents guest library paths from polluting the host loader environment.
 
+### 19.10.6  Native Zygote (`zygote_next`) `libnativebridge` Wiring
+
+Android 17 QPR2 wires `instruction_set` selection and `libnativebridge`
+initialization into the Rust native zygote (`system/zygote/`, see Chapter 18,
+section 18.12).  The FlatBuffers schema in
+`system/zygote/zygote-messages/schemas/messages.fbs` adds an optional
+`instruction_set: string` field to `SpawnAndroidNative` (line 29),
+`SpawnSubspeciesAndroidNative` (line 49), and `SpawnAndroidManaged` (line 60).
+
+On the framework side, `NativeZygoteProcess`
+(`frameworks/base/core/java/android/os/NativeZygoteProcess.java`, lines 106-130
+and 151-188) passes `instructionSet` through JNI
+(`frameworks/base/core/jni/android_os_NativeZygoteProcess.cpp`, lines 152-165
+and 204-235) into the FlatBuffer `Parcel`.  In
+`system/zygote/species/android-native/src/lib.rs`, both `AndroidNative::gestate()`
+(lines 170-178) and `AndroidNativeSubspecies::speciate()` (lines 411-423)
+extract `instruction_set` and `app_data_dir` from `SpawnPayload` and pass them
+to `app_process_init()`.
+
+Inside `frameworks/base/libs/native_activity_thread/src/lib.rs` (lines 72-99),
+`app_process_init()` calls `pre_initialize_native_bridge(instruction_set,
+app_data_dir)` and `initialize_native_bridge(instruction_set)`.  Those helpers
+(`library_loader/native_bridge.rs`, lines 66-115) check `NeedsNativeBridge()`
+and drive `PreInitializeNativeBridge()` and `InitializeNativeBridge()` when
+`ro.dalvik.vm.native.bridge` is active.
+
 ---
 
 ## 19.11  Try It
@@ -3127,3 +3153,6 @@ syscall emulation is implemented but which has no translator tiers yet.
 | `frameworks/libs/native_bridge_support/native_bridge_support.mk` | Guest library manifest (including `libandroid_native_denylist`) |
 | `frameworks/libs/binary_translation/enable_riscv64_to_x86_64.mk` | Product configuration |
 | `build/soong/cc/config/riscv64_device.go` | RISC-V toolchain |
+| `system/zygote/zygote-messages/schemas/messages.fbs` | FlatBuffers `instruction_set` fields for `zygote_next` |
+| `system/zygote/species/android-native/src/lib.rs` | `AndroidNative` species `app_process_init` and `libnativebridge` wiring |
+| `frameworks/base/libs/native_activity_thread/src/lib.rs` | Native process initialization and `libnativebridge` setup |

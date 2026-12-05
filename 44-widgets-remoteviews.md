@@ -2395,6 +2395,68 @@ flowchart TD
     XR --> EXT["Custom / XR RemoteCompose Renderer"]
 ```
 
+### 44.12.5 RemoteCompose Loom Pattern and Macro Expansion
+
+RemoteCompose adds the **Loom** macro expansion engine under
+`frameworks/base/core/java/com/android/internal/widget/remotecompose/core/operations/loom/`.
+`Operations.java` (`Operations.java:336-340,522-526`) registers five v7 opcodes for reusable
+pattern templates and loops:
+
+- **`MACRO_FOR_EACH` (244)**: `PatternForEach` expands a template body once per item in an
+    `ArrayAccess` collection (`PatternForEach.java:31-112`).
+- **`MACRO_DEFINE` (246)**: `PatternDefine` defines a parameterized pattern template with
+    an ID, parameter IDs, and body (`PatternDefine.java:31-180`).
+- **`MACRO_CALL` (247)**: `PatternInflation` invokes a named or ID-referenced macro with
+    argument IDs (`PatternInflation.java:33-212`).
+- **`MACRO_ARGUMENT` (248)**: `PatternArgument` inserts the matching operation-block argument
+    during expansion (`PatternArgument.java:29-50`).
+- **`MACRO_BLOCK` (249)**: `PatternBlock` wraps an operation-block argument passed inside a
+    `MACRO_CALL` (`PatternBlock.java:30-46`).
+
+`CoreDocument` owns `mLoomManager` (`CoreDocument.java:1209`). After `nestContainers()`
+runs in `initFromBuffer()`, `CoreDocument` calls `expandMacros(mOperations)`
+(`CoreDocument.java:1232-1237,1334`). That method initializes `mRemoteComposeState`,
+collects data collections via `collectCollections()`, runs `mLoomManager.expandAll()`, and
+re-nests the expanded operations.
+
+`LoomManager` (`LoomManager.java:32-124`) indexes `PatternDefine` definitions by integer ID
+and by string name. Callers can pre-load macro buffers with `addMacroFromBuffer()`
+(`LoomManager.java:66-75`) and enable fallback error handling with `setSafeMode(true)`
+(`LoomManager.java:78-80`). During expansion, `resolve()` (`LoomManager.java:114-123`)
+looks up each `PatternInflation` target by ID or by document text name.
+
+When `PatternDefine.materialize()` runs (`PatternDefine.java:138-155`), it captures raw
+template bytes via `LoomManager.getMacroBuffer()`. It then registers the definition on
+`LoomManager`, notifies `document.onMacroFound()`, and omits itself from the output list.
+When `PatternInflation.materialize()` runs (`PatternInflation.java:58-111`), it resolves
+the definition and forks `RemapContext` with `withInsideMacro(true)`. It binds each
+parameter ID to the call's argument ID, records `PatternBlock` arguments, inflates the
+body, and expands nested macros recursively.
+
+`ExpansionContext` (`ExpansionContext.java:32-225`) tracks the document, `RemapContext`,
+parameter blocks, safe-mode flag, and expansion depth. Its `expandRecursive()` loop caps
+nesting at `MAX_EXPANSION_DEPTH` (`64`), throwing a `RuntimeException` or emitting a
+`DebugMessage` in safe mode (`ExpansionContext.java:119-157`). `inflateBody()`
+(`ExpansionContext.java:212-224`) inflates raw template bytes through a temporary
+`RemoteComposeBuffer` using the forked `RemapContext` and nests its containers.
+
+To prevent ID collisions across repeated macro calls, `RemoteComposeBuffer.inflateFromBuffer()`
+wraps its `WireBuffer` via `ctx.wrap(mBuffer)` (`RemoteComposeBuffer.java:1033-1077`).
+Outside macro expansion, `RemapContext.identity()` returns the raw buffer unchanged
+(`RemapContext.java:66-91`). Inside macro expansion, `LoomWireBuffer`
+(`LoomWireBuffer.java:26-58`) delegates `declareId()`, `readId()`, `readNanId()`, and
+`readLongNanId()` to `RemapContext`.
+
+`RemapContext` (`RemapContext.java:55-263`) shares its ID map with copy-on-write via
+`fork()` and enforces a three-tier remapping policy (`RemapContext.java:221-256`):
+
+- **Tier 1 (System Globals, `0..41`)**: `Utils.isSystemGlobal()` IDs keep fixed document
+    meanings and are never remapped.
+- **Tier 2 (Macro-Local IDs, `0x4000..0x4FFF`)**: `Utils.isMacroLocal()` IDs receive a
+    fresh ID from `CoreDocument.getNextId()` unless already bound.
+- **Regular IDs**: When `mIsInsideMacro` is true, non-global ID declarations also allocate
+    fresh IDs so macro internals do not collide.
+
 ---
 
 ## 44.13 Try It: Build a Custom Widget
@@ -2819,6 +2881,12 @@ The key takeaways:
 | `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/CoreDocument.java` | RemoteCompose document model |
 | `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/Operations.java` | RemoteCompose operations registry |
 | `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/WireBuffer.java` | RemoteCompose wire format |
+| `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/operations/loom/LoomManager.java` | Loom pattern registry and expansion entry point |
+| `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/operations/loom/PatternDefine.java` | Loom `MACRO_DEFINE` pattern template operation |
+| `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/operations/loom/PatternInflation.java` | Loom `MACRO_CALL` pattern invocation and inflation |
+| `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/operations/loom/ExpansionContext.java` | Recursive macro materialization and depth guard |
+| `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/operations/loom/RemapContext.java` | Three-tier ID remapping and copy-on-write scoping |
+| `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/operations/loom/LoomWireBuffer.java` | Remapping `WireBuffer` wrapper for Loom inflation |
 | `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/PaintContext.java` | RemoteCompose paint context |
 | `frameworks/base/core/java/com/android/internal/widget/remotecompose/player/RemoteComposePlayer.java` | RemoteCompose player |
 | `frameworks/base/core/java/com/android/internal/widget/remotecompose/player/RemoteDocument.java` | RemoteCompose document loader |

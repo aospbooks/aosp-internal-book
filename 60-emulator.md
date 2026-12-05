@@ -3650,6 +3650,15 @@ extended target:
     `memshare_launcher` delegates console and log redirection to `virtmgr`
     (`custom_vm/launcher/src/main_vendor.rs:203`, `main_system.rs:216`).
 
+    For HwCrypto buffer sharing,
+    `device/generic/trusty/custom_vm/memshare_vm/aidl/android/trusty/hwcrypto/android/hardware/security/see/hwcrypto/ext/IMemShareContext.aidl:20-23`
+    defines the `IMemShareContext` binder extension. Its `createContext()` method
+    accepts `input_token`, `input_size`, `output_token`, and `output_size` and
+    returns an `ICryptoOperationContext`. Clients obtain `IMemShareContext` via
+    `AIBinder_getExtension()` on `IHwCryptoKey/drm`, pass portable tokens from
+    `IMemoryBufferShare/hwcrypto`, and submit `CryptoOperationSet` commands to
+    `IHwCryptoOperations` (`hwcrypto_memshare_test.cpp:74-101,162-217`).
+
 - **`qemu_trusty_extended_arm64` and hermetic TEE APEXes**:
   `device/generic/trusty/trusty_extended/qemu_trusty_extended_arm64.mk:15-108`
   adds a target combining `qemu_trusty_base.mk`, AVF
@@ -3657,9 +3666,47 @@ extended target:
   `PRODUCT_BUILD_PVMFW_IMAGE := true`, `drm_hwcomposer`, `minigbm`, and
   `vulkan.pastel` (`ro.hardware.egl=angle`).
 
-    `device/generic/trusty/apex/` makes KeyMint, Gatekeeper, and HwCrypto
-    APEXes and init scripts hermetic. `qemu_trusty_base.mk:208-210` also adds
-    `ENABLE_WV_VM_DECRYPTION` for `widevine-vm` decryption builds.
+    `device/generic/trusty/apex/` migrates Gatekeeper, KeyMint, and HwCrypto
+    `trusty_tee` services into hermetic vendor APEXes. Each APEX packages its
+    `.rc` file as an `installable: false` `prebuilt_etc` module in `prebuilts`
+    and launches its daemon from `/apex/<apex>/bin/hw/`. Gatekeeper ships in
+    `com.android.hardware.gatekeeper.trusty_tee`
+    (`com.android.hardware.gatekeeper/Android.bp:30-44`), KeyMint ships in
+    `com.android.hardware.keymint.trusty_tee` and `.cpp`
+    (`com.android.hardware.keymint/Android.bp:34-66`), and HwCrypto ships
+    shared-secret variants under
+    `com.android.hardware.security.see.hwcrypto/Android.bp:30-67`.
+    `qemu_trusty_base.mk:208-210` also adds `ENABLE_WV_VM_DECRYPTION` for
+    `widevine-vm` decryption builds.
+
+### 60.9.6 Automotive Emulator (`device/generic/car`) Parity
+
+`device/generic/car/` aligns its Android Automotive OS emulator targets with the
+Android 17 QPR2 virtual-device stack across three areas:
+
+- **VHAL `vsock` transport (`EmulatorVsockComm`)**:
+  `device/generic/car/emulator/Conn/VsockComm/Android.bp:19-36` defines the
+  vendor `EmulatorVsockComm` library (`VsockComm.cpp:32`), which connects to
+  `VMADDR_CID_HOST` on default port `5000` over `AF_VSOCK`. `VehicleEmulator`
+  links `EmulatorVsockComm` (`vhal_aidl/VehicleEmulator/Android.bp:32`) and
+  starts `VsockComm` alongside `PipeComm` when `hal->isInQemu()` is true
+  (`VehicleEmulator.cpp:52-59`).
+
+- **`SampleRearViewService` RRO**:
+  `device/generic/car/emulator/rro_overlays/SampleRearViewServiceOverlay/Android.bp:19-25`
+  defines `SampleRearViewServiceOverlayEmulator` (`product_specific: true`),
+  included by `car_emulator_product.mk:26`. Its manifest targets
+  `com.google.android.car.samplerearviewservice` (`AndroidManifest.xml:16-20`,
+  priority `5000`, `android:isStatic="true"`) and sets
+  `config_defaultRearViewServiceEnabled` to `true` (`res/values/config.xml:17`).
+
+- **5.0 GB `super` partition on `emulator_car64`**:
+  `device/generic/car/emulator_car64_x86_64/BoardConfig.mk:27-31` and
+  `device/generic/car/emulator_car64_arm64/BoardConfig.mk:27-31` (plus their
+  `*_16k` variants) expand the partition container. They set
+  `BOARD_SUPER_PARTITION_SIZE := 5377097728` and
+  `BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE = 5368709120` (5.0 GB) to fit the
+  larger system and vendor images.
 
 ---
 
@@ -4210,3 +4257,6 @@ physical device or in the emulator.
 | `tools/netsim/next/README.md` | Rust `netsim-next` daemon and CLI overview (QPR2) |
 | `device/generic/trusty/BoardConfigCommon.mk` | QEMU Trusty 6.18 GKI board config (QPR2) |
 | `device/generic/trusty/trusty_extended/qemu_trusty_extended_arm64.mk` | Extended QEMU Trusty + AVF target (QPR2) |
+| `device/generic/trusty/custom_vm/memshare_vm/aidl/android/trusty/hwcrypto/android/hardware/security/see/hwcrypto/ext/IMemShareContext.aidl` | `memshare_vm` HwCrypto context extension (QPR2) |
+| `device/generic/car/emulator/Conn/VsockComm/Android.bp` | Automotive emulator `AF_VSOCK` VHAL transport (QPR2) |
+| `device/generic/car/emulator_car64_x86_64/BoardConfig.mk` | Automotive `emulator_car64` 5.0 GB `super` config |

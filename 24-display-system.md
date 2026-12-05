@@ -1451,6 +1451,20 @@ disconnect events are distinct from add and remove. A display can be
 physically connected (and reported to apps that opted in) before the system
 decides to enable a `LogicalDisplay` for it.
 
+To centralize this event diffing, Android adds `LogicalDisplayEventController`
+(`frameworks/base/services/core/java/com/android/server/display/LogicalDisplayEventController.java:53-410`),
+gated by `logical_display_event_controller_enabled`
+(`display_flags.aconfig:280`, enabled read-only in `cp3a`).
+`LogicalDisplayMapper.updateLogicalDisplaysLocked()`
+(`LogicalDisplayMapper.java:910-915,1131-1183`) delegates display state diffing
+to `updateLogicalDisplayStateLocked()`
+(`LogicalDisplayEventController.java:222-304`) and group diffing to
+`updateDisplayGroupStateLocked()` (`:307-323`). The controller tracks
+`UPDATE_STATE_NEW`, `UPDATE_STATE_TRANSITION`, and `UPDATE_STATE_UPDATED` per
+display. Then `sendPendingEventsLocked()` (`:326-353`) fires
+`onDisplaysChangedLocked()` for `DISPLAYS_CHANGED_LISTENER_EVENT_MASK` changes
+and orders logical-display and group callbacks sequentially.
+
 ### 24.5.4 BookStyleDeviceStatePolicy
 
 For book-style foldables (where the fold axis is vertical, like a book),
@@ -2502,6 +2516,12 @@ final SparseArray<Pair<IVirtualDevice, DisplayWindowPolicyController>>
         mDisplayWindowPolicyControllers = new SparseArray<>();
 ```
 
+When `virtual_displays_connected_displays_in_dms` and
+`virtual_displays_support_desktop_mode` are enabled, virtual displays that
+support content-mode switching bypass `VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP`
+in `DisplayManagerService` (`DisplayManagerService.java:2295-2297`; see
+Section 24.12.4).
+
 ### 24.9.7 WifiDisplayAdapter and Miracast
 
 `WifiDisplayAdapter` manages Wi-Fi Display (Miracast) connections:
@@ -3038,6 +3058,29 @@ with `R.integer.config_autoBrightnessShortTermModelQueueMaxPoints`
 prepares the short-term model configuration for multi-point user adjustments,
 though `AutomaticBrightnessController` does not yet consume it in r2.
 
+**Plugin brightness and HDR overrides** expose two plugin hooks in `cp4a`
+(`enable_hdr_override_plugin_type` at `display_flags.aconfig:114` and
+`enable_max_brightness_cap_override_plugin_type` at `:122`, both enabled
+read-only). `PluginManager.Injector.getEnabledPluginTypes()`
+(`frameworks/base/services/core/java/com/android/server/display/plugin/PluginManager.java:126-135`)
+registers `PluginType.HDR_BOOST_OVERRIDE` and
+`PluginType.MAX_BRIGHTNESS_CAP_OVERRIDE`. `HdrBrightnessModifier`
+(`HdrBrightnessModifier.java:631-639`) subscribes to HDR boost overrides, while
+`BrightnessPluginModifier` (`BrightnessPluginModifier.java:180-189`) and
+`HighBrightnessModeController.Injector.isMaxBrightnessCapOverridePluginTypeEnabled()`
+(`HighBrightnessModeController.java:565-567`) apply max-brightness cap
+overrides.
+
+**Window brightness units** add `WindowManager.LayoutParams.screenBrightnessUnit`
+(`frameworks/base/core/java/android/view/WindowManager.java:4271-4274`), gated
+by `layout_params_brightness_unit` (`display_flags.aconfig:5`, enabled read-only
+in `cp4a`). It defaults to `DisplayManager.BRIGHTNESS_UNIT_RAW`
+(`DisplayManager.java:835-836`). `RootWindowContainer`
+(`frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java:976-984`)
+forwards the unit inside `DisplayBrightnessOverrideRequest`.
+`DisplayManagerService.getBrightnessByUnit()` (`DisplayManagerService.java:6854-6855`)
+returns raw brightness directly when `BRIGHTNESS_UNIT_RAW` is requested.
+
 ### 24.11.4 Always-On Display (AOD)
 
 AOD support requires coordination between `DisplayPowerController`,
@@ -3145,6 +3188,16 @@ The ramp skipping logic (`RAMP_STATE_SKIP_INITIAL`,
 `RAMP_STATE_SKIP_AUTOBRIGHT`) allows the initial brightness set on
 screen-on to be applied instantly without animation. This avoids a visible
 brightness ramp when the screen turns on.
+
+Under `smart_adaptive_brightness` (`display_flags.aconfig:228`, enabled
+read-only in `cp3a`), ramp limits also scale with ambient light jumps.
+`DisplayDeviceConfig.loadAutoBrightnessLuxDeltaToRampLimits()`
+(`DisplayDeviceConfig.java:1947-1981`) builds `mLuxDeltaToRampIncreaseMaxMillis`
+and `mLuxDeltaToRampDecreaseMaxMillis` linear splines from
+`LuxDeltaRampLimitPoint` entries. `DisplayPowerController.setAnimatorConfig()`
+(`DisplayPowerController.java:1221-1232`) passes those splines to
+`RampAnimator.setAnimationTarget()` (`RampAnimator.java:128-138`), which
+interpolates per-transition caps from the lux delta.
 
 ### 24.11.9 High Brightness Mode (HBM)
 
@@ -3287,14 +3340,30 @@ graph TD
 `DisplayTopologyCoordinator`
 (`frameworks/base/services/core/java/com/android/server/display/DisplayTopologyCoordinator.java`)
 maintains the live topology and reacts to display add, change, and remove
-events. The `DisplayTopologyStore` interface abstracts persistence, and its
-Android 17 implementation is `DisplayTopologyXmlStore`. The XML store
-writes a per-user `display_topology.xml` under the credential-encrypted system
-directory (`Environment.getDataSystemCeDirectory(userId)`). It keeps an ordered
-most-recently-used list of remembered topologies. It batches writes with a
-reorder threshold (`MIN_REORDER_WHICH_TRIGGERS_PERSISTENCE = 10`), so that minor
-re-orderings do not thrash the disk. It also reads immutable vendor and product
-topology files shipped under the device's etc display-config directory.
+events. It delegates persistence to `DisplayTopologyStoreManager`
+(`frameworks/base/services/core/java/com/android/server/display/DisplayTopologyStoreManager.java:37-55`),
+which orchestrates a four-tier `DisplayTopologyStore` hierarchy backed by
+`DisplayTopologyXmlStore`:
+
+- **Vendor and product stores**: Immutable stores reading pre-defined files
+  under `etc/displayconfig/` in `Environment.getVendorDirectory()` and
+  `Environment.getProductDirectory()` (`:54-64`). `saveTopology()` refuses to
+  overwrite topologies defined in these stores (`:110-113`).
+- **System store**: A mutable store under `Environment.getDataSystemDirectory()`
+  (`:66-69,96-101`), gated by `last_used_topologies_store`
+  (`display_flags.aconfig:48`, enabled read-only in `cp4a`). It caches the most
+  recently used topologies for the login screen, new users, and headless system
+  users. For `USER_SYSTEM` in headless mode, `shouldUseUserStore()` (`:225-228`)
+  skips the user store.
+- **User store**: A mutable per-user store under
+  `Environment.getDataSystemCeDirectory(userId)` (`:50-52`). It batches writes
+  using `MIN_REORDER_WHICH_TRIGGERS_PERSISTENCE = 10` so minor reorderings do
+  not thrash flash storage.
+
+`restoreTopology()` (`DisplayTopologyStoreManager.java:131-155`) checks the
+user, system, vendor, and product stores in order. When a user misses and falls
+back to the system store, it copies that topology into the user store
+(`:140-147`; `DisplayTopologyCoordinator.java:252-269`).
 
 `InputManager` receives `DisplayTopologyGraph` updates through
 `InputReader::onDisplayTopologyChanged()`
@@ -3331,6 +3400,17 @@ gates external displays on thermal headroom. It registers a
 it calls `disableExternalDisplays()`. Then it emits `EVENT_DISPLAY_CONNECTED` to
 notify the rest of the system. Usage telemetry (mirroring, extended,
 presentation) flows through `ExternalDisplayStatsService`.
+
+Connected-display content mode also covers capable virtual displays behind
+`virtual_displays_connected_displays_in_dms` (`display_flags.aconfig:189`,
+enabled read-only in `cp4a`). When `Flags.virtualDisplaysSupportDesktopMode()`
+and `Flags.virtualDisplaysConnectedDisplaysInDms()` are both true,
+`DisplayManagerService.createVirtualDisplayInternal()`
+(`DisplayManagerService.java:2295-2297`) omits `VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP`
+for displays with `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH` so
+`DisplayGroupAllocator` assigns them. `updateMirrorBuiltInDisplaySettingLocked()`
+(`DisplayManagerService.java:1479-1482`) also triggers
+`mLogicalDisplayMapper.updateLogicalDisplaysLocked()` when capability changes.
 
 ### 24.12.5 Wireless Connected Displays Stack (Scaffolded)
 
@@ -3545,6 +3625,21 @@ prefer the display capable of the highest peak frame rate. The legacy HIDL power
 path was removed from SurfaceFlinger. Follower (secondary) displays gain their
 own refresh-rate selection and back-pressure handling so that a slow external
 panel cannot stall the pacesetter.
+
+On the framework side, `LocalDisplayAdapter` coordinates batch mode changes with
+`ModeRequestManager` (`ModeRequestManager.java:49`). When
+`atomic_mode_set_aggregation_enabled` (`display_flags.aconfig:270`, enabled
+read-only in `cp3a`), `Flags.modesetMultiDisplay()`, and
+`SurfaceControl.getMultiDisplayModeSetSupport()` are true,
+`setDesiredDisplayModeSpecsLocked()` (`LocalDisplayAdapter.java:1243-1249`)
+consults `ModeRequestManager.shouldPostponeModeSpecsUpdate()`
+(`ModeRequestManager.java:908-927`) to hold individual specs until the batch
+completes. In `updateActiveModeAndFrameOverrideChangedLocked()`
+(`LocalDisplayAdapter.java:1366-1373`), if SurfaceFlinger reports an unmapped
+`activeSfModeId` (`mActiveModeId == INVALID_MODE_ID`),
+`enable_display_resolution_recovery` (`display_flags.aconfig:347`, enabled
+read-only in `cp4a`) triggers `refreshDisplayPropertiesLocked()` (`:1642-1663`)
+to re-fetch `DynamicDisplayInfo` and `DesiredDisplayModeSpecs`.
 
 ## Try It
 

@@ -1986,7 +1986,7 @@ flow described in section 41.6 is the preferred path. In this flow, identity doc
 move through the same `CredentialManager` path. This is done using a provider-defined type string
 (`"com.credman.IdentityCredential"`) and the `CredentialDescriptionRegistry`. App code
 that targets digital identity should use the Credential Manager registry path rather than
-the deprecated standalone API.
+the deprecated standalone API. Section 41.9.4 covers the formal `@Deprecated` API rollout in QPR2.
 
 ---
 
@@ -2144,6 +2144,25 @@ documented in `BiometricPrompt.java:449-454`, the purpose is a cosmetic hint for
 prompt copy (such as guiding the user "to pay" instead of "to authenticate"). It does
 not change cryptographic or authenticator-strength guarantees configured by
 `setAllowedAuthenticators()`.
+
+### 41.9.4 Formal Deprecation of `android.security.identity`
+
+Android 17 QPR2 formally deprecates the legacy `android.security.identity` package behind
+`android.security.identity.api_deprecation` (`frameworks/base/identity/identity.aconfig:5`).
+This flag is `ENABLED` (`READ_ONLY`) in `cp4a`.
+In `frameworks/base/core/api/current.txt:43612-43808`, the package carries 142 `@Deprecated`
+API entries, including 129 declarations newly gated by
+`@FlaggedApi("android.security.identity.api_deprecation")`.
+The remaining 13 entries are pre-existing `@Deprecated` `STATUS_*` constants on
+`CredentialDataResult.Entries` and `ResultData`.
+
+For example, `IdentityCredentialStore`
+(`frameworks/base/identity/java/android/security/identity/IdentityCredentialStore.java:90-92`)
+marks the store class with `@FlaggedApi(Flags.FLAG_API_DEPRECATION)` and `@Deprecated`.
+Its deprecation notice (`IdentityCredentialStore.java:88`) directs low-level key operations
+to `java.security.KeyStore` with the Android hardware-backed keystore.
+For app-facing digital documents, apps should migrate from `IdentityCredentialStore` to
+Credential Manager and `CredentialDescriptionRegistry` (sections 41.6 and 41.8.5).
 
 ---
 

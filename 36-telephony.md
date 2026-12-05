@@ -1526,6 +1526,23 @@ The PIN is stored encrypted in memory and automatically supplied to the SIM
 after a reboot. As a result, the device can reconnect to the network without user
 intervention.  This is critical for devices that receive OTA updates overnight.
 
+Android also supports automatic SIM PIN management with carrier-preset PIN
+lookup. `SubscriptionManagerService.getCarrierPresetSimPin()`
+(`frameworks/opt/telephony/src/java/com/android/internal/telephony/subscription/SubscriptionManagerService.java:6801-6832`)
+enforces `READ_PRIVILEGED_PHONE_STATE` and queries `CarrierPresetPinDatabase`
+(`CarrierPresetPinDatabase.java:51-108`) by `carrierId`. The database reads the
+config-updater file before falling back to `R.xml.carrier_pins` and returns the
+PIN asynchronously over `ICarrierPresetSimPinCallback.aidl`
+(`frameworks/base/telephony/java/com/android/internal/telephony/ICarrierPresetSimPinCallback.aidl:20-22`).
+
+Behind `android.security.sim_pin_auto_management_additions` (enabled and
+`READ_ONLY` in `cp4a`), `TelephonyManager.unenrollSimFromAutoPinManagement()`
+(`TelephonyManager.java:20249-20255`) accepts an explicit new PIN, and
+`SimAutoPinManagementException` includes `attemptsRemaining`. Behind
+`android.security.enable_auto_sim_pin_ui` (enabled and `READ_ONLY` in `cp4a`),
+Settings exposes the automatic SIM protection toggle and queries
+`SubscriptionManager.getCarrierPresetSimPin()`.
+
 ### 36.3.13 Carrier Restriction (SIM Lock)
 
 The `IRadioSim` HAL supports carrier restrictions (SIM locking):
@@ -2168,6 +2185,20 @@ public class ProvisioningManager {
 }
 ```
 
+`ImsNrSaModeHandler`
+(`frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsNrSaModeHandler.java:443-456, 571-576, 651-665`)
+uses VoNR provisioning status to control 5G NR SA availability. Behind
+`com.android.internal.telephony.flags.enable_vonr_provisioning_status` (enabled
+and `READ_ONLY` in `cp4a`), `setNrSaDisablePolicy()` (`ImsNrSaModeHandler.java:446`)
+enables tracking when carrier config sets
+`NR_SA_DISABLE_POLICY_VONR_UNPROVISIONED`. It queries `ProvisioningManager` for `CAPABILITY_TYPE_VOICE` over
+`REGISTRATION_TECH_NR` and registers `FeatureProvisioningCallback`. Whenever
+VoNR lacks provisioning on a voice-capable device, it disables NR SA. For
+`NR_SA_DISABLE_POLICY_WFC_ESTABLISHED_WHEN_VONR_DISABLED`, it queries the modem's
+`isVoNrEnabled()` asynchronously (`ImsNrSaModeHandler.java:599-604`), alongside
+`com.android.internal.telephony.flags.enable_vonr_check` (enabled and
+`READ_ONLY` in `cp3a`).
+
 ### 36.5.12 IMS Enablement and Registration Flow
 
 The complete IMS enablement flow involves multiple components:
@@ -2306,6 +2337,15 @@ graph TD
 
 Each higher tier overrides values from the lower tier.  The final merged
 `PersistableBundle` is cached and served to callers.
+
+Inside `DefaultCarrierConfigService`
+(`packages/apps/CarrierConfig/src/com/android/carrierconfig/DefaultCarrierConfigService.java:220-245`),
+`loadConfig()` also layers vendor defaults behind
+`com.android.internal.carrierconfig.flags.add_vendor_defaults_to_carrier_config`
+(enabled and `READ_ONLY` in `cp4a`). It reads `res/xml/vendor_defaults.xml`
+first, merges the matched carrier XML from assets, and appends `res/xml/vendor.xml`
+last. Carrier XML entries can therefore override `vendor_defaults.xml`, whereas
+`vendor.xml` continues to override carrier-matched values.
 
 ### 36.6.5 Listening for Configuration Changes
 
@@ -2928,6 +2968,18 @@ call screening, telemetry, and Mainline packaging:
   module, `framework-telecom` bumps `min_sdk_version` to `37` when
   `RELEASE_TELECOM_MAINLINE_MODULE` is `true`
   (`packages/modules/Telephony/telecom/framework/Android.bp:198-201`).
+- **QPR2 public API additions (`cp4a`):** Five Telecom public API additions ship
+  enabled and `READ_ONLY` in `cp4a` under `android.telecom.flags`.
+    `DisconnectCause.REASON_UNWANTED` (`DisconnectCause.java:156`,
+    `unwanted_call_indication`) marks calls disconnected as unwanted.
+    `CallScreeningService.CallResponse.Builder.setRejectedAsMissed()`
+    (`CallScreeningService.java:393`, `reject_as_missed_api`) logs a rejected
+    call as missed. `PhoneAccount.CAPABILITY_OPT_OUT_OF_PREMIUM_NETWORK`
+    (`PhoneAccount.java:564`, `opt_out_premium_network`) lets transactional VoIP
+    accounts skip automatic slice routing. `Call.Details.CAPABILITY_TRANSFER`
+    and `Call.Details.CAPABILITY_TRANSFER_CONSULTATIVE` (`Call.java:624-634`,
+    mirrored on `Connection` at `Connection.java:436, 448`,
+    `unhide_capability_transfer`) expose 3GPP TS 24.629 call transfer support.
 
 ---
 
@@ -3466,6 +3518,17 @@ private static final int EVENT_SLICE_CONFIG_CHANGED = 24;
 URSP (UE Route Selection Policy) rules map traffic descriptors to network
 slices. Different apps or traffic types can then use different network
 slices for QoS guarantees.
+
+Behind `com.android.internal.telephony.flags.make_metered_unmetered_configurable_for_slice_network`
+(enabled and `READ_ONLY` in `cp3a`), `DataConfigManager.getMeteredNetworkCapabilities()`
+(`DataConfigManager.java:761, 779`) makes slice metering configurable per
+carrier instead of forcing hardcoded defaults. It reads
+`KEY_CARRIER_METERED_NETWORK_CAPABILITIES_STRINGS` and
+`KEY_CARRIER_METERED_ROAMING_NETWORK_CAPABILITIES_STRINGS`
+(`CarrierConfigManager.java:1307-1318`, `DataConfigManager.java:721-733`) and
+merges dynamic `DataConfig` overrides (`mDataConfig`). When the flag is on and
+no dynamic override exists, slice capabilities remain unmetered unless explicitly
+configured.
 
 ### 36.8.20 Auto-Routing OTT Calls onto a Premium Slice (Android 17)
 
@@ -4617,6 +4680,15 @@ Android 17 QPR2 extends carrier-roaming satellite orchestration and entitlement:
   `android17-qpr2-release`), while `satellite_data_saver_mode_apis`
   (`frameworks/opt/telephony/flags/satellite.aconfig:321-329`) reserves future
   Data Saver APIs.
+- **`SatelliteEntitlementStatus` listener contract:**
+  `SatelliteEntitlementStatus`
+  (`frameworks/base/telephony/java/android/telephony/satellite/SatelliteEntitlementStatus.java:31-60`),
+  flagged under `satellite_upsell_26q4` (enabled and `READ_WRITE` in
+  `trunk_staging`), packages `isEnabled()`, `getDataMode()`, and
+  `getVoiceStatus()`. When `satelliteUpsell26q4()` is active,
+  `SatelliteController.handleSatelliteEntitlementStatusUpdated()`
+  (`SatelliteController.java:5636-5646`) dispatches instances via `Phone` and
+  `TelephonyRegistry` to `TelephonyCallback.SatelliteEntitlementStatusListener`.
 
 ---
 
@@ -5851,6 +5923,10 @@ The telephony stack embodies several design principles worth noting:
 | `PhoneFactory.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/PhoneFactory.java` |
 | `DataNetwork.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataNetwork.java` |
 | `DataProfileManager.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataProfileManager.java` |
+| `DataConfigManager.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataConfigManager.java` |
+| `DefaultCarrierConfigService.java` | `packages/apps/CarrierConfig/src/com/android/carrierconfig/DefaultCarrierConfigService.java` |
+| `ImsNrSaModeHandler.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsNrSaModeHandler.java` |
+| `SatelliteEntitlementStatus.java` | `frameworks/base/telephony/java/android/telephony/satellite/SatelliteEntitlementStatus.java` |
 | `PhoneSwitcher.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/data/PhoneSwitcher.java` |
 | `ImsPhone.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsPhone.java` |
 | `ImsPhoneCallTracker.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsPhoneCallTracker.java` |

@@ -44,6 +44,7 @@ chapter where the files are discussed. Paths are relative to the AOSP root (`$AO
 | `build/release/release_configs/cp4a.textproto` | Android 17 QPR2 (`cp4a`) release configuration |
 | `packages/modules/ConfigInfrastructure/aconfigd/src/aconfigd.rs` | Platform flag storage daemon (`aconfigd`) and boot-loop detector |
 | `packages/modules/ConfigInfrastructure/aconfigd/src/storage_files.rs` | Flag group cache and runtime override application |
+| `packages/modules/ConfigInfrastructure/aconfigd/src/storage_files_manager.rs` | `aconfigd` container storage files manager and override coordinator |
 | `build/make/tools/aconfig/aconfig_storage_file/src/lib.rs` | Binary flag storage file format (`v4`) and types |
 
 ## Boot and Init (Chapter 4)
@@ -165,6 +166,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `system/tools/aidl/` | AIDL compiler for HAL interfaces |
 | `hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml` | Framework Compatibility Matrix for Android 17 QPR2 (`202704`) |
 | `hardware/interfaces/npu/aidl/android/hardware/npu/IScheduling.aidl` | NPU scheduling HAL AIDL interface |
+| `frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl` | VINTF AIDL interface for uploading debug and profile files |
+| `hardware/interfaces/nfc/aidl/default/src/main.rs` | Rust NFC AIDL default HAL service (`CfNfc` virtio-console backend) |
 
 ## NDK -- Native Development Kit (Chapter 11)
 
@@ -199,6 +202,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `system/netd/server/NetdNativeService.cpp` | Network daemon native service |
 | `frameworks/native/services/cpustats/Android.bp` | Rust `cpustatsd` CPU telemetry service |
 | `frameworks/native/services/cpustats/cpustats.rc` | `cpustats` native service init configuration |
+| `frameworks/base/services/imagedecoder/ImageDecoderService.cpp` | Isolated `ANativeService` process for out-of-process image decoding |
 
 ## Graphics and Render Pipeline (Chapter 13)
 
@@ -259,6 +263,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/core/java/android/window/TransitionInfo.java` | Shell transition metadata |
 | `frameworks/libs/systemui/animationlib/src/` | SystemUI shared animation library |
 | `frameworks/libs/systemui/tunable/src/main/kotlin/TunableValue.kt` | Runtime motion and spring tuning (`tunable`) |
+| `frameworks/base/services/core/java/com/android/server/wm/SharedSurfaceAnimationManager.java` | Window Manager coordinator for shared-surface animation providers |
 
 ## Audio System (Chapter 15)
 
@@ -269,6 +274,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/av/services/audioflinger/Tracks.cpp` | Audio track management |
 | `frameworks/av/services/audioflinger/Effects.cpp` | Audio effects chain processing |
 | `frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp` | Audio routing policy |
+| `frameworks/av/services/audiopolicy/engine/common/src/ProductStrategy.cpp` | Audio policy engine product strategy routing definition |
 | `frameworks/av/services/audiopolicy/common/managerdefinitions/src/PolicyAudioPort.cpp` | Audio port abstraction |
 | `frameworks/av/media/libaudioclient/AudioTrack.cpp` | Client-side audio playback |
 | `frameworks/av/media/libaudioclient/AudioRecord.cpp` | Client-side audio recording |
@@ -377,6 +383,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/core/java/android/app/Activity.java` | Application-side activity base class |
 | `frameworks/base/core/java/android/app/ActivityThread.java` | Main thread of every Android app |
 | `frameworks/base/core/java/android/app/Instrumentation.java` | Activity lifecycle instrumentation hooks |
+| `frameworks/base/services/core/java/com/android/server/wm/ActivityLaunchStrictModeController.java` | Strict mode callback registry and activity launch violation dispatcher |
 
 ## Window System (Chapter 23)
 
@@ -410,6 +417,13 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/services/core/java/com/android/server/display/LogicalDisplay.java` | Logical display abstraction |
 | `frameworks/base/services/core/java/com/android/server/display/DisplayDeviceInfo.java` | Physical display properties |
 | `frameworks/base/services/core/java/com/android/server/display/LocalDisplayAdapter.java` | Built-in display adapter |
+| `frameworks/base/services/core/java/com/android/server/display/DisplayTopologyStoreManager.java` | Multi-store persistence manager for display topology layouts |
+
+## View System (Chapter 25)
+
+| File Path | Purpose |
+|-----------|---------|
+| `frameworks/base/core/java/android/view/selectiontoolbar/ISelectionToolbarService.aidl` | Binder interface for the out-of-process selection toolbar service |
 
 ## PackageManagerService (Chapter 26)
 
@@ -425,6 +439,42 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/services/core/java/com/android/server/pm/dex/ArtManagerService.java` | ART profile and DEX optimization service |
 | `frameworks/base/core/java/android/content/pm/PackageManager.java` | Public PackageManager API |
 
+## Content Providers (Chapter 27)
+
+| File Path | Purpose |
+|-----------|---------|
+| `frameworks/base/services/people/java/com/android/server/people/prediction/linkage/EntityLinkageManager.java` | SQLite-backed entity linkage graph manager in People service |
+
+## Notifications (Chapter 28)
+
+| File Path | Purpose |
+|-----------|---------|
+| `frameworks/base/core/java/android/agenticon/AgentTaskUpdate.java` | Parcelable state and event payload for status bar agent task icons |
+
+## Power Management (Chapter 29)
+
+| File Path | Purpose |
+|-----------|---------|
+| `frameworks/base/core/java/android/os/IBatteryStateListener.aidl` | Binder listener for `BatteryService` battery state changes |
+
+## Multi-User (Chapter 31)
+
+| File Path | Purpose |
+|-----------|---------|
+| `packages/apps/Login/app/src/main/java/com/android/login/LoginLauncherActivity.kt` | Jetpack Compose persona selection launcher for multi-user login |
+
+## Networking (Chapter 35)
+
+| File Path | Purpose |
+|-----------|---------|
+| `external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java` | Conscrypt-hosted Network Security Config policy enforcement |
+
+## Bluetooth (Chapter 37)
+
+| File Path | Purpose |
+|-----------|---------|
+| `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/media_audio/sink/MediaAudioServer.kt` | Unified Bluetooth sink `MediaSession` and audio focus coordinator |
+
 ## USB, ADB, and MTP (Chapter 39)
 
 | File Path | Purpose |
@@ -433,6 +483,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `system/usb/aoa/daemon/aoad.rc` | Init configuration for the `aoad` service |
 | `packages/modules/adb/daemon/mdnsd_client.h` | ADB wireless mDNS discovery client interface |
 | `packages/modules/adb/docs/dev/adb_wifi_2.md` | ADB over Wi-Fi v2 architecture reference |
+| `frameworks/base/services/usb/java/com/android/server/usb/Usb4Manager.java` | USB4 mode preferences and PCI tunnel authorization manager |
 
 ## Security (Chapter 40)
 
@@ -451,6 +502,10 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `system/fs/fs_mgr/libfs_avb/` | AVB (Android Verified Boot) integration |
 | `frameworks/base/services/core/java/com/android/server/biometrics/` | Biometric authentication |
 | `frameworks/base/keystore/java/android/security/keystore2/` | Keystore Java API |
+| `frameworks/base/services/core/java/com/android/server/security/trusttoken/TrustTokenManagerService.java` | System service managing privacy-preserving trust token issuance and storage |
+| `frameworks/base/services/core/java/com/android/server/security/keychain/KeyChainSystemService.java` | System service managing device-scoped and per-user KeyChain certificates |
+| `frameworks/base/services/core/java/com/android/server/security/authenticationpolicy/agent/AgentAuthService.java` | Internal cross-device authentication policy service for connected agents |
+| `frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java` | System service managing Advanced Protection mode features and locks |
 
 ## SystemUI (Chapter 48)
 
@@ -466,6 +521,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/shade/NotificationPanelViewController.java` | Notification panel controller |
 | `packages/apps/SystemUIAuxiliary/ScreenRecordingMarkup/Android.bp` | Out-of-process screen-recording markup app build rules |
 | `packages/apps/SystemUIAuxiliary/ScreenRecordingMarkup/src/main/com/android/systemui/screenrecord/markup/MarkupService.kt` | Jetpack Ink screen-recording markup service |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/screenrecord/service/ScreenRecordingControlService.kt` | SystemUI Binder service controlling screen recording UI |
 | `frameworks/libs/systemui/tunable/Android.bp` | Runtime parameter-tuning (`tunable`) library build rules |
 | `frameworks/libs/systemui/cuebarlib/src/com/android/cuebar/domain/interactor/AmbientCueInteractor.kt` | Proactive Assistance cue bar interactor (`cuebarlib`) |
 | `frameworks/libs/systemui/ondeviceintelligencelib/` | Shared SystemUI on-device intelligence library |
@@ -494,6 +550,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/apps/Settings/src/com/android/settings/biometrics/` | Biometrics enrollment |
 | `packages/apps/Settings/settings-api-registry/README.md` | Settings API migration registry and golden validation lists |
 | `packages/apps/Settings/generate_settings_api_json.sh` | Settings API registry JSON generator |
+| `packages/apps/Settings/src/com/android/settings/network/telephony/cellularsecurity/CellularSecurityManager.kt` | Per-subscription cellular security state and timeline cache |
 
 ## AI, AppFunctions, and Computer Control (Chapter 51)
 
@@ -503,6 +560,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/core/java/android/aiseal/AiSealManager.java` | Sealed on-device AI compute API (`AiSealManager`) |
 | `packages/modules/AppSearch/service/java/com/android/server/appsearch/appsindexer/appsearchtypes/AppFunctionStaticMetadata.java` | Indexed AppFunction static metadata type |
 | `packages/modules/AppSearch/service/java/com/android/server/appsearch/isolated_storage_service/VmBackend.java` | AppSearch isolated storage pVM backend |
+| `frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java` | Private Compute Core sandbox lifecycle and egress validation service |
+| `frameworks/base/services/core/java/com/android/server/personalcontext/PersonalContextManagerService.java` | System service orchestrating personal context refiners, understanders, and renderers |
 
 ## CompanionDeviceManager and Virtual Devices (Chapter 52)
 
@@ -511,6 +570,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/services/companion/java/com/android/server/companion/CompanionDeviceManagerService.java` | CDM service |
 | `frameworks/base/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java` | VDM service |
 | `frameworks/base/core/java/android/hardware/input/VirtualTouchpad.java` | Virtual touchpad input device API |
+| `frameworks/base/services/companion/java/com/android/server/companion/datatransfer/continuity/universalclipboard/UniversalClipboardController.java` | Cross-device universal clipboard continuity controller |
+| `frameworks/base/core/java/android/companion/CompanionMessageService.java` | App service base class for receiving reactive companion device messages |
 
 ## NPU Manager (Chapter 53)
 
@@ -553,6 +614,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/modules/Virtualization/libs/libvm_payload/` | Guest payload interface |
 | `packages/modules/Virtualization/libs/libvm_profiles/src/lib.rs` | VM profile definitions library |
 | `packages/modules/Virtualization/android/TerminalApp/Android.bp` | Linux Terminal app build configuration |
+| `packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationservice/AssignableDeviceSelector.aidl` | AIDL union selecting assignable VM devices by DTBO label or sysfs path |
 
 ## Testing (Chapter 57)
 
@@ -615,6 +677,12 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `external/crosvm/` | CrosVM virtual machine monitor |
 | `external/qemu/android/android-grpc/` | Emulator gRPC control interface |
 
+## Device Policy (Chapter 61)
+
+| File Path | Purpose |
+|-----------|---------|
+| `frameworks/base/packages/DataLeakPrevention/src/com/android/dataleakprevention/DataLeakPreventionHelperService.kt` | Companion Data Leak Prevention helper service implementation |
+
 ## Device Form Factors (Chapter 62)
 
 | File Path | Purpose |
@@ -623,8 +691,10 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/services/Car/service/src/com/android/car/CarServiceImpl.java` | Automotive car service |
 | `packages/services/Car/service/src/com/android/car/user/CarUserService.java` | Automotive user service including Slim Profiles |
 | `packages/services/Car/car-builtin-lib/src/android/car/builtin/remotecompose/CarRemoteComposePlayer.java` | AAOS RemoteCompose widget player wrapper |
+| `packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/mumd/aidl/com/android/wm/shell/automotive/mumd/host/ICarWmShellHost.aidl` | Automotive MUMD host Binder interface for transitions and tasks |
 | `packages/apps/Car/Launcher/` | Automotive launcher |
 | `packages/services/display_safety/framework/graphics/impress/src/lib.rs` | Display safety Impress 3D renderer integration |
+| `packages/services/display_safety/service/aidl/audio/com/google/displaysafety/audio/IHarAudioVendor.aidl` | VINTF AIDL hardware sink interface for Display Safety HAR audio |
 | `system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient/Android.bp` | Direct IVI-to-SDV-agent client library (replaces removed `sdv_gateway` daemon) |
 | `system/software_defined_vehicle/middleware/spiffe_id_resolver/src/main.rs` | SDV SPIFFE identity resolver daemon |
 | `device/google/atv/` | Android TV device configuration |

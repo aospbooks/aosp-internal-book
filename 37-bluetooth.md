@@ -283,6 +283,15 @@ class ProfileManager {
 and `Optional<T>` methods typed to each concrete service (for example,
 `Optional<A2dpService>`) for Java callers (`ProfileManager.kt:315-318`).
 
+Alongside `ProfileManager`, `ProfilePolicyManager`
+(`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/ProfilePolicyManager.kt:1-55`)
+separates form-factor-agnostic profile connection policy management from
+`AdapterService` (`AdapterService.java:354,4905`). Upon service discovery,
+`initProfileConnectionPolicies()` (`ProfilePolicyManager.kt:61`) evaluates
+discovered UUIDs, dual-mode audio preference, HAP support, and the LE Audio
+allowlist. It then sets `CONNECTION_POLICY_ALLOWED` or
+`CONNECTION_POLICY_FORBIDDEN` for each profile.
+
 Two new `BluetoothAdapter` and `BluetoothDevice` lifecycle and telemetry hooks
 also route through `AdapterService`:
 
@@ -794,6 +803,18 @@ The entry points used by the BTIF layer to access GD modules are centralized:
 
 Source: `packages/modules/Bluetooth/system/main/shim/entry.h`
 
+The ACL shim (`packages/modules/Bluetooth/system/main/shim/acl.cc:1366,1396,1577`)
+also coordinates adapter suspend state under `adapter_suspend_mgmt`
+(`packages/modules/Bluetooth/flags/adapter.aconfig:5`, `cp4a`
+`ENABLED`/`READ_ONLY`). `shim::Acl::SetSystemSuspendState()` (`acl.cc:1577`)
+tracks `pimpl_->system_suspend_` and releases `pimpl_->wakeup_wakelock_` on
+resume. While suspended, `OnConnectRequest()` (`acl.cc:1366`) and
+`OnLeConnectSuccess()` (`acl.cc:1396`) acquire `wakeup_wakelock_` for
+`kWakelockTimeoutMsSysprop` milliseconds. In the framework,
+`BluetoothUtils.isAdapterSuspendSupported()` (`BluetoothUtils.java:537-548`)
+checks `Flags.adapterSuspendMgmt()` and the `bluetooth.power.suspend.*` system
+properties.
+
 ### 37.2.8 Floss: The Linux Bluetooth Stack
 
 AOSP also includes **Floss** (`packages/modules/Bluetooth/floss/`), a Linux-
@@ -1104,6 +1125,25 @@ AVRCP Target features:
 The controller side (`AvrcpControllerService`) connects to remote targets and
 relays media information back to the Android media framework.
 
+#### MediaAudioServer sink architecture
+
+Under `media_audio_server` (`packages/modules/Bluetooth/flags/media_audio.aconfig:5`,
+`cp4a` `ENABLED`/`READ_ONLY`), `MediaAudioServer`
+(`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/media_audio/sink/MediaAudioServer.kt:51`)
+centralizes Bluetooth media sink state across AVRCP Controller, MCP Client, and
+A2DP Sink. It tracks each remote peer as a `MediaAudioDevice`
+(`MediaAudioServer.kt:87,238-249`) and serializes commands on a single-thread
+executor. It also requests `AudioManager` audio focus and presents one unified
+`MediaSession` through `BluetoothMediaBrowserService`.
+
+In `AvrcpControllerStateMachine`
+(`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/avrcpcontroller/AvrcpControllerStateMachine.java:135,171-172,509`),
+`Connected.enter()` checks `Flags.mediaAudioServer()`. When enabled, it
+registers an `AvrcpControllerMediaSource` with `MediaAudioServer` instead of
+calling `BluetoothMediaBrowserService.onBrowseNodeChanged()`, and leaves
+active-device ownership with `MediaAudioServer` on `ACTIVE_DEVICE_CHANGE`
+(`AvrcpControllerStateMachine.java:533-536`).
+
 ### 37.3.5 Profile Identifiers
 
 The `BluetoothProfile` interface defines numeric identifiers for every
@@ -1373,6 +1413,22 @@ Android 17 QPR2 also expands the LE Audio native control path in three areas:
   (`system/bta/otp/otp_l2cap_channel.h:38`) implement OTS object discovery and
   L2CAP CoC transfer for MCP media metadata. This path is gated by
   `leaudio_peripheral_otp_features` (`flags/leaudio.aconfig:189`).
+- **Auracast discovery entrypoints (`leaudio_auracast_entrypoints_feature`)**:
+  When `leaudio_auracast_entrypoints_feature` (`flags/leaudio.aconfig:369`,
+  `cp4a` `ENABLED`/`READ_ONLY`) is enabled, `BassClientService`
+  (`BassClientService.java:793-797`) starts `AuracastDiscoveryManager`
+  (`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/auracast/AuracastDiscoveryManager.kt:50-55`).
+  `AuracastDiscoveryManager` schedules BLE scans on system events such as
+  screen unlock and posts notifications for discovered Auracast streams.
+- **Auracast live-mic coexistence (`leaudio_auracast_live_mic_feature`)**:
+  When `leaudio_auracast_live_mic_feature` (`flags/leaudio.aconfig:416`, `cp4a`
+  `ENABLED`/`READ_ONLY`) is enabled, `LeAudioService.handleRecordingModeChange()`
+  (`LeAudioService.java:951`) calls `hasExternalRecording()`
+  (`LeAudioService.java:931-947`) instead of checking `!configs.isEmpty()`.
+  This filters out an active live-mic broadcast's own `AudioRecord` session so
+  it does not trigger a unicast handover. Separately, `isAuracastMicBroadcast()`
+  (`LeAudioService.java:976-978`) keeps deactivated mic broadcasts alive when
+  no unicast group is active.
 
 ```mermaid
 graph TB
@@ -2360,6 +2416,27 @@ Key components of the crate:
   system suspend, alongside UART H4 and RootCanal (`transport/root_canal.rs`)
   backends.
 
+### 37.5.9 Multi-Transport Bluetooth HAL
+
+The Bluetooth HAL adds multi-transport routing behind
+`bluetooth_hal_multi_transport`
+(`hardware/interfaces/bluetooth/bluetooth_hal/flags/bluetooth_hal.aconfig:5`,
+`cp4a` `ENABLED`/`READ_ONLY`).
+
+In `HciRouterAsync::SendToTransport()`
+(`hardware/interfaces/bluetooth/bluetooth_hal/hci_router_async.cc:465-486`),
+when `bluetooth_hal_multi_transport` is enabled, the router inspects
+`packet.GetTransport()`. It routes `TransportType::kDefault` to
+`TransportFactory::GetMainTransport()` and other destination types to
+`TransportFactory::GetTransport(dest_type)`, initializing inactive transports
+on demand via `transport->Initialize(transport_callback_)`.
+
+`TransportFactory`
+(`hardware/interfaces/bluetooth/bluetooth_hal/include/public/bluetooth_hal/transport/transport_factory.h:130,136-138`)
+holds active `TransportInstance` objects in a `transports_` map keyed by
+`TransportType`. When `bluetooth_hal_multi_transport` is false, it falls back
+to the legacy `main_transport_` pointer (`transport_factory.h:136`).
+
 ---
 
 ## 37.6 Pairing and Bonding
@@ -2602,6 +2679,24 @@ Android 17 QPR2 adds transport-scoped bond tracking behind
 transport. `ACTION_BOND_STATE_CHANGED` also carries `BluetoothDevice.EXTRA_TRANSPORT`
 (`BluetoothDevice.java:285-290`) to identify the affected transport (`TRANSPORT_BREDR`,
 `TRANSPORT_LE`, or `TRANSPORT_AUTO`).
+
+Two `flags/pairing.aconfig` flags (`cp4a` `ENABLED`/`READ_ONLY`) also refine
+transport selection and OOB reporting during pairing:
+
+- **Inquiry-informed transport selection (`pairing_transport_selection`)**:
+  Gated by `pairing_transport_selection` (`flags/pairing.aconfig:99`),
+  `BTM_UseLeLink()` (`system/stack/btm/btm_ble.cc:136-168`) and
+  `BTM_ReadDevInfo()` (`system/stack/btm/btm_ble.cc:364-369`) read inquiry
+  records (`BTM_InqDbRead()`) when a device type is unknown or dual-mode. For
+  dual-mode peers, `BTM_UseLeLink()` checks `inq_result_type`, verifies
+  `BTM_BLE_ADV_IND_EVT` connectability for LE, and falls back to
+  `last_inq_result_transport`.
+- **OOB pairing variant reporting (`add_oob_pairing_variant`)**: When
+  `add_oob_pairing_variant` (`flags/pairing.aconfig:160`) is enabled,
+  `btif_dm.cc` (`system/btif/src/btif_dm.cc:4016,4124,4693,4754`) assigns
+  `PairingVariant::OOB` alongside the active `PairingAlgorithm` (`SC`, `SSP`,
+  or `LE_LEGACY`). It then passes `pairing_cb.pairing_type` to
+  `bond_state_changed()`.
 
 ### 37.6.7 Key Storage
 
@@ -3138,6 +3233,29 @@ and stop requests are gated by
 `com.android.bluetooth.swoffload.swoffload_peripheral_decoding_feature`
 (`offload/flags/offload.aconfig:5-9`).
 
+#### Bidirectional Audio HAL software offload
+
+In `hardware/interfaces/bluetooth/audio/`, `leaudio_bidirectional_sw_offload`
+(`hardware/interfaces/bluetooth/audio/flags/btaudiohal.aconfig:26`, `cp4a`
+`ENABLED`/`READ_ONLY`) enables bidirectional Opus Hi-Res and LC3 software
+offload in the AIDL session helpers:
+
+- **Bidirectional stream setup**: `resolveOffloadAudioConfiguration()`
+  (`hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothAudioSession.cpp:374`)
+  supports both LC3 (`kPropertyLc3SwOffload`) and Opus Hi-Res, instantiating TX
+  (`sw_offload_tx_streams_`) or RX (`sw_offload_rx_streams_`) software offload
+  streams by session direction.
+- **RX readiness, PCM read, and teardown**: `IsSessionReady()`
+  (`BluetoothAudioSession.cpp:779-784`) gates LE Audio decoding datapaths on
+  `LeAudioSwOffloadInstance::is_using_rx_swoffload_`. `InReadPcmData()`
+  (`BluetoothAudioSession.cpp:1104-1121`) reads decoded PCM frames from
+  `sw_offload_rx_streams_`, and `LeAudioSwOffloadInstance::releaseSwOffload()`
+  (`BluetoothAudioSession.cpp:1459-1467`) releases the RX stream on close.
+- **LC3 datapath selection**: `PopulateDatapath()`
+  (`hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothLeAudioAseConfigurationSettingProvider.cpp:718-725`)
+  selects `kIsoDataPathHciLinkFeedback` for `CodecLocation::ADSP` LC3 streams
+  when `leaudio_bidirectional_sw_offload` and `kPropertyLc3SwOffload` are active.
+
 ### 37.8.3 CCP Client and CallAudioServer HFP/CCP Coexistence
 
 `CcpClientService` (`android/app/src/com/android/bluetooth/ccp/CcpClientService.kt:31-44`,
@@ -3633,7 +3751,12 @@ Key architectural highlights:
   ZP-IFFT) and optional TAK encryption (`startTakSession()` / `TakClient`,
   disabled by default via `ble_cs_tak_enabled=false`).
 - **Hardware and software offload**: Audio encoding can be offloaded to the
-  SoC's DSP via FMQ, or decoded in software via `offload/leaudio/audio/lc3.rs`.
+  SoC's DSP via FMQ, or decoded in software via `offload/leaudio/audio/lc3.rs`
+  and `BluetoothAudioSession.cpp` (`leaudio_bidirectional_sw_offload`).
+- **Multi-transport and sink unification**: `bluetooth_hal_multi_transport`
+  routes HCI packets across multiple `TransportFactory` instances,
+  `MediaAudioServer` unifies Bluetooth media sink sessions, and
+  `ProfilePolicyManager` modularizes profile connection policy setup.
 - **Comprehensive security and testing**: SMP pairs with a 17-state state
   machine, CTKD, RPA privacy, and transport-scoped bonds (`manage_bonds_by_transport`).
   `tools/libpts` automates Bluetooth SIG PTS runs in headless Wine.
@@ -3655,7 +3778,7 @@ framework.
 | Bluetooth APK | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/` |
 | AdapterService & ProfileManager | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/` |
 | Profile Services | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/{a2dp,hfp,gatt,...}/` |
-| Broadcast Sink & CCP/CallAudio | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/{broadcastsink,ccp,call_audio}/` |
+| Broadcast Sink, Auracast & Media/Call Audio | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/{broadcastsink,auracast,media_audio,ccp,call_audio}/` |
 | Gabeldorsche (GD) | `packages/modules/Bluetooth/system/gd/` |
 | GD HAL | `packages/modules/Bluetooth/system/gd/hal/` |
 | GD HCI | `packages/modules/Bluetooth/system/gd/hci/` |
@@ -3674,6 +3797,7 @@ framework.
 | Distance Measurement (CS) | `packages/modules/Bluetooth/system/gd/hci/distance_measurement_manager.h` |
 | CS Algorithm Library | `hardware/interfaces/bluetooth/ranging/aidl/algorithm/` |
 | Rust Bluetooth HAL | `hardware/interfaces/bluetooth/bluetooth_hal/rust/` |
+| Multi-Transport Bluetooth HAL | `hardware/interfaces/bluetooth/bluetooth_hal/hci_router_async.cc` |
 | Audio HAL Interface | `packages/modules/Bluetooth/system/audio_hal_interface/` |
 | Bluetooth AIDL HAL | `hardware/interfaces/bluetooth/aidl/` |
 | Bluetooth Audio HAL | `hardware/interfaces/bluetooth/audio/aidl/` |

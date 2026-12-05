@@ -2353,7 +2353,8 @@ public void setLocationEnabledForUser(boolean enabled, int userId) {
 
 The `LocationSettings` class in `frameworks/base/services/core/java/com/android/server/location/settings/`
 persists per-user settings including the ADAS GNSS location enabled state
-for automotive devices.
+for automotive devices. On Headless System User Mode devices, `UserTypeFactory`
+denies location to the headless system user by default (§33.11.6).
 
 ---
 
@@ -3025,6 +3026,30 @@ auditing, and proxy binding (`location.aconfig`):
 `LocationPermissions.java`, `injector/LocationUsageLogger.java`, and
 `injector/SystemEmergencyHelper.java`.
 
+### 33.11.6  Headless System User Default Location Denial
+
+On Headless System User Mode (HSUM) devices, user 0 (`USER_TYPE_SYSTEM_HEADLESS`)
+is a non-human system identity. `android.multiuser.hsu_denied_location`
+(`frameworks/base/core/java/android/content/pm/multiuser.aconfig:380-384`),
+marked `ENABLED` and `READ_ONLY` in `cp3a`, revokes default location access on
+both the headless system user and restricted profiles:
+
+- **Default restriction and secure setting**: `UserTypeFactory` adds
+  `UserManager.DISALLOW_SHARE_LOCATION` to default restrictions and sets
+  `Settings.Secure.LOCATION_MODE` to `LOCATION_MODE_OFF` in
+  `getDefaultTypeFullRestricted()` (`UserTypeFactory.java:459-468`) and
+  `getDefaultTypeSystemHeadless()` (`UserTypeFactory.java:503-513`).
+- **Protection scope**: Applying `DISALLOW_SHARE_LOCATION` blocks callers on
+  user 0 from receiving location updates and prevents them from enabling
+  `LOCATION_MODE`.
+- **Restricted profile creation cleanup**: In `UserManagerService.createRestrictedProfileWithThrow()`
+  (`UserManagerService.java:7331-7334`), enabling `hsuDeniedLocation()` lets
+  `createProfileForUserWithThrow()` rely on `UserTypeDetails` defaults instead of
+  applying location restrictions and `LOCATION_MODE_OFF` post-creation.
+
+**Source:** `frameworks/base/services/core/java/com/android/server/pm/UserTypeFactory.java`
+and `frameworks/base/services/core/java/com/android/server/pm/UserManagerService.java`.
+
 ---
 
 ## 33.12  Generic Ranging FLP Integration
@@ -3634,3 +3659,4 @@ The source files explored in this chapter are:
 | `packages/modules/GeoTZ/geotz_lookup/` | Time-zone lookup library |
 | `packages/modules/Uwb/ranging/service/java/com/android/server/ranging/location/LocationAdapter.java` | Generic Ranging FLP adapter |
 | `packages/modules/Uwb/ranging/flags/ranging_flags.aconfig` | Generic Ranging feature flags |
+| `frameworks/base/services/core/java/com/android/server/pm/UserTypeFactory.java` | Default HSU and restricted-profile location denial |

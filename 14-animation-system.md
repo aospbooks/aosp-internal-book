@@ -2512,6 +2512,48 @@ captures a screenshot of the pre-rotation state and crossfades/rotates it
 into the post-rotation state, coordinating with the display configuration
 change.
 
+### 14.7.12 Cross-Process Shared-Surface Transition Animation
+
+Android adds a cross-process Shared-Surface Transition Animation framework under
+`frameworks/base/core/java/android/window/sharedsurface/`.  It lets a client
+process (such as a launcher) share a `SurfaceControl` canvas and animation curve
+with Shell without moving custom UI into SystemUI.  The feature is gated by
+`com.android.window.flags.shared_surface_transition_animation`
+(`frameworks/base/core/java/android/window/flags/windowing_frontend.aconfig:468-472`),
+which is `ENABLED` (`READ_WRITE`) in `trunk_staging`.
+
+Clients participate through two registration paths:
+
+- **Launch path (`ActivityOptions`)**: The launching app calls
+  `ActivityOptions.setSharedSurfaceAnimationProvider(dispatcher, provider)`
+  (`ActivityOptions.java:809-815`).  `SharedAnimationController`
+  (`SharedAnimationController.java:41-60, 159-175`) bundles the pivot `IWindow`,
+  `ISharedAnimationProvider`, and `SharedAnimationParams` into
+  `SharedSurfaceAnimationInfo`.  `ActivityRecord` attaches that bundle to the
+  collecting `Transition` (`Transition.java:1254, 2500`).
+- **Close and return path (filter registry)**: `SharedAnimationController`
+  queues providers before window attachment and registers them over
+  `IWindowSession` (`Session.java:799-896`).  `Session` enforces
+  `INTERNAL_SYSTEM_WINDOW` or `START_TASKS_FROM_RECENTS` and forwards to
+  `WindowManagerService.mSharedSurfaceAnimationManager`
+  (`WindowManagerService.java:1194, 1611`,
+  `SharedSurfaceAnimationManager.java:39-60`).  When a task closes,
+  `Transition.calculateAnimationOptionsForTaskTransition()` (`Transition.java:3991`)
+  queries `getMatchFilterProviderIfExist()` to score matching filters and attach
+  `SharedSurfaceProviderInfo`.
+
+During transition playback in Shell, `SharedSurfaceTransitionHandler`
+(`SharedSurfaceTransitionHandler.java:43-160`) allocates a `SurfaceControl`
+canvas via `SharedAnimationState`.  It invokes
+`ISharedAnimationProvider.createSurfaceHandler()`
+(`ISharedAnimationProvider.aidl:24-27`) across Binder and waits up to 500 ms for
+`ISharedAnimationReady.onHandlerReady()` (`ISharedAnimationReady.aidl:22-24`).
+Shell then animates the task leash and shared surface using the interpolator,
+SVG path, or spring definitions from `SharedAnimationParams`
+(`SharedAnimationParams.aidl:22`, `SharedAnimationParams.java:45-205`).  On
+completion, Shell signals `ISharedSurfaceHandler.onRemoveSharingSurface()`
+(`ISharedSurfaceHandler.aidl:21-23`) and removes the canvas leash.
+
 ---
 
 ## 14.8 Predictive Back Animations
@@ -5446,6 +5488,9 @@ crash after rotation if not canceled in `onPause()` or similar.
 | | `frameworks/base/services/core/java/com/android/server/wm/WindowAnimator.java` |
 | 14.7 Shell Transitions | `frameworks/base/libs/WindowManager/Shell/src/.../transition/Transitions.java` |
 | | `frameworks/base/libs/WindowManager/Shell/src/.../transition/DefaultTransitionHandler.java` |
+| 14.7.12 Shared-Surface Transitions | `frameworks/base/core/java/android/window/sharedsurface/SharedAnimationController.java` |
+| | `frameworks/base/services/core/java/com/android/server/wm/SharedSurfaceAnimationManager.java` |
+| | `frameworks/base/libs/WindowManager/Shell/src/.../sharedsurface/SharedSurfaceTransitionHandler.java` |
 | 14.8 Predictive Back | `frameworks/base/libs/WindowManager/Shell/src/.../back/BackAnimationController.java` |
 | 14.9 Physics Animation | `frameworks/base/core/java/com/android/internal/dynamicanimation/animation/SpringAnimation.java` |
 | | `frameworks/base/core/java/com/android/internal/dynamicanimation/animation/SpringForce.java` |

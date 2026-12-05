@@ -1318,6 +1318,25 @@ the primary translation direction: RISC-V 64 guest code running on an x86_64
 host. This allows developers to work with RISC-V Android images on x86_64
 workstations.
 
+Berberis also splits its CPU emulation entrypoints under
+`cpu_emulation/cpu_emulation_library/`. In
+`frameworks/libs/binary_translation/cpu_emulation/cpu_emulation_library/Android.bp:20-89`,
+`libberberis_cpu_emulation_library_headers` applies
+`berberis_enable_arm64_host_defaults` alongside
+`berberis_guest_agnostic_defaults`. The file then defines shared
+`berberis_cpu_emulation_library_defaults` with per-architecture entry sources
+(`cpu_emulation_library_arm64.cc`, `cpu_emulation_library_x86_64.cc`,
+`cpu_emulation_library_riscv64.cc`, and `cpu_emulation_library_x86_32_asm.S`)
+plus `host_entries.cc`.
+
+Separate static modules (`libberberis_cpu_emulation_library_arm_or_arm64` and
+`libberberis_cpu_emulation_library_riscv64`) pair those defaults with guest
+state headers. Because `berberis_guest_agnostic_defaults` disables
+`host_linux_arm64` (`frameworks/libs/binary_translation/Android.bp:56-58`),
+`berberis_enable_arm64_host_defaults` (`Android.bp:85-92`) re-enables
+`arch.arm64` so shared headers and `berberis_host_tests` compile on native
+`linux-arm64` hosts.
+
 ### 59.4.6 ART RISC-V Feature Detection
 
 The ART runtime has full RISC-V support with its own ISA feature tracking. The
@@ -1775,6 +1794,30 @@ $(TARGET_2ND_ARCH_VAR_PREFIX)TARGET_OUT_INTERMEDIATES := \
 $(TARGET_2ND_ARCH_VAR_PREFIX)TARGET_OUT_SHARED_LIBRARIES := \
     $(target_out_shared_libraries_base)/lib
 ```
+
+### 59.5.6 Stripping Unused JNI Architectures in Prebuilt Apps
+
+Prebuilt APKs bundled via `android_app_import` often ship `.so` libraries for
+more ABIs than the target device executes. Under
+`RELEASE_STRIP_UNUSED_JNI_ARCH_BY_DEFAULT`
+(`build/soong/android/config.go:2682-2684`, `false` by default and `true` in
+`trunk_staging`), Soong strips unused JNI libraries automatically when a module
+leaves `strip_unused_jni_arch` unset.
+
+In `build/soong/java/app_import.go:513-524`, `ReleaseStripUnusedJniArchByDefault()`
+applies only when both `presigned` and `preprocessed` are false. Soong rejects
+`strip_unused_jni_arch: true` on presigned or preprocessed APKs because
+modifying zip entries breaks their signatures.
+
+When stripping runs, `stripEmbeddedJniLibsUnusedArch()`
+(`app_import.go:388-426`) collects ABIs from two sources:
+
+- `ctx.MultiTargets()` primary and secondary device targets
+- `ctx.Config().Targets[android.Android]` entries with `NativeBridgeEnabled`
+
+It passes `-X 'lib/<abi>/*.so'` filters to `zip2zip`, keeping only native
+libraries that match the device's supported ABIs or enabled Native Bridge
+targets.
 
 ---
 
@@ -3855,7 +3898,8 @@ The key source files for architecture support are:
 | `build/soong/rust/config/global.go` | Rust default version (`1.96.0`) and host tags |
 | `build/soong/rust/config/arm_linux_host.go` | Linux ARM/ARM64 musl host Rust toolchains |
 | `build/soong/android/arch.go` | Multilib, arch mutators, LFI target, `BuildOS` |
-| `build/soong/android/config.go` | `UseHostMusl()` and sandbox tool library staging |
+| `build/soong/android/config.go` | `UseHostMusl()`, `ReleaseStripUnusedJniArchByDefault()`, sandbox libs |
+| `build/soong/java/app_import.go` | Prebuilt APK unused JNI ABI stripping (`strip_unused_jni_arch`) |
 | `build/make/core/config.mk` | `TARGET_MAX_PAGE_SIZE_SUPPORTED` default (16KB) |
 | `build/make/core/Makefile` | `x86_64` `microcode.cpio` ramdisk prepending |
 | `bionic/libc/arch-arm64/ifuncs.cpp` | ARM64 runtime function dispatch |

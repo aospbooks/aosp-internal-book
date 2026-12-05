@@ -4332,6 +4332,21 @@ Android 17 QPR2:
     `MinimumStorageSpaceMonitor`, `NetworkAvailabilityCondition`), integrate
     `LskfPreparationMonitor`, and persist state in `RebootSchedulerDataStore`.
 
+    `RebootRequest` (`packages/modules/Scheduling/framework/aidl/android/scheduling/RebootRequest.aidl:29-76`)
+    identifies callers through `RebootClientId` (`uid`, `packageName`,
+    `submoduleTag`; `RebootClientId.aidl:23-39`).  Clients also specify
+    `RebootRequestMechanism` (`REGULAR_REBOOT` or `RESUME_ON_REBOOT`;
+    `RebootRequestMechanism.aidl:24-34`) and `RebootRequestMode`
+    (`IMMEDIATE_WHEN_READY` or `WITHIN_WINDOW`; `RebootRequestMode.aidl:24-34`).
+    To receive pre-reboot notifications, clients implement
+    `RebootSchedulerListenerService` (`RebootSchedulerListenerService.java:58-120`),
+    which exposes the one-way `IRebootSchedulerListener` contract
+    (`IRebootSchedulerListener.aidl:25-44`).  The scheduler calls
+    `onRebootPrepared(tag, callback)` with an `IPreparedRebootCallback`
+    (`IPreparedRebootCallback.aidl:22-34`) so the client reports `onSuccess()` or
+    `onFailure(reason)` asynchronously.  It invokes `onRebootCancelled(tag)` when
+    the system aborts or cancels a prepared reboot.
+
 - **`ExtServices` ACE and OTP updates**: `Assistant`
   (`packages/modules/ExtServices/java/src/android/ext/services/notification/Assistant.java:150-154,389-453`)
   adds `onSystemAdjustmentsReceived()` merging for ACE adjustments behind

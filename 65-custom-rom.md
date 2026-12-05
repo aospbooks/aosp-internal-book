@@ -5612,6 +5612,31 @@ via `soong_config_set` (`ANDROID`, `release_graphics_module`).
 Both flags remain scaffolded for future releases, so custom ROMs targeting QPR2
 should keep their default `false` values unless testing the new APEX modules.
 
+### 65.15.4 DEX Container Format (`RELEASE_USE_DEX_V41`) and 202704 Compatibility Matrix
+
+Unlike the disabled APEX toggles above, `RELEASE_USE_DEX_V41` ships enabled (`bool_value: true`) in
+both `build/release/flag_values/cp4a/RELEASE_USE_DEX_V41.textproto:1-4` and
+`build/release/flag_values/trunk_staging/RELEASE_USE_DEX_V41.textproto:1-4`.
+The flag is declared in `build/release/flag_declarations/RELEASE_USE_DEX_V41.textproto:1-8` under
+the `art_performance` namespace to enable the DEX v41 file format.
+Soong exposes this flag through `UseDexV41()` (`build/soong/android/config.go:2678-2680`).
+In `build/soong/java/dex.go:596-602`, when `No_dex_container` is unset and the effective
+`min_sdk_version` is `36` or higher, Soong passes `-JDcom.android.tools.r8.dexContainerExperiment`
+to D8 and R8.
+Custom ROMs built on `cp4a` therefore produce DEX v41 containers by default for SDK 36+ targets
+unless a module explicitly disables container format output.
+
+For VINTF bring-up targeting the next vendor API level,
+`hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml:1` defines the
+`level="202704"` framework compatibility matrix.
+Unlike `compatibility_matrix.202404.xml:366`, `compatibility_matrix.202504.xml:366`, and
+`compatibility_matrix.202604.xml:384`, the `202704` matrix drops the
+`android.hardware.neuralnetworks` `IDevice` HAL requirement.
+In `hardware/interfaces/compatibility_matrices/Android.bp:34-80`, `system_compatibility_matrix.xml`
+and `framework_compatibility_matrix.xml` select `SYSTEM_MATRIX_DEPS_A18` (including
+`framework_compatibility_matrix.202704.xml`) only when `RELEASE_AIDL_USE_UNFROZEN` is `true`, and
+fall back to `SYSTEM_MATRIX_DEPS_A17` otherwise.
+
 ---
 
 ## 65.16 Try It

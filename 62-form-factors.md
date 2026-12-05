@@ -896,6 +896,11 @@ Alongside it, `CarLaunchRulesManager`
 (`frameworks/opt/car/services/builtInServices/src/com/android/server/wm/CarLaunchRulesManager.java:26-39`)
 scaffolds car launch-rule registration in `ActivityTaskManagerService` (currently stubbed pending
 rule-evaluation wiring).
+Two `android.car.feature` flags ship enabled `READ_ONLY` in `cp4a`: `root_task_cluster`
+(`packages/services/Car/aconfig/flags.aconfig:460-465`) gates cluster root-task support in
+`CarActivityService.java:486,511,1114` and `ClusterHomeService.java:128,191`, while
+`move_task_to_display` (`flags.aconfig:476-484`) gates `CarActivityManager.moveTaskToDisplay()`
+(`CarActivityManager.java:579-586`, `CarActivityService.java:1047-1062`).
 
 ```mermaid
 sequenceDiagram
@@ -1147,6 +1152,12 @@ Audio zones are mapped to occupant zones, so each passenger gets independent vol
 control and audio focus. Navigation audio in the driver zone can duck the driver's music
 without affecting the passenger's audio.
 
+In Android 17 QPR2, `android.car.feature.background_audio_while_driving_refactor`
+(`packages/services/Car/aconfig/flags.aconfig:25-30`) ships enabled `READ_ONLY` in `cp4a`.
+`CarMediaService.init()` (`packages/services/Car/service/src/com/android/car/CarMediaService.java:465-467`)
+checks this flag alongside `car_media_service_background_audio_while_driving` to gate background
+audio and concurrent playback filtering while driving.
+
 ### 62.1.11 Driver Distraction and UX Restrictions
 
 AAOS enforces safety by restricting UI complexity while driving. The
@@ -1267,6 +1278,16 @@ wires the Flexiglass SceneContainer bouncer behind `SceneContainerFlag.isEnabled
 (`packages/apps/Car/SystemUI/aconfig/carsystemui.aconfig:112-115`) gates `CarPasswordEditText` in
 `packages/apps/Car/SystemUI/pods/keyguard/res/layout/keyguard_password_view.xml:59,75`.
 
+Several `com.android.systemui.car` flags also ship enabled `READ_ONLY` in `cp4a`:
+
+- `activity_blocking_activity_compose` (`carsystemui.aconfig:76-81`) switches
+  `ActivityBlockingActivity.kt:171-175` to `ComposeUi` instead of `LegacyUi`.
+- `global_gestures` (`carsystemui.aconfig:104-109`) enables `CarGestureRouter.java:96` in
+  `CarSystemUI-GlobalGestures-Base` to dispatch custom gesture handlers on the default display.
+- `promoted_notifications` (`carsystemui.aconfig:83-88`) enables promoted notification ranking and
+  chips across `PromotedNotificationsRepository.kt`, `PromotedNotificationChipViewController.kt`,
+  and `CarNotificationViewAdapter.java:450`.
+
 In parallel, `CarNotification` adds proactive **Magic Cue** suggestions gated by
 `com.android.systemui.car.magic_cue` (`carsystemui.aconfig:98-102`).
 `CarNotificationActionsView.bindMagicCueSuggestions()`
@@ -1315,10 +1336,13 @@ The Car Launcher differs from phone Launcher3 in several fundamental ways:
 2. **Dock-based and flexible control bars**: The dock at the bottom provides persistent access to
    navigation, phone, media, and app grid.
 
-    Under `com.android.car.carlauncher.flexible_control_bar` (`car_launcher_flags.aconfig:33-37`),
-    `FlexibleControlBarController`
-    (`packages/apps/Car/Launcher/app/src/com/android/car/carlauncher/homescreen/flexiblecontrolbar/FlexibleControlBarController.kt:31-78`)
-    drives an adaptive media and dialer control bar.
+    Under `com.android.car.carlauncher.flexible_control_bar` (`car_launcher_flags.aconfig:33-37`,
+    enabled `READ_ONLY` in `cp4a`), `HomeCardManager`
+    (`packages/apps/Car/Launcher/app/src/com/android/car/carlauncher/homescreen/HomeCardManager.java:46-112`)
+    skips legacy `HomeCardModule` fragment loading.
+    Instead, `HomeCardViewHolder` (`.../widgets/host/HomeCardViewHolder.java:50-62`) creates
+    `FlexibleControlBarController` (`.../flexiblecontrolbar/FlexibleControlBarController.kt:31-78`)
+    to bind `AdaptiveControlBar` through `FlexibleControlBarBinder`.
 
 3. **Task stack awareness**: The `DockTaskStackChangeListener` monitors the task stack
    to keep the dock state synchronized with what is actually running.
@@ -1461,6 +1485,13 @@ screens under `packages/apps/Car/Settings/src/com/android/car/settings/applicati
 These screens are gated by `com.android.car.settings.computer_control_permissions`
 (`packages/apps/Car/Settings/aconfig/carsettings.aconfig:54-57`) and let drivers manage which
 agents may automate screen interactions.
+Alongside it, `CarSettingsPreferenceService`
+(`packages/apps/Car/Settings/src/com/android/car/settings/preferenceservice/CarSettingsPreferenceService.java:43`)
+extends `SettingsPreferenceService`.
+It is exported in `packages/apps/Car/Settings/AndroidManifest.xml:1366-1374` behind
+`com.android.car.settings.catalyst_preference_service` (`carsettings.aconfig:46-51`) with
+`android.permission.READ_SYSTEM_PREFERENCES`, serving boolean, string, and integer preference
+metadata, reads, and writes.
 
 On reference targets, `device/generic/car` adds VSOCK transport to the Vehicle HAL emulator
 (`device/generic/car/emulator/Conn/VsockComm/VsockComm.cpp:33,142-155`, default host port `5000`).
@@ -2140,6 +2171,17 @@ Android 17 QPR2 expands both `TvSettings` and `device/google/atv` product config
   `device/google/atv/overlay/TvFrameworkOverlay/res/xml/config_user_types.xml:21-34` registers
   `com.android.tv.profile` (migrating legacy managed profiles), while `atv_system.mk:26-29,138`
   switches to `external/gf-fonts` and 2D `COLRv1` emoji.
+- **`TvSystemUI` AppFunctions and TV system services**: `TvSystemUIAppFunctionService`
+  (`packages/apps/TvSystemUI/src/com/android/systemui/tv/appfunctions/TvSystemUIAppFunctionService.kt:37-44`,
+  registered via `TvSystemUIAppFunctionServiceGenerated` in
+  `packages/apps/TvSystemUI/AndroidManifest.xml:122-135`) implements `GetDeviceStateItems` and
+  `SetDeviceStateItem`. In `TvFeedbackConsent`, `enable_tfc_foreground_service`
+  (`packages/apps/TvFeedbackConsent/aconfig/flags.aconfig:5`, enabled `READ_ONLY` in `cp4a`) gates
+  `TvFeedbackConsentForegroundService.java:60,70` to keep diagnostic collection alive via
+  `startForeground()`. For app launch transitions, `com.android.window.flags.enable_tv_splash_screen`
+  (`frameworks/base/core/java/android/window/flags/tv_features.aconfig:5`) gates
+  `TvStartingWindowTypeAlgorithm.java:50` and `config_icon_mask` in
+  `frameworks/base/core/res/res/values-television/config.xml:82-83`.
 
 ### 62.2.11 TV Interactive App Framework
 
@@ -2179,6 +2221,13 @@ covers `PIXEL_SHIFT`, `DUAL_LINE_GATE`, `VIEWING_ANGLE_COMPENSATION`, `DIRECT_DR
 `SUPER_FRAME`. In the framework, `MediaQualityManager`
 (`frameworks/base/media/java/android/media/quality/MediaQualityManager.java:1671-1695`) surfaces
 panel mute controls behind `android.media.tv.flags.media_quality_fw_d`.
+For audio processing capability discovery, `IMediaQuality` adds
+`getDolbyAudioProcessingCapabilities()` (`IMediaQuality.aidl:301`) and
+`getDtsVirtualXCapabilities()` (`:321`).
+Those methods return `DolbyAudioProcessingCapabilities`
+(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.aidl:26`)
+and `DtsVirtualXCapabilities` (`.../DtsVirtualXCapabilities.aidl:24`), which `MediaQualityManager`
+forwards at `MediaQualityManager.java:509,571`.
 
 ---
 
@@ -3227,7 +3276,8 @@ occluding activity required.
 
 In Android 17 QPR2, `VisibilityBarrierModule.java` splits barrier ownership across two controllers.
 `DisplayLevelBarrierController` runs unconditionally per display, while `RootTaskLevelBarrierController`
-creates per-root-task child barriers when `enableRootTaskVisibilityBarrier()` is true:
+creates per-root-task child barriers when `enableRootTaskVisibilityBarrier()` is true
+(`enable_auto_visibility_barrier` also ships enabled `READ_ONLY` in `cp3a`):
 
 ```kotlin
 // packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/
@@ -3280,9 +3330,44 @@ flag {
 }
 ```
 
-The `enable_mumd_car_wm_shell` flag enables the proxy-and-host split on Multi-User
-Multi-Display (MUMD) vehicles. This lets each per-occupant SystemUI process drive its own
-display containers through the same `AutoTaskStackController` API.
+The `enable_mumd_car_wm_shell` flag ships enabled `READ_ONLY` in `cp4a` and activates the
+proxy-and-host split on Multi-User Multi-Display (MUMD) vehicles.
+This lets each per-occupant SystemUI process drive its own display containers through the same
+`AutoTaskStackController` API.
+
+#### MUMD Cross-Process WM Shell Host and Proxy
+
+Because only one system-wide `wm-shell` instance exists in driver (user 0) SystemUI, secondary
+occupant SystemUI processes connect across Binder under
+`packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/mumd/`:
+
+- **Driver host service**: `CarWmShellHostService`
+  (`host/CarWmShellHostService.java:32-57`, declared in
+  `packages/apps/Car/SystemUI/AndroidManifest.xml:149-157` with `BIND_CAR_WM_SHELL_HOST_SERVICE`)
+  runs only on driver SystemUI and returns `CarWmShellHostInjector.getHost()` from `onBind()`.
+  `CarWmShellHost` (`host/CarWmShellHost.java:70`) implements `ICarWmShellHost.Stub`
+  (`ICarWmShellHost.aidl:32-46`). Its Binder API spans proxy registration (`updateDisplayIdsForUser`,
+  `addProxy`), decor surface packages (`onAutoDecorAdded`, `onAutoDecorRemoved`), transitions
+  (`startTransition`, `addHandler`), task creation (`createTask`, `getRunningTasks`,
+  `getRunningTasksForDisplay`), and display-area leashes.
+- **Task and transition callbacks**: `RemoteTaskListenerWrapper`
+  (`host/RemoteTaskListenerWrapper.java:37-94`) wraps `ITaskListener` (`ITaskListener.aidl:30-38`)
+  so `ShellTaskOrganizer` dispatches `oneway` callbacks (`onTaskAppeared`, `onTaskInfoChanged`,
+  `onTaskVanished`, `onBackOnTaskRoot`, `reparentChildSurfaceToTask`) to proxies.
+  `AutoTransitionHandlerMediator` (`host/AutoTransitionHandlerMediator.java:61-100`) routes
+  `ITransitionHandler` (`ITransitionHandler.aidl:29-33`, exposing `handleRequest`,
+  `startAnimation`, `mergeAnimation`, and `onTransitionConsumed`) by display ID.
+- **Passenger proxy controllers**: `CarWmShellProxyController`
+  (`remote/internal/CarWmShellProxyController.java:47-221`) binds to `CarWmShellHostService` as
+  `UserHandle.SYSTEM` with exponential backoff and a `DeathRecipient`, registers `CarWmShellProxy`,
+  and syncs display IDs. `ShellTaskOrganizerProxy`, `TransitionsProxy`, and
+  `RootTaskDisplayAreaOrganizerProxy` forward shell operations to the host.
+- **Passenger automotive managers**: `RemoteAutoCaptionController`
+  (`remote/RemoteAutoCaptionController.java:34-48`), `RemoteAutoDecorManager`
+  (`remote/RemoteAutoDecorManager.java:39-97`), and `RemoteAutoLayoutManager`
+  (`remote/RemoteAutoLayoutManager.java:31-39`) subclass the local managers. `RemoteAutoDecorManager`
+  registers and unregisters `SurfacePackage` handles via `mProxy.onAutoDecorAdded()` and
+  `mProxy.onAutoDecorRemoved()`.
 
 ### 62.5.3 Scalable UI: Declarative Car Panels
 
@@ -3349,6 +3434,16 @@ and `PanelUpdateConsumer` (`.../panel/PanelUpdateConsumer.kt:28`). Behind
 view logic and threading from `WMShell`. Meanwhile, `CarSystemUIPassengerRRO`
 (`packages/services/Car/car_product/rro/CarSystemUIPassengerRRO/res/values/config.xml:21-22`) gates
 passenger `config_enableScalableUI` on `enable_mumd_car_wm_shell`.
+
+On the Car SystemUI controller side, `BaseTaskPanelController`
+(`packages/apps/Car/SystemUI/pods/wm/base/src/com/android/systemui/car/wm/scalableui/panel/controller/BaseTaskPanelController.java:72-120`)
+manages default components, persistent activities, and user-switch or package-update refreshes for
+`TaskPanel`s. `PanelOverlayController`
+(`packages/apps/Car/SystemUI/pods/panel-overlay/src/com/android/systemui/car/wm/scalableui/view/overlay/PanelOverlayController.kt:44-151`)
+observes `StateManager.PanelStateObserver` to render blurred overlays and app icons above target
+panels. Three `com.android.car.scalableui` flags also ship enabled `READ_ONLY` in `cp4a`:
+`enable_decor`, `scalable_ui_handle_configuration_change`, and `scalable_ui_main_display_config`
+(`packages/apps/Car/systemlibs/car-scalable-ui-lib/aconfig/scalableui.aconfig:20-25`).
 
 ### 62.5.4 Cross-Reference: Software Defined Vehicle
 
@@ -5364,6 +5459,12 @@ contract is `fn check(&mut self, buffer: &DisplayBuffer) -> bool`. Four implemen
 
 The choice follows this order. It is a computer-vision task if `data.json` specifies one. Otherwise it is a TFLite model, if one exists for that element. Otherwise it is a correlation filter, when a search margin is configured. Otherwise it is a plain pixel check.
 
+In `cp4a`, three `com.android.car.displaysafety` flags ship enabled `READ_ONLY`
+(`build/release/aconfig/cp4a/com.android.car.displaysafety/`): `adas_variant_enabled`,
+`har_startup_optimizations`, and `sm_dynamic_roi_enabled`
+(`packages/services/display_safety/aconfig/display_safety.aconfig:5-10`). When `sm_dynamic_roi_enabled`
+is active, `telltale_monitoring.rs:207-225` adds a 30-pixel search margin around CV-backed ROIs.
+
 The simplest is `static_pixel_check`: slide the golden image over the region and
 compare opaque pixels. It allows a budget of 20 mismatched pixels
 (`PIXEL_TOLERANCE`, `algorithms/static_pixel_check/src/lib.rs:22`).
@@ -5475,6 +5576,12 @@ Two details matter for safety. The camera input block owns the frame buffers, an
 with `SOURCE_CAMERA_SERVICE` in the heartbeat enum: a stalled camera is detected
 both at the stream and at the availability layer.
 
+At the vendor HAL boundary, `packages/services/display_safety/service/aidl/camera/Android.bp:19-48`
+freezes `com.google.displaysafety.camera` at v1 (`stability: "vintf"`, `frozen: true`, Rust backend).
+`IHarCameraVendor.aidl:29-50` (`@VintfStability`) handles `getCameraList()`, `openCamera()`, and
+`closeCamera()`, while `IHarCameraDevice.aidl:30-71` (`@VintfStability`) exposes `getCameraInfo()`,
+`startStream()`, `stopStream()`, `doneWithFrame()`, `setParameter()`, and `getParameter()`.
+
 #### Chimes
 
 Cluster audio is warning chimes, not media, and `framework/audio/har-audio/`
@@ -5490,6 +5597,11 @@ In Android 17 QPR2, `service/impl/audio/Android.bp:20-66` adds a Rust TinyALSA-b
 daemon (`com.google.displaysafety.audio.service`) built on `libtinyalsa_rs` and
 `com.google.displaysafety.audio-V1-rust`. Installed under `/vendor/bin/hw/`, it serves chime and
 safety audio directly over TinyALSA PCM and mixer handles (`src/device.rs:20-52`).
+Its Vendor PAL contract (`packages/services/display_safety/service/aidl/audio/Android.bp:19-59`)
+freezes `com.google.displaysafety.audio` at v1 (`stability: "vintf"`, `frozen: true`).
+`IHarAudioVendor.aidl:34-97` (`@VintfStability`) exposes `getPlaybackMode()`, `openDevice()`,
+`closeDevice()`, `getBufferSizeBytes()`, `getPlaybackRate()`, `getPcmFormat()`, and
+`queuePlayBytes()` (capped at 65,536-byte PCM chunks per Binder transaction).
 
 #### Vehicle data plumbing
 
@@ -6206,5 +6318,12 @@ SDV platform (§62.7), middleware (§62.8), HAR (§62.9), and Android XR/TV/AAOS
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/biometrics/AuthController.java` | Biometric prompt eviction on spatial multi-window focus shifts |
 | `packages/services/Car/car_product/build/car_system.mk` | AAOS system image and conditional `ENABLE_SDV_INTEGRATION` |
 | `packages/apps/Car/Settings/Android.bp` | `CarSettings` (`system_ext_specific`, `CarSettings-appfunctions`) |
+| `packages/apps/Car/Settings/src/com/android/car/settings/preferenceservice/CarSettingsPreferenceService.java` | Privileged `SettingsPreferenceService` adapter for CarSettings |
+| `packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/mumd/aidl/com/android/wm/shell/automotive/mumd/host/ICarWmShellHost.aidl` | AAOS MUMD cross-process WM Shell host Binder contract |
+| `packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/mumd/remote/internal/CarWmShellProxyController.java` | Secondary-occupant MUMD host service binder and retry controller |
+| `packages/services/display_safety/service/aidl/audio/com/google/displaysafety/audio/IHarAudioVendor.aidl` | Frozen `@VintfStability` Display Safety Audio Vendor PAL |
+| `packages/services/display_safety/service/aidl/camera/com/google/displaysafety/camera/IHarCameraVendor.aidl` | Frozen `@VintfStability` Display Safety Camera Vendor PAL |
+| `packages/apps/TvSystemUI/src/com/android/systemui/tv/appfunctions/TvSystemUIAppFunctionService.kt` | TV SystemUI AppFunctionService exposing device-state items |
+| `hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.aidl` | TV MediaQuality Dolby and companion `DtsVirtualXCapabilities` parcelables |
 | `frameworks/opt/tv/tvsystem/services/services/watchdogservice/src/com/android/server/tv/watchdogservice/IoOveruseHandler.java` | `TvWatchdogService` V1 monitor-only default (`persist.tv.watchdog.enforce`) |
 | `hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DisplayPipelineFeature.aidl` | TV display pipeline capabilities (`PIXEL_SHIFT`, `SUPER_FRAME`, etc.) |

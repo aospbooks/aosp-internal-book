@@ -1631,6 +1631,8 @@ BAL is allowed when:
 - The caller is a device owner or profile owner
 - The caller has the `START_ACTIVITIES_FROM_BACKGROUND` permission
 
+Android 17 QPR2 also reports aborted launches to apps and `StrictMode`. `ActivityStarter.getExternalResult()` (`ActivityStarter.java:1715-1721`) returns `START_ABORTED` instead of `START_SUCCESS` when `bal_report_aborted_activity_starts` is enabled. Meanwhile, `ActivityLaunchStrictModeController` dispatches violation callbacks to registered apps (section 22.33.8).
+
 ### 22.6.8 The Activity Interceptor Chain
 
 Before an activity is actually started, a chain of interceptors can modify
@@ -1990,6 +1992,15 @@ propagate capabilities and importance from clients to the processes they bind.
 The core per-process computation is `OomAdjusterImpl.computeOomAdjLSP()`, reached from
 `performUpdateOomAdjLSP()`.
 
+Behind `com.android.server.am.enable_capability_controller_computation`
+(`frameworks/base/services/core/java/com/android/server/am/flags.aconfig:90-97`, `ENABLED` and
+`READ_ONLY` in `cp3a`), `OomAdjusterImpl` instantiates `CapabilityController` at line 636. It
+runs `mCapabilityController.fullUpdate()` at line 825 and `partialUpdate()` at line 994. During
+`computeOomAdjLSP()`, it clears and updates intrinsic implicit CPU time capability on each
+`ProcessNode` (`OomAdjusterImpl.java:1193, 1243`). `ProcessGraph.isEnabled()` (`ProcessGraph.java:73`)
+activates the graph whenever capability or proc-state computation is on, and `ProcessNode.forEachIncomingEdge()`
+(`ProcessGraph.java:480-515`) feeds client edges into `CapabilityController`.
+
 The computation considers:
 
 1. **Top activity** -- The process running the top-most visible activity gets
@@ -2058,6 +2069,12 @@ PROCESS_STATE_CACHED_ACTIVITY_CLIENT = 17;
 PROCESS_STATE_CACHED_RECENT = 18;         // Cached, in recents
 PROCESS_STATE_CACHED_EMPTY = 19;          // Cached, no content
 ```
+
+Behind `android.app.top_sleeping_imperceptible`
+(`frameworks/base/core/java/android/app/activity_manager.aconfig:105-113`, `ENABLED` and `READ_ONLY`
+in `cp4a`), `ActivityManager.isProcStateJankPerceptible()` (`ActivityManager.java:1375-1385`)
+excludes `PROCESS_STATE_TOP_SLEEPING`. Only `PROCESS_STATE_PERSISTENT_UI`, `PROCESS_STATE_TOP`,
+and `PROCESS_STATE_IMPORTANT_FOREGROUND` count as jank-perceptible.
 
 ### 22.7.10 CachedAppOptimizer (Freezer)
 
@@ -4462,6 +4479,82 @@ refine desktop windowing, letterboxing, and Picture-in-Picture (PiP):
     `WindowManager.SYSTEM_ACTION_PIP`. This lets `FocusCycler`
     (`frameworks/base/services/core/java/com/android/server/wm/FocusCycler.java`, lines 263-283)
     open and focus the windowless PiP menu during keyboard focus traversal.
+
+### 22.33.7 Isolated-Process Accounting and `AppStartInfo` Tracking
+
+Android 17 QPR2 updates cgroup attribution and startup telemetry for isolated and SDK sandbox
+processes:
+
+- **Parent-UID cgroup accounting for isolated processes**: Behind
+    `com.android.server.am.isolated_process_accounting`
+    (`frameworks/base/services/core/java/com/android/server/am/flags.aconfig:360-365`, `ENABLED`
+    and `READ_ONLY` in `cp4a`), `ProcessRecord.getCgroupUid()`
+    (`frameworks/base/services/core/java/com/android/server/am/ProcessRecord.java:746-754`) returns
+    `info.uid` instead of the isolated UID when `info.uid >= Process.FIRST_APPLICATION_UID`.
+    `ProcessList` (`ProcessList.java:2661, 2806`), `CachedAppOptimizer` (`CachedAppOptimizer.java:1726, 2565`),
+    and `ActivityManagerService.setProcessGroup()` (`ActivityManagerService.java:21445`) all call
+    `getCgroupUid()`. That routes isolated processes into the owner app's UID cgroup for memory
+    accounting, freezing, and process-group kills.
+
+- **`AppStartInfo` isolated-process and QPR2 tracking**: `android.app.app_start_info_isolated_process`
+    (`frameworks/base/core/java/android/app/performance.aconfig:102-110`, `ENABLED` and `READ_ONLY`
+    in `cp4a`) updates UID resolution. With this flag on, `AppStartInfoTracker.resolveUid()`
+    (`AppStartInfoTracker.java:553-568`) maps isolated UIDs back to the parent app UID via
+    `ProcessList.getAppUidForIsolatedUid()`. `addTimestampToStart()` (`lines 614-643`),
+    `onProcessStarted()` (`lines 645-671`), and `addStartInfoLocked()` (`lines 674-704`) fold
+    isolated starts into the parent app's container and record SDK sandbox starts under both UIDs.
+    `checkCompletenessAndCallback()` (`lines 722-727`) skips parent completion callbacks for
+    isolated or sandbox records. Separately, behind `android.app.app_start_info_26q4`
+    (`performance.aconfig:87-92`, `ENABLED` and `READ_ONLY` in `cp4a`), `isAddTimestampAllowed()`
+    (`AppStartInfoTracker.java:1452-1475`) rejects timestamps past the post-launch window or after
+    `START_TIMESTAMP_FULLY_DRAWN`.
+
+### 22.33.8 Activity Launch StrictMode, Trampoline Tracing, and BAL Reporting
+
+Android 17 QPR2 adds server-to-app `StrictMode` callbacks for aborted background activity launches
+and task trampolines, alongside detailed trampoline tracing:
+
+- **`ActivityLaunchStrictModeController` and `StrictMode` callbacks**: When an app enables
+    `DETECT_VM_BACKGROUND_ACTIVITY_LAUNCH_ABORTED` or `DETECT_VM_TASK_TRAMPOLINE` on `VmPolicy`,
+    `StrictMode.registerActivityLaunchStrictModeCallback()` (`frameworks/base/core/java/android/os/StrictMode.java:2392-2427`)
+    registers an `IActivityLaunchStrictModeCallback` singleton with
+    `ActivityTaskManagerService.registerActivityLaunchStrictModeCallback()`
+    (`ActivityTaskManagerService.java:6797-6813`). `ActivityLaunchStrictModeController`
+    (`frameworks/base/services/core/java/com/android/server/wm/ActivityLaunchStrictModeController.java:40-125, 168-198`)
+    tracks up to 10 callbacks per UID with `DeathRecipient` cleanup.
+    `BackgroundActivityStartController.strictModeLaunchAborted()`
+    (`BackgroundActivityStartController.java:1132-1138`) invokes
+    `notifyBackgroundActivityLaunchViolation()` when BAL blocks a launch.
+    `TaskTrampolineDetector.checkTaskTrampoline()` (`TaskTrampolineDetector.java:72-108`) invokes
+    `notifyTaskTrampolineViolation()` at line 105 when `strict_mode_task_trampoline` returns true.
+    On debuggable builds, `log_task_trampolines` (`ENABLED` and `READ_ONLY` in `cp3a`) also emits
+    `TaskTrampoline` trace markers.
+
+- **BAL abort return codes and trampoline tracing**: `com.android.window.flags.bal_report_aborted_activity_starts`
+    (`frameworks/base/core/java/android/window/flags/responsible_apis.aconfig:31-35`, `ENABLED` and
+    `READ_ONLY` in `cp4a`) changes the caller return value. When on,
+    `ActivityStarter.getExternalResult()` (`ActivityStarter.java:1715-1721`) returns `START_ABORTED`
+    to the caller instead of masking it as `START_SUCCESS`. For diagnostics, `ActivityMetricsLogger`
+    gates per-sequence trampoline chain async traces (`#seq:cookie` on the WM trace track) behind
+    `com.android.window.flags.trampoline_tracing` (`ActivityMetricsLogger.java:2366`,
+    `windowing_frontend.aconfig:546-553`, `ENABLED` and `READ_ONLY` in `cp3a`).
+
+### 22.33.9 Per-Display Task Restoration on User Switch (`TaskRestorationController`)
+
+`TaskRestorationController`
+(`frameworks/base/services/core/java/com/android/server/wm/TaskRestorationController.java:41-424`)
+extracts user-switch task persistence from `RootWindowContainer.switchUser()`
+(`RootWindowContainer.java:2079-2100`). Behind `com.android.window.flags.restore_task_state_per_display`
+(`frameworks/base/core/java/android/window/flags/windowing_sdk.aconfig:161-169`, `ENABLED` and
+`READ_ONLY` in `cp4a`), it replaces the home-display-only `mUserVisibleRootTasks` list with
+`mUserVisibleRootTasksPerDisplay`.
+
+During `saveUserVisibleTasks()` (`lines 67-105`), `TaskRestorationController` walks every display
+visible to the outgoing user and records visible root task IDs per display. It also keeps
+communal always-visible tasks via `persistAlwaysVisibleUserTaskIfNeeded()` (`lines 107-130`). On switch-in, `restoreUserVisibleTasks()` (`lines 132-191`) brings saved root tasks back to front
+on each display visible to the incoming user. If it restores no task, it calls
+`resumeHomeActivity()`. For background users, `trackBgUserVisibleTaskIfNeeded()` (`lines 384-401`)
+and `onTaskParentChanged()` (`lines 422-430`) maintain per-display top-task state dynamically.
 
 ---
 

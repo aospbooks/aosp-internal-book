@@ -4515,6 +4515,9 @@ restriction level:
 
 The hidden API data is stored in the DEX file's `HiddenapiClassData` section
 (see Section 18.2.8) and checked during reflection and JNI method resolution.
+Android 17 QPR2 enables core platform API enforcement unconditionally on API
+level 37+ preview and 38+ builds via `hiddenapi_platform_enforcement` (section
+18.13.8).
 
 ### 18.10.16 ART Test Infrastructure
 
@@ -5196,6 +5199,19 @@ apps in Android 17 QPR2**. The evidence is consistent across three layers:
 - The new `species/android-managed/` crate is early scaffolding with `todo!()`
   stubs in `gestate()` and `speciate()`. The Java client (`NativeZygoteProcess`)
   remains `@hide` with parity TODOs.
+- **`WebViewZygote` transition to `NativeZygoteProcess`:** Behind the
+  `android.webkit.native_webview_zygote` flag (`trunk_staging` enabled, off in
+  `cp4a`), `WebViewZygote.isNativeWebViewZygoteEnabledForPackage()` checks whether
+  the WebView renderer ABI bitness matches `ro.product.cpu.abi`
+  (`frameworks/base/core/java/android/webkit/WebViewZygote.java:83-103`). When it
+  matches, `onWebViewProviderChanged()` calls
+  `NativeZygoteProcess.prewarmNativeZygote()` to start `zygote_next` and persist
+  `persist.zygote.zygote_next.start_on_boot` (`WebViewZygote.java:105-110`,
+  `android_os_NativeZygoteProcess.cpp:264-276`). `connectToZygoteIfNeededLocked()`
+  then connects to `Process.NATIVE_ZYGOTE_PROCESS` as `"native_webview_zygote"`,
+  passes `WebViewLibraryLoader`'s reserved address space and RELRO path over
+  `SpawnSubspeciesAndroidNative`, and awaits
+  `ZygoteProcess.waitForConnectionToNativeZygote()` (`WebViewZygote.java:146-186`).
 
 In other words, the classic C++/Java zygote of section 18.1.4 remains the
 default process launcher in Android 17 QPR2. The Rust `zygote_next` handles
@@ -5376,6 +5392,36 @@ across ART and `system/libartpalette`:
   so platform implementations can grant bounded priority inheritance to the
   lock holder. If the platform returns `PALETTE_STATUS_NOT_SUPPORTED`, ART
   falls back directly to `FUTEX_WAIT_PRIVATE`.
+- **Integral and generational time-based GC heuristics**: `TimeBasedGcTrigger`
+  (`art/runtime/gc/time_based_gc_trigger.cc:53-393`) introduces two heuristics.
+  `com.android.art.rw.flags.time_based_gc_triggering_via_integral` (`ENABLED`
+  and `READ_ONLY` in `cp3a`) doubles `memory_gc_cost_factor` and integrates Java
+  and native heap growth via `TimeIntegral::AddSample()`.
+  `com.android.art.rw.flags.time_based_gc_triggering_generational_heuristics`
+  (`ENABLED` and `READ_ONLY` in `cp4a`) defaults `next_gc_type_` to
+  `kGcTypeSticky` in `Heap` (`art/runtime/gc/heap.cc:4093-4098`). At trigger
+  time, `TimeBasedGcTrigger` computes a throughput threshold and escalates to
+  `kNeedFullGc` when a full collection yields higher throughput than a young
+  collection.
+- **`cp4a`-enabled string, immune-space, and heap-profiling flags**: Four ART
+  flags graduate to `ENABLED` (`READ_ONLY`) in `cp4a`. First,
+  `com.android.art.flags.load_string_img_rel_ro`
+  (`art/runtime/class_linker.cc:1954`,
+  `art/runtime/gc/collector/concurrent_copying.cc:600`) loads managed string
+  references from `.data.img.rel.ro` and visits `OatFileRelRoRoots` before
+  resuming mutators. Second, `com.android.art.flags.weak_const_string`
+  (`art/runtime/class_linker.cc:10645`,
+  `art/dex2oat/linker/image_writer.cc:2137`) treats `const-string` interns as
+  weak references and assigns remaining non-DEX interns deterministically in
+  `ImageWriter`. Third, `com.android.art.rw.flags.reduce_immune_space_zram_reads`
+  (`art/runtime/gc/heap.h:79-81`, `heap.cc:2758`,
+  `art/runtime/gc/collector/mark_compact.cc:1738`) uses
+  `ModUnionTableToAllocspace` and skips immune-space cards without moving-space
+  targets to avoid ZRAM faults. Fourth,
+  `com.android.art.rw.flags.hprof_copy_prefork_smaps`
+  (`art/perfetto_hprof/perfetto_hprof.cc:661-690`) copies `/proc/self/smaps` into
+  a `memfd` before `perfetto_hprof` forks (`RECORDING_TYPE_ART_HPROF_PREFORK`) so
+  memory accounting reflects the parent process.
 
 ### 18.13.5 Optional App Images, CompOS Verified Dexopt, and JIT Options
 
@@ -5402,7 +5448,12 @@ and the JIT front-end:
   the Java side, `Dexopter.shouldUseCompOS()` (`Dexopter.java:544-551`) checks
   `android.content.pm.verified_dexopt`
   (`frameworks/base/core/java/android/content/pm/flags.aconfig:299-305`) and
-  `PackageState.shouldVerifyCompilationArtifacts()`.
+  `PackageState.shouldVerifyCompilationArtifacts()`. When verifying artifacts,
+  `Dexopter.verifyDexInfo()` (`Dexopter.java:835-858`) builds a
+  `VerificationOptions` parcelable (`art/artd/binder/com/android/server/art/VerificationOptions.aidl:26-33`)
+  with `targetSdkVersion`, `debuggable`, and `hiddenApiPolicyEnabled`. It
+  passes that parcelable to `IArtd.verifyDexoptArtifacts()` (`IArtd.aidl:69`),
+  where `artd` maps those fields into `DexoptOptions` (`artd.cc:1433-1436`).
   `ArtManagerLocal.verifyDexoptArtifacts()`
   (`art/libartservice/service/java/com/android/server/art/ArtManagerLocal.java:416-420`)
   is guarded by `com.android.art.rw.flags.secure_compilation`
@@ -5472,6 +5523,32 @@ default:
 | `RELEASE_ART_ENABLE_BUILD_TIME_DEXOPT` | `false` | `false` | `true` | Enables image-level build-time dexopt |
 | `RELEASE_LIBCORE_TARGET_JAVA_25` | `false` | `false` | `false` | Targets Java 25 bytecode in `libcore` (defaults to 21) |
 | `RELEASE_DEPRECATE_RUNTIME_APEX` | `false` | `false` | `false` | Deprecates `com.android.runtime` APEX (off in r2) |
+
+### 18.13.8 Hidden API Platform Enforcement and libcore APIs
+
+In addition to ART toolchain updates, Android 17 QPR2 graduates platform
+hidden-API enforcement and two `libcore` API surfaces:
+
+- **Hidden-API platform enforcement**: `com.android.art.flags.hiddenapi_platform_enforcement`
+  (`art/build/flags/art-flags.aconfig:180`, `ENABLED` and `READ_ONLY` in `cp4a`)
+  activates `hiddenapi::EnableHiddenapiPlatformEnforcement()`
+  (`art/runtime/hidden_api.cc:316-338`). On device, it triggers at platform API
+  level 38+ (or API 37 when `ro.build.version.codename` is not `"REL"`). When
+  active, `Runtime::Init()` (`art/runtime/runtime.cc:1817-1824`) forces
+  `core_platform_api_policy_` to `kEnabled` and ignores the
+  `-Xcore-platform-api-policy:` runtime option
+  (`art/runtime/parsed_options.cc:439-443`).
+- **`libcore` non-throwing `Os` I/O APIs**: `com.android.libcore.os_no_throw_apis`
+  (`libcore/libcore.aconfig:204`, `ENABLED` and `READ_ONLY` in `cp3a`) exposes
+  `Os.readNoThrow()`, `Os.recvfromNoThrow()`, and `Os.recvmsgNoThrow()`
+  (`libcore/api/module-lib-current.txt:49-52`). Mainline modules can call these
+  APIs on non-blocking descriptors without `ErrnoException` allocation overhead.
+- **Encrypted Client Hello (ECH) modes**:
+  `com.android.libcore.encrypted_client_hello_modes`
+  (`libcore/libcore.aconfig:177`, `ENABLED` and `READ_ONLY` in `cp4a`) updates
+  `NetworkSecurityPolicy` (`libcore/mmodules/intracoreapi/api/intra/current.txt:148-149`).
+  It adds `DOMAIN_ENCRYPTION_MODE_REQUIRED` (`4`) and deprecates
+  `DOMAIN_ENCRYPTION_MODE_OPPORTUNISTIC` (`2`).
 
 ---
 

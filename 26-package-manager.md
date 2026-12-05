@@ -632,6 +632,19 @@ sequenceDiagram
     PMS-->>App: PackageInfo
 ```
 
+**Pre-lock component setting validation (`avoid_pms_lock_contention`)**:
+`PackageManagerService.setEnabledSettings()`
+(`frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java:4355-4456`)
+uses `snapshotComputer()` before acquiring `mLock` when `avoid_pms_lock_contention`
+(`frameworks/base/core/java/android/content/pm/flags.aconfig:393`, enabled
+read-only in `cp4a`) is true. `checkEnabledSettingsPreLock()` (`:4257-4353`)
+checks permissions, visibility filtering, protected packages, shell rules,
+required system packages, and component existence on `preLockSnapshot`. The
+method filters out redundant updates with `isNoOpSetting()` (`:4711-4734`) and
+invalid components with `isValidComponentPreLock()` (`:4736-4748`). If nothing
+remains, it returns early without taking `mLock` (`:4384-4386`). Otherwise,
+the `mLock` block (`:4444-4456`) only looks up `mSettings.getPackageLPr()`.
+
 ### 26.2.4 Key Data Structures
 
 PMS maintains several core data structures, all annotated with `@Watched` to trigger
@@ -948,6 +961,28 @@ treated:
 | `/product/app` | `SCAN_AS_SYSTEM | SCAN_AS_PRODUCT` | Product |
 | `/system_ext/app` | `SCAN_AS_SYSTEM | SCAN_AS_SYSTEM_EXT` | System Ext |
 | `/odm/app` | `SCAN_AS_SYSTEM | SCAN_AS_ODM` | ODM |
+
+### 26.2.12 App Lock Shortcut Removal
+
+Under `app_lock_shortcut_removal`
+(`frameworks/base/core/java/android/content/pm/flags.aconfig:316`, enabled
+read-only in `cp4a`), `ShortcutService` and `LauncherAppsService` strip
+shortcuts for app-locked packages. `ShortcutService.myPackageMonitor` handles
+`onPackageAppLockEnabled()` and `onPackageAppLockDisabled()`
+(`ShortcutService.java:512-531`). `handleAppLockEnabled()` (`:539-560`) removes
+pinned shortcuts across launchers, clears orphans, notifies listeners, and
+rescans the package. `handleAppLockDisabled()` (`:562-571`) rescans the package
+to restore manifest shortcuts.
+
+`ShortcutService.isPackageAppLockEnabled()` (`ShortcutService.java:4460-4463`)
+queries `mPackageManagerInternal.isPackageAppLockEnabled()` and gates
+`setDynamicShortcuts()` (`:2267`), `addDynamicShortcuts()` (`:2443`),
+`pushDynamicShortcut()` (`:2515`), and `getRemainingCallCount()` (`:2930`).
+`ShortcutPackage` (`ShortcutPackage.java:833-842`) keeps only cached shortcuts
+(for Bubbles) while clearing their `DYNAMIC`, `PINNED`, and `MANIFEST` flags.
+`LauncherAppsService.getShortcutConfigActivities()`
+(`LauncherAppsService.java:907-910`) removes activities whose `ApplicationInfo`
+has `isAppLockEnabled` set.
 
 ---
 
@@ -2131,6 +2166,16 @@ public boolean setAutoRevokeExempted(
 }
 ```
 
+In `PermissionController`, auto-revoke execution splits behind the
+`PermissionAutoRevokeController` interface
+(`packages/modules/Permission/PermissionController/src/com/android/permissioncontroller/permission/service/PermissionAutoRevokeController.kt:24-30`).
+`LegacyPermissionAutoRevokeController` (`LegacyPermissionAutoRevokeController.kt:27-38`)
+delegates to the older `LiveData`-based `revokeAppPermissions` helper.
+`PermissionAutoRevokeControllerImpl` (`PermissionAutoRevokeControllerImpl.kt:51-75`)
+provides a synchronous coroutine path that avoids Binder transaction
+fragmentation. `HibernationPolicy` (`HibernationPolicy.kt:1059-1064`) selects
+between the two controllers via `Flags.autoRevokeAndHibernationLiveDataRefactor()`.
+
 ### 26.5.10 Permission Grant Flow
 
 ```mermaid
@@ -2336,6 +2381,29 @@ import com.android.permission.persistence.RuntimePermissionsState;
 - **Registered App Store Role (`ROLE_REGISTERED_APP_STORE`):** Defined at
   `RoleManager.java:323` with `RegisteredAppStoreRoleBehavior`
   (`RegisteredAppStoreRoleBehavior.java:33`) and covered in Section 26.11.
+
+### 26.5.19 PermissionService and PermissionPolicyService Updates
+
+`PermissionService.checkUidPermission()`
+(`frameworks/base/services/permission/java/com/android/server/permission/access/permission/PermissionService.kt:554-601`)
+adds support for non-installed-app UIDs under
+`check_uid_permission_non_installed_apps_enabled`
+(`frameworks/base/core/java/android/permission/flags.aconfig:110`, enabled
+read-only in `cp4a`). It resolves `PrivateComputeCore` and isolated compute
+UIDs to their owner UIDs (`:560-570`) and handles SDK sandbox UIDs (`:575-576`).
+Instead of `packageManagerInternal.getPackage(uid)`, it reads `packageStates`
+via `service.getState` for platform/same-app callers (`:584-593`) or
+`packageManagerLocal.withFilteredSnapshot(callingUid, userId)` (`:595-599`),
+keeping uninstalled package checks consistent with the BPF map.
+
+`PermissionPolicyService`
+(`frameworks/base/services/core/java/com/android/server/policy/PermissionPolicyService.java:255,885`)
+decouples runtime permissions from legacy app-op synchronization under
+`skip_runtime_permission_app_op_sync` (`android/permission/flags.aconfig:612`,
+enabled read-only in `cp4a`). When enabled, it skips `startWatchingMode()`
+for runtime permissions (`:255-257`) and returns early in
+`Synchronizer.addPermissionAppOp()` (`:885-887`), while keeping soft-restricted
+extra app-op sync (`:258-266,880`).
 
 ---
 

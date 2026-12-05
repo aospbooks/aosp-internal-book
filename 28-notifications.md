@@ -1492,7 +1492,13 @@ protected long getBindFlags() {
 
 The `BIND_NOT_PERCEPTIBLE` flag is notable. It tells the system that too many
 third-party listeners could cause memory pressure. So they should be treated
-as lower priority for OOM adjustment purposes.
+as lower priority for OOM adjustment purposes. When
+`com.android.server.notification.allow_freezing_idle_nls`
+(`frameworks/base/services/core/java/com/android/server/notification/flags.aconfig:100`,
+`ENABLED` and `READ_ONLY` in `cp4a` and `trunk_staging`) is active,
+`NotificationListeners.getBindFlags()` (`NotificationManagerService.java:15426-15437`) adds
+`BIND_ALLOW_FREEZE` atop `BIND_SIMULATE_ALLOW_FREEZE`. This lets ActivityManager's app
+freezer suspend idle listener processes between notification callbacks.
 
 To harden binding across rapid unbind/rebind cycles, Android 17 QPR2 adds
 `managed_services_discard_zombie_callbacks` and `ignore_duplicate_bindings`
@@ -2276,7 +2282,13 @@ private VibrationEffect getVibrationForChannel(
 ```
 
 The `FLAG_INSISTENT` flag causes the vibration to repeat indefinitely until the
-user acknowledges it.
+user acknowledges it. Under `notification_vibration_in_sound_uri` (`cp3a`,
+`frameworks/base/services/core/java/com/android/server/notification/flags.aconfig:61`),
+`VibratorHelper.createFallbackVibration()` (`:121`) and `createDefaultVibration()` (`:136`)
+check the default ringtone URI. Both methods extract custom `VibrationEffect` patterns
+from its `vibration_uri` parameter before falling back to hardcoded arrays.
+`NotificationAttentionHelper.vibrate()` (`NotificationAttentionHelper.java:1133`) then logs
+custom pattern playback through `mVibrationStatsWriter`.
 
 ### 28.10.5 LED
 
@@ -3343,6 +3355,98 @@ in `trunk_staging` but off in `cp4a`.
   target displays with `mUmInternal.isUserVisible(userId, displayId)` and cleans
   up toasts in `onDisplayRemoveSystemDecorations()` (`:9489`).
 
+### 28.24.6 Status Bar Agent Task API (`android.agenticon`)
+
+To surface active assistant tasks without flooding the notification shade, Android adds
+the `android.agenticon` API package (`frameworks/base/core/java/android/agenticon/`) and
+corresponding `StatusBarManager` entry points. Four parcelables and matching `.aidl` stubs
+define the protocol:
+
+- `AgentTaskState.aidl` (`AgentTaskState.java:43-120`): Holds the persistent monochrome or
+  animated status bar `Icon`, accessibility content description, animation loop flags, and
+  optional activity `PendingIntent` click action.
+- `AgentTaskEvent.aidl` (`AgentTaskEvent.java:59-120`): Carries a transient status bar
+  announcement with text, background icon, up to one leading icon, and up to three
+  trailing icons.
+- `AgentTaskUpdate.aidl` (`AgentTaskUpdate.java:48-100`): Bundles an optional
+  `AgentTaskState` and `AgentTaskEvent` in a single `setAgentTask()` request.
+- `AgentTaskOutcome.aidl` (`AgentTaskOutcome.java:30-100`): Reports `isStateChanged()` and
+  `isEventShown()` flags back to the caller.
+
+Assistants interact through `StatusBarManager.setAgentTask()` (`StatusBarManager.java:1925-1935`),
+`canSetAgentTask()` (`:1972`), `isAgentTaskFeatureSupported()` (`:1991`),
+`isAgentTaskLaunchSupported()` (`:2014`), and `getAgentStateScreenLocation()`
+(`:2029-2030, 2047`). `IStatusBarService.aidl:19-21` imports `AgentTaskUpdate`,
+`IAgentStateScreenLocationCallback`, and `IAgentTaskCallback`
+(`frameworks/base/core/java/com/android/internal/statusbar/IAgentTaskCallback.aidl:22-25`).
+
+On the server side, `StatusBarManagerService.setAgentTask()`
+(`StatusBarManagerService.java:2795-2846`) verifies caller package ownership and checks
+icon URI permissions. It requires `RoleManager.ROLE_ASSISTANT`, an
+`ACTION_AGENT_TASK_MAIN` activity, and an active
+`Settings.Secure.STATUS_BAR_AGENT_ICON_ENABLED` setting before forwarding to `IStatusBar`.
+Notifications can also suppress duplicate indicators via
+`Notification.FLAG_AGENT_TASK_INTERACTION_HIDE_STATUS_BAR_ICON` and
+`FLAG_AGENT_TASK_INTERACTION_HIDE_VISUAL_ALERTS` (`Notification.java:807-818`).
+
+The public `android.app.status_bar_agent_icon` flag (`statusbar.aconfig:31`) has no
+enabled release override yet. Its companion flag `status_bar_agent_icon_egress`
+(`statusbar.aconfig:39`) is `ENABLED` (`READ_WRITE`) in `trunk_staging`. It gates
+`StatusBarManagerService.notePccAppEgress()` (`:895-900`) to notify SystemUI of
+Protected Compute Core (PCC) egress events when `isAgentTaskFeatureSupported()` is true.
+
+### 28.24.7 Animated and Automation Notification UI
+
+SystemUI introduces flag-gated visual treatments for automated and animated notification
+surfaces across three flags in `frameworks/base/core/java/android/app/notification.aconfig`:
+
+- **Automation UI (`enable_automation_notification_ui`):** Declared at
+  `notification.aconfig:289` (`ENABLED` and `READ_ONLY` in `cp3a` and `trunk_staging`)
+  and wrapped by `AutomationNotificationUi.isEnabled` (`AutomationNotificationUi.kt:36`).
+  `NotificationUiEligibilityCheckerImpl.eligibleForAnimatedBackgroundUi()`
+  (`NotificationUiEligibilityCheckerImpl.kt:27-39`) grants animated background eligibility
+  only when `AutomationNotificationUi.isEnabled` is true and the notification sets
+  `Notification.FLAG_COMPUTER_CONTROL` for a Computer Control session.
+- **Animated notification UI (`enable_animated_notification_ui`):** Declared at
+  `notification.aconfig:282` (`ENABLED` and `READ_ONLY` in `cp4a` and `trunk_staging`)
+  and wrapped by `AnimatedNotificationUi.isEnabled` (`AnimatedNotificationUi.kt:36`). It
+  requires both `Flags.enableAnimatedNotificationUi()` and `AutomationNotificationUi.isEnabled`.
+- **Animated action API (`notification_is_animated_action_api`):** Declared at
+  `notification.aconfig:125` (`ENABLED` and `READ_ONLY` in `cp4a` and `trunk_staging`),
+  exposing `@FlaggedApi` `Notification.Action.EXTRA_IS_ANIMATED` (`"android.extra.IS_ANIMATED"`,
+  `Notification.java:2188`). `NotificationActionFactory` (`NotificationActionFactory.java:120`)
+  tags generated actions with this extra. `NotificationInfo.java:453` adds
+  `KEY_CONTEXTUAL_ACTIONS` during adjustment inspection, and
+  `NotificationManagerService.onNotificationActionClick()` (`:1700-1720`) logs
+  `isAnimatedAction` to `NotificationRecordLogger`.
+
+### 28.24.8 Listener Freezing, Sound-URI Vibration, and HSU Notification Rules
+
+Three additional server and SystemUI changes refine listener lifecycle, haptics, and
+Headless System User (HSU) behavior:
+
+- **Freezing idle `NotificationListenerService` processes:** As shown in Section 28.6.3,
+  `NotificationManagerService.NotificationListeners.getBindFlags()`
+  (`NotificationManagerService.java:15428`) adds `BIND_ALLOW_FREEZE` when
+  `allow_freezing_idle_nls` (`cp4a`, `READ_ONLY`) is active.
+- **Sound-URI vibration extraction:** `VibratorHelper` (`VibratorHelper.java:121, 136`)
+  and `NotificationAttentionHelper` (`NotificationAttentionHelper.java:1133`) extend the
+  channel path in Section 28.10.4. Under `notification_vibration_in_sound_uri` (`cp3a`,
+  `READ_ONLY`), they parse vibration effects from the default ringtone URI and log
+  playback telemetry.
+- **HSU notification disable and telemetry rules:** Two multiuser flags,
+  `android.multiuser.hsu_disable_notifications` and `hsu_allowlist_notifications`
+  (`frameworks/base/core/java/android/content/pm/multiuser.aconfig:264-275`), are
+  `ENABLED` (`READ_ONLY`) in `cp3a`. `NotifCoordinators.kt:116` attaches
+  `HsuCoordinator` (`HsuCoordinator.kt:38-86`) whenever either flag is active. On the
+  headless system user, `HsuCoordinator`'s pre-group filter drops notifications when
+  `hsuDisableNotifications()` is true. When `hsuAllowlistNotifications()` is true, it logs
+  `STATUS_DISALLOWED_FEATURE_DISABLED` (`-3`) or `STATUS_ALLOWED_DISABLED_MODE` (`2`) via
+  `NotificationManager.logHsuNotificationPostStatus()` (`NotificationManager.java:3778`,
+  `NotificationManagerService.java:8484`). Note that `hsu_allowlist_notifications` performs
+  logging only while a separate flag handles the allowlist (`HsuCoordinator.kt:68`), and
+  `NotificationListViewModel.kt:286` hides the shade footer under `hsuDisableNotifications()`.
+
 ---
 
 ## 28.25 Try It
@@ -3839,8 +3943,11 @@ user experience. The key architectural insights from this chapter:
 13. **Android 17 QPR2 refines memory, status bar, and automotive surfaces.**
     `Notification` and `Icon` add direct ashmem scaling (`BitmapCache`) and
     hardware-decoded URI icons. SystemUI adds tri-state status bar notification
-    icons (`NOTIFICATION_ICONS_STATUS`), Settings adds Notification Intelligence,
-    and `CarNotification` adds Magic Cue smart suggestions.
+    icons (`NOTIFICATION_ICONS_STATUS`), animated/automation Computer Control
+    treatments, and HSU notification filtering. `android.agenticon` adds status
+    bar agent task indicators, and Settings adds Notification Intelligence.
+    `CarNotification` adds Magic Cue smart suggestions, while
+    `NotificationManagerService` adds idle NLS freezing and sound-URI vibration lookup.
 
 ## Source File Index
 
@@ -3902,10 +4009,21 @@ frameworks/base/core/java/android/app/
     NotificationChannel.java              -- Channel configuration
     NotificationChannelGroup.java         -- Channel grouping
     NotificationRule.java                 -- System notification rules (Android 17)
+    StatusBarManager.java                 -- Agent task status bar API
     INotificationManager.aidl             -- Binder interface
     notification.aconfig                  -- Notification feature flags
-    statusbar.aconfig                     -- Status bar settings flags
+    statusbar.aconfig                     -- Status bar settings and agent icon flags
     modes/ContextualMode.java             -- Contextual DND mode (Android 17)
+
+frameworks/base/core/java/android/agenticon/
+    AgentTaskUpdate.java                  -- Agent state + event update parcelable
+    AgentTaskState.java                   -- Persistent status bar agent icon state
+    AgentTaskEvent.java                   -- Transient status bar agent event
+    AgentTaskOutcome.java                 -- Agent update result parcelable
+
+frameworks/base/core/java/com/android/internal/statusbar/
+    IStatusBarService.aidl                -- Status bar service Binder interface
+    IAgentTaskCallback.aidl               -- Async callback for setAgentTask()
 
 frameworks/base/core/java/android/service/notification/
     NotificationListenerService.java      -- Listener API
@@ -3932,6 +4050,10 @@ frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notificatio
     stack/StackScrollAlgorithm.java            -- Position calculation
     stack/NotificationSectionsManager.kt       -- Section management
     stack/NotificationSwipeHelper.java         -- Swipe-to-dismiss
+    collection/coordinator/HsuCoordinator.kt   -- HSU notification filter and logging
+    collection/coordinator/shared/AnimatedNotificationUi.kt -- Animated UI flag wrapper
+    collection/coordinator/shared/AutomationNotificationUi.kt -- Automation UI flag wrapper
+    row/NotificationUiEligibilityCheckerImpl.kt -- Computer Control animated UI gate
     row/NotificationRowImageView.kt            -- Hardware-decoded URI ImageView
     row/NotificationImageViewFactory.kt        -- Factory for NotificationRowImageView
     row/NotifRemoteViewsFactoryContainer.kt    -- Flag-gated RemoteViews factory container

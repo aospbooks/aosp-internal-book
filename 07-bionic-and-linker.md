@@ -174,7 +174,8 @@ declared in `bionic/libc/include/malloc.h`. These include the purge family used
 by memory-pressure responders: `M_PURGE` returns idle memory to the kernel
 (API 28), and `M_PURGE_ALL` returns everything (API 34). `M_PURGE_FAST` is a
 fast, non-blocking partial purge meant to be called frequently. It was added in
-API 37 for Android 17. Platform callers also use `android_mallopt()`
+API 37 for Android 17 (see Section 7.7.3 for `M_PURGE_FAST` and `ActivityThread`
+purging). Platform callers also use `android_mallopt()`
 (`bionic/libc/platform/bionic/malloc.h`), which adds `M_GET_FAULT_INFORMATION`
 (line 118) in Android 17 QPR2 to retrieve Scudo fault-error reports.
 
@@ -4442,6 +4443,14 @@ described in Section 7.1.3. Android 17 adds several allocator and MTE updates:
     API 37) complements `M_PURGE` (API 28) and `M_PURGE_ALL` (API 34). Memory
     responders call it frequently to release idle pages without long stalls.
 
+- **Aggressive background purging.** `android.os.scudo_purge_all_enabled`
+    (`frameworks/base/core/java/android/os/flags.aconfig:447-452`) is `ENABLED`
+    and `READ_ONLY` in `cp4a`. When set, `ActivityThread.nPurgePendingResources()`
+    calls `mallopt(M_PURGE_ALL, 0)` instead of `mallopt(M_PURGE, 0)`
+    (`frameworks/base/core/jni/android_app_ActivityThread.cpp:29-36`). Idle
+    processes then return all reclaimable Scudo pages on background transitions
+    (see Chapter 8, Section 8.9.4).
+
 - **MTE without allocation stack tracking.** In Android 17 QPR2,
     `bionic/libc/bionic/libc_init_mte.cpp` (lines 144-172) accepts a
     `+no_track_malloc_stacks` suffix in `MEMTAG_OPTIONS` and `arm64.memtag.*`
@@ -4934,6 +4943,7 @@ documented here.
 | malloc.h | `bionic/libc/include/malloc.h` | mallopt knobs (M_PURGE_FAST, etc.) |
 | platform/bionic/malloc.h | `bionic/libc/platform/bionic/malloc.h` | android_mallopt opcodes (M_GET_FAULT_INFORMATION) |
 | android_mallopt.cpp | `bionic/libc/bionic/android_mallopt.cpp` | Scudo fault-error query and platform mallopt |
+| android_app_ActivityThread.cpp | `frameworks/base/core/jni/android_app_ActivityThread.cpp` | Background `M_PURGE_ALL` native purge hook |
 | sys/membarrier.h | `bionic/libc/include/sys/membarrier.h` | API 38 membarrier() declaration |
 | libc_init_dynamic.cpp | `bionic/libc/bionic/libc_init_dynamic.cpp` | Dynamic init |
 | libc_init_static.cpp | `bionic/libc/bionic/libc_init_static.cpp` | Static init and RELRO mseal() |

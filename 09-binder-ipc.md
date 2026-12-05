@@ -4026,6 +4026,18 @@ depends on a matching kernel uapi header
 compiles a vendored copy of the attribute definitions. This lets the build still
 work against older kernels.
 
+In Android 17 QPR2, `android.os.binder_netlink_enabled`
+(`frameworks/base/core/java/android/os/flags.aconfig:168-174`) is `ENABLED` and
+`READ_ONLY` in `cp3a` and `cp4a`. In `system_server`, `CachedAppOptimizer` checks
+this flag and calls `enableBinderReport()` to open the singleton binder netlink
+socket (`frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java:777-800`).
+If opening succeeds, it starts a dedicated `"BinderMonitor"` thread that loops in
+native `handleBinderReport()`
+(`frameworks/base/services/core/jni/com_android_server_am_CachedAppOptimizer.cpp:645-700`).
+The native loop upcalls Java `handleBinderReport()` (lines 3231-3273) so
+`CachedAppOptimizer` can kill frozen target processes that hit sync or async
+errors.
+
 ---
 
 ## 9.11 Android 17 Updates
@@ -4080,7 +4092,8 @@ and `"report"` multicast group. The driver pushes structured error reports
 flags, code, size) to userspace as they happen. This is the first binder
 diagnostics surface that does not require polling debugfs. Each report names
 both endpoints and the binder context, so a daemon can attribute failures
-system-wide.
+system-wide. QPR2 enables `android.os.binder_netlink_enabled` and runs
+`CachedAppOptimizer`'s `"BinderMonitor"` consumer against this socket.
 
 ### 9.11.3 Binder Observer: Latency Histograms and QPR2 Metrics
 
@@ -4110,6 +4123,20 @@ tracking (`data.dataSize()` at line 74) and an `ATRACE_TAG_AIDL` instant event
 (`frameworks/native/libs/binder/flags.aconfig:9-15`, enabled in `cp4a`),
 `onEndTransaction()` (lines 104-112) also extracts `STRICT_MODE_BINDER_HINT_MAIN_THREAD`
 and `STRICT_MODE_BINDER_HINT_PROC_STATE_MASK` from the client StrictMode policy.
+
+To surface telemetry losses across IPC, `reportSecondGranularityStats()` passes a
+`DroppedBinderStats` parcelable alongside the stats array
+(`frameworks/base/core/java/android/os/binder/IBinderStatsConsumerService.aidl:62`).
+`DroppedBinderStats` (`frameworks/base/core/java/android/os/binder/DroppedBinderStats.aidl:24-33`)
+records `totalSeenCount` plus seven per-reason drop counters: `queueFullCount`,
+`bufferFullCount`, `delayedStatCount`, `integerOverflowCount`,
+`serviceNotFoundCount`, `jvmErrorCount`, and `reportingFailedCount`.
+`BinderStatsPusher` computes per-interval counter deltas
+(`frameworks/native/libs/binder/observer/BinderStatsPusher.cpp:172,388-396`) before
+calling `reportSecondGranularityStats()`. Inside `system_server`,
+`BinderStatsConsumerService.reportSecondGranularityStats()`
+(`frameworks/base/services/core/java/com/android/server/stats/binder/BinderStatsConsumerService.java:171-185`)
+forwards the parcelable to `MetadataTracker`, which logs the deltas to `statsd`.
 
 ### 9.11.4 Lazy Process Identity
 
@@ -4761,8 +4788,11 @@ graph TD
 | Kernel header bridge | `frameworks/native/libs/binder/binder_module.h` |
 | libbinder feature flags | `frameworks/native/libs/binder/flags.aconfig` |
 | Netlink reports (17) | `frameworks/native/libs/binder/BinderNetlink.cpp` |
+| BinderMonitor consumer (17 QPR2) | `frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java` |
 | Binder observer (17) | `frameworks/native/libs/binder/observer/BinderObserver.cpp` |
 | Binder stats pusher (17) | `frameworks/native/libs/binder/observer/BinderStatsPusher.h` |
+| Dropped stats parcelable (17 QPR2) | `frameworks/base/core/java/android/os/binder/DroppedBinderStats.aidl` |
+| Binder stats consumer service | `frameworks/base/services/core/java/com/android/server/stats/binder/BinderStatsConsumerService.java` |
 | RPC Accessor (NDK) | `frameworks/native/libs/binder/ndk/include_platform/android/binder_rpc.h` |
 | NDK IBinder & frozen callbacks (17) | `frameworks/native/libs/binder/ndk/include_ndk/android/binder_ibinder.h` |
 | Rust RPC Accessor | `frameworks/native/libs/binder/rust/src/accessor.rs` |

@@ -1411,6 +1411,8 @@ This design allows the broadcast system to:
 - Maintain ordering within a process while allowing parallelism across processes
 - Handle process death without losing broadcast state for other processes
 
+When a client finishes a server-dispatched broadcast, `BroadcastQueueImpl.finishReceiverLocked()` (`frameworks/base/services/core/java/com/android/server/am/BroadcastQueueImpl.java:1544-1555`) enforces caller ownership at line 1551. Guarded by `com.android.server.am.validate_broadcast_finish_receiver_caller` (`frameworks/base/services/core/java/com/android/server/am/broadcasts_flags.aconfig:14-22`, `ENABLED` and `READ_ONLY` in `cp3a`), it checks `queue.app == app` before completing the active receiver. If a mismatched `ProcessRecord` tries to finish another process's active broadcast, `finishReceiverLocked()` logs a warning and returns `false`.
+
 ```mermaid
 flowchart TD
     A[sendBroadcast Intent] --> B[AMS.broadcastIntentLocked]
@@ -1483,6 +1485,8 @@ Key behaviors of ordered broadcasts:
 - `abortBroadcast()` stops delivery to remaining receivers
 - The final/result receiver always executes regardless of abort
 - `FLAG_RECEIVER_NO_ABORT` prevents receivers from aborting
+
+For callers that require multiple permissions on ordered broadcasts, `Context` exposes the `@SystemApi` method `sendOrderedBroadcastMultiplePermissions(...)` (`frameworks/base/core/api/system-current.txt:5700`, `frameworks/base/core/java/android/content/Context.java:3338-3344`). The API is gated by `android.os.ordered_broadcast_multiple_permissions` (`frameworks/base/core/java/android/os/flags.aconfig:407-413`), which is `ENABLED` (`READ_ONLY`) in `cp4a`. `ContextImpl` (`ContextImpl.java:1822-1896`) converts `receiverAppOp` and forwards `receiverPermissions` (and `excludedPermissions` in the `@Hide` overload at `Context.java:3352-3359`) to `ActivityManager.getService().broadcastIntentWithFeature(...)` with `ordered = true`.
 
 ### 21.4.6 Sticky Broadcasts
 
@@ -3302,8 +3306,21 @@ On the client side, `SelfBroadcastQueue`
 queue operations and receiver dispatches to the main thread `Looper` (`mHandler`),
 eliminating internal locks. Receiver completion was refactored behind the
 `ReceiverFinishController` interface
-(`frameworks/base/core/java/android/content/ReceiverFinishController.java`), which decouples
-`BroadcastReceiver.PendingResult.finish()` from Binder IPC. Unordered registered receivers
+(`frameworks/base/core/java/android/content/ReceiverFinishController.java:26-31`), which decouples
+`BroadcastReceiver.PendingResult.finish()` from Binder IPC.
+
+`RemoteReceiverFinishController`
+(`frameworks/base/core/java/android/content/RemoteReceiverFinishController.java:32-87`) serves as
+the IPC counterpart to `SelfBroadcastFinishController`. It is a singleton and the default
+`mFinishController` on `BroadcastReceiver.PendingResult` (`BroadcastReceiver.java:100-101`). For
+normal server-dispatched broadcasts, `ActivityThread` (`ActivityThread.java:1255, 1654`) and
+`LoadedApk` (`LoadedApk.java:1908`) pass `RemoteReceiverFinishController.getInstance()`. When
+`finishReceiver()` runs for a `TYPE_COMPONENT` receiver with pending `QueuedWork`, it queues
+`res.sendFinished(mgr)` after queued work completes. Otherwise, it calls `res.sendFinished(mgr)`
+directly over `IActivityManager`. Server-side, `BroadcastQueueImpl.finishReceiverLocked()` at line 1551
+validates caller ownership.
+
+For self-broadcasts, unordered registered receivers
 without a `resultTo` callback run as assumed-delivered using `NO_OP_FINISH_CONTROLLER`.
 Ordered broadcasts, manifest receivers, and broadcasts with `resultTo` use
 `SelfBroadcastFinishController`, pausing after each receiver until `finishReceiver()` posts
@@ -3957,6 +3974,7 @@ Key source files examined:
 | `frameworks/base/core/java/android/security/responsible_apis_flags.aconfig` | Feature flags for intent matching and redirect prevention |
 | `frameworks/base/core/java/android/app/SelfBroadcastQueue.java` | Client-side self-broadcast execution (Android 17 QPR2) |
 | `frameworks/base/core/java/android/content/ReceiverFinishController.java` | Pluggable broadcast receiver finish controller (Android 17 QPR2) |
+| `frameworks/base/core/java/android/content/RemoteReceiverFinishController.java` | IPC finish controller for server-dispatched broadcasts (Android 17 QPR2) |
 | `frameworks/base/core/java/android/service/chooser/TapToShareService.java` | System service bridge for proximity Tap-to-Share (Android 17 QPR2) |
 | `frameworks/base/core/java/android/service/chooser/TapToShareClient.java` | Sharesheet client wrapper for TapToShareService (Android 17 QPR2) |
 | `packages/modules/IntentResolver/java/src/com/android/intentresolver/tapsharing/TapShareController.kt` | Sharesheet Tap-to-Share coordinator (Android 17 QPR2) |

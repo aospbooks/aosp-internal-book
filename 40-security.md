@@ -2576,6 +2576,9 @@ authentication.  It handles:
 - Returning a `CryptoObject` for hardware-bound authentication.
 - Letting apps hint the UI intent via `BiometricPrompt.Builder.setAuthenticationPurpose()`
   (gated by `android.hardware.biometrics.prompt_auth_purpose` in Android 17 QPR2).
+- Supporting embedded app-supplied UI above the prompt sheet through
+  `EmbeddedBiometricPrompt` (gated by `android.hardware.biometrics.embedded_bp_api` in
+  Android 17 QPR2, section 40.16.5).
 
 The BiometricPrompt flow:
 
@@ -4938,8 +4941,10 @@ the security stack. It bumps Keystore2 to V7 and KeyMint to V6 for ML-KEM key
 encapsulation, while shifting Keystore2's SQLite store to WAL mode. SELinux
 moves CTS policy assertions into `cts_sepolicy.cil` and tightens `memfd_file`
 and `/proc/modules` confinement. Secretkeeper, AuthMgr-BE, Trusty, and the
-framework also add monotonic DICE checks, Rust user-space CFI, `keymint-in-vm`,
-and enterprise data-leak and app-lock services.
+framework also add monotonic DICE checks, Rust user-space CFI, and `keymint-in-vm`.
+At the framework layer, QPR2 introduces Talisman trust tokens, cross-device agent
+authentication, device-scoped KeyChain certificates, AAPM updates, DLP, AppLock,
+and Synthetic Password V4.
 
 ### 40.16.1  Keystore2 V7, KeyMint V6, and ML-KEM
 
@@ -5160,12 +5165,18 @@ Framework, mainline, and enterprise updates span five areas:
 - **Biometrics, SLD, LockSettings, and Keystore footprint**:
   `BiometricPrompt.Builder.setAuthenticationPurpose()`
   (`BiometricPrompt.java:460-468`, `prompt_auth_purpose`) lets apps hint
-  prompt intent. Secure Lock Device adds Flexiglass biometric lockout fallback
-  to PIN (`secure_lock_device_flexiglass` in `security/flags.aconfig:239`,
-  `BouncerOverlayContentViewModel.kt:256-262`). `LockSettingsService` adds
-  `enable_previous_credential` (`LockSettingsService.java:3425-3458,3673-3677`)
-  for previous-protector verification and `lock_ce_storage_when_user_not_running`
-  (`3691-3715,4011`) to lock CE storage when LSKF changes on a stopped user.
+  prompt intent. `EmbeddedBiometricPrompt`
+  (`EmbeddedBiometricPrompt.java:77`, `embedded_bp_api` `ENABLED` and
+  `READ_ONLY` in `cp4a`) renders app content above the prompt sheet.
+  `BiometricPrompt` (`BiometricPrompt.java:978-1095`) routes prompt callbacks
+  and `BiometricPromptStyleSpec` (`BiometricPromptStyleSpec.aidl:19`) updates
+  through its delegate. Secure Lock Device adds Flexiglass biometric lockout
+  fallback to PIN (`secure_lock_device_flexiglass` in
+  `security/flags.aconfig:239`, `BouncerOverlayContentViewModel.kt:256-262`).
+  `LockSettingsService` adds `enable_previous_credential`
+  (`LockSettingsService.java:3425-3458,3673-3677`) for previous-protector
+  verification and `lock_ce_storage_when_user_not_running` (`3691-3715,4011`)
+  to lock CE storage when LSKF changes on a stopped user.
   `KeyStoreAuthorization.java` moves from the bootclasspath into
   `frameworks/base/services/core/` (`services/core/Android.bp:256`) to trim
   per-app memory.
@@ -5193,9 +5204,16 @@ Framework, mainline, and enterprise updates span five areas:
   (`DataLeakPreventionService.java:255-260,715-719`) remains an unimplemented
   `TODO` stub that always returns `DataLeakPreventionVerdictAllow`.
   `AppLockService` (`services/core/java/com/android/server/security/applock/AppLockService.java`),
-  gated by `app_lock_core` and `app_lock_apis` (`security/flags.aconfig:168-180`),
-  manages per-package lock state with `AppLockController`. Settings also
-  refactors `BinaryTransparencyFragment` to a ViewModel and Catalyst screen.
+  gated by `app_lock_core` and `app_lock_apis` (`security/flags.aconfig:168-180`,
+  both `ENABLED` and `READ_ONLY` in `cp4a`), manages per-package lock state with
+  `AppLockController`. `AppLockManager`
+  (`frameworks/base/core/java/android/security/applock/AppLockManager.java:38-65`)
+  wraps `IAppLockManager` (`IAppLockManager.aidl:26-60`) to query lock state,
+  record unlocks, and list overlays. Callers register
+  `IPackageLockedStateListener` (`IPackageLockedStateListener.aidl:24-32`)
+  through `AppLockManager` to receive lock-state changes on an `Executor`.
+  Settings also refactors `BinaryTransparencyFragment` to a ViewModel and
+  Catalyst screen.
 - **SecurityLog and Telemetry**:
   `SecurityLogMonitor` adds per-user buffers when
   `multi_user_management_reporting` and `policy_streamlining_security_logging_enabled`
@@ -5205,6 +5223,122 @@ Framework, mainline, and enterprise updates span five areas:
   `system/security/security_telemetry/flatbuffer/security_telemetry.fbs:15-179`
   defines FlatBuffers telemetry schemas (`SecurityChipKind`, `NativeProcess`,
   `AppProcess`, `AgentStartEvent`, `ProcessExecEvent`, and `SecurityTelemetryBatch`).
+
+### 40.16.6  Talisman Trust Tokens
+
+`SystemServer` (`frameworks/base/services/java/com/android/server/SystemServer.java:2742-2746`)
+starts `TrustTokenManagerService` when `android.security.Flags.enableTalismanService()`
+is enabled. `TrustTokenManagerService`
+(`frameworks/base/services/core/java/com/android/server/security/trusttoken/TrustTokenManagerService.java:88,129-133`)
+publishes `Context.TRUST_TOKEN_SERVICE` through `ITrustTokenManager` and registers
+`TrustTokenManagerInternal` in `LocalServices`.
+
+The `ITrustTokenManager` Binder interface (`ITrustTokenManager.aidl:28-39`) acquires
+verified device tokens, prepares identity sets, and verifies remote tokens and
+challenges. Verification returns `TrustTokenVerificationResult`
+(`TrustTokenVerificationResult.aidl:19`), carrying result codes and weak or strong
+attestation levels. When database or key state requires recovery, the service
+schedules `TrustTokenRepairService`
+(`TrustTokenRepairService.java:34-55`), a `JobService` running `repair()` on a
+single-thread executor.
+
+Four Talisman flags in
+`frameworks/base/core/java/android/security/cross_device_authentication_flags.aconfig:4-50`
+are `ENABLED` (`READ_ONLY`) in `cp4a`: `enable_talisman_service`,
+`talisman_refill_on_low_inventory`, `talisman_throttle_refill`, and
+`talisman_adaptive_refill`. Alongside `TrustTokenRefreshService`
+(`TrustTokenRefreshService.java:155-167,213`), these flags trigger low-inventory
+refills, throttle urgent jobs, and size token batches adaptively.
+
+### 40.16.7  Cross-Device Agent Authentication
+
+`SystemServer` (`frameworks/base/services/java/com/android/server/SystemServer.java:2859-2879`)
+starts `AuthenticationPolicySettingsService` when
+`android.hardware.biometrics.Flags.agentAuthXdeviceToken()` is enabled. When
+`android.companion.Flags.supportAiAgent()` is also active, `SystemServer` launches
+`AgentAuthService.Lifecycle` (`SystemServer.java:2875-2879`).
+`AuthenticationPolicySettingsService`
+(`AuthenticationPolicySettingsService.java:37-45`) implements
+`AuthenticationPolicySettingsInternal` and stores per-user cross-device message
+validity and strong-authentication intervals in `AuthenticationPolicySettingsStore`.
+
+`AgentAuthService`
+(`frameworks/base/services/core/java/com/android/server/security/authenticationpolicy/agent/AgentAuthService.java:1-60,96-126,990-1018`)
+evaluates whether connected remote agents may act while the primary device is
+locked. It monitors companion agent connections per user, tracks lock-settings and
+biometric strong-authentication events, and parses tokens via
+`CrossDeviceAuthenticatedMessageParser`. Asynchronous creation results return over
+`ICreateCrossDeviceAuthenticationCallback`
+(`ICreateCrossDeviceAuthenticationCallback.aidl:22-25`).
+
+When Computer Control extensions apply, `AgentAuthService` runs
+`ComputerControlExtension` and records origin-device decisions in
+`ComputerControlSourceDeviceInfo` (`ComputerControlSourceDeviceInfo.aidl:19`).
+The `agent_auth_xdevice_token` flag
+(`frameworks/base/core/java/android/hardware/biometrics/flags.aconfig:129-134`) is
+`ENABLED` (`READ_ONLY`) in `cp4a`.
+
+### 40.16.8  KeyChainSystemService and Device-Scoped Certificates
+
+`KeyChainSystemService`
+(`frameworks/base/services/core/java/com/android/server/security/keychain/KeyChainSystemService.java:127`)
+splits credential handling between per-user KeyChain apps and device-scoped
+certificates managed in `system_server`. Gated by
+`android.security.enable_device_certificates` (`keychain_flags.aconfig:5-10`,
+`ENABLED` and `READ_ONLY` in `cp4a`), device-scoped keys serve all affiliated
+users on the device. `KeyChainSystemService`
+(`KeyChainSystemService.java:320-338,375-410,450-475`) checks user affiliation via
+`DevicePolicyManagerInternal` and `KeyChainStorage` grants before returning
+certificates or minting Keystore2 key grants.
+
+Client callers bind through `IKeyChainManager`
+(`frameworks/base/core/java/android/security/IKeyChainManager.aidl:25-37`), which
+exposes scoped certificate lookups and returns `GrantedKeyInfo`
+(`GrantedKeyInfo.aidl:19`) slices. `KeyChainLocalService`
+(`KeyChainLocalService.java:35`) exposes `KeyChainManagerInternal` to
+`system_server` callers such as `DevicePolicyManagerService` without Binder IPC.
+In `frameworks/base/keystore/java/android/security/KeyChain.java:923,978,1177,1214`,
+`getPrivateKey()`, `getCertificateChain()`, `getWifiKeyGrantAsUser()`, and
+`hasWifiKeyGrantAsUser()` fall back to `KeyChainManager` (`KEYPAIR_SCOPE_DEVICE`)
+when user grants are absent.
+
+### 40.16.9  Advanced Protection Mode (AAPM) QPR2 Features
+
+Android 17 QPR2 extends `AdvancedProtectionService`
+(`frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java`)
+under three flags in `responsible_apis_flags.aconfig:33-62`, all `ENABLED`
+(`READ_ONLY`) in `cp4a`:
+
+- **Debugging feature lockout (`aapm_feature_disable_debugging_features`)**:
+  `AdvancedProtectionService.java:164-172` installs
+  `DisallowDebuggingFeaturesAdvancedProtectionHook` for
+  `FEATURE_ID_DISALLOW_DEBUGGING_FEATURES`.
+- **Insecure Wi-Fi autojoin V2 (`aapm_feature_disable_insecure_wifi_autojoin_v2`)**:
+  `AdvancedProtectionService.java:187-193` registers `WifiManagerFeatureProvider`
+  to prevent automatic association with insecure networks.
+- **Enterprise ADB lock (`aapm_enterprise_integration`)**:
+  `AdvancedProtectionService.java:194-204` registers
+  `DisallowStateChangeViaAdbAdvancedProtectionProvider`, while lines `432-437` and
+  `733-755` block `SHELL_UID` and `ROOT_UID` ADB state changes once provisioned.
+
+### 40.16.10  Synthetic Password V4 and Profile Password AES-256
+
+LockSettings upgrades two cryptographic paths in QPR2 under flags in
+`frameworks/base/core/java/android/security/flags.aconfig:57-68`, both `ENABLED`
+(`READ_ONLY`) in `cp4a`:
+
+- **Synthetic Password V4 (`synthetic_password_v4`)**:
+  `SyntheticPassword.java:100-121,191-225` upgrades `deriveSubkey()` from
+  HMAC-SHA256 to HMAC-SHA512 (`SP800Derive.hmacSha512Derive()`) and removes
+  `bytesToHex()` hex encoding in `recreate()` and `deriveKeyStorePassword()`.
+- **Escrow split encryption (`synthetic_password_v4`)**:
+  `SyntheticPassword.java:199-206,241-248` calls `deriveEscrowSplit0EncryptionKey()`
+  to derive a dedicated `e0Key` and encrypts `escrowSplit0` under that subkey
+  instead of reusing `mSyntheticPassword`.
+- **Profile password AES-256 (`profile_password_aes256`)**:
+  `UnifiedProfilePasswordCrypto.java:195-206` replaces Conscrypt's default 128-bit
+  AES key with a 256-bit `AES_256_KEY_BITS` key from `SecureRandomUtils.randomKey()`
+  for AES-256-GCM encryption.
 
 ## 40.17  Try It
 
@@ -5622,11 +5756,14 @@ compromised:
 The key insight is that these layers are not alternatives -- they are
 **cumulative**.  An attacker must defeat all of them simultaneously to fully
 compromise a device.  Each layer assumes the layer below it might be
-partially compromised and provides independent protection.  Android 17 and QPR2
-extend the same philosophy to new fronts.  Post-quantum signatures and KEMs
-hedge against future cryptographic breaks.  Moving root-of-trust HALs into
-protected VMs, enforcing monotonic DICE policies, and enabling Rust user-space
-CFI shrink the reachable attack surface.
+partially compromised and provides independent protection.
+
+Android 17 and QPR2 extend the same philosophy to new fronts.  Post-quantum
+signatures and KEMs hedge against future cryptographic breaks.  Moving
+root-of-trust HALs into protected VMs, enforcing monotonic DICE policies,
+and enabling Rust user-space CFI shrink the reachable attack surface.  Framework
+updates add Talisman trust tokens, cross-device agent authentication, device-scoped
+KeyChain certificates, AAPM hardening, and Synthetic Password V4.
 
 ### Key Source Files Reference
 
@@ -5688,4 +5825,12 @@ CFI shrink the reachable attack surface.
 | `frameworks/base/services/core/java/android/security/KeyStoreAuthorization.java` | System-server Keystore authorization client | Java |
 | `frameworks/base/services/core/java/com/android/server/dataleakprevention/` | Data Leak Prevention service | Java |
 | `frameworks/base/services/core/java/com/android/server/security/applock/` | App Lock service | Java |
+| `frameworks/base/core/java/android/security/applock/AppLockManager.java` | App Lock client manager and listener contract | Java |
 | `frameworks/base/services/core/java/com/android/server/trust/crossdevice/primary/` | Cross-Device Trust services | Java |
+| `frameworks/base/services/core/java/com/android/server/security/trusttoken/` | Talisman trust token and repair services | Java |
+| `frameworks/base/services/core/java/com/android/server/security/authenticationpolicy/` | Cross-device agent authentication and settings services | Java |
+| `frameworks/base/services/core/java/com/android/server/security/keychain/` | Device-scoped KeyChain system and local services | Java |
+| `frameworks/base/services/core/java/com/android/server/security/advancedprotection/` | Advanced Protection Mode (AAPM) service | Java |
+| `frameworks/base/services/core/java/com/android/server/locksettings/SyntheticPassword.java` | Synthetic Password V4 key derivation | Java |
+| `frameworks/base/services/core/java/com/android/server/locksettings/UnifiedProfilePasswordCrypto.java` | AES-256-GCM profile password encryption | Java |
+| `frameworks/base/core/java/android/hardware/biometrics/EmbeddedBiometricPrompt.java` | Embedded BiometricPrompt client API | Java |

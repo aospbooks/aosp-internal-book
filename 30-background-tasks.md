@@ -2134,6 +2134,36 @@ Several smaller scheduler changes also land in `r2`:
   `device_idle.aconfig`, `stop_power_save_temp_whitelist_broadcast` (enabled in
   `cp4a`) suppresses the `power_save_temp_whitelist` broadcast.
 
+### 30.8.5 UsageStats Duration Queries and Caller Verification
+
+Android 17 QPR2 adds structured duration queries and tighter caller verification
+in `UsageStats`:
+
+- **App usage duration queries**: `AppUsageDurationQuery.aidl`
+  (`frameworks/base/core/java/android/app/usage/AppUsageDurationQuery.aidl:19`)
+  declares the `AppUsageDurationQuery` parcelable for
+  `IUsageStatsManager.queryAppUsageDuration()`
+  (`IUsageStatsManager.aidl:100`). Callers holding
+  `Manifest.permission.QUERY_APP_USAGE` invoke
+  `UsageStatsManager.queryAppUsageDuration()` (`UsageStatsManager.java:1698-1716`).
+  The `android.app.supervision.flags.enable_supervision_package_usage_apis`
+  flag (`ENABLED` and `READ_ONLY` in `cp4a`) gates this API. `AppUsageDurationQuery.Builder`
+  (`AppUsageDurationQuery.java:160-232`) validates `[startTimeMillis, endTimeMillis)`
+  and accepts daily, weekly, monthly, or yearly intervals.
+  `UserUsageStatsService.queryAppUsageDuration()`
+  (`UserUsageStatsService.java:1392-1420`) clamps the start time to the past
+  `MAX_QUERY_AGE_DAYS` days (30 days per `AppUsageDurationQuery.java:36`).
+- **Caller check on usage reporting**: `UsageStatsService` calls
+  `checkCallerIsSameApp(callingPackage)` in `reportPastUsageStart()`
+  (`UsageStatsService.java:3605-3607`) and `reportUsageStop()`
+  (`UsageStatsService.java:3638-3640`). The flag
+  `android.app.usage.enforce_caller_check_on_usage_reporting`
+  (`frameworks/base/core/java/android/app/usage/flags.aconfig:45-52`, `ENABLED`
+  and `READ_ONLY` in `cp4a`) gates both checks. `checkCallerIsSameApp()`
+  (`UsageStatsService.java:2781-2795`) resolves `callingPackage` via
+  `PackageManagerInternal.getPackageUid()` and throws `SecurityException` unless
+  `isCallerFromSameUserAndApp()` succeeds.
+
 ---
 
 ## 30.9 Try It
@@ -2798,3 +2828,6 @@ flowchart TD
 | Reboot Condition Engine | `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/condition/Engine.java` |
 | RebootSchedulerDataStore | `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootSchedulerDataStore.java` |
 | PccEgressPeriodicService | `frameworks/base/services/core/java/com/android/server/privatecompute/PccEgressPeriodicService.java` |
+| AppUsageDurationQuery AIDL | `frameworks/base/core/java/android/app/usage/AppUsageDurationQuery.aidl` |
+| UsageStatsService | `frameworks/base/services/usage/java/com/android/server/usage/UsageStatsService.java` |
+| UsageStats aconfig flags | `frameworks/base/core/java/android/app/usage/flags.aconfig` |

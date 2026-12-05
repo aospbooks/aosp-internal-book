@@ -3299,6 +3299,42 @@ illustrate how features graduate across release configs:
 | `RELEASE_LIBCORE_TARGET_JAVA_25` | `false` (scaffolded) | `false` | Targets Java 25 in `libcore` (defaults to Java 21) |
 | `RELEASE_R8_OPTIMIZE_BY_DEFAULT` | `false` (scaffolded) | `false` | Enables more aggressive R8 app optimization by default |
 
+#### Image-Level Build-Time Dexopt (`dexopt_tools`)
+
+When `RELEASE_ART_ENABLE_BUILD_TIME_DEXOPT` is `true` in `trunk_staging`
+(`build/release/flag_declarations/RELEASE_ART_ENABLE_BUILD_TIME_DEXOPT.textproto:1-7`,
+`build/release/flag_values/trunk_staging/RELEASE_ART_ENABLE_BUILD_TIME_DEXOPT.textproto:1-4`),
+Soong replaces per-module `dexpreopt` for apps with centralized image-level
+compilation. `fsgen` creates a `system_other_dex2oat` module
+(`build/soong/fsgen/filesystem_creator.go:1353-1372`, registered in
+`build/soong/filesystem/filesystem.go:64`) that consumes the built partition
+images. This module (`build/soong/filesystem/system_other_dex2oat.go:67-81,169-326`)
+orchestrates three Go host tools under `build/soong/cmd/dexopt_tools/`:
+
+1. **`dexopt_generate_common_context`**
+   (`build/soong/cmd/dexopt_tools/generate_common_context/Android.bp:5-14`):
+   Extracts boot classpath artifacts from partition images and runs `dex2oat`
+   to build `common_art_context.zip`.
+
+2. **`dexopt_generate_bucket_context`**
+   (`build/soong/cmd/dexopt_tools/generate_bucket_context/Android.bp:5-14`):
+   Scans each partition (`system`, `system_ext`, `product`, `vendor`, `odm`) and
+   hashes apps into 16 `system_other` buckets. On non-prebuilt partitions, it
+   also creates a `dexopt` bucket for in-partition apps and writes `commands.json`
+   per bucket.
+
+3. **`dexopt_compile_bucket`**
+   (`build/soong/cmd/dexopt_tools/compile_bucket/Android.bp:5-18`,
+   `compile_bucket/main.go:15-54`): Unpacks `common_art_context.zip` and one
+   bucket zip, then runs each `dex2oat` entry from `commands.json`. It packs
+   `.odex`, `.vdex`, and `.art` outputs into `out-zip`, and writes symbol files
+   to `symbols-zip`.
+
+Both context tools share `dexopt_tools_lib`
+(`build/soong/cmd/dexopt_tools/dexopt_tools_lib/Android.bp:5-26`), which reads
+partition images and resolves class-loader contexts. Every `system_other_dex2oat`
+action enables Ninja `restat`, so changing one APK recompiles only its bucket.
+
 The release configuration is parsed by a dedicated Go tool,
 `release_config`, which `soong_ui.bash` bootstraps alongside `soong_ui`:
 
@@ -5896,6 +5932,7 @@ graph LR
 | `build/make/target/product/*.mk` | Generic product definitions |
 | `build/release/` | Release configs (`cp3a`, `cp4a`, `trunk_staging`) and build flags |
 | `build/soong/apex/apex.go` | APEX build logic |
+| `build/soong/cmd/dexopt_tools/` | Bucketed image-level build-time dexopt host tools (`dexopt_compile_bucket`, `dexopt_tools_lib`) |
 | `tools/metalava/` | API surface extraction, stub generation, and API lint |
 | `prebuilts/clang/host/linux-x86/kleaf/` | Kernel build toolchain rules |
 

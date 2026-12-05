@@ -4136,6 +4136,16 @@ In Android 17 QPR2, however, `ThermalManagerService.java` has no runtime check f
 it; `notifyStatusListenersLocked()` still runs with `@GuardedBy("mLock")` at
 lines `329-340`.
 
+On the forecasting path, `ThermalManagerService` probes HAL-backed skin forecasting during
+HAL initialization (`ThermalManagerService.java:298-309`). When a single `SKIN` severe
+threshold exists (`mTemperatureWatcher.mSevereThresholds.size() == 1`), it checks
+`Flags.allowThermalHalSkinForecast()`
+(`frameworks/base/core/java/android/os/flags.aconfig:73`, `ENABLED` and `READ_ONLY` in
+`cp4a` and `trunk_staging`) and verifies `!Float.isNaN(mHalWrapper.forecastSkinTemperature(10))`.
+If supported, headroom queries (`:2278-2299`) delegate directly to
+`mHalWrapper.forecastSkinTemperature()` instead of extrapolating solely from framework
+samples.
+
 ## 29.14 Process Memory Guardian (pmgd)
 
 Android 17 introduces a brand-new native daemon, the **Process Memory Guardian
@@ -4394,6 +4404,17 @@ interface (`LockingProxy`,
 to stage future lockless `mClock` access. `PowerStatsStore` also adds
 reentrancy and file-locking safety checks.
 
+For x86 devices lacking kernel per-cluster time-in-state support, `BatteryStatsImpl`
+(`BatteryStatsImpl.java:10386-10390`) checks `Flags.x86CpuEnergyAttribution()`
+(`frameworks/base/services/core/java/com/android/server/power/stats/flags.aconfig:28`,
+`ENABLED` and `READ_ONLY` in `cp3a` and `trunk_staging`) alongside
+`!KernelCpuThreadReader.isTimeInStateSupported()`. When active, it selects
+`CpuCyclePerUidCollector` (`CpuCyclePerUidCollector.java:37-100`). That collector polls
+RAPL package energy every 1,000 ms, adjusts for `VOLTAGE_REGULATOR_EFFICIENCY = 0.85`, and
+attributes energy across UIDs using `KernelCpuCyclePerUidBpf` cycle counts. `bpfloader`
+(`system/bpf/loader/bpfloader.rs:887`) loads the corresponding eBPF program under the same
+flag.
+
 ## 29.16 On-Device Wattson Attribution (`PowerAttributionService` and `wattson.bpf`)
 
 Android 17 QPR2 (`r2`) introduces live, on-device SoC energy modeling through
@@ -4517,6 +4538,13 @@ initializes BPF mode once via `std::call_once`:
    `sanitizeUtf8()`.
 3. If BPF is disabled or returns an error, `getKernelWakelockStats()` resizes
    the partial vector and falls back cleanly to `getKernelWakelockStatsSysfs()`.
+
+Separately, `SystemSuspend`'s constructor (`SystemSuspend.cpp:56, 192-196`) checks
+`suspend_service::flags::enable_pm_fs_abort()`
+(`system/hardware/interfaces/suspend/aidl/default/flags.aconfig:19`, `ENABLED` and
+`READ_ONLY` in `cp3a` and `trunk_staging`). When enabled, the daemon writes `"Y"` to
+`/sys/module/suspend/parameters/pm_fs_abort` (`kSysModuleSuspendPmFsAbort`, `:77`) so
+kernel suspend aborts cleanly if filesystem sync fails.
 
 ## 29.18 Dream Policy Extraction (`DreamPolicy`)
 
@@ -4655,7 +4683,57 @@ flowchart TD
 
 ---
 
-## 29.20 Try It
+## 29.20 Battery State Listener (`IBatteryStateListener`) and Safe Boot Policy (`ISafeBootService`)
+
+### 29.20.1 Push-Based `IBatteryStateListener` in `BatteryService`
+
+Legacy callers poll battery properties or listen to sticky `ACTION_BATTERY_CHANGED`
+broadcasts. To replace broadcast-heavy monitoring, Android adds a filtered push callback
+interface (`frameworks/base/core/java/android/os/IBatteryStateListener.aidl:29-35`):
+
+```aidl
+// frameworks/base/core/java/android/os/IBatteryStateListener.aidl
+oneway interface IBatteryStateListener {
+    void onStateChanged(int flagStateChanged, in BatteryState batteryState);
+}
+```
+
+The `android.os.battery_state_change_listener` flag
+(`frameworks/base/core/java/android/os/flags.aconfig:154`, `ENABLED` and `READ_WRITE` in
+`trunk_staging`) gates this feature. In `BatteryService.java:344, 533-545`, the service initializes
+`mBatteryStateListeners` as a `RemoteCallbackList<IBatteryStateListener>` configured with
+`FROZEN_CALLEE_POLICY_DROP`, `HandlerExecutor(mHandler)`, and an unfrozen callback that
+invokes `notifyListenerWithLatestState()` (`:537-541`). Dropping frozen callbacks avoids
+overflowing Binder async buffers while still synchronizing unfrozen listeners.
+
+Clients register and unregister through `BatteryPropertiesRegistrar`
+(`BatteryService.java:2420-2454`, exposed via `IBatteryPropertiesRegistrar.aidl:29-33`).
+Both `registerBatteryStateChangedListener(int propertiesFilter, IBatteryStateListener)`
+and `unregisterBatteryStateChangedListener()` require `Manifest.permission.BATTERY_STATS`.
+On registration, `BatteryService` stores a `BatteryStateListenerInfo` filter mask and
+immediately posts `notifyListenerWithLatestState()` (`:2437`) under `mLock`. During
+updates, `checkAndNotifyBatteryStateChanges()` (`:2143-2294`) aggregates active
+`BatteryStateFlags` masks, diffs against `mLastNotified*` fields, and dispatches filtered
+`BatteryState` snapshots (`dispatchStateToListener()`, `:2071-2099`). Note that
+`BatteryManager.registerBatteryStateChangedCallback()` (`BatteryManager.java:1060-1085`)
+still throws `UnsupportedOperationException`, so current callers bind directly through
+`IBatteryPropertiesRegistrar`.
+
+### 29.20.2 `ISafeBootService` Hardware and FWMP Safe-Mode Check
+
+During OOBE, `ShutdownThread.rebootSafeMode()`
+(`frameworks/base/services/core/java/com/android/server/power/ShutdownThread.java:318-334`)
+checks `safeBootInOobeDisabled()` (`power_flags.aconfig:116`), `!setupComplete`, and
+`sInstance.mInjector.isFwmpDevModeBlocked()` (`:323-324`). `Injector.isFwmpDevModeBlocked()`
+(`ShutdownThread.java:1033-1054`) waits for the declared HAL/system Binder service
+`"android.os.ISafeBootService/default"` (`frameworks/base/core/java/android/os/ISafeBootService.aidl:8-14`)
+and calls `service.isSafeModeDisabled()`. If hardware, firmware, or Firmware Management
+Parameters (FWMP) developer-mode policy blocks safe mode, `rebootSafeMode()` returns
+without rebooting.
+
+---
+
+## 29.21 Try It
 
 ### Experiment 1: Observe Wake Locks
 
@@ -5186,7 +5264,13 @@ chapter:
 - `frameworks/base/services/core/java/com/android/server/power/WakeLockLog.java`
   -- Compressed wake lock event log
 - `frameworks/base/services/core/java/com/android/server/power/ShutdownThread.java`
-  -- Device shutdown/reboot implementation
+  -- Device shutdown/reboot implementation and `ISafeBootService` safe-mode policy check
+- `frameworks/base/core/java/android/os/ISafeBootService.aidl`
+  -- Hardware and FWMP safe-boot policy query interface
+- `frameworks/base/core/java/android/os/IBatteryStateListener.aidl`
+  -- Push-based battery state change callback interface
+- `frameworks/base/services/core/java/com/android/server/BatteryService.java`
+  -- Battery state tracking and `RemoteCallbackList` listener dispatch
 - `frameworks/base/services/core/java/com/android/server/power/WakelockTracer.java`
   -- Android 17 Perfetto app-wakelock data source (`android.app_wakelocks`)
 - `frameworks/base/services/core/java/com/android/server/power/WakelockMapper.java`
@@ -5224,6 +5308,8 @@ chapter:
   -- Comprehensive power accounting
 - `frameworks/base/services/core/java/com/android/server/power/stats/CpuPowerStatsCollector.java`
   -- Per-UID CPU power consumption tracking
+- `frameworks/base/services/core/java/com/android/server/power/stats/CpuCyclePerUidCollector.java`
+  -- x86 RAPL and eBPF CPU cycle energy attribution collector (`x86_cpu_energy_attribution`)
 - `frameworks/base/services/core/java/com/android/server/power/stats/PowerAttributor.java`
   -- Energy attribution to UIDs
 - `frameworks/base/services/core/java/com/android/server/power/stats/attribution/PowerAttributionService.java`

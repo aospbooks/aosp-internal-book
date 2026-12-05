@@ -3336,6 +3336,9 @@ ART triggers GC based on:
 - **Background transition**: When the app goes to background, ART performs a compacting GC to
   reduce fragmentation and memory footprint.
 
+On `processInBackground()`, `ActivityThread.GcIdler` also runs `purgePendingResources()`
+to reclaim idle native Scudo heap pages (Section 8.9.4).
+
 ---
 
 ## 8.9 Kernel Memory Features
@@ -3531,6 +3534,16 @@ graph TD
     Primary --> AB
     Quarantine --> DC
 ```
+
+When an app becomes idle or moves to the background, `ActivityThread.purgePendingResources()`
+invokes `nPurgePendingResources()`
+(`frameworks/base/core/java/android/app/ActivityThread.java:1623-1626,3019-3037,9908-9912`).
+Under `android.os.scudo_purge_all_enabled`
+(`frameworks/base/core/java/android/os/flags.aconfig:447-452`, `ENABLED` and `READ_ONLY` in
+`cp4a`), `android_app_ActivityThread_purgePendingResources()` switches from `mallopt(M_PURGE, 0)`
+to `mallopt(M_PURGE_ALL, 0)` (`frameworks/base/core/jni/android_app_ActivityThread.cpp:29-36`).
+Scudo then returns all reclaimable heap pages to the kernel instead of waiting for normal
+decay (see Chapter 7, Section 7.7.3).
 
 ### 8.9.5 MTE Integration with the Android Memory Stack
 
@@ -4183,6 +4196,7 @@ flowchart TD
 | mmd design + property reference | `system/memory/mmd/README.md` |
 | ZramMaintenance JobService | `frameworks/base/services/core/java/com/android/server/memory/ZramMaintenance.java` |
 | CachedAppOptimizer (per-process writeback caller) | `frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java` |
+| ActivityThread purge JNI hook | `frameworks/base/core/jni/android_app_ActivityThread.cpp` |
 | Process Memory Guardian (pmgd) | `system/memory/guardian/README.md` (covered in Chapter 29) |
 | Memory Limiter service (Java) | `frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java` |
 | Memory Limiter manifest budgets | `frameworks/base/services/core/java/com/android/server/am/ManifestMemoryBudgets.java` |

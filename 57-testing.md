@@ -646,6 +646,14 @@ Android 17 QPR2 modernizes TradeFed's build-fetching, result-storage, and ADB tr
 - **PCC sandbox parameterization and fail-fast**: `RunOnPccSandboxHandler` (`tools/tradefederation/core/src/com/android/tradefed/testtype/suite/params/RunOnPccSandboxHandler.java:31-76`) rewrites `.apk` targets to `-pcc.apk` and excludes `@AppModeNonPccSandbox` tests.  Passing `--fail-fast` (`false` by default) stops remaining modules in `ITestSuite` (`ITestSuite.java:227-229,2257`) and aborts test cases in `InstrumentationTest` (`InstrumentationTest.java:131-133,1243-1244,1301`).
 - **`linux_arm64` host artifacts and deviceless runs**: `StubBuildProvider.STANDARD_PLATFORMS` (`tools/tradefederation/core/src/com/android/tradefed/build/StubBuildProvider.java:68-69`) adds `linux_arm64` host artifacts.  `CommandOptions` (`tools/tradefederation/core/src/com/android/tradefed/command/CommandOptions.java:196-199`) adds `--deviceless-remote-exec` (stripped in `TradefedSandbox.java:769`), while `DeviceManager.isNoAdb()` (`DeviceManager.java:779-781`) checks `NO_ADB=1`.  `AndroidDesktopDeviceFlasher` (`AndroidDesktopDeviceFlasher.java:29-54`) skips bootloader and baseband flashing on Android Desktop targets.
 - **Pure-ADB migration away from `ddmlib`**: `DeviceManager` (`tools/tradefederation/core/src/com/android/tradefed/device/DeviceManager.java:200-205,323-329`) enables `AdbDeviceTracker` (`adb track-devices`) by default instead of `ddmlib` device monitoring.  `NativeDevice.rebootNoRecovery()` (`NativeDevice.java:4836`) removes the `ddmlib` reboot path, while `BackgroundDeviceAction` and `NativeDeviceStateMonitor` migrate shell loops and mount-point checks to pure `adb` commands.
+- **SDK library and ANGLE module controllers**: `SdkLibraryPresentModuleController`
+  (`tools/tradefederation/core/src/com/android/tradefed/testtype/suite/module/SdkLibraryPresentModuleController.java:30-45`)
+  checks `--required-sdk-library` options against `device.getSystemSdkLibraries()`
+  and returns `RunStrategy.FULL_MODULE_BYPASS` when a library is missing.
+  `SkipSystemDriverANGLEModuleController`
+  (`tools/tradefederation/core/src/com/android/tradefed/testtype/suite/module/SkipSystemDriverANGLEModuleController.java:25-46`)
+  checks `persist.graphics.egl` (falling back to `ro.hardware.egl`) and bypasses
+  the module when the system driver is `"angle"`.
 
 ---
 
@@ -5021,6 +5029,12 @@ Android 17 QPR2 switches `tools/netsim` builds and distribution to the pure-Rust
 - **Casimir NFC bridge (`nfc-actor`)**: `NfcActor` (`tools/netsim/next/nfc-actor/src/lib.rs:14-29`, `service.rs:29-94`) embeds Casimir with an `NciCodec` frame decoder and PCAP capture.  `NfcServiceImpl` (`tools/netsim/next/grpc-server/src/nfc.rs:19-29`) exposes gRPC controls, and `is_within_nfc_proximity()` (`nfc-actor/src/service.rs:74-94`) enforces a 0.04 m spatial NFC threshold.
 - **Pure-Rust `slirp` networking (`slirp` and `slirp-actor`)**: `Slirp` (`tools/netsim/next/slirp/src/lib.rs:57-80`) replaces the C FFI `libslirp` dependency with a Rust user-mode NAT, DHCP, and DNS engine.  `SlirpBackend` (`tools/netsim/next/slirp-actor/src/slirp_actor.rs:17-35`) supports runtime switching between `CFfi` and `Native` backends.
 - **Bluetooth Channel Sounding and ranging**: `ControllerFeatures.le_channel_sounding` (`tools/netsim/rust/proto-cf/src/configuration.rs:51`) enables Channel Sounding support, while `ranging_estimator_trampoline()` (`tools/netsim/next/rootcanal/src/controller.rs:456-485`) feeds peer distances (`bluetooth-actor/src/ranging.rs:27-45`) back into Rootcanal.
+- **Ethernet link simulation (`ethernet-actor`)**: `tools/netsim/next/ethernet-actor/Android.bp:7-28`
+  defines `libnetsim_next_ethernet_actor` (crate `ethernet_actor`, Rust edition
+  2024) atop `actor_framework`, `device_actor`, `netsim_model`, and `slirp_actor`.
+  `EthernetActor` (`tools/netsim/next/ethernet-actor/src/ethernet_actor.rs:24-60`)
+  manages `ChipKind::ETHERNET` and `ChipKind::CELLULAR_DATA` interfaces through
+  `SlirpClient` and `DeviceClient`.
 
 ### 57.18.2  The Verify BDD/HDD Test Runner
 
@@ -5047,11 +5061,16 @@ Android 17 QPR2 switches `tools/netsim` builds and distribution to the pure-Rust
 
 ### 57.19.3  External Testing and Telemetry Dependencies
 
-Android 17 QPR2 integrates three host testing and verification packages under `external/`:
+Android 17 QPR2 integrates five host testing and verification packages under `external/`:
 
 - **`external/python/mypy`**: Provides the type checker invoked by Soong's opt-in `enable_mypy: true` validation (`build/soong/python/python.go:103-106`), paired with `mypy-extensions` and `pathspec`.
 - **`external/python/pillow`**: Compiles `pillow_imaging` (`12.1.1`, `external/python/pillow/Android.bp:16-54`) as a `cc_library_host_shared` C extension.  `pillow_imaging_so` and `pillow` (`external/python/pillow/src/Android.bp:1-20`) wrap it for SDV media tests in `platform_testing`.
 - **`external/selenium`**: Builds `selenium-api` (`external/selenium/Android.bp:32-52`), `selenium-json` (`54-63`), and `selenium-remote-driver` (`136-170`) atop `apache-commons-exec` and `opentelemetry-*` libraries.  `selenium-java` (`320-331`) exposes them to `//platform_testing:__subpackages__`.
+- **`external/opentelemetry-java` and `external/opentelemetry-semconv`**:
+  `external/opentelemetry-java/Android.bp:12-30` defines the host libraries
+  `opentelemetry-context` and `opentelemetry-api`.
+  `external/opentelemetry-semconv/Android.bp:12-25` defines `opentelemetry-semconv`,
+  which builds atop `opentelemetry-api` and is visible to `//external/selenium:__subpackages__`.
 
 ---
 

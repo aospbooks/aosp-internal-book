@@ -255,6 +255,22 @@ adb shell cmd companiondevice disassociate 0 com.example.app \
     --mac-address AA:BB:CC:DD:EE:FF
 ```
 
+### 52.1.6 Reactive Message Dispatch (CompanionMessageService)
+
+`CompanionMessageService` lets companion apps receive CDM messages reactively without holding a persistent binding (`frameworks/base/core/java/android/companion/CompanionMessageService.java`, lines 64-110). `android.companion.message_receiver` (`ENABLED`, `READ_ONLY` in `cp4a`) gates this feature.
+
+Companion apps extend `CompanionMessageService` (annotated `@SystemApi`) and declare `BIND_COMPANION_MESSAGE_SERVICE` in their manifest. They register an intent filter for `CompanionMessageService.SERVICE_INTERFACE` (`"android.companion.CompanionMessageService"`) and a `receiving_message_type` metadata entry. When CDM binds through `ICompanionMessageService` (`ICompanionMessageService.aidl`, line 23), `CompanionMessageServiceProxy` dispatches `onMessageReceived()` on the main thread.
+
+At `PHASE_BOOT_COMPLETED`, `CompanionDeviceManagerService` initializes the message receiver stack when `Flags.messageReceiver()` is true (`CompanionDeviceManagerService.java`, lines 322-327):
+
+- **`CompanionMessageServiceCatalog`** indexes exported `CompanionMessageService` components per permitted message type (`MESSAGE_ONEWAY_PCC`, gated by `ACCESS_COMPANION_MESSAGE_PCC`).
+- **`CompanionMessageServiceMonitor`** tracks package installations, removals, and updates to keep the catalog current.
+- **`CompanionMessageProcessor`** (`CompanionMessageProcessor.java`, lines 50-215) registers `IOnMessageReceivedListener` callbacks on `CompanionTransportManager` for each permitted type.
+
+    When a message arrives, `deliverMessage()` resolves the association user ID and binds on demand through `CompanionMessageServiceConnector`. The connector caches `(userId, ComponentName)` bindings and auto-disconnects after 5 seconds (`AUTO_DISCONNECT_TIMEOUT_MS`).
+
+`CompanionDeviceManagerService` also evicts cached connectors in `onUserStopped()` (line 366) and `onPackageRemoveOrDataClearedInternal()` (line 393).
+
 ---
 
 ## 52.2 Device Association and Discovery
@@ -889,6 +905,7 @@ Google's UKEY2 protocol:
 
 ```
 frameworks/base/services/companion/java/com/android/server/companion/securechannel/
+    Attestation.java
     SecureChannel.java
     AttestationVerifier.java
     AttestationVerificationException.java
@@ -930,18 +947,19 @@ The message types are encoded as 2-byte values:
 
 ```java
 private enum MessageType {
-    HANDSHAKE_INIT(0x4849),   // HI
-    HANDSHAKE_FINISH(0x4846), // HF
-    PRE_SHARED_KEY(0x504b),   // PK
-    ATTESTATION(0x4154),      // AT
-    AVF_RESULT(0x5652),       // VR
-    SECURE_MESSAGE(0x534d),   // SM
-    UNKNOWN(0);               // X
+    HANDSHAKE_INIT(0x4849),     // HI
+    HANDSHAKE_FINISH(0x4846),   // HF
+    PRE_SHARED_KEY(0x504b),     // PK
+    ATTESTATION(0x4154),        // AT
+    ATTESTATION_V2(0x4155),     // AT2
+    ATTESTATION_RESULT(0x5652), // VR
+    SECURE_MESSAGE(0x534d),     // SM
+    UNKNOWN(0);                 // X
 }
 ```
 
 Source:
-`SecureChannel.java`, lines 652-659.
+`SecureChannel.java`, lines 788-797.
 
 The channel handles a potential collision where both sides try to initiate
 simultaneously. The resolution uses byte-level comparison of the Client Init
@@ -981,6 +999,18 @@ private byte[] constructToken(D2DHandshakeContext.Role role, byte[] authValue)
 
 Source:
 `SecureChannel.java`, lines 616-626.
+
+#### Protocol Versioning (V2/V3) and Talisman Attestation
+
+`SecureTransport.secureChannelVersion()` (`SecureTransport.java`, lines 44-58) selects the `SecureChannel` protocol version from two `cp4a`-enabled (`READ_ONLY`) flags in `android.companion`:
+
+- **V1:** Selected when `forward_compatible_secure_channel` is disabled.
+- **V2:** Selected when `forward_compatible_secure_channel` is enabled, but `use_talisman_attestation` is disabled or `TrustTokenManager.canVerifyTokens()` returns false.
+- **V3:** Selected when both `forward_compatible_secure_channel` and `use_talisman_attestation` are enabled and `TrustTokenManager.canVerifyTokens()` returns true.
+
+Because V1 peers reject non-V1 header versions, V2 and V3 channels start by sending `V1` in the 6-byte header (`SecureChannel.java`, lines 430-435). The responder piggybacks its actual version in the first byte of `HANDSHAKE_INIT` (`SecureChannel.java`, lines 537-550 and 736-745). Once the channel sees `mPeerVersion >= V2`, it writes `mVersion` in subsequent message headers.
+
+When both peers negotiate V3, `exchangeAttestation()` sends `MessageType.ATTESTATION_V2` (`0x4155`) carrying a `TrustToken` (`Attestation.TYPE_TRUST_TOKEN`) from `TrustTokenManager` (`SecureChannel.java`, lines 655-662). If `TrustTokenManager` is unavailable, `AttestationVerifier.generateAttestation()` falls back to AVF (`AttestationVerifier.java`, lines 221-236). Otherwise, `AttestationVerifier.verifyTrustToken()` validates the token, challenge response, and system-package ownership (`AttestationVerifier.java`, lines 181-208).
 
 ### 52.3.5 Permission Sync
 
@@ -1220,40 +1250,42 @@ The controller manages:
 ### 52.3.8 Task Continuity
 
 The `TaskContinuityManagerService` enables seamless task handoff between paired
-devices. It was restructured in Android 17 around a per-user `HandoffController`:
+devices. It also hosts the rebuilt Universal Clipboard controller in Android 17 QPR2:
 
 ```
 frameworks/base/services/companion/java/com/android/server/companion/datatransfer/continuity/
     TaskContinuityManagerService.java
     FeatureController.java
     MultiUserResourceCache.java
-    connectivity/
-    handoff/      -- HandoffController, In/OutboundHandoffRequestHandler
-    messages/     -- HandoffRequestMessage, HandoffRequestResultMessage, etc.
-    settings/     -- HandoffPreferenceStore, HandoffSettingsManager
-    tasks/        -- TaskBroadcaster, RemoteTaskFactory, RemoteTaskListenerHolder
+    connectivity/        -- SystemDataTransportMessenger
+    handoff/             -- HandoffController, handlers, messages/, settings/, tasks/
+    internal/            -- TaskContinuityManagerServiceInternal
+    messages/            -- Proto, TaskContinuityMessage
+    shell/               -- TaskContinuityShellCommand, HandoffShellCommand
+    universalclipboard/  -- 18-file UniversalClipboardController subsystem
 ```
 
-The service is a plain `SystemService`. Its handoff state is kept in a
-`MultiUserResourceCache<HandoffController>`, with per-user enablement preferences
-in a `HandoffPreferenceStore`/`HandoffSettingsManager`:
+The service is a plain `SystemService`. Its handoff state is kept in a `HandoffControllerCache`, while clipboard state is kept in a `MultiUserResourceCache<UniversalClipboardController>`:
 
 ```java
 public final class TaskContinuityManagerService extends SystemService {
 
-    private final MultiUserResourceCache<HandoffController> mHandoffControllerCache;
+    private final HandoffControllerCache mHandoffControllerCache;
+    private final MultiUserResourceCache<UniversalClipboardController>
+            mUniversalClipboardControllerCache;
+    private UniversalClipboardSettingsManager mUniversalClipboardSettingsManager;
     private HandoffPreferenceStore mHandoffPreferenceStore;
     private HandoffSettingsManager mHandoffSettingsManager;
-    private TaskContinuityManagerServiceImpl mTaskContinuityManagerService;
+    private TaskContinuityManagerServiceImpl mTaskContinuityManagerServiceImpl;
+    private ClipboardManagerInternal mClipboardManagerInternal;
     // ...
 }
 ```
 
 Source:
-`TaskContinuityManagerService.java`, lines 45-60. (Android 17 replaced the older
+`TaskContinuityManagerService.java`, lines 39-51. Android 17 replaced the older
 single-instance `InboundHandoffRequestController`/`OutboundHandoffRequestController`
-fields with per-association handlers owned by each `HandoffController`, and the
-`UniversalClipboardService` was removed from this package.)
+fields with per-association handlers owned by each `HandoffController`.
 
 In `onStart()` the service publishes a binder service under
 `Context.TASK_CONTINUITY_SERVICE` and provides APIs for:
@@ -1265,12 +1297,29 @@ In `onStart()` the service publishes a binder service under
 
 Task continuity messages flow through the CDM transport using
 `MESSAGE_ONEWAY_TASK_CONTINUITY`. The concrete message types live under
-`messages/`. They include `HandoffRequestMessage` / `HandoffRequestResultMessage`
+`handoff/messages/`. They include `HandoffRequestMessage` / `HandoffRequestResultMessage`
 (request/response for a task transfer) and `HandoffActivityDataMessage` (the activity
 payload to resume). They also include `TaskStackBroadcastMessage` (remote task-stack
 synchronization) and `RemoteTaskInfo` (a single remote task descriptor). The
 per-association request flow is driven by `InboundHandoffRequestHandler` and
 `OutboundHandoffRequestHandler` in `handoff/`.
+
+#### Task Subscription Management
+
+Each `HandoffController` (`handoff/HandoffController.java`, lines 39, 58, 83, 123) owns a `TaskSubscriptionManager` (`handoff/tasks/TaskSubscriptionManager.java`, lines 37-139). `TaskSubscriptionManager` tracks per-association `SubscriptionType` entries in `mSubscriptions` and sends `TaskStackSubscriptionUpdateMessage` frames over `SystemDataTransportMessenger`. When `HandoffController.onEnabled()` runs, it calls `sendSubscriptionToAll()`, which currently requests `SubscriptionType.HANDOFF_ELIGIBLE_ONLY` (`HandoffController.java`, line 123). When `onDisabled()` runs, it calls `disableSubscriptionToAll()` to send `SubscriptionType.NONE`, and `onAssociationsChanged()` prunes stale associations.
+
+#### Universal Clipboard (QPR2 Rebuild)
+
+Android 17 QPR2 replaces the retired `UniversalClipboardService` with an 18-file `UniversalClipboardController` subsystem under `datatransfer/continuity/universalclipboard/`. `TaskContinuityManagerService` (`TaskContinuityManagerService.java`, lines 33-114) wires this subsystem behind `android.companion.universal_clipboard`, which is `ENABLED` (`READ_ONLY`) in `cp4a`.
+
+At `PHASE_SYSTEM_SERVICES_READY`, `TaskContinuityManagerService` registers a `ClipboardManagerInternal.PrimaryClipListener` that forwards `onPrimaryClipChanged()` and `onPrimaryClipAccessed()` to the user's `UniversalClipboardController`. On `onUserUnlocked()`, `UniversalClipboardSettingsManager` (`universalclipboard/settings/UniversalClipboardSettingsManager.java`, lines 40-50) checks `DataLeakPrevention.UNIVERSAL_CLIPBOARD` via `DevicePolicyManager` before enabling or disabling the controller. On `onUserStopped()`, `TaskContinuityManagerService` evicts the user's controller from `mUniversalClipboardControllerCache`.
+
+`UniversalClipboardController` (`UniversalClipboardController.java`, lines 47-71) extends `FeatureController` and sends clip updates over `SystemDataTransportMessenger` using `CompanionDeviceManager.FLAG_UNIVERSAL_CLIPBOARD`:
+
+- **`ClipDataEncoder`** (`ClipDataEncoder.java`, lines 34-115) serializes `ClipData.Item` text and HTML, and marks decoded remote clips with `setIsRemoteClipboard(true)`.
+- **`OutgoingClipDataTransferManager` and `IncomingClipDataTransferManager`** (`universalclipboard/transfer/`) handle item-by-item clip requests and responses between connected associations.
+- **`TimeoutManager`** (`TimeoutManager.java`, lines 25-46) cancels stalled transfers after 15 seconds (`TRANSFER_TIMEOUT_IN_SECOND = 15`).
+- **`UniversalClipboardFileProvider`** (`UniversalClipboardFileProvider.java`, lines 37-149) serves cached clip files read-only from user CE storage under `universal_clipboard/`.
 
 ### 52.3.9 The Handoff Activity API
 
@@ -1633,6 +1682,18 @@ Key initialization details:
     - `POLICY_TYPE_RECENTS` -- whether tasks appear in recents
     - `POLICY_TYPE_BLOCKED_ACTIVITY` -- explicitly blocked activities
 
+In `VirtualDeviceImpl` (`VirtualDeviceImpl.java`, lines 675-678), the constructor passes `mDeviceProfile` to `VirtualDevice` when `Flags.publicDeviceProfile()` (`ENABLED`, `READ_ONLY` in `cp4a`) is true. Callers read that profile via `VirtualDevice.getDeviceProfile()` (`VirtualDevice.java`, lines 174-178).
+
+`VirtualDeviceManagerService.createVirtualDevice()` also runs two `cp3a`-enabled (`ENABLED`, `READ_ONLY`) permission grants when creating a device:
+
+- **Owner self-permissions (`virtual_device_owner_self_permissions`):** `grantSelfPermissions()` (`VirtualDeviceManagerService.java`, lines 925-928 and 954-1007) pre-grants `CAMERA` and `RECORD_AUDIO` on `persistentDeviceId` to the owner package.
+
+    This applies only when the corresponding `POLICY_TYPE_CAMERA` or `POLICY_TYPE_AUDIO` policy is `DEVICE_POLICY_CUSTOM` and the package requests the permission.
+
+- **Device-ID propagation and audio roles (`vdm_propagate_device_id_to_attribution_context`):** `grantRolesDeviceAwareAudioPermissions()` (`VirtualDeviceManagerService.java`, lines 930-933 and 1009-1070) grants virtual-device `RECORD_AUDIO` to eligible `SYSTEM_AUDIO_ROLES` holders.
+
+    On the client side, `ContextImpl` (`ContextImpl.java`, lines 4087-4093) copies `nextAttributionSource.getDeviceId()` into `mDeviceId` when no explicit device ID is set.
+
 ### 52.4.4 Device Policy Engine
 
 The `VirtualDeviceParams` defines two policy modes:
@@ -1748,6 +1809,8 @@ reports a foreground non-toast window on that device. It is also valid for the
 virtual device owner UID, or when `Flags.computerControlFromServiceBindings()`
 matches an active service binding or content-provider link.
 
+Under `android.companion.virtualdevice.flags.vdm_app_ops` (`ENABLED`, `READ_ONLY` in `cp4a`), VDM also enforces per-device AppOps restrictions across running UIDs. `VirtualDeviceImpl.setAppOpsRestricted()` (`VirtualDeviceImpl.java`, lines 1576-1603) updates `mRestrictedAppOps` and triggers `VirtualDeviceManagerService.updateRestrictedAppOpsForUids()` (`VirtualDeviceManagerService.java`, lines 523-555). That method aggregates restricted ops across active virtual devices hosting each UID, then notifies `AppOpsManagerInternal.notifyAppOpsChangedForUid()`. `VirtualDeviceManagerService` re-evaluates those ops on device close (lines 489-491) and exposes `isAppOpRestricted()` and `setAppOpsRestricted()` on `LocalService` (lines 1719-1740). `AppOpsManager` queries `isAppOpRestricted()`, while `ComputerControlSessionImpl.updatePrivacyState()` (`ComputerControlSessionImpl.java`, lines 1396-1406) calls `setAppOpsRestricted()` to restrict privacy-sensitive ops.
+
 ### 52.4.7 Power Management
 
 Virtual devices have their own power state, independent of the physical device.
@@ -1803,6 +1866,16 @@ public static final long CHECK_ADD_MIRROR_DISPLAY_PERMISSION = 378605160L;
 
 Source:
 `VirtualDeviceImpl.java`, lines 172-174.
+
+Android 17 QPR2 adds `VirtualDisplayConfig.MirroringDisplayConfig` behind `support_single_app_mirroring` (`ENABLED`, `READ_ONLY` in `cp4a`). Callers attach it with `VirtualDisplayConfig.Builder.setMirroringDisplayConfig()` (`VirtualDisplayConfig.java`, lines 587-600), which requires `DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR`.
+
+- **Single-app mirroring:** `MirroringDisplayConfig.Builder.setTaskToMirror(ActivityOptions.LaunchCookie)` (lines 1009-1012) mirrors a single task started with that cookie.
+
+    If the task is missing at display creation, creation returns `null`; if backgrounded later, the display renders black until visible.
+
+- **Overlay layer exclusion:** `MirroringDisplayConfig.Builder.setCaptureLayersBelow(WindowId)` (lines 1039-1047) excludes the specified `TYPE_APPLICATION_OVERLAY` window and all Z-order layers above it.
+
+    That window must belong to the virtual device owner UID and stay attached, or recording falls back to the full display hierarchy.
 
 ### 52.4.9 Death Handling and Cleanup
 
@@ -1940,10 +2013,7 @@ Callers create it via `InputManager.createVirtualTouchpad(VirtualTouchpadConfig)
 lines 295-300). A separate flag, `virtual_touchpad_system_api` (lines 310-315),
 controls `@SystemApi` exposure.
 
-Unlike `VirtualTouchscreen`, `VirtualTouchpad` represents a separate trackpad surface
-that drives an on-screen pointer or multi-touch gestures. Callers inject
-synchronized `VirtualTouchEvent` batches and `VirtualTouchpadButtonEvent` clicks.
-`InputManagerService.createVirtualTouchpadInternal()` (`InputManagerService.java`,
+Unlike `VirtualTouchscreen`, `VirtualTouchpad` (`VirtualTouchpad.java`, lines 41-65) is a `@Hide` `Closeable` wrapper around `IVirtualTouchpad` (`IVirtualTouchpad.aidl`, lines 28-54). It represents a separate trackpad surface that drives an on-screen pointer or multi-touch gestures. `sendTouchEvents(VirtualTouchEvent[])` requires all events in a batch to share one timestamp so `IVirtualTouchpad` processes an atomic multi-touch frame. `sendButtonEvent(VirtualTouchpadButtonEvent)` and `close()` forward over the `@RequiresNoPermission` `IVirtualTouchpad` binder handle. `InputManagerService.createVirtualTouchpadInternal()` (`InputManagerService.java`,
 lines 2110-2118) delegates to `VirtualInputDeviceController.createVirtualTouchpad()`
 (`VirtualInputDeviceController.java`, lines 214-228 and 1141-1236).
 
@@ -2210,6 +2280,22 @@ flowchart TD
     C --> I[onInjectionSucceeded]
     I --> J[Store CameraInjectionSession]
 ```
+
+#### Virtual Camera Support and Session APIs
+
+Alongside `CameraAccessController`, `VirtualDeviceImpl` exposes `VirtualCameraController` (`virtual/camera/VirtualCameraController.java`) for injecting virtual camera feeds into apps. Four `cp4a`-enabled (`ENABLED`, `READ_ONLY`) flags in `android.companion.virtualdevice.flags` extend `VirtualCamera` in Android 17 QPR2:
+
+- **`virtual_camera_support_api`:** Gates `VirtualDeviceManager.isVirtualCameraSupported()` (`VirtualDeviceManager.java`, lines 707-710) and the support check in `createVirtualCamera()` (line 1397).
+
+    `VirtualCamera.isSupported()` (`VirtualCamera.java`, lines 84-136) requires `PackageManager.FEATURE_CAMERA_ANY` and checks `HardwareBuffer.isSupported()` at 640x480 for `YCBCR_420_888` or fallback `RGBA_8888`.
+
+- **`virtual_camera_close_session`:** Gates `VirtualCamera.closeSessionOnError()` (`VirtualCamera.java`, lines 161-168), which delegates through `VirtualCameraController.closeVirtualCameraSession()` to close the active session with `ERROR_CAMERA_DEVICE`.
+
+- **`virtual_camera_notify_error`:** Gates `VirtualCamera.notifyRequestError()` (`VirtualCamera.java`, lines 177-184), routing through `VirtualCameraController.notifyCameraRequestError()` to trigger `CameraCaptureSession.CaptureCallback.onCaptureFailed`.
+
+- **`virtual_camera_custom_session_params`:** Enables `kCustomBlobVendorTag` vendor-tag registration in the native virtual camera HAL (`VirtualCameraProvider.cc`, lines 93-114; `VirtualCameraDevice.cc`, lines 482-485 and 552-555).
+
+    This lets `VirtualCameraSessionConfig.getSessionParameters()` (`VirtualCameraSessionConfig.java`, lines 46-93) deliver custom session parameters to the virtual camera owner.
 
 ### 52.5.4 VirtualAudioController
 
@@ -3376,7 +3462,7 @@ flowchart LR
 
 ### 52.10.3 IEEE 802.15.4ab, FiRa 4.0 DL-TDoA, HUS/CBR, and UCI Passthrough
 
-The UWB subsystem adds four protocol and diagnostic capabilities in Android 17 QPR2:
+The UWB subsystem adds six protocol, timing, and diagnostic capabilities in Android 17 QPR2:
 
 - **IEEE 802.15.4ab Narrow-Band Assisted (NBA):** `Uwb4abCapabilities`
   (`packages/modules/Uwb/ranging/framework/java/android/ranging/uwb/Uwb4abCapabilities.java`,
@@ -3401,6 +3487,14 @@ The UWB subsystem adds four protocol and diagnostic capabilities in Android 17 Q
   404-405, and 442) adds shell support for these modes. `FiraDecoder.java`
   (lines 613-623) and `FiraEncoder.java` (lines 247 and 483) wire
   `HYBRID_SCHEDULED_RANGING` and `CONTENTION_BASED_RANGING`.
+
+- **UWB `TimesyncConfig`:** `ranging_stack_updates_26_q_4` (enabled in `trunk_staging`) gates `TimesyncConfig` (`packages/modules/Uwb/framework/java/android/uwb/timesync/TimesyncConfig.java`, lines 31-36), a `@SystemApi` `Parcelable`.
+
+    `UwbManager.getTimesyncConfig()` (`UwbManager.java`, lines 1371-1380) returns `isTimesyncSupported()` and `isTimesyncAccuracyVerified()` from overlay configs for CCC and Aliro pre-ranging sync.
+
+- **Data transfer phase config:** `com.android.uwb.flags.data_transfer_phase_config` (`ENABLED`, `READ_ONLY` in `cp4a`) gates `RangingSession.setDataTransferPhaseConfig()` (`RangingSession.java`, lines 987-1000).
+
+    Requiring `UWB_PRIVILEGED`, it configures FiRa 2.0 data transfer phases through `UwbSessionManager` and `NativeUwbManager` (`UwbSessionManager.java`, line 1765).
 
 ### 52.10.4 Sensor Fusion and Odometry Deferred to 27Q2
 
@@ -3709,6 +3803,8 @@ chapter, organized by subsystem:
 | Internal API | `frameworks/base/services/companion/java/com/android/server/companion/CompanionDeviceManagerServiceInternal.java` |
 | Shell commands | `frameworks/base/services/companion/java/com/android/server/companion/CompanionDeviceShellCommand.java` |
 | Configuration | `frameworks/base/services/companion/java/com/android/server/companion/CompanionDeviceConfig.java` |
+| Message service | `frameworks/base/core/java/android/companion/CompanionMessageService.java` |
+| Message processor | `frameworks/base/services/companion/java/com/android/server/companion/CompanionMessageProcessor.java` |
 
 **Association:**
 
@@ -3747,6 +3843,8 @@ chapter, organized by subsystem:
 | Permission sync | `frameworks/base/services/companion/java/com/android/server/companion/datatransfer/SystemDataTransferProcessor.java` |
 | Context sync | `frameworks/base/services/companion/java/com/android/server/companion/datatransfer/contextsync/CrossDeviceSyncController.java` |
 | Task continuity | `frameworks/base/services/companion/java/com/android/server/companion/datatransfer/continuity/TaskContinuityManagerService.java` |
+| Task subscriptions | `frameworks/base/services/companion/java/com/android/server/companion/datatransfer/continuity/handoff/tasks/TaskSubscriptionManager.java` |
+| Universal clipboard | `frameworks/base/services/companion/java/com/android/server/companion/datatransfer/continuity/universalclipboard/UniversalClipboardController.java` |
 
 **Android 17 & QPR2 CDM Subsystems:**
 
@@ -3775,9 +3873,11 @@ chapter, organized by subsystem:
 | Virtual touchpad | `frameworks/base/core/java/android/hardware/input/VirtualTouchpad.java` |
 | Sensor controller | `frameworks/base/services/companion/java/com/android/server/companion/virtual/SensorController.java` |
 | Camera controller | `frameworks/base/services/companion/java/com/android/server/companion/virtual/CameraAccessController.java` |
+| Virtual camera | `frameworks/base/core/java/android/companion/virtual/camera/VirtualCamera.java` |
 | Audio controller | `frameworks/base/services/companion/java/com/android/server/companion/virtual/audio/VirtualAudioController.java` |
 | Computer Control (Android 17) | `frameworks/base/services/companion/java/com/android/server/companion/virtual/computercontrol/ComputerControlSessionProcessor.java` |
 | Computer Control a11y proxy | `frameworks/base/services/companion/java/com/android/server/companion/virtual/computercontrol/ComputerControlAccessibilityProxy.java` |
 | Generic Ranging FLP | `packages/modules/Uwb/ranging/service/java/com/android/server/ranging/location/LocationAdapter.java` |
 | BLE CS TAK client | `packages/modules/Uwb/ranging/service/java/com/android/server/ranging/tak/TakClient.java` |
+| UWB timesync config | `packages/modules/Uwb/framework/java/android/uwb/timesync/TimesyncConfig.java` |
 | Nearby power state | `packages/modules/Connectivity/nearby/service/java/com/android/server/nearby/managers/PowerStateManager.java` |

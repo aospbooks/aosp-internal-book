@@ -3705,7 +3705,7 @@ The five-step workflow minimizes network transfer to the verity hash protobuf
 ### 55.28.4 VABC/UBLK Cleanup and update_engine Modernization
 
 Android 17 QPR2 removes transitional UBLK/VABC flags, legacy ChromeOS/Omaha code
-paths, and obsolete snapshot compatibility layers:
+paths, and obsolete snapshot compatibility layers, while streamlining COW memory usage:
 
 - **VABC and UBLK cleanup**: `com.android.libsnapshot.vabc_with_ublk_support`
   and `RELEASE_VABC_UBLK_ENABLE_FLAG` are removed; `IsUblkEnabled()`
@@ -3735,6 +3735,19 @@ paths, and obsolete snapshot compatibility layers:
   (`delta_diff_utils.cc:245-302`). It also parallelizes deflate preprocessing
   and verity parsing, while bumping default `soft_chunk_size` to 8 MB
   (`payload_generation_config.h:240`).
+- **Memory-efficient COW data structures and `libsnapshot_nobinder`**:
+  `CompressedSnapshotReader` (`system/fs/fs_mgr/libsnapshot/libsnapshot_cow/snapshot_reader.cpp:44,56-80`)
+  reads `com::android::libsnapshot::memory_efficient_data_structures()`
+  (`system/fs/fs_mgr/libsnapshot/flags/libsnapshot_flags.aconfig:14-19`), which is
+  `ENABLED` and `READ_ONLY` in both `cp3a` and `cp4a`. When enabled, it indexes
+  COW operations in `ExtentMap` (`extent_map.h`) instead of a per-block pointer
+  vector. It then clears the operations cache and logs the map size and total
+  block count (`snapshot_reader.cpp:78-79`).
+
+    Separately, `system/fs/fs_mgr/libsnapshot/Android.bp:164-177` defines the
+    binder-free static library `libsnapshot_nobinder` with
+    `recovery_available: true`. It links `libfs_mgr` and `libselinux` instead of
+    `libfs_mgr_binder`.
 
 ### 55.28.5 Avoiding Premature Recovery Data-Wipe on Unverified OTA Boots
 

@@ -159,6 +159,12 @@ All debugging data must get off the device.  The primary transports are:
 | `adb jdwp` | Java debugger | JDWP protocol over adb |
 | `adb forward` | Various profilers | TCP port forwarding |
 
+For wireless ADB pairing, `use_pairing_server_v2`
+(`frameworks/base/services/core/jni/adb/flags.aconfig:5-9`, enabled in `cp3a`)
+enables `PairingServerV2Impl` (`PairingServerV2Impl.cpp:40-44`). When both the
+flag and `PairingServerFeature::kAdbPairingServerFeatureV2` are true,
+`CreatePairingServer()` (`IPairingServer.cpp:36-40`) selects V2 over V1.
+
 ---
 
 ## 58.2 Logcat and the Logging Subsystem
@@ -1256,6 +1262,18 @@ into `DeobfuscationMapping` packets.  However,
 `DeobfuscationTracker::DeobfuscateHeapGraph()` (`deobfuscation_tracker.cc:322-416`)
 does not yet consume `merged_classes` for heap dumps.
 
+Three read-only performance flags in `external/perfetto/perfetto_flags.aconfig:31-58`
+are also enabled in `cp3a`:
+
+- **`sys_stats_large_read`**: `SysStatsDataSource::ReadFile()`
+  (`sys_stats_data_source.cc:794-820`) loops `read()` until EOF instead of
+  issuing a single `pread()`.
+- **`use_pcre2`**: `regex.cc:42-43` selects `RegexPcre2` instead of
+  `std::regex` when PCRE2 support is built.
+- **`use_unix_socket_inotify`**: `WatchUnixSocketCreation()`
+  (`unix_socket.cc:1338-1352`) uses `inotify` on linked Unix sockets so clients
+  reconnect immediately after `traced` restarts.
+
 The trace processor imports all these packet types and builds a relational
 database from them, which is then queryable via SQL.
 
@@ -1724,6 +1742,36 @@ sequenceDiagram
     Kernel->>SP: Sample event (IP in JIT region)
     SP->>SP: Resolve to "com.example.App.method()"
 ```
+
+### 58.4.12 Profcollect Background Fleet Profiling
+
+`profcollectd` (`system/extras/profcollectd/`) runs periodic `simpleperf` ETM and
+kernel sampling in the background and packages reports for fleet analysis.
+`RELEASE_ALLOW_PROFCOLLECT_IN_USER`
+(`build/release/flag_declarations/RELEASE_ALLOW_PROFCOLLECT_IN_USER.textproto:1-8`,
+`true` in `cp4a`) permits `profcollectd` and `profcollectctl` on allowlisted user
+builds. `ProfcollectForwardingService.shouldStartService()`
+(`frameworks/base/services/profcollect/src/com/android/server/profcollect/ProfcollectForwardingService.java:233-246`)
+still requires `Build.IS_DEBUGGABLE` or explicit opt-in via
+`Settings.Global.USAGE_AND_DIAGNOSTICS_ENABLED`.
+
+When `enable_profcollect_service_uploader`
+(`frameworks/base/services/profcollect/flags.aconfig:4-9`, enabled in
+`trunk_staging`) is active, `ProfcollectForwardingService` upgrades both
+recovery and upload (`ProfcollectForwardingService.java:524,576,627-628`):
+
+1. **Native reconnect**: `createAndUploadReport()` calls
+   `tryConnectNativeService()` if the `IProfCollectd` binder handle is null.
+2. **Bound upload HAL**: `uploadReportViaService()` verifies platform
+   signature match on `config_profcollectUploaderServicePackage`, binds
+   `android.os.action.DEBUG_FILE_UPLOAD`, and obtains `@VintfStability`
+   `IDebugFileUploadService`
+   (`frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl:32-43`).
+3. **Pipe streaming**: It calls `uploader.upload("PROFCOLLECT_PROFILE", readFd, uuidBytes)`
+   and streams the `.zip` report through a `ParcelFileDescriptor` pipe on a
+   dedicated `profcollect-streamer` thread. If the binding is missing or null, it
+   falls back to the legacy `com.android.shell.action.PROFCOLLECT_UPLOAD`
+   broadcast.
 
 ---
 
@@ -2438,6 +2486,18 @@ exposes `PerfettoConfigBuilder` and `populateDefaultDataSourceConfig()` for
 the browser collector and downstream CLI trace collectors.  Its
 `UiTraceTarget.CUJ` preset captures ftrace, atrace, process stats, and frame
 timeline data for Jank CUJ tracing.
+
+**ProtoLog and IME tracing flags (`cp4a`)**:
+
+- **`java_native_protolog`**: `frameworks/base/core/java/android/tracing/flags.aconfig:25-30`
+  (enabled in `cp4a`) routes `PerfettoProtoLogImpl`
+  (`PerfettoProtoLogImpl.java:239-277,472-505`) through `ProtoLogNative` JNI
+  instead of registering a Java Perfetto `DataSource` directly.
+- **`perfetto_ime_fine_grained_config`**: `android/tracing/flags.aconfig:39-44`
+  (enabled in `cp4a`) lets `InputMethodDataSource`
+  (`InputMethodDataSource.java:90-99`) and `ImeTracingPerfettoImpl`
+  (`ImeTracingPerfettoImpl.java:87-162`) toggle `client`, `service`, and
+  `manager_service` dumps independently per tracing session.
 
 ### 58.7.3 Winscope Features
 
@@ -4314,6 +4374,13 @@ JavaHprofConfig.Builder hprof = JavaHprofConfig.newBuilder();
 hprof.addProcessCmdline(packageName);
 ```
 
+When `Flags.improveCallstackStateInvalidation()`
+(`packages/modules/Profiling/flags/flags.aconfig:116-125`, enabled in `cp4a`) is
+active, `Configs.java:1097-1112,1208-1239` computes `clearPeriodMs` from buffer
+size and write-speed settings. It applies `IncrementalStateConfig` only when the
+buffer fill policy is `RING_BUFFER`, preventing unnecessary incremental-state
+clears on `DISCARD` traces.
+
 ### 58.18.5  System-Triggered Profiling
 
 Beyond on-demand requests, the Profiling module supports **triggers** --
@@ -4542,7 +4609,10 @@ For local diagnostics, `ProfilingService` registers a `dumpsys profiling_service
 handler (`ProfilingService.java:4809-4826`, gated by `Flags.profiling26q4()`)
 for state inspection.  `ProfilingShellCommand.java` adds action commands
 (`add-trigger`, `trigger`, `request-profiling`, `clear-queue`, `enable-logs`,
-and `enable-long-dumpsys`).
+and `enable-long-dumpsys`).  Enabled in `cp4a`
+(`packages/modules/Profiling/flags/flags.aconfig:110-114`), `profiling_26q4`
+also records trigger, delivery, background-trace, and request ring buffers
+(`ProfilingService.java:733-762,2007-2029,4785-4805`).
 
 ---
 
@@ -4735,6 +4805,13 @@ execution requires a second platform flag,
 they call `ActivityManagerLocal.crashApplication()` or `killApplication()` with
 `ApplicationExitInfo.REASON_ANOMALY` for application UIDs.
 
+Underneath `StatsdAtomCollector`,
+`packages/modules/Profiling/anomaly-detector/service/jni/Android.bp:22-48` builds
+the Rust `rust_ffi_shared` library `libanomaly_detector_service_jni`. It links
+`libstatspull` and implements `StatsdWrapper` subscription registration, flush,
+and removal in `statsd_ffi.rs` and
+`com_android_os_profiling_anomaly_internal_StatsdWrapper.rs`.
+
 #### Flexible rule AST evaluation and treatment pipeline
 
 ```mermaid
@@ -4865,6 +4942,14 @@ BPF/Rust runtime:
   `UprobeStatsError` codes, drains ring buffers before attachment, and
   persists ring-buffer handles to prevent duplicate events.
 
+- **Native daemon Binder interface.** On SDK 37+, `uprobestats.rs:17,22,66-85`
+  registers `BnUprobeStatsService` (`IUprobeStatsService.aidl:21-28`, defining
+  `startTasks(in byte[] config)`) as the lazy `uprobestats_service`.
+  `uprobestats_service_client.cpp:30-80` looks up `uprobestats_service` via
+  `AServiceManager_waitForService()` and calls `startTasks()`, replacing the
+  pre-37 `/data/misc/uprobestats-configs/config` file write and `ctl.start`
+  fallback.
+
 ### 58.20.3 Relationship to the Other Tools
 
 A developer does not point UprobeStats at their own app the way they use
@@ -4884,6 +4969,8 @@ this chapter's tools at a different altitude:
 | Architecture guide | `packages/modules/UprobeStats/ARCHITECTURE.md` |
 | Config schema | `packages/modules/UprobeStats/config/config.proto` |
 | Daemon (Rust) | `packages/modules/UprobeStats/daemon/uprobestats.rs` |
+| Daemon AIDL | `packages/modules/UprobeStats/daemon/aidl/com/android/uprobestats/IUprobeStatsService.aidl` |
+| Native client | `packages/modules/UprobeStats/lib/uprobestats_service_client.cpp` |
 | BPF loader (libbpf-rs) | `packages/modules/UprobeStats/bpf/loader/uprobestatsbpfload.rs` |
 | Legacy BPF loader | `packages/modules/UprobeStats/bpfloader/` |
 | DynamicInstrumentationEventService (SystemApi) | `packages/modules/UprobeStats/framework/java/android/service/uprobestats/DynamicInstrumentationEventService.java` |
@@ -5138,6 +5225,36 @@ flowchart TB
   (`framework/java/android/util/StatsEvent.java:363-371`, gated by
   `stats_event_overwrite_timestamp`) let ambient or MCU callers supply
   `CLOCK_BOOTTIME` nanosecond timestamps while ignoring future timestamps.
+
+### 58.25.4 Overflow Triggers, System Pullers, and Vendor Pulled Atoms
+
+- **Queue-overflow Perfetto triggers.** In
+  `packages/modules/StatsD/statsd/src/logd/LogEventQueue.cpp:45-46,73-78`, when
+  `trigger_perfetto` (`statsd_flags.aconfig:40-44`, enabled in `cp3a`) is active
+  and queued events exceed `40000`, `sQueueOverflowTrigger` fires
+  `android.os.statsd.queue-overflow`. `TriggerPerfetto.cpp:53` forks and runs
+  `/system/bin/trigger_perfetto` with rate-limited cooldowns. Companion flags in
+  `statsd_flags.aconfig:46-61` include `add_build_id_before_reboot` (enabled in
+  `cp3a`) and `use_wait_for` (`BaseQueue.h:73`).
+
+- **System-server atom pullers.** `frameworks/base/services/core/java/com/android/server/stats/stats_flags.aconfig:20-31`
+  gates two pullers in `StatsPullAtomService.java:495-499`:
+  `add_webview_pin_quota_puller` (`cp3a`, lines `1103-1105,5538-5546`)
+  registers `FrameworkStatsLog.WEBVIEW_PIN_QUOTA`, and
+  `add_keystore_per_uid_puller` (`cp4a`, lines `4969-4982`) registers four
+  `KEYSTORE2_*` per-UID and latency pullers.
+
+- **`IStats` HAL vendor pulled-atom callbacks.**
+  `frameworks/hardware/interfaces/stats/aidl/android/frameworks/stats/IStats.aidl:18,45-56`
+  adds `oneway void setPullAtomCallback()` (requiring
+  `REGISTER_STATS_PULL_ATOM`) and `clearPullAtomCallback()`. Vendor pullers
+  implement `@VintfStability` `IVendorPullAtomCallback`
+  (`IVendorPullAtomCallback.aidl:26-31`, `onPullAtom(int atomTag, IVendorPullAtomResultReceiver resultReceiver)`)
+  and return results asynchronously via `IVendorPullAtomResultReceiver.pullFinished()`
+  (`IVendorPullAtomResultReceiver.aidl:26-31`). `StatsAidl.cpp:195-289` gates
+  both endpoints behind `vendor_pulled_atoms_enabled`
+  (`stats_hal_flags.aconfig:4-9`, enabled in `trunk_staging`) and delegates
+  pulls through `AStatsManager_setPullAtomCallback()`.
 
 ---
 

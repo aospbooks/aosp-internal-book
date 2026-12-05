@@ -198,6 +198,44 @@ interfaces and system properties:
 | UEvent match | `SUBSYSTEM=udc` | Modern UDC state changes |
 | FunctionFS | `/dev/usb-ffs/adb/` | ADB FunctionFS endpoints |
 
+### 39.1.7 USB4 PCIe Tunneling Control
+
+`Usb4Manager` (`frameworks/base/services/usb/java/com/android/server/usb/Usb4Manager.java`)
+manages USB4 and Thunderbolt PCIe tunneling policy on behalf of `UsbService`.
+It is gated by `enable_pci_tunnel_control`
+(`frameworks/base/core/java/android/hardware/usb/flags/desktop_usb_flags.aconfig:20`,
+`cp3a` `ENABLED`/`READ_ONLY`) and `enable_usb4_mode_check`
+(`frameworks/base/services/usb/java/com/android/server/usb/flags/usb_flags.aconfig:41`,
+`cp3a` `ENABLED`/`READ_ONLY`).
+
+The `@SystemApi` surface on `UsbManager`
+(`frameworks/base/core/api/system-current.txt:9572-9584,9607-9611`, requiring
+`MANAGE_USB`) exposes three methods and five status constants:
+
+- **`getPciTunnelingControlAllowedStatus()`**: Returns
+    `PCI_TUNNEL_CTRL_SUPPORTED` (`0`), `PCI_TUNNEL_CTRL_UNSUPPORTED` (`1`),
+    `PCI_TUNNEL_CTRL_DISALLOWED_FOR_NONADMIN_USER` (`2`),
+    `PCI_TUNNEL_CTRL_DISALLOWED_BY_ENTERPRISE_POLICY` (`3`), or
+    `PCI_TUNNEL_CTRL_DISALLOWED_BY_APM` (`4`).
+- **`isPciTunnelingEnabled()` and `setPciTunnelingEnabled(boolean)`**: Query or
+    update PCIe tunnel enablement, throwing `IllegalStateException` if control
+    is disallowed.
+
+At startup, `Usb4Manager` (`Usb4Manager.java:161`) checks
+`enablePciTunnelControl()` and asynchronously loads the stored
+`ENABLE_PCI_TUNNELS_PREF` preference. `getPciTunnelingControlAllowedStatus()`
+(`Usb4Manager.java:320`) returns `PCI_TUNNEL_CTRL_UNSUPPORTED` when the flag is
+off. `setPciTunnelingControlAllowed()` (`Usb4Manager.java:339`) tracks
+enterprise-policy or Advanced Protection disable requesters and disables active
+tunnels when disallowed.
+
+In native code, `frameworks/base/libs/usb4/src/bindings/policy_jni.rs:29`
+initializes the singleton `POLICY_ENGINE` (`PolicyEngine`) with
+`usb_flags_lib_rust::enable_usb4_mode_check()` and mode-selection support. It
+exports JNI bindings (`nativeInit`, `enablePciTunnels`, `updateLockState`,
+`updateLoggedInState`, and `checkPciTunnelsSupported`) to drive kernel USB4
+domain policy.
+
 ---
 
 ## 39.2 UsbDeviceManager: The Gadget Mode State Machine
@@ -1324,6 +1362,19 @@ and replaces the mDNS stacks on host and device
     active USB key to the framework via `adbd_auth` to configure Wi-Fi ADB,
     gated to API 38+ (`__builtin_available(android 38, *)`).
 
+- **ADB Wireless Pairing Server V2 (`PairingServerV2Impl`)**:
+    `frameworks/base/services/core/jni/adb/PairingServerV2Impl.cpp:25-44` wraps
+    the V2 `libadb_pairing_server` entry points (`pairing_server_start()`,
+    `pairing_server_get_port()`, and `pairing_server_stop_listening()`).
+    `PairingServerV2Impl::IsSupported()` (`:40-44`) requires both
+    `use_pairing_server_v2`
+    (`frameworks/base/services/core/jni/adb/flags.aconfig:5`, `cp3a`
+    `ENABLED`/`READ_ONLY`) and
+    `IPairingServer::IsFeatureSupported(PairingServerFeature::kAdbPairingServerFeatureV2)`
+    (`packages/modules/adb/pairing_connection/include/adb/pairing/pairing_server.h:110-138`);
+    otherwise `CreatePairingServer()` (`IPairingServer.cpp:36-42`) falls back
+    to `PairingServerV1Impl`.
+
 #### ADB Over Wi-Fi mDNS Architecture (Android 17 QPR2)
 
 ```mermaid
@@ -1345,6 +1396,36 @@ flowchart LR
     NSDM <-->|"mDNS<br/>UDP 5353"| ZC
     UDS <-->|"mDNS<br/>UDP 5353"| ZC
 ```
+
+### 39.4.12 AAPM and Enterprise ADB Controls
+
+Two platform security guards restrict debugging features and ADB-based
+provisioning:
+
+- **Advanced Protection Mode (`aapm_feature_disable_debugging_features`)**:
+    `AdvancedProtectionService`
+    (`frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java:166`)
+    checks `android.security.Flags.aapmFeatureDisableDebuggingFeatures()`
+    (`responsible_apis_flags.aconfig:41`, `cp4a` `ENABLED`/`READ_ONLY`) before
+    registering `DisallowDebuggingFeaturesAdvancedProtectionHook` for
+    `FEATURE_ID_DISALLOW_DEBUGGING_FEATURES` (`system-current.txt:15320`). When
+    Advanced Protection is active, the hook sets
+    `UserManager.DISALLOW_DEBUGGING_FEATURES` globally via
+    `DevicePolicyManager.addUserRestrictionGlobally()`
+    (`DisallowDebuggingFeaturesAdvancedProtectionHook.java:58-59`).
+- **DPM ADB role-bypass protection (`secure_adb_role_bypassing`)**:
+    `DevicePolicyManagerService`
+    (`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java:10996,17786`)
+    checks `android.app.admin.flags.Flags.secureAdbRoleBypassing()`
+    (`frameworks/base/core/java/android/app/admin/flags/flags.aconfig:488`,
+    `cp4a` `ENABLED`/`READ_ONLY`) during profile-owner and device-owner setup.
+    If a non-default Device Policy Management role holder exists and the admin
+    is not test-only, it blocks non-test profile owners (`:10996-11001`). It
+    also returns
+    `STATUS_NON_DEFAULT_DEVICE_POLICY_MANAGEMENT_ROLE_HOLDER_EXISTS`
+    (`:17785-17790` when `!moveAdbRoleBypassingCheck()`). Together, these
+    checks prevent abuse of `adb shell cmd role
+    set-bypassing-role-qualification` on multi-user managed devices.
 
 ---
 
@@ -2138,12 +2219,19 @@ kernel driver is used instead. On a successful handover, `UsbDeviceManager`
 also disables the in-kernel AOA driver on older kernels (below 6.6) by writing
 `0` to the kernel's `android_kernel_aoa_enabled` toggle.
 
-For stream-based writes, `UsbManager.openAccessoryOutputStream()`
-(`UsbManager.java:1359-1375`) calls
+For stream-based I/O when `enableAoaConnectionEncapsulation()` is enabled, the
+framework uses encapsulated handle parcelables across `IUsbManager`. For writes,
+`UsbManager.openAccessoryOutputStream()` (`UsbManager.java:1359-1375`) calls
 `UsbDeviceManager.openAccessoryForOutputStreamEncapsulated()`
-(`UsbDeviceManager.java:3255-3294`) when `enableAoaConnectionEncapsulation()`
-is enabled. This returns both the bulk-out file descriptor and the negotiated
-`maxPacketSize` in a single `AoaStreamOutputHandle` IPC.
+(`UsbDeviceManager.java:3255-3294`), returning an `AoaConnectionOutputHandle`
+that wraps the `aoad` `AoaStreamOutputHandle` FD, `maxPacketSize`, and
+`isAccessoryFfsEnabled`. For reads, `UsbManager.openAccessoryInputStream()`
+(`frameworks/base/core/java/android/hardware/usb/UsbManager.java:1310`) calls
+`UsbDeviceManager.openAccessoryForInputStreamEncapsulated()`
+(`UsbDeviceManager.java:3296-3320`), returning an `AoaConnectionInputHandle`
+(`frameworks/base/core/java/android/hardware/usb/AoaConnectionInputHandle.aidl:24-35`)
+with the `aoad` bulk-in `ParcelFileDescriptor` (`fd`) and
+`isAccessoryFfsEnabled`.
 
 Earlier development drops of this code read accessory string descriptors from
 FunctionFS directly in `system_server` via a native helper. That helper was
@@ -3671,7 +3759,8 @@ This chapter traced the complete USB, ADB, and MTP stack through AOSP:
 **USB Framework (Section 39.1)**: The `UsbService` coordinates USB
 operations through specialized sub-managers. `UsbManager` provides the public
 API. The service delegates to `UsbDeviceManager` (gadget mode),
-`UsbHostManager` (host mode), and `UsbPortManager` (Type-C ports).
+`UsbHostManager` (host mode), `UsbPortManager` (Type-C ports), and
+`Usb4Manager` (USB4 PCIe tunneling control backed by Rust `policy_jni.rs`).
 
 **UsbDeviceManager (Section 39.2)**: A sophisticated message-based state machine
 manages USB gadget function switching. It coordinates screen lock state, user
@@ -3688,7 +3777,9 @@ detection, compliance warnings, and DisplayPort Alt Mode.
 USB or TCP. RSA-based authentication secures connections, and feature
 negotiation enables protocol evolution. Host discovery uses `libadbmdns`, while
 `adbd` delegates mDNS on API 37+ to `NsdManager` via `adbd_auth` and uses
-`AdbMdnsdService` on API 36 and below.
+`AdbMdnsdService` on API 36 and below. Wireless pairing adds
+`PairingServerV2Impl`, while Advanced Protection (`aapm_feature_disable_debugging_features`)
+and DPM (`secure_adb_role_bypassing`) restrict debugging and ADB provisioning.
 
 **ADB Commands (Section 39.5)**: Shell v2 protocol multiplexes stdin/stdout/
 stderr. File sync v2 supports compression (Brotli, LZ4, Zstd). ABB provides
@@ -3731,6 +3822,9 @@ over `libaoad_core`, sandboxed as `AID_AOAD` (`1103`). It exposes
 |-----------|------|
 | USB public API | `frameworks/base/core/java/android/hardware/usb/` |
 | USB system service | `frameworks/base/services/usb/java/com/android/server/usb/` |
+| USB4 JNI Policy Engine | `frameworks/base/libs/usb4/src/bindings/policy_jni.rs` |
+| ADB Wireless Pairing V2 JNI | `frameworks/base/services/core/jni/adb/PairingServerV2Impl.cpp` |
+| AAPM & DPM ADB Controls | `frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java`, `frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java` |
 | USB HAL (AIDL) | `hardware/interfaces/usb/aidl/` |
 | USB Gadget HAL | `hardware/interfaces/usb/gadget/aidl/` |
 | ADB module | `packages/modules/adb/` |

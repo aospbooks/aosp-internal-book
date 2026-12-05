@@ -612,6 +612,16 @@ Separately, `pods/agenticon/` adds the `AgentIcon` surface across
 (`android.app.status_bar_agent_icon`, disabled by default in `cp4a`).  `StatusBarRoot`
 and `KeyguardStatusBarView` host the start-side slot when the flag is active.
 
+For system status icons, `SystemStatusIconsInCompose.isEnabled`
+(`SystemStatusIconsInCompose.kt:38-42`) combines
+`Flags.statusBarSystemStatusIconsInCompose()`, `NewStatusBarIcons.isEnabled`,
+`SceneContainerFlag.isEnabled`, and `Flags.statusIconsInComposeRefresh()`. Both
+`status_bar_system_status_icons_in_compose` and `status_icons_in_compose_refresh` are
+enabled read-only in `cp3a`. When active, `StatusBarRoot` (`StatusBarRoot.kt:467`) and
+`DesktopStatusBar` (`DesktopStatusBar.kt:644`) render system status icons in Compose,
+while `KeyguardStatusBarViewController` (`KeyguardStatusBarViewController.java:438,535`)
+skips legacy status-icon updates.
+
 ### 48.2.6  Status Bar States
 
 The status bar operates in several logical states managed by
@@ -848,6 +858,17 @@ the lock screen into the shade.  It coordinates:
 - Scrim alpha transitions
 - Keyguard visibility
 - Notification position interpolation
+
+### 48.3.7  Compose Empty Shade
+
+`EmptyShadeInCompose` (`src/com/android/systemui/statusbar/notification/shared/EmptyShadeInCompose.kt:27-41`)
+gates the Compose replacement for the legacy `EmptyShadeView` when no notifications are
+present. `EmptyShadeInCompose.isEnabled` (`EmptyShadeInCompose.kt:38-41`) requires
+`Flags.notificationEmptyShadeInCompose()` (enabled read-only in `cp3a`),
+`SceneContainerFlag.isEnabled`, and `ShowIconInEmptyShade.isEnabled`. When enabled,
+`NotificationListViewBinder` (`NotificationListViewBinder.kt:172`) skips binding
+`EmptyShadeView`, and `NotificationsPlaceholderViewModel`
+(`NotificationsPlaceholderViewModel.kt:101`) drives the Compose empty shade instead.
 
 ---
 
@@ -1300,6 +1321,40 @@ The lock screen supports:
 - **Wallpaper** -- distinct lock screen wallpaper
 - **Communal (Glanceable Hub)** -- widget surface accessible from lock screen
 
+### 48.5.6  Clock Modernization and `ClockManagerService`
+
+SystemUI splits clock modernization across two flags and a new `system_server` service:
+
+- **`clock_modernization`** (`com.android.systemui.clock_modernization`, enabled read-only
+    in `cp4a`, `ClockModernization.kt:25-36`): Enables the reactive `showSeconds` flow in
+    `ClockRepositoryImpl` (`ClockRepository.kt:78`). It also enables Compose clock hosts
+    in `StatusBarRoot` (`StatusBarRoot.kt:596,658`), `DesktopStatusBar`
+    (`DesktopStatusBar.kt:361,414`), and `StatusBarBoundsViewModel`
+    (`StatusBarBoundsViewModel.kt:83`). `HomeStatusBarViewBinder`
+    (`HomeStatusBarViewBinder.kt:121`) bypasses legacy clock binding when active.
+- **`clock_manager_service`** (`android.app.clock_manager_service`, enabled read-write in
+    `trunk_staging`): Gates `ClockManagerService`
+    (`frameworks/base/services/core/java/com/android/server/customization/clock/ClockManagerService.java:83`),
+    which `SystemServer` (`SystemServer.java:2487-2491`) publishes as
+    `Context.CLOCK_MANAGER_SERVICE`.
+
+`IClockManagerService.aidl`
+(`frameworks/base/core/java/android/app/customization/clock/IClockManagerService.aidl:28-86`)
+exposes `setClockWithAssets()`, `getClockInstance()`, `getClockDescription()`,
+`getClockDescriptionFile()`, `registerClockChangedListener()`, and
+`unregisterClockChangedListener()`. `setClockWithAssets()` enforces
+`WRITE_SECURE_SETTINGS` and returns writable `ParcelFileDescriptor` pipes for each
+verified asset name (`ClockManagerService.java:272-343`). `mIoExecutor` transfers assets
+into per-user storage alongside `clock_description.xml` and notifies registered
+`IClockManagerCallback` listeners.
+
+On the SystemUI side, `ClockAssetManager`
+(`frameworks/base/packages/SystemUI/customization/src/com/android/systemui/shared/clocks/ClockAssetManager.kt:23-25`)
+defines `getClockAssets(request: Bundle): ClockAssets?`. `SystemUIModule.optionalClockAssetManager()`
+(`SystemUIModule.java:392`) binds it as an `Optional<ClockAssetManager>`, which
+`KeyguardPreviewRepository` (`KeyguardPreviewRepository.kt:65,105`) queries when
+constructing lock-screen clock previews.
+
 ---
 
 ## 48.6  Recent Apps
@@ -1712,6 +1767,13 @@ class ScreenshotController @AssistedInject internal constructor(
 ) : InteractiveScreenshotHandler {
 ```
 
+Under `com.android.systemui.enable_screenshot_listener` (enabled read-only in `cp4a`),
+`ScreenshotController.notifyScreenshotListener()` (`ScreenshotController.kt:619-625`)
+forwards saved screenshot URIs to `ScreenshotListenerManager.onScreenshotSaved()`
+(`ScreenshotListenerManager.kt:26-35`). `ScreenshotListenerManager` holds an injected
+`Optional<ScreenshotListener>` (`ScreenshotListener.kt:25-27`) and invokes
+`onScreenshotSaved(uri, userHandle, packageNameString)` if the build supplies a listener.
+
 ### 48.9.3  Screenshot Flow
 
 ```mermaid
@@ -1849,6 +1911,36 @@ package `com.android.systemui.screencapture.record.markup`, whereas
 `pods/bundle/{aosp,core,phone}/Android.bp`. Because
 `SystemUI/AndroidManifest.xml` also omits `USE_MARKUP`, the cross-process path
 remains scaffolded.
+
+### 48.9.8  `ScreenRecordingControlService`
+
+To decouple screen-recording UI from `MediaProjectionManagerService`, SystemUI adds
+`ScreenRecordingControlService`
+(`src/com/android/systemui/screenrecord/service/ScreenRecordingControlService.kt:30-64`).
+`IScreenRecordingControlService.aidl`
+(`pods/screencapture/record/control/aidl/src/api/com/android/systemui/screencapture/record/control/IScreenRecordingControlService.aidl:23-26`)
+declares a `oneway` Binder contract with two calls:
+
+- **`showScreenRecordingUi(in RecordingUiParameters parameters, in ICallback callback)`**:
+    Launches the recording UI configuration flow on `coroutineScope`.
+- **`stopScreenRecording()`**: Stops an active screen recording through
+    `ScreenRecordingControlServiceInteractor`.
+
+`ScreenRecordingControlService` extends `ComponentService` and guards every Binder entry
+point with `enforceSystemOrSelf()`, which rejects callers other than `Process.SYSTEM_UID`
+and `Process.myUid()` (`ScreenRecordingControlService.kt:57-62`). `AndroidManifest.xml:626-631`
+exports the service with `android:foregroundServiceType="systemExempted|microphone"`,
+permission `com.android.systemui.permission.CONTROL_SCREEN_RECORDING`, and
+`android:featureFlag="com.android.media.projection.flags.screen_recording_as_a_service"`
+(enabled read-write in `trunk_staging`).
+
+The framework resource `config_defaultScreenRecorderComponent`
+(`frameworks/base/core/res/res/values/config.xml:5768`) points to
+`com.android.systemui/.screenrecord.service.ScreenRecordingControlService` and supports OEM
+RRO overrides. `MediaProjectionManagerService.getDefaultScreenRecorderComponent()`
+(`MediaProjectionManagerService.java:2074-2083`) resolves that component, and
+`bindAndLaunchScreenRecorder()` (`MediaProjectionManagerService.java:2095-2170`) binds to
+it and calls `showScreenRecordingUi()` with an `ICallback` for completion cleanup.
 
 ---
 
@@ -3374,6 +3466,23 @@ restriction flags (`RESTRICTION_AMBIENT_DISPLAY_NOT_SUPPRESSED` and
 `RESTRICTION_DEVICE_KEPT_AWAKE`), while `PowerManagerService` listens for
 `onDreamPolicyChanged` updates.
 
+Two companion dream flags ship in the release. Under
+`android.service.dreams.dreams_switcher` (enabled read-only in `cp3a`), `DreamManager`
+adds `setActiveDreamComponent()`, `getDreamPlaylist()`, `registerListener()`, and
+`unregisterListener()`, each guarded by `assertDreamSwitcherFlag()` (`DreamManager.java:401-482`).
+Under `android.service.dreams.nap_when_dream_enabled` (enabled read-only in `cp4a`),
+`DreamPolicyState.isNapEnabled()` (`DreamPolicyState.java:328`) and
+`PowerManagerDreamPolicy.canNapAtBedTimeLocked()` (`PowerManagerDreamPolicy.java:285`)
+require the user's dream setting to be enabled before allowing the device to nap.
+
+On the SystemUI side, `SysUiDreamOverlayService`
+(`src/com/android/systemui/dreams/SysUiDreamOverlayService.kt:26-73`) introduces a
+Unidirectional Data Flow (UDF) `DreamOverlayService` entry point. When `dream_overlay_udf`
+is enabled, `DreamModule.providesDreamOverlayService()` (`DreamModule.java:105-110`) binds
+`SysUiDreamOverlayService` instead of `DreamOverlayServiceLegacy`. The service acts as a
+thin framework adapter that forwards lifecycle, wake, and `triggerDreamSwitcherDialog()`
+calls to `SysUiDreamOverlayDelegate` (`SysUiDreamOverlayDelegate.kt:33-90`).
+
 ### 48.14.7  Key Source Files Reference (LowLightDreamLib)
 
 | File | Purpose |
@@ -3812,7 +3921,25 @@ The `SceneContainerFlag` controls whether the new path is active, with
 `@Deprecated` annotations on states that will not exist post-migration.  Section
 48.16 covers the Scene framework end to end.
 
-### 48.15.11  Key Source Paths (Keyguard)
+### 48.15.11  Dedicated UDFPS Window Thread
+
+Under `com.android.systemui.udfps_dedicated_window_thread` (enabled read-only in `cp3a`,
+read via `UdfpsDedicatedWindowThread.kt:23-35`), SystemUI moves under-display fingerprint
+sensor (UDFPS) overlay window operations off the main thread. `UdfpsThreadModule`
+(`src/com/android/systemui/biometrics/dagger/UdfpsThreadModule.kt:35-50`) starts
+`HandlerThread("udfps.uithread")` for `@UdfpsUiThread` instead of sharing `@Main`.
+
+`UdfpsControllerOverlay` (`UdfpsControllerOverlay.kt:306-352,462-482`) posts
+`addView`, `updateViewLayout`, and overlay removal onto `udfpsUiHandler`, asserts the
+dedicated looper via `assertIsUdfpsUiThread()`, and copies `MotionEvent` objects back to
+`mainHandler` in `wrapOnTouch()`. Because view attachment becomes asynchronous,
+`PhoneUdfpsController`
+(`pods/auth/biometrics/fingerprint/udfps/src/main/controller/PhoneUdfpsController.java:898-908,920-928`)
+stops reporting `FingerprintManager.UDFPS_UI_OVERLAY_SHOWN` immediately after
+`overlay.show()`. Instead, its `View.OnAttachStateChangeListener.onViewAttachedToWindow()`
+waits for attachment and posts the event onto `mMainHandler`.
+
+### 48.15.12  Key Source Paths (Keyguard)
 
 | Path | Description |
 |---|---|
@@ -4657,7 +4784,13 @@ Compose.  Key modernization efforts in Android 17 include:
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsImpl.java` | Power menu default impl |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java` | Power menu dialog UI |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/screenshot/ScreenshotController.kt` | Screenshot flow |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/screenshot/ScreenshotListenerManager.kt` | Optional post-save screenshot listener dispatch |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/screenshot/TakeScreenshotService.java` | Screenshot service |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/screenrecord/service/ScreenRecordingControlService.kt` | Cross-process screen-recording UI control service |
+| `frameworks/base/services/core/java/com/android/server/customization/clock/ClockManagerService.java` | Per-user clock description and asset system service |
+| `frameworks/base/packages/SystemUI/customization/src/com/android/systemui/shared/clocks/ClockAssetManager.kt` | Clock asset retrieval interface for previews |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/dreams/SysUiDreamOverlayService.kt` | UDF dream overlay service adapter |
+| `frameworks/base/packages/SystemUI/pods/auth/biometrics/fingerprint/udfps/src/main/controller/PhoneUdfpsController.java` | UDFPS controller and dedicated window thread dispatch |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/recents/OverviewProxyRecentsImpl.java` | Recents proxy |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/display/dagger/SystemUIDisplaySubcomponent.kt` | Display-scoped DI |
 | `frameworks/base/packages/SystemUI/plugin/src/com/android/systemui/plugins/qs/QSTile.java` | Tile plugin interface |

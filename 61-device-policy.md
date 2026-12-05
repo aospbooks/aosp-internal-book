@@ -2791,6 +2791,22 @@ sequenceDiagram
     DPMS-->>DPC: List<NetworkEvent>
 ```
 
+When `Flags.networkLogStreamingEnabled()` is active, admins can replace
+batch polling with streaming delivery via
+`DevicePolicyManager.setNetworkLogEventCallback()`
+(`DevicePolicyManager.java:15816-15834`). The client wraps the callback in
+`INetworkLogEventsCallback.Stub`
+(`frameworks/base/core/java/android/app/admin/INetworkLogEventsCallback.aidl:23-25`),
+which defines `oneway void onNewNetworkLogEvents(in ParceledListSlice<NetworkEvent> events)`.
+
+`DevicePolicyManagerService.setNetworkLogEventsCallback()`
+(`DevicePolicyManagerService.java:19056-19077`) enforces
+`MANAGE_DEVICE_POLICY_NETWORK_LOGGING` and forwards the binder callback to
+`NetworkLogger`. `NetworkLoggingHandler.setNetworkLogEventsCallback()`
+(`NetworkLoggingHandler.java:174-206, 649-666`) switches from
+`BatchMessageHandler` to `StreamingMessageHandler` while any callback is
+registered, suppressing `DeviceAdminReceiver.onNetworkLogsAvailable()`.
+
 ### 61.8.4  Device Attestation
 
 Device attestation allows the DPC to prove device identity to a remote
@@ -3494,6 +3510,33 @@ serializes events to JSON via `DataLeakPreventionEventCodec`.  It logs them thro
 `PolicyIdentifier<Integer>` constants (`SCREEN_CAPTURE`, `ASSIST_CONTENT`,
 `CONTENT_CAPTURE`, `UNIVERSAL_CLIPBOARD`, `PHYSICAL_MEDIA_ACCESS`).
 
+Structured parameter and verdict objects carry URI policy checks across Binder:
+
+- **URI check parameters**: `CheckContentUriAccessParams`
+  (`frameworks/base/core/java/android/app/admin/dataleakprevention/CheckContentUriAccessParams.java:39-44`)
+  bundles the target `Uri`, caller `uid`, optional `filePath`, and `modeFlags`.
+  `CheckContentUriOperationParams` (`CheckContentUriOperationParams.java:37-63`)
+  carries source and destination URIs plus `FILE_OPERATION_TYPE_*` constants
+  (`COPY_AND_PASTE`, `MOVE`, `COMPRESS`).
+
+- **Verdict transport**: `DataLeakPreventionService` wraps
+  `DataLeakPreventionVerdictAllow`, `DataLeakPreventionVerdictBlock`
+  (`DataLeakPreventionVerdictBlock.java:35`), or `DataLeakPreventionVerdictRedact`
+  inside `DataLeakPreventionVerdictTransport`
+  (`DataLeakPreventionVerdictTransport.java:33-53`) for IPC return over
+  `IDataLeakPreventionManager.aidl:26-40`.
+
+- **Out-of-process helper service**:
+  `frameworks/base/core/java/android/service/dataleakprevention/IDataLeakPreventionHelperService.aidl:27-36`
+  declares `oneway void computeContentUriContextForLogging(in Uri uri, in IFileContextForLoggingCallback callback)`.
+  The companion `DataLeakPrevention` app implements
+  `DataLeakPreventionHelperService`
+  (`frameworks/base/packages/DataLeakPrevention/src/com/android/dataleakprevention/DataLeakPreventionHelperService.kt:25-33`),
+  guarded by the signature permission
+  `com.android.dataleakprevention.permission.MANAGE_DATA_LEAK_PREVENTION`
+  (`AndroidManifest.xml:34-40`). Its `onComputeContentUriContextForLogging()`
+  override remains a `TODO` stub in the current tree.
+
 #### Data Leak Prevention Policy and Enforcement Flow
 
 ```mermaid
@@ -3618,6 +3661,56 @@ Two adjacent modules tighten enterprise boundaries and provisioning in Android 1
   `notify_kiosk_setup_finished`, `device_id_type_serial`, `get_enrollment_type`,
   `extra_device_lock_version`, and `clear_device_restrictions`.  QPR2 removes their code
   references and tests while retaining the flag declarations for exported container compatibility.
+
+### 61.9.6  PolicyCallbackManager and Enabled Enterprise APIs
+
+`PolicyCallbackManager`
+(`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/PolicyCallbackManager.java:38-45,281`)
+implements `DevicePolicyEngine.PolicyChangeListener` to push resolved policy
+updates to registered subscribers. `DevicePolicyManagerService` exposes
+`addResolvedDeviceWidePolicyCallback()` and `addResolvedPerUserPolicyCallback()`
+(`DevicePolicyManagerService.java:25630-25760`) when
+`Flags.policyStreamliningSubscriptions()` is enabled.
+
+`PolicyCallbackManager` tracks device-wide and per-user
+`IDevicePolicyValueCallback` binders alongside `IBinder.DeathRecipient` entries.
+When `onPolicyChanged()` fires (`PolicyCallbackManager.java:281-298`), it
+converts `newPolicyValue` and `oldPolicyValue` via
+`PolicyTransportValueConvertor` and invokes callbacks on its `Handler`.
+
+Several `android.app.admin.flags` enterprise APIs and hardening checks are
+also enabled in `cp3a` and `cp4a`:
+
+- **WPA-personal Wi-Fi tier (`cp4a`)**: `DevicePolicyManager.WIFI_SECURITY_PERSONAL_WPA`
+  (`DevicePolicyManager.java:2093`, value `4`, gated by
+  `dpm_security_level_wpa_only`) adds a WPA-personal minimum Wi-Fi security
+  level.
+
+- **Admin transparency extras (`cp4a`)**: `DevicePolicyManager.EXTRA_ENFORCING_ADMIN`
+  (`DevicePolicyManager.java:2323`, `enforcing_admin_extra_enabled`) and
+  `EnforcingAdmin.getComponentName()` (`EnforcingAdmin.java:101`,
+  `enforcing_admin_get_component_name_enabled`) pass the enforcing `EnforcingAdmin`
+  and its optional component name in restriction intents (`RestrictedLockUtils.java:134`).
+
+- **Managed eSIM transfer query (`cp4a`)**:
+  `DevicePolicyManager.isOutgoingEsimTransferAllowed(int)`
+  (`DevicePolicyManager.java:4516-4527`, `managed_esim_outgoing_transfer_policy`)
+  checks whether policy permits transferring a managed eSIM subscription.
+
+- **Coexisting `setTime` and role hardening (`cp4a`)**: `set_time_coexistence`
+  (`DevicePolicyManagerService.java:15251-15254`) switches `setTime()` to
+  `SET_TIME` permission checks via `CallerIdentity` so coexisting admins can
+  set device time. `secure_adb_role_bypassing`
+  (`DevicePolicyManagerService.java:10996-11001`) rejects setting a non-test-only
+  profile owner when a non-default Device Policy Management role holder exists.
+
+- **Policy transparency and FRP checks (`cp3a`)**:
+  `policy_transparency_refactor_enabled` (`RestrictedPreferenceHelper.java:262`,
+  `RestrictedLockUtilsInternal.java:199`) routes Settings restriction UI to the
+  generic policy-transparency API. `use_hardened_frp_active_check`
+  (`ChooseLockGeneric.java:476-480`) checks
+  `PersistentDataBlockManager.isFactoryResetProtectionActive()` instead of
+  assuming a zero data-block size clears Factory Reset Protection.
 
 ---
 
@@ -4275,6 +4368,8 @@ For further exploration, here are the critical source files:
 | `frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/EnforcingAdmin.java` | Admin identity in policy engine |
 | `frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/SecurityLogMonitor.java` | Security event logging |
 | `frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/NetworkLogger.java` | Network event logging |
+| `frameworks/base/core/java/android/app/admin/INetworkLogEventsCallback.aidl` | Streaming network log callback interface |
+| `frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/PolicyCallbackManager.java` | Resolved policy subscription dispatcher |
 | `frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/CertificateMonitor.java` | CA cert monitoring |
 | `frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/PersonalAppsSuspensionHelper.java` | COPE personal app suspension |
 | `frameworks/base/core/java/android/app/admin/ManagedProfileProvisioningParams.java` | Work profile provisioning params |
@@ -4284,6 +4379,8 @@ For further exploration, here are the critical source files:
 | `frameworks/base/core/java/android/app/admin/policy/Reporting.java` | Streamlined `USER_SECURITY_LOGGING` and `DEVICE_SECURITY_LOGGING` |
 | `frameworks/base/core/java/android/app/admin/policy/DeviceConnectivityManagement.java` | Streamlined Wi-Fi, USB, VPN, and SIM policies |
 | `frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java` | Data Leak Prevention system service |
+| `frameworks/base/core/java/android/service/dataleakprevention/IDataLeakPreventionHelperService.aidl` | Out-of-process DLP helper Binder interface |
+| `frameworks/base/packages/DataLeakPrevention/src/com/android/dataleakprevention/DataLeakPreventionHelperService.kt` | Companion DLP helper service implementation |
 | `frameworks/base/services/supervision/java/com/android/server/supervision/SupervisionService.java` | Platform supervision and app usage limits |
 | `system/security/security_telemetry/flatbuffer/security_telemetry.fbs` | XDR security telemetry FlatBuffers schema |
 | `packages/modules/Wifi/service/java/com/android/server/wifi/WifiDevicePolicyChangeManager.java` | Managed Wi-Fi policy listener |

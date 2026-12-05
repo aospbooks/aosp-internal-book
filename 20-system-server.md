@@ -429,7 +429,9 @@ graph LR
 The boot phases form a contract. A service that needs to call
 `PowerManager` should wait until `PHASE_SYSTEM_SERVICES_READY` (500). A
 service that needs to start third-party app components should wait until
-`PHASE_THIRD_PARTY_APPS_CAN_START` (600).
+`PHASE_THIRD_PARTY_APPS_CAN_START` (600). In Android 17, `SystemServiceManager`
+can dispatch eligible services in parallel across `SystemServerInitThreadPool`
+(section 20.19.5).
 
 ### 20.2.5 TargetUser and User Lifecycle
 
@@ -3389,6 +3391,22 @@ mDumper.addDumpable(SystemServerInitThreadPool.getInstance());
 This allows monitoring which initialization tasks are still pending or
 have completed during boot.
 
+### 20.19.5 Parallel onBootPhase() Execution
+
+Starting in Android 17 (`cp3a` and `cp4a`), `SystemServiceManager.startBootPhase()`
+(`SystemServiceManager.java:300-375`) parallelizes `onBootPhase()` callbacks on
+`SystemServerInitThreadPool` when `com.android.server.flags.parallelize_onbootphase`
+(`ENABLED` and `READ_ONLY`) is active. Operators can revert to sequential
+dispatch with the `ro.system_settings.service.disable_parallelize_onbootphase`
+kill-switch property (`SystemServiceManager.java:300-304`).
+
+For each phase, `SystemServiceManager` partitions `mServices` by calling
+`service.getBootPhaseSerial(phase)` (`SystemService.java:450-452`). Services that
+opt into serial execution via `setBootPhaseSerial(phase)` run synchronously on
+the main thread first (`SystemServiceManager.java:328-347`). Remaining services
+run concurrently through `SystemServerInitThreadPool.submit()`, and
+`startBootPhase()` joins every `Future` before advancing (`lines 349-374`).
+
 ---
 
 ## 20.20 Binder Transaction Monitoring
@@ -5105,6 +5123,47 @@ and `SignalCollectorService`
 coordinate binder-spam and atom-driven anomaly detection. `UprobeStatsBridgeService`
 (`packages/modules/UprobeStats/service/java/com/android/uprobestats/UprobeStatsBridgeService.java:33-47`)
 publishes `"uprobestats_bridge"` from the UprobeStats APEX.
+
+### 20.31.4 Additional Flag Graduations and AppLock Startup in cp4a
+
+Android 17 QPR2 (`cp4a`) graduates several subsystem flags to `ENABLED`
+(`READ_ONLY`) and adds conditional startup for `AppLockService`:
+
+- **`AppLockService` startup**: `SystemServer` starts `AppLockService.Lifecycle`
+  right after `TradeInModeService` (`SystemServer.java:270, 1908-1915`) on
+  non-watch, non-TV, and non-automotive builds. Startup requires
+  `android.security.app_lock_apis`, `android.security.app_lock_core` (both
+  `ENABLED` and `READ_ONLY` in `cp4a`), and `R.bool.config_enableAppLock`
+  (default `false` in `frameworks/base/core/res/res/values/config.xml:1648`). See
+  Chapter 40, section 40.16.5 for `AppLockService` internals.
+- **`ThemeManagerService` graduation**: `SystemServer` starts
+  `ThemeManagerService.class` on non-automotive devices when
+  `android.server.Flags.enableThemeService()` returns `true`
+  (`SystemServer.java:2493-2500`). Watch devices still require
+  `enableWearThemeService()`. Both `android.server.enable_theme_service` and
+  `android.content.res.migrate_to_theme_service` graduate to `ENABLED`
+  (`READ_ONLY`) in `cp4a`.
+- **`Scheduling` APEX `RebootSchedulerManager`**: When
+  `Flags.enableRebootSchedulerImplementation()` returns `true`,
+  `SchedulingFrameworkInitializer`
+  (`packages/modules/Scheduling/framework/java/android/scheduling/SchedulingFrameworkInitializer.java:45-54`)
+  registers `RebootSchedulerManager.REBOOT_SCHEDULER_SERVICE` via
+  `RebootReadinessManager.createRebootSchedulerManager()`. In the service
+  process, `RebootReadinessManagerService` instantiates `RebootScheduler` and
+  starts it (`RebootReadinessManagerService.java:245-276`).
+- **`SignalCollector` `content_observer_signal_collector`**: The
+  `com.android.server.signalcollector.flags.content_observer_signal_collector`
+  flag (`frameworks/base/services/signalcollector/flags.aconfig:19-25`) graduates
+  to `ENABLED` (`READ_ONLY`) in `cp4a`. `ContentService.notifyChange()`
+  (`ContentService.java:484-489`) logs `NOTIFY_CHANGE_CALL_REPORTED` statsd
+  events with the collected observer count when this flag is active.
+- **`VibratorManagerService` haptics APIs**: Three vibrator flags in
+  `frameworks/base/core/java/android/os/vibrator/flags.aconfig` (`composition_api`,
+  `haptics_fallback_support`, and `vibration_xml_apis_v2`) graduate to `ENABLED`
+  (`READ_ONLY`) in `cp4a`. They enable timeline-anchored composition and shell
+  subcommands in `VibratorManagerService.java:3316-3355`, timeline-anchored
+  fallback segment adapters in `DeviceAdapter.java:197-208`, and XML vibration
+  parsing APIs.
 
 ---
 

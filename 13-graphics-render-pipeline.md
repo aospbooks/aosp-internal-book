@@ -6325,7 +6325,7 @@ the modern pipeline described above depends on them.
 
 ---
 
-## 13.46 Android 17 QPR2: Graphics APEX, Remote BLASTBufferQueue, and HWUI Updates
+## 13.46 Android 17 QPR2: Graphics APEX, BufferQueue, HWUI, and RenderEngine Updates
 
 ### 13.46.1 `com.android.graphics` Mainline APEX and Vulkan Layer Refactor
 
@@ -6359,6 +6359,13 @@ Five new `external/*` repositories support this Graphics module and GPU profilin
 `libvulkan_layer_utils` (`external/vulkan-validation-layers/Android.bp:64-66`) with
 `apex_available: ["com.android.graphics"]`.
 
+Separately, `frameworks/native/vulkan/layers/device_memory_report/Android.bp:19-55` builds
+`libVkLayer_DevMemReport` (`VK_LAYER_ANDROID_device_memory_report`) and packages it in the
+`VkLayerDevMemReport` app. `devmemreport_layer.cpp` (`devmemreport_layer.cpp:53-64, 91-143`)
+links `libperfetto_client_experimental`, hooks `VK_EXT_device_memory_report`, and emits
+Perfetto `"vulkan"` counter tracks (`"Vulkan Mem: <ObjectType>"`) for `Allocate`, `Free`,
+`Import`, and `Unimport` events.
+
 ### 13.46.2 Remote `BLASTBufferQueue`, `WindowInfosUpdate`, and `reparentOnBinderDeath()`
 
 Behind `com.android.graphics.libgui.flags.use_remote_blast_buffer_queue`
@@ -6389,12 +6396,31 @@ host ownership.
 
 Two additional `libgui` updates land in QPR2:
 
+- **`ITransactionReadyCallback` AIDL**:
+  `frameworks/native/libs/gui/aidl/android/gui/ITransactionReadyCallback.aidl:34-37` defines a
+  `@RequiresNoPermission` interface with `onTransactionReady(in Transaction transaction)`.
+  `BLASTBufferQueue::syncNextTransaction()` and `syncNextTransactionLocked()`
+  (`BLASTBufferQueue.cpp:1172-1194`) store `mState.transactionReadyCallback`.
+  `stopContinuousSyncTransaction()` (`BLASTBufferQueue.cpp:1196-1230`) drops `mMutex` before
+  invoking `callTransactionReadyCallback()`.
 - **Structured `WindowInfosUpdate`**: `WindowInfosUpdate` moves from manual C++ parceling
   to structured AIDL (`frameworks/native/libs/gui/android/gui/WindowInfosUpdate.aidl:23-28`),
   carrying `windowInfos`, `displayInfos`, `vsyncId`, and `timestamp`.
 - **`reparentOnBinderDeath()`**: `SurfaceComposerClient::Transaction::reparentOnBinderDeath()`
   (`SurfaceComposerClient.h:653`, `SurfaceComposerClient.cpp:1730-1741`) sets
   `layer_state_t::eParentTokenChanged` and `parentToken` (`LayerState.h:320, 463`).
+
+The Warren Buffers (`wb_*`) and extended allocation flags (`READ_ONLY`, `ENABLED`) migrate
+consumers off legacy `IGraphicBufferProducer` (`IGBP`) paths:
+
+| Flag | Config | Scope | Key Site |
+|------|--------|-------|----------|
+| `wb_ring_buffer` | `cp3a` | Removes slot dependency in Ring Buffer Consumer | `libgui_flags.aconfig:36-41` |
+| `wb_framebuffersurface2` | `cp3a` | Selects `FramebufferSurface` over legacy | `SurfaceFlinger.cpp:4976-4991` |
+| `bq_extendedallocate` | `cp4a` | Passes `AHardwareBufferLongOptions` via `setAdditionalOptions()` | `Surface.cpp:2460-2476`, `BufferQueueProducer.cpp:2072-2094` |
+| `wb_aaos` | `cp4a` | Switches AAOS proxy to `Surface2HGraphicBufferProducer` | `AutomotiveDisplayProxyService.cpp:22` |
+| `wb_media_migration` | `cp4a` | Migrates media JNI and `ImageReader` off `IGBP` | `libgui_flags.aconfig:60-65` |
+| `wb_surfacetexture` | `cp4a` | Makes untracked `releaseBuffer()` a no-op | `BufferItemConsumer.cpp:318-321` |
 
 ### 13.46.3 HWUI Updates: Backdrop Effects, Rust PNG, Paint, and Pipeline Flags
 
@@ -6426,6 +6452,83 @@ Several HWUI, graphics, and `View` updates land across `frameworks/base/libs/hwu
   flag (`view_flags.aconfig:4-9`) and `ro.hwui.render_ahead` (`HWUIProperties.sysprop:11-16`)
   declare configuration for proactive frame rendering during input idleness. No callers
   exist in `frameworks/base` or `frameworks/native` yet.
+- **`ImageDecoder` allocation limit and gainmap failure**: `ImageDecoder.setAllocationLimit()`
+  (`ImageDecoder.java:1813-1827`) caps per-decode memory (default 536,900,000 bytes, about
+  0.5 GiB, at `ImageDecoder.java:1269`) behind `image_decoder_allocation_limit`
+  (`hwui_flags.aconfig:187-192`). `ImageDecoder.onPartialImage()`
+  (`ImageDecoder.java:3064-3076`) throws `DecodeException.GAINMAP_EXTRACTION_FAILED` for
+  target SDK above 37 when `image_decoder_gainmap_fail` (`hwui_flags.aconfig:169-175`) is
+  set. Both flags are enabled `READ_ONLY` in `cp4a`.
+
+### 13.46.4 `ImageDecoderSandboxService` (Sandboxed Image Decoding)
+
+Android 17 QPR2 introduces an isolated native service for untrusted image decoding behind
+`com.android.graphics.hwui.flags.image_decoder_sandbox`
+(`frameworks/base/libs/hwui/aconfig/hwui_flags.aconfig:249-254`). The flag remains off by
+default in `cp4a` and `trunk_staging`, while apps can opt in via
+`ImageDecoder.setSandboxEnabled(true)` (`ImageDecoder.java:2807-2814`).
+
+`ImageDecoder.enableSandboxing()` (`ImageDecoder.java:2816-2871`) binds
+`android.graphics.ImageDecoderSandboxService`
+(`frameworks/base/core/res/AndroidManifest.xml:11753-11763`) with `BIND_AUTO_CREATE |
+BIND_IMPORTANT | BIND_EXTERNAL_SERVICE`. The manifest marks the service with
+`android:isolatedProcess="true"` and `android:process=":image_decoder_sandbox"`, loading
+`libimagedecoder_sandbox.so` (`frameworks/base/services/imagedecoder/Android.bp:21-79`).
+
+`Source.setTrusted()` (`ImageDecoder.java:283-293`) lets callers mark verified inputs as
+trusted so `shouldSandbox()` (`ImageDecoder.java:2920-2937`) bypasses IPC. Bundled
+resource and asset sources default to trusted (`ImageDecoder.java:687, 777, 878`), while
+files, URIs, buffers, and file descriptors default to untrusted. When enabled, system apps
+automatically route untrusted decodes through the sandbox (`ImageDecoder.java:2931-2934`).
+
+The binder boundary splits factory creation from per-image decoding:
+
+- `IImageDecoderService` (`frameworks/base/graphics/aidl/android/graphics/IImageDecoderService.aidl:28-51`)
+  exposes `ping()`, `crash()`, and `createDecoder(pfd, offset, length, preferAnimation)`.
+- `createDecoder()` returns `ImageDecoderInfo` holding an `IImageDecoder` handle
+  (`IImageDecoder.aidl:29-41`) for `getSampledSize()` and `decodeBitmap()`.
+- `ImageDecoderService.cpp` (`frameworks/base/services/imagedecoder/ImageDecoderService.cpp:17-65, 102-261, 263-439`)
+  registers codecs in `native_service_createService()`. It duplicates the input descriptor
+  into `SkFILEStream` and falls back to `MediaCodec` (`kHeifAvifImageFormat`) for HEIF/AVIF.
+  It then decodes into ashmem bitmaps (`Bitmap::allocateAshmemBitmap()`) and returns
+  `ashmemPfd` handles plus serialized color spaces and gainmaps.
+
+### 13.46.5 EGL/ANGLE Driver Loading and `SkiaRenderEngine` / Scheduler Flags
+
+Several EGL, ANGLE, `SkiaRenderEngine`, and SurfaceFlinger flags land in `cp3a` and `cp4a`
+(`READ_ONLY`, `ENABLED`):
+
+- **Early EGL initialization (`cp4a`)**: `android.os.Flags.early_init_egl_driver`
+  (`frameworks/base/core/java/android/os/flags.aconfig:229-233`) lets `GraphicsEnvironment`
+  (`GraphicsEnvironment.java:188-191, 774-788`) set `mForceEGLEarlyLoad` for explicit
+  `ANGLE` or `NATIVE` choices and call `nativeEarlyInitEgl()`
+  (`android_os_GraphicsEnvironment.cpp:121-123`) to invoke `eglGetDisplay(EGL_DEFAULT_DISPLAY)`.
+- **EGL loader flags (`cp3a`)**: `egl_clean_up_angle_name_space` (`egl_flags.aconfig:12-17`,
+  `Loader.cpp:197-203`) simplifies ANGLE namespace unloading checks.
+  `egl_loader_cache_loaded_driver_suffix` (`egl_flags.aconfig:20-24`,
+  `Loader.cpp:214-230, 766-785`) caches `cnx->driverLoadedSuffix` so `Loader` detects
+  vendor-ANGLE vs. system-ANGLE mismatches.
+- **Vendor ANGLE overrides (`cp4a`)**: `vendor_angle_feature_overrides` lets
+  `FeatureOverrideParser::parseFeatureOverrides()`
+  (`frameworks/native/services/gpuservice/feature_override/FeatureOverrideParser.cpp:221-224`)
+  merge `/vendor/etc/angle/feature_config_vk.binarypb` (`GpuService.cpp:61, 68`) onto system
+  feature overrides.
+- **`SkiaRenderEngine` blur throttling (`cp4a`)**: `lower_blur_fps`
+  (`surfaceflinger_flags_new.aconfig:421-426`) adds `mPersistentBlurCache` in
+  `SkiaRenderEngine` (`SkiaRenderEngine.cpp:707-713, 1505-1600`). Layers setting
+  `blurThrottlingTargetFps` reuse cached `SkImage` snapshots across frames, and
+  `cleanupPostRender()` evicts expired entries.
+- **VRR VSYNC prediction (`cp4a`)**: `recompute_vsync_before_dispatch`
+  (`surfaceflinger_flags_new.aconfig:665-670`, `VsyncSchedule.cpp:64-66`) adjusts VRR target
+  frame times right before dispatch. `use_last_vsync_predict_v2`
+  (`surfaceflinger_flags_new.aconfig:645-649`, `VsyncSchedule.cpp:124-129`) uses a
+  two-sample baseline (`historySize = 2`, `minSamples = 2`) for VRR displays with present
+  fences to handle idle drift.
+- **Cropped mirror layers (`cp3a`)**: `mirror_with_crop`
+  (`surfaceflinger_flags_new.aconfig:450-454`) lets `SurfaceComposerClient::mirrorSurface()`
+  (`SurfaceComposerClient.cpp:2897-2900`) accept a `cropBy` layer. `LayerSnapshotBuilder`
+  (`LayerSnapshotBuilder.cpp:836-849, 1575-1589`) runs `updateMirrorLayerCrops()`,
+  retraverses changed snapshots, and offsets `localTransform` by the crop origin.
 
 ---
 
@@ -6866,13 +6969,16 @@ The architecture reflects decades of evolution:
     A threaded RenderEngine offloads virtual-display GPU composition off the main
     thread.
 11. **Android 17 QPR2**: `com.android.graphics` introduces a mainline APEX and refactored
-    Vulkan layer loader alongside five new `external/*` Vulkan/OpenCL repos. SurfaceFlinger
-    wires `OoprServer`, `OoprQueue` over sealed `memfd`, backpressure, and
-    `isGraphiteEnabled()` into OOPR, while RenderEngine adds Vulkan init retry and
-    `SerializedPipelineKeyCache`. `libgui` adds remote `BLASTBufferQueue`, structured
-    `WindowInfosUpdate`, and `reparentOnBinderDeath()`. HWUI adds public
-    `setBackdropRenderEffect()`, Rust PNG codecs, ADPF Timeline telemetry, and
-    `android::Paint` encapsulation.
+    Vulkan layer loader alongside five new `external/*` Vulkan/OpenCL repos and
+    `libVkLayer_DevMemReport`. SurfaceFlinger wires `OoprServer`, `OoprQueue` over sealed
+    `memfd`, backpressure, `lower_blur_fps`, VRR VSYNC prediction, `mirror_with_crop`, and
+    `isGraphiteEnabled()`, while RenderEngine adds Vulkan init retry and
+    `SerializedPipelineKeyCache`. `libgui` adds remote `BLASTBufferQueue`,
+    `ITransactionReadyCallback`, Warren Buffers `wb_*` migrations, structured
+    `WindowInfosUpdate`, and `reparentOnBinderDeath()`. HWUI adds `ImageDecoderSandboxService`,
+    public `setBackdropRenderEffect()`, Rust PNG codecs, ADPF Timeline telemetry, and
+    `android::Paint` encapsulation, alongside `early_init_egl_driver` and vendor ANGLE
+    feature overrides.
 
 The key design principle throughout is **separation of concerns with minimal
 cross-thread synchronization**. The UI thread records, the RenderThread renders,
