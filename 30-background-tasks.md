@@ -58,6 +58,8 @@ Starting with Android 8.0, apps targeting API 26+ are subject to:
    - `JobScheduler.schedule()` -- schedules constraint-aware work
    - `WorkManager.enqueue()` -- schedules deferrable work (AndroidX)
 
+#### Background execution decision flow
+
 ```mermaid
 flowchart TD
     A["App wants to do<br/>background work"] --> B{"Is app in<br/>foreground?"}
@@ -127,6 +129,8 @@ the device is stationary, unplugged, and the screen is off for an extended
 period. Android 7.0 added a lighter "Doze on the go" that activates when the
 screen is off (even if the device is moving).
 
+#### Doze mode state transitions
+
 ```mermaid
 stateDiagram-v2
     [*] --> Active: Screen on
@@ -186,6 +190,7 @@ further restrictions:
 | 15 (V) | 35 | `dataSync` foreground service 6 hour timeout |
 | 16 | 36 | `setImportantWhileForeground()` job flag ignored for all apps regardless of target SDK |
 | 17 | 37 | New `getPendingJobReasons*()` diagnostics, abandoned-job detection, per-network connectivity batching, Perfetto job tracing, start-user-before-alarm |
+| 17 QPR2 | 37.2 | `JobInfo.CATEGORY_APP_UPDATES` standby exemption for registered app stores, `DesktopIdlenessTracker`, `RebootScheduler` (flag-gated) |
 
 ---
 
@@ -365,9 +370,9 @@ so that those controllers can also track jobs whose owning app is in the
 `RESTRICTED` standby bucket. There, the constraint must hold even more strictly.
 The idle-detection plumbing for `IdleController` lives in the
 `controllers/idle/` subpackage (`DeviceIdlenessTracker`, `CarIdlenessTracker`,
-and the `IdlenessTracker`/`IdlenessListener` interfaces). It lets the same
-controller use a different definition of "idle" on a handheld versus an
-automotive device.
+`DesktopIdlenessTracker`, and the `IdlenessTracker`/`IdlenessListener`
+interfaces). It lets the same controller use a different definition of "idle"
+on a handheld, automotive, or desktop device (see §30.8.1).
 
 ### 30.2.5 StateController Architecture
 
@@ -579,6 +584,8 @@ budget has its own per-bucket limits inside a rolling 24 hour window. For
 example, the limit is 30 min for `ACTIVE`, 15 min for `WORKING`, 10 min for
 `FREQUENT`/`RARE`, and 5 min for `RESTRICTED`. So a burst of expedited work does
 not consume the regular job quota.
+
+#### Job standby bucket quota enforcement
 
 ```mermaid
 graph TD
@@ -912,6 +919,8 @@ import static com.android.server.alarm.Alarm.EXACT_ALLOW_REASON_PRIORITIZED;
 For inexact alarms, the system batches nearby alarms together to minimize
 wake-ups:
 
+#### Inexact alarm batching timeline
+
 ```mermaid
 gantt
     title Alarm Batching
@@ -961,6 +970,8 @@ these are `DeviceConfig`-tunable, so the exact ceiling can change per release.
 ### 30.3.7 Alarm Delivery Policies
 
 Multiple policy layers can defer alarm delivery:
+
+#### Alarm delivery policy checks
 
 ```mermaid
 flowchart TD
@@ -1056,6 +1067,8 @@ developers:
 | 26+ | Background service limits | Legacy code breaks |
 
 WorkManager abstracts all of this:
+
+#### WorkManager API-level delegation
 
 ```mermaid
 flowchart TD
@@ -1478,6 +1491,8 @@ actually throws. On API 31+, this is a
 `ForegroundServiceStartNotAllowedException` if the app attempts to start from
 the background without an exemption.
 
+#### Foreground service timeout and ANR flow
+
 ```mermaid
 flowchart TD
     A["startForegroundService()"] --> B["startForeground timeout armed<br/>(30s AOSP default)"]
@@ -1541,6 +1556,8 @@ Consider `ACTION_CONNECTIVITY_CHANGE`. Before Android 7.0, every app that
 registered a manifest receiver for this broadcast was woken up every time the
 network changed. With hundreds of apps installed, a single Wi-Fi toggle could
 launch 50+ application processes simultaneously.
+
+#### Implicit broadcast wake-up fan-out
 
 ```mermaid
 graph TD
@@ -1721,15 +1738,22 @@ public List<PendingJobReasonsInfo> getPendingJobReasonsHistory(int jobId);
 public Map<Integer, Duration> getPendingJobReasonStats(int jobId);
 ```
 
-These map to the `get_pending_job_reasons_api`,
-`get_pending_job_reasons_history_api`, and `get_pending_job_reason_stats_api`
-flags. The companion `enhanced_pending_and_stop_reasons_api` flag adds more
-specific reason codes. For example, the thermal `JobRestriction` now reports
+`getPendingJobReasons()` and `getPendingJobReasonsHistory()` map to
+`get_pending_job_reasons_api` and `get_pending_job_reasons_history_api` in
+`frameworks/base/apex/jobscheduler/framework/aconfig/job.aconfig:27-41`.
+`getPendingJobReasonStats()` originated behind
+`get_pending_job_reason_stats_api`, which has since graduated with its code
+references removed (`job.aconfig:69-91`).
+
+The companion `enhanced_pending_and_stop_reasons_api` flag adds more specific
+reason codes. For example, the thermal `JobRestriction` now reports
 `PENDING_JOB_REASON_DEVICE_STATE_THERMAL` instead of the generic
 `PENDING_JOB_REASON_DEVICE_STATE` (see §30.2.14). With this, an app can
-distinguish thermal throttling from doze or other device-state blocks. Because none of this
-history is persisted across reboots, it is meant for live debugging, not
-long-term telemetry.
+distinguish thermal throttling from doze or other device-state blocks. Because
+none of this history is persisted across reboots, it is meant for live
+debugging, not long-term telemetry.
+
+#### Pending job reason diagnostic APIs
 
 ```mermaid
 flowchart TD
@@ -1769,9 +1793,10 @@ Android 17 routes JobScheduler's tracing through the external Perfetto SDK. The
 new `JobPerfettoTracer` (`JobPerfettoTracer.java`, Copyright 2025) is created in
 the `JobSchedulerService` constructor. It emits an instant trace event for each
 job's lifecycle, tagged with the job's component and any trace tag. This replaces
-the older ad hoc `Trace` calls. It also lets job execution show up as
-first-class track events in a Perfetto capture, alongside the rest of the system
-trace.
+the older ad hoc `Trace` calls. In Android 17 QPR2, `JobPerfettoTracer` also
+supports interned job-name strings (`intern_job_names_in_perfetto`) and logs
+pending reasons and durations via `addIntArrayField()` and
+`addLongArrayField()`.
 
 **Source path**: `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobPerfettoTracer.java`
 
@@ -1779,48 +1804,52 @@ trace.
 
 A long-standing failure mode is an app that returns `true` from `onStartJob()`
 (a promise of async work) but never calls `jobFinished()`. The job's execution
-context stays held until it times out, which wastes a concurrency slot. The
-`handle_abandoned_jobs` flag adds detection for this. When the
-`JobServiceContext` times out a job, it checks whether the job was abandoned.
-If so, it reports a distinct stop reason instead of a plain timeout:
+context stays held until it times out, which wastes a concurrency slot.
+Abandoned-job detection originated behind `handle_abandoned_jobs`. In Android 17
+QPR2, that flag is graduated and removed from code. When `JobServiceContext`
+times out a job, it checks `executing.isAbandoned()` directly unless opted out:
 
 ```java
 // frameworks/base/apex/jobscheduler/service/java/com/android/server/job/
-//     JobServiceContext.java
-if (android.app.job.Flags.handleAbandonedJobs()
-        && executing != null
+//     JobServiceContext.java:1558-1567
+if (executing != null
+        && !CompatChanges.isChangeEnabled(
+                OVERRIDE_HANDLE_ABANDONED_JOBS, executing.getSourceUid())
         && executing.isAbandoned()) {
+    final String abandonedMessage = " and maybe abandoned";
     stopReason = JobParameters.STOP_REASON_TIMEOUT_ABANDONED;
     internalStopReason = JobParameters.INTERNAL_STOP_REASON_TIMEOUT_ABANDONED;
-    // " and maybe abandoned" appended to the stop message
+    stopMessage.append(abandonedMessage);
+    debugStopReason.append(abandonedMessage);
 }
 ```
 
-The new `STOP_REASON_TIMEOUT_ABANDONED` lets the system count repeated abandoned
-failures (`JobStatus.getNumAbandonedFailures()`) and treat a chronically
-misbehaving job differently from one that merely ran long. A `CompatChanges`
-gate (`OVERRIDE_HANDLE_ABANDONED_JOBS`) lets the stricter behavior be opted out
-per UID during the transition.
+The `STOP_REASON_TIMEOUT_ABANDONED` reason lets the scheduler count repeated
+abandoned failures (`JobStatus.getNumAbandonedFailures()`). A `CompatChanges`
+gate (`OVERRIDE_HANDLE_ABANDONED_JOBS`) still allows per-UID opt-out. In QPR2,
+`non_blocking_abandoned_jobs` also lets `JobParameters.JobCleanupCallback` invoke
+`handleAbandonedJobAsync()` instead of blocking `FinalizerDaemon` on binder
+IPC (`JobParameters.java:892-896`).
 
 ### 30.7.6 Smarter Job Batching
 
-Three service-side flags tune *when* ready jobs actually start, trading a little
-latency for fewer wakeups and radio activations:
+Two service-side flags in `service/aconfig/job.aconfig` tune *when* ready jobs
+actually start, trading a little latency for fewer wakeups:
 
-- `batch_active_bucket_jobs`: jobs in the `ACTIVE` bucket are now included in the
-  batching effort instead of being allowed to run as soon as they are ready.
 - `batch_connectivity_jobs_per_network`: connectivity-constrained jobs are held
   until several are ready (or the network is already active), so a radio wakeup
-  serves many jobs at once.
+  serves many jobs at once. Non-connectivity jobs in the `ACTIVE` bucket skip
+  forced batching (`JobSchedulerService.java:3992-4000`).
 - `do_not_force_rush_execution_at_boot`: the scheduler no longer force-rushes job
   execution immediately after boot, smoothing the post-boot CPU and I/O spike.
 
-Two more flags cap how much an app can demand of the scheduler.
-`enforce_proxied_jobs_limit` bounds jobs scheduled indirectly (for example via
-`SyncManager`). `limit_per_uid_cumulative_workitem_size` bounds the total
-memory that an app's `JobWorkItem`s can pin in the system. `include_job_name_in_anr_message`
-is a small but practical debugging win: the offending job's component name now
-appears in the slow-response ANR message.
+In Android 17 QPR2, `wear_charging_batch_delay` (enabled in `cp4a`) adds
+`WearMaybeReadyJobQueuePolicyApplier` (`JobSchedulerService.java:4208-4226`) to
+shorten batch delays on Wear OS devices while charging. Two quota flags cap
+how much an app can demand: `enforce_proxied_jobs_limit` bounds indirect jobs
+(such as `SyncManager`), and `limit_per_uid_cumulative_workitem_size` bounds
+`JobWorkItem` memory. Appending the offending job name to slow-response ANR
+messages is now unconditional (`JobServiceContext.java:1660`).
 
 ### 30.7.7 User-Initiated Job Notifications
 
@@ -1851,7 +1880,7 @@ running when the alarm time arrived. Android 17 closes this gap with the
 The feature is not
 behind an aconfig flag. `AlarmManagerService` sets `mStartUserBeforeScheduledAlarms`
 only when `UserManager.supportsMultipleUsers()` is true *and* the config resource
-bool `config_allowAlarmsOnStoppedUsers` is set (AlarmManagerService.java:1873-1875).
+bool `config_allowAlarmsOnStoppedUsers` is set (AlarmManagerService.java:1674-1676).
 When it is enabled, `AlarmManagerService` records, per user, the earliest time that
 user has an alarm due. It also persists the set of user IDs with pending alarms
 to an XML file under the system data directory:
@@ -1869,6 +1898,8 @@ after a device reboot. The store also deliberately staggers consecutive user
 starts (a fixed delay between them). This way, the system does not try to start
 several stopped users at the same instant. This is primarily what makes scheduled alarms
 reliable for private-space and secondary-profile apps.
+
+#### Stopped-user alarm persistence and staggered wakeup
 
 ```mermaid
 sequenceDiagram
@@ -1903,29 +1934,214 @@ The `alarm.aconfig` flags refine while-idle behavior:
 
 ### 30.7.10 Doze Tuning Flags
 
-The `device_idle.aconfig` flags adjust how Doze behaves without changing its
-state machine (§30.1.5):
+The `device_idle.aconfig` flags adjust Doze behavior without changing its state
+machine (§30.1.5):
 
-- `disable_wakelocks_in_light_idle`: ignore wakelocks during *light* idle, not
-  just deep idle, closing a battery-drain path.
-- `quick_doze_on_lid_close`: enter Doze quickly when a foldable or laptop-style
-  device's lid is closed, rather than waiting for the normal stationary timer.
-- `allow_non_wake_up_deep_alarms` (Wear): allow non-wakeup alarms to be evaluated
-  during deep idle on Wear devices.
-- `support_allow_while_idle_quota_zero`: support configuring the while-idle quota
-  all the way down to zero, fully blocking while-idle alarms when desired.
+- `quick_doze_on_lid_close`: enter Quick Doze when a `FEATURE_PC` desktop
+  device closes its lid (`DeviceIdleController.java:2808-2811`), rather than
+  waiting for the stationary timer.
+- `support_allow_while_idle_quota_zero`: allow `AlarmManagerService` to set
+  while-idle quotas to `0` on `FEATURE_PC` devices
+  (`AlarmManagerService.java:799, 820-851`).
+- `enable_non_scheduled_exit_from_idle_pending`: fall through `IDLE_PENDING`
+  into `SENSING` when `IDLE_AFTER_INACTIVE_TIMEOUT` is `0`
+  (`DeviceIdleController.java:3997-4007`).
+- `stop_power_save_temp_whitelist_broadcast`: stop sending the
+  `POWER_SAVE_TEMP_WHITELIST_CHANGED` broadcast while keeping internal handler
+  notifications (`DeviceIdleController.java:4579-4586`).
+- `remove_idle_location`: disable location prefetch in `DeviceIdleController`
+  (`DeviceIdleController.java:2606-2609`).
 
-None of these change the public alarm or job APIs. They are knobs that the
-platform (and OEMs, for Wear and foldables) use to tune the doze/standby battery trade-off.
+None of these flags change the public alarm or job APIs. They give the platform
+knobs to tune the Doze and standby battery trade-off.
 
 ---
 
-## 30.8 Try It
+## 30.8 Android 17 QPR2 Background & Reboot Scheduling Updates
+
+Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2`) introduces desktop-specific
+idle tracking and standby exemptions for registered app stores in JobScheduler.
+It also adds a centralized `RebootScheduler` in `packages/modules/Scheduling`
+and a periodic cleanup job for Private Compute Core egress reminders.
+
+### 30.8.1 DesktopIdlenessTracker for Desktop Devices
+
+`IdleController.initIdleStateTracker()` (`IdleController.java:134-145`) now
+instantiates `DesktopIdlenessTracker` when `Flags.desktopIdlenessTrackerEnabled()`
+is true and the device advertises `PackageManager.FEATURE_PC`. In `r2`, the
+`com.android.server.job.desktop_idleness_tracker_enabled` flag is enabled in
+`trunk_staging`, with no `cp4a` override yet.
+
+**Source path**: `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/idle/DesktopIdlenessTracker.java`
+
+Unlike handheld `DeviceIdlenessTracker`, `DesktopIdlenessTracker` models
+desktop and laptop hardware inputs when deciding whether the device is active
+(`DesktopIdlenessTracker.java:517-537`):
+
+- **Display and lid state**: an external display turned on keeps the device
+  active even if the laptop lid closes (`DeviceStateManager` callback for
+  `PROPERTY_LAPTOP_HARDWARE_CONFIGURATION_LID_CLOSED`).
+- **Dock and dreaming**: `ACTION_DOCK_IDLE` and dreaming allow idle maintenance
+  even while the screen remains on (`(mScreenOn && !mDreaming && !mDockIdle)`).
+- **Media and projection**: active unmuted `USAGE_MEDIA` playback
+  (`AudioPlaybackCallback`) or active automotive/system projection (`UiModeManager`)
+  blocks idleness.
+- **Battery and maintenance windows**: low battery blocks idleness, and when on
+  battery (`plugged == 0`), idle state is reported only during Doze maintenance
+  windows (`DesktopIdlenessTracker.java:547-595`).
+
+To avoid continuous battery broadcasts, `DesktopIdlenessTracker` latches high
+power delivery (`MIN_STABLE_WATTAGE_UW = 45_000_000`, or 45 W) in
+`updateStablePowerState()` (`DesktopIdlenessTracker.java:386-398, 491-510`).
+Once `mIsStablePower` latches, it stays true until physical power
+disconnection (`plugged == 0`), even when a full battery reports
+`NOT_CHARGING`. While screen-on or dreaming, it schedules inexact window alarms
+(`setWindow()` with `mIdleWindowSlop`); while on battery outside maintenance
+windows, it cancels idle alarms completely.
+
+### 30.8.2 Registered App Stores and JobInfo.CATEGORY_APP_UPDATES
+
+Android 17 QPR2 adds Registered App Stores support across PackageManager and
+JobScheduler behind `android.permission.flags.registered_app_store` (enabled
+`READ_ONLY` in `cp4a`). `JobInfo.Builder.setCategory()` accepts
+`JobInfo.CATEGORY_APP_UPDATES` (`JobInfo.java:467, 1342-1348`). Update jobs
+using this category cannot combine with `setPersisted(true)`,
+`setPrefetch(true)`, or `setUserInitiated(true)` (`JobInfo.java:2538-2552`).
+
+Two server-side checks enforce eligibility:
+
+1. **Schedule-time permission check**: `JobSchedulerService` checks
+   `Manifest.permission.INSTALL_PACKAGES_AS_REGISTERED_APP_STORE` when a job
+   sets `CATEGORY_APP_UPDATES` and throws `SecurityException` otherwise
+   (`JobSchedulerService.java:5123-5130`).
+2. **Standby bucket exemption**: `JobStatus.getEffectiveStandbyBucket()` queries
+   `PackageManagerInternal.isCompliantRegisteredAppStore()` for the job's source
+   package and user (`JobStatus.java:1570-1587`). Compliant stores receive
+   `EXEMPTED_INDEX`, bypassing App Standby Bucket throttling.
+
+`JobStatus` also logs the job category to `SCHEDULED_JOB_STATE_CHANGED`
+(`JobStatus.java:3032-3033`). Separately, `JobScheduler.getPendingJobForPackage()`
+(`JobScheduler.java:540-547`) adds a `@TestApi` method guarded by `DUMP`
+permission for inspecting another package's pending job.
+
+### 30.8.3 RebootScheduler in the Scheduling Module
+
+`packages/modules/Scheduling` (`com.android.scheduling` APEX) introduces
+`RebootScheduler`, a centralized privileged service for coordinating unattended
+and regular device reboots. It sits behind the
+`com.android.scheduling.flags.enable_reboot_scheduler_implementation` flag
+(`packages/modules/Scheduling/flags/exported-flags.aconfig:4-10`), which has no
+`cp4a` or `trunk_staging` override in `r2` (off by default). Dialog-await
+handling in `RebootEvaluationCoordinator` also remains a stub `TODO`
+(`RebootEvaluationCoordinator.java:397-400`).
+
+When enabled, `SchedulingFrameworkInitializer.registerServiceWrappers()`
+registers `@SystemApi` `RebootSchedulerManager` under `"reboot_scheduler"`
+(`RebootSchedulerManager.java:59-62`). It shares the `IRebootReadinessManager`
+binder interface hosted by `RebootReadinessManagerService`
+(`RebootReadinessManagerService.java:245-276`). Callers must hold
+`Manifest.permission.REBOOT` and pass UID-to-package validation
+(`RebootScheduler.java:444-482`).
+
+`RebootSchedulerManager` provides four main operations:
+
+- `scheduleReboot(RebootParams, String tag)` schedules or replaces a request
+  scoped to the caller's package and `tag`. `RebootParams` specifies a mode
+  (`REBOOT_MODE_IMMEDIATE_WHEN_READY` or `REBOOT_MODE_WITHIN_WINDOW`), a
+  mechanism (`REBOOT_MECHANISM_RESUME_ON_REBOOT` or
+  `REBOOT_MECHANISM_REGULAR_REBOOT`), optional delay, pre-reboot notification
+  opt-in, and `RebootConditions`.
+- `cancelReboot(String tag)` and `getScheduledReboot(String tag)` cancel or
+  inspect a client's active request.
+- `getUnifiedRebootWindow()` and `setUnifiedRebootWindow(RebootWindow)` manage
+  the global maintenance window (defaulting to 02:00-04:00 local time).
+  `RebootScheduler` picks a randomized evaluation time inside the window while
+  reserving a 20-minute `REBOOT_PROCESS_MAX_DURATION_MILLIS` margin
+  (`RebootScheduler.java:63-65, 504-516`).
+
+#### RebootScheduler evaluation pipeline and precondition engine
+
+```mermaid
+flowchart TD
+    MGR["RebootSchedulerManager<br/>(scheduleReboot / setUnifiedRebootWindow)"] -->|"Binder IPC"| RS["RebootScheduler<br/>(AlarmManager RTC_WAKEUP)"]
+    RS --> STORE["RebootSchedulerDataStore<br/>(reboot_scheduler_state.pb)"]
+    RS -->|"Window triggers"| COORD["RebootEvaluationCoordinator<br/>(WakeLock + State Machine)"]
+    COORD --> LSKF["LskfPreparationMonitor<br/>(Resume on Reboot LSKF)"]
+    COORD --> ENG["condition/Engine<br/>(Precondition Monitors)"]
+    ENG --> MAND["Mandatory:<br/>DeviceNotInSosMode, DeviceNotInCall"]
+    ENG --> URG["Urgency-Gated:<br/>NoAlarmInTenMinutes, DeviceIdle"]
+    ENG --> CONF["Configurable:<br/>Charging, MinBattery, MinStorage, Network"]
+    COORD -->|"Notify clients"| LIST["RebootSchedulerListenerService<br/>(onRebootPrepared)"]
+    COORD -->|"SIM PIN replay + apply"| REBOOT["RecoverySystem.rebootAndApply()<br/>or PowerManager.reboot()"]
+
+    style RS fill:#e1f5fe
+    style COORD fill:#fff3e0
+    style ENG fill:#e8f5e9
+```
+
+The precondition `Engine` (`condition/Engine.java:130-172, 295-348`) classifies
+conditions into four evaluation tiers:
+
+| Tier | Condition / Monitor | Urgency or Mechanism Behavior |
+|------|---------------------|-------------------------------|
+| Mandatory | `DeviceNotInSosModeCondition`, `DeviceNotInCallCondition` | Always required for every request |
+| Urgency-gated | `NoAlarmInTenMinutesCondition`, `DeviceIdleCondition` | `CRITICAL` bypasses both; `SECURITY_SENSITIVE` bypasses `DeviceIdleCondition` |
+| Configurable | `ChargingRequiredCondition`, `MinimumBatteryLevelMonitor`, `MinimumStorageSpaceMonitor` | Evaluated from `RebootRequestConditions` |
+| Resume on Reboot | `NetworkAvailabilityCondition` | Required when `REBOOT_MECHANISM_RESUME_ON_REBOOT` is used |
+
+During evaluation, `RebootEvaluationCoordinator` acquires a partial `WakeLock`,
+verifies LSKF capture via `LskfPreparationMonitor`, and notifies opted-in
+clients through `RebootSchedulerListenerService` (`onRebootPrepared()`). It
+then calls `TelephonyManager.prepareForUnattendedReboot()` for SIM PIN replay
+and triggers `RecoverySystem.rebootAndApply()` or `PowerManager.reboot()`.
+`RebootSchedulerDataStore` persists requests and the unified window to
+`reboot_scheduler_state.pb` in device-protected APEX storage, restoring pending
+requests across soft reboots (`RebootScheduler.java:165-169`). Administrators
+can exercise it via `adb shell cmd reboot_readiness` subcommands
+(`schedule-reboot`, `cancel-reboot`, `get-scheduled-reboot`,
+`get-unified-reboot-window`, `set-unified-reboot-window`).
+
+### 30.8.4 PccEgressPeriodicService and Other QPR2 Scheduler Changes
+
+Private Compute Core (PCC) adds `PccEgressPeriodicService`
+(`frameworks/base/services/core/java/com/android/server/privatecompute/PccEgressPeriodicService.java:30-54`),
+a `JobService` scheduled when `Flags.enablePccAssistantEgress()` is enabled
+(enabled in `cp4a`). `PccSandboxManagerServiceImpl.scheduleCleanupJob()`
+(`PccSandboxManagerServiceImpl.java:2266-2296`) schedules job ID `1` under the
+`"com.android.server.privatecompute.egress_validation"` namespace with a
+12-hour period, `setRequiresCharging(true)`, and `setRequiresDeviceIdle(true)`.
+Each run calls `PccSandboxManagerInternal.onPeriodicCleanupJob()` to prune
+stale validation data. It also triggers `EgressReminderHandler.evaluateReminders()`
+against the `pcc_egress_reminders` SQLite table
+(`EgressReminderDatabaseHandler.java:39`), marking 180-day reminders pending
+for delivery upon device unlock.
+
+Several smaller scheduler changes also land in `r2`:
+
+- **Flexibility presets**: `FlexibilityController` adds `flex_everything`,
+  `flex_charging_oriented`, and `flex_preferred_connectivity_oriented` flags
+  (`FlexibilityController.java:143-155`).
+- **Pending reason ordering**: `prioritize_active_restrictions_over_soft_constraints`
+  places active restrictions such as thermal throttling ahead of soft
+  constraints in `JobStatus.getPendingJobReasons()` (`JobStatus.java:2650-2655`).
+- **TV concurrency & store I/O**: `allow_concurrency_limit_to_one_on_tv` (enabled
+  in `cp4a`) lowers the TV concurrency floor to `1` (`JobConcurrencyManager.java:2074`).
+  `use_shared_appscheduling_io_thread` moves `JobStore` disk I/O to a shared
+  thread (`JobStore.java:231`), and `remove_proto_dumpsys` retires
+  `dumpsys jobscheduler --proto` (`JobSchedulerService.java:6199`).
+- **Scaffolded / Doze flags**: `enable_charging_job_quotas` is declared in
+  `service/aconfig/job.aconfig:112-116` with no runtime callers yet. In
+  `device_idle.aconfig`, `stop_power_save_temp_whitelist_broadcast` (enabled in
+  `cp4a`) suppresses the `power_save_temp_whitelist` broadcast.
+
+---
+
+## 30.9 Try It
 
 This section provides hands-on exercises to explore Android's background task
 scheduling infrastructure.
 
-### 30.8.1 Exercise: Inspect JobScheduler State
+### 30.9.1 Exercise: Inspect JobScheduler State
 
 ```bash
 # Dump all scheduled jobs
@@ -1949,7 +2165,7 @@ adb shell dumpsys usagestats | grep -A 2 "bucket"
 adb shell dumpsys jobscheduler | grep -A 20 "Recently completed jobs"
 ```
 
-### 30.8.2 Exercise: Schedule and Monitor a Job
+### 30.9.2 Exercise: Schedule and Monitor a Job
 
 Create a simple job:
 
@@ -2015,7 +2231,7 @@ adb logcat -s DemoJob:D
 adb shell dumpsys jobscheduler | grep -A 15 "com.example.myapp"
 ```
 
-### 30.8.3 Exercise: Test Alarm Scheduling
+### 30.9.3 Exercise: Test Alarm Scheduling
 
 ```java
 public class AlarmDemoActivity extends Activity {
@@ -2075,7 +2291,7 @@ adb shell dumpsys alarm | grep -A 30 "Alarm Stats"
 adb shell dumpsys alarm | grep "AlarmClock"
 ```
 
-### 30.8.4 Exercise: WorkManager Chain
+### 30.9.4 Exercise: WorkManager Chain
 
 ```java
 // Step 1: Create workers
@@ -2146,7 +2362,7 @@ WorkManager.getInstance(context)
     });
 ```
 
-### 30.8.5 Exercise: Test Doze Mode
+### 30.9.5 Exercise: Test Doze Mode
 
 ```bash
 # Re-enable device idle mode (if previously disabled); the force-idle
@@ -2177,7 +2393,7 @@ adb shell dumpsys deviceidle disable
 adb shell dumpsys deviceidle whitelist
 ```
 
-### 30.8.6 Exercise: Test App Standby Buckets
+### 30.9.6 Exercise: Test App Standby Buckets
 
 ```bash
 # Check current bucket for an app
@@ -2199,7 +2415,7 @@ adb shell dumpsys jobscheduler | grep -A 10 "com.example.myapp"
 adb shell am set-standby-bucket com.example.myapp active
 ```
 
-### 30.8.7 Exercise: Test Background Restrictions
+### 30.9.7 Exercise: Test Background Restrictions
 
 ```bash
 # Restrict background for an app (simulates Battery Saver per-app restriction)
@@ -2222,7 +2438,7 @@ adb shell dumpsys jobscheduler | grep "Ready"
 adb shell settings put global low_power 0
 ```
 
-### 30.8.8 Exercise: Foreground Service with Type
+### 30.9.8 Exercise: Foreground Service with Type
 
 ```java
 public class LocationTrackingService extends Service {
@@ -2301,7 +2517,7 @@ adb shell dumpsys activity services com.example.myapp
 adb shell dumpsys activity services | grep "types=0x"
 ```
 
-### 30.8.9 Exercise: Observe Broadcast Restrictions
+### 30.9.9 Exercise: Observe Broadcast Restrictions
 
 ```java
 // This manifest receiver will NOT work on API 26+ for most implicit broadcasts
@@ -2353,7 +2569,7 @@ cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
 });
 ```
 
-### 30.8.10 Exercise: Build a Complete Background Task Solution
+### 30.9.10 Exercise: Build a Complete Background Task Solution
 
 Combine all the concepts into a robust background sync solution:
 
@@ -2476,7 +2692,11 @@ public class SyncStatusFragment extends Fragment {
 }
 ```
 
-### 30.8.11 Summary: Choosing the Right API
+---
+
+## 30.10 Summary
+
+### 30.10.1 Choosing the Right API
 
 ```mermaid
 flowchart TD
@@ -2502,38 +2722,6 @@ flowchart TD
     style C fill:#fff9c4
     style K fill:#bbdefb
 ```
-
-### 30.8.12 Summary of Key Source Paths
-
-| Component | Source Path |
-|-----------|------------|
-| JobSchedulerService | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobSchedulerService.java` |
-| JobStore | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobStore.java` |
-| JobConcurrencyManager | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobConcurrencyManager.java` |
-| JobServiceContext | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobServiceContext.java` |
-| StateController (base) | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/StateController.java` |
-| JobStatus | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/JobStatus.java` |
-| ConnectivityController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/ConnectivityController.java` |
-| TimeController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/TimeController.java` |
-| QuotaController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/QuotaController.java` |
-| FlexibilityController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/FlexibilityController.java` |
-| BatteryController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/BatteryController.java` |
-| IdleController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/IdleController.java` |
-| BackgroundJobsController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/BackgroundJobsController.java` |
-| DeviceIdleJobsController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/DeviceIdleJobsController.java` |
-| ContentObserverController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/ContentObserverController.java` |
-| ThermalStatusRestriction | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/restrictions/ThermalStatusRestriction.java` |
-| PrefetchController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/PrefetchController.java` |
-| RestrictingController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/RestrictingController.java` |
-| JobNotificationCoordinator | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobNotificationCoordinator.java` |
-| JobPerfettoTracer | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobPerfettoTracer.java` |
-| AlarmManagerService | `frameworks/base/apex/jobscheduler/service/java/com/android/server/alarm/AlarmManagerService.java` |
-| UserWakeupStore | `frameworks/base/apex/jobscheduler/service/java/com/android/server/alarm/UserWakeupStore.java` |
-| JobScheduler (public API) | `frameworks/base/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java` |
-| Scheduler aconfig flags | `frameworks/base/apex/jobscheduler/framework/aconfig/`, `frameworks/base/apex/jobscheduler/service/aconfig/` |
-| JobSchedulerInternal | `frameworks/base/apex/jobscheduler/framework/java/com/android/server/job/JobSchedulerInternal.java` |
-
----
 
 **Key takeaways from this chapter:**
 
@@ -2565,4 +2753,48 @@ flowchart TD
 
 7. **Standby buckets tier everything**: An app's background execution budget
    depends on its standby bucket, which reflects user engagement. Active apps
-   get more budget; rarely-used apps are heavily restricted.
+   get more budget; rarely-used apps are heavily restricted. Eligible registered
+   app stores can exempt update jobs via `JobInfo.CATEGORY_APP_UPDATES`.
+
+8. **Centralized reboot scheduling**: `RebootScheduler` in `packages/modules/Scheduling`
+   adds a flag-gated privileged coordinator for Resume on Reboot and regular
+   reboots with pluggable precondition monitors.
+
+---
+
+## Key Source Files Reference
+
+| Component | Source Path |
+|-----------|------------|
+| JobSchedulerService | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobSchedulerService.java` |
+| JobStore | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobStore.java` |
+| JobConcurrencyManager | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobConcurrencyManager.java` |
+| JobServiceContext | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobServiceContext.java` |
+| StateController (base) | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/StateController.java` |
+| JobStatus | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/JobStatus.java` |
+| ConnectivityController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/ConnectivityController.java` |
+| TimeController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/TimeController.java` |
+| QuotaController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/QuotaController.java` |
+| FlexibilityController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/FlexibilityController.java` |
+| BatteryController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/BatteryController.java` |
+| IdleController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/IdleController.java` |
+| DesktopIdlenessTracker | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/idle/DesktopIdlenessTracker.java` |
+| BackgroundJobsController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/BackgroundJobsController.java` |
+| DeviceIdleJobsController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/DeviceIdleJobsController.java` |
+| ContentObserverController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/ContentObserverController.java` |
+| ThermalStatusRestriction | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/restrictions/ThermalStatusRestriction.java` |
+| PrefetchController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/PrefetchController.java` |
+| RestrictingController | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/RestrictingController.java` |
+| JobNotificationCoordinator | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobNotificationCoordinator.java` |
+| JobPerfettoTracer | `frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobPerfettoTracer.java` |
+| AlarmManagerService | `frameworks/base/apex/jobscheduler/service/java/com/android/server/alarm/AlarmManagerService.java` |
+| UserWakeupStore | `frameworks/base/apex/jobscheduler/service/java/com/android/server/alarm/UserWakeupStore.java` |
+| JobScheduler (public API) | `frameworks/base/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java` |
+| Scheduler aconfig flags | `frameworks/base/apex/jobscheduler/framework/aconfig/`, `frameworks/base/apex/jobscheduler/service/aconfig/` |
+| JobSchedulerInternal | `frameworks/base/apex/jobscheduler/framework/java/com/android/server/job/JobSchedulerInternal.java` |
+| RebootSchedulerManager | `packages/modules/Scheduling/framework/java/android/scheduling/RebootSchedulerManager.java` |
+| RebootScheduler | `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootScheduler.java` |
+| RebootEvaluationCoordinator | `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootEvaluationCoordinator.java` |
+| Reboot Condition Engine | `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/condition/Engine.java` |
+| RebootSchedulerDataStore | `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootSchedulerDataStore.java` |
+| PccEgressPeriodicService | `frameworks/base/services/core/java/com/android/server/privatecompute/PccEgressPeriodicService.java` |

@@ -108,7 +108,7 @@ than re-evaluating every aspect of power policy on every tiny event, only the di
 portions are recalculated.
 
 ```java
-// PowerManagerService.java, lines 201-232
+// PowerManagerService.java, lines 217-251
 // Dirty bit: mWakeLocks changed
 private static final int DIRTY_WAKE_LOCKS = 1 << 0;
 // Dirty bit: mWakefulness changed
@@ -129,7 +129,7 @@ private static final int DIRTY_STAY_ON = 1 << 7;
 private static final int DIRTY_BATTERY_STATE = 1 << 8;
 // Dirty bit: proximity state changed
 private static final int DIRTY_PROXIMITY_POSITIVE = 1 << 9;
-// Dirty bit: dock state changed
+// Dirty bit: dock state changed (legacy path before DreamPolicy)
 private static final int DIRTY_DOCK_STATE = 1 << 10;
 // Dirty bit: brightness boost changed
 private static final int DIRTY_SCREEN_BRIGHTNESS_BOOST = 1 << 11;
@@ -139,8 +139,10 @@ private static final int DIRTY_QUIESCENT = 1 << 12;
 private static final int DIRTY_ATTENTIVE = 1 << 14;
 // Dirty bit: display group wakefulness has changed
 private static final int DIRTY_DISPLAY_GROUP_WAKEFULNESS = 1 << 16;
-// Dirty bit: device postured state has changed
+// Dirty bit: device postured state has changed (legacy path before DreamPolicy)
 private static final int DIRTY_POSTURED_STATE = 1 << 17;
+// Dirty bit: device dream policy has changed
+private static final int DIRTY_DREAM_POLICY = 1 << 18;
 ```
 
 When any property changes, the corresponding dirty bit is set with an OR operation,
@@ -152,7 +154,7 @@ The core of `PowerManagerService` is the `updatePowerStateLocked()` method. It r
 in a multi-phase loop each time any power-related state changes:
 
 ```java
-// PowerManagerService.java, line 2799
+// PowerManagerService.java, line 2796
 private void updatePowerStateLocked() {
     if (!mSystemReady || mDirty == 0 || mUpdatePowerStateInProgress) {
         return;
@@ -190,6 +192,8 @@ private void updatePowerStateLocked() {
         // Phase 3: Update power state of all PowerGroups.
         final boolean powerGroupsBecameReady = updatePowerGroupsLocked(dirtyPhase2);
 
+        updateFaceDownDetectorActiveStateLocked();
+
         // Phase 4: Update dream state (depends on power group ready signal).
         updateDreamLocked(dirtyPhase2, powerGroupsBecameReady);
 
@@ -213,6 +217,8 @@ private void updatePowerStateLocked() {
 The seven phases form the heartbeat of Android's power management. Phase 1 loops
 internally because a wakefulness change may invalidate wake lock or user activity
 summaries, requiring another iteration.
+
+#### `updatePowerStateLocked()` phase flow
 
 ```mermaid
 flowchart TD
@@ -273,7 +279,7 @@ The `goToSleepInternal()` method iterates through power groups in reverse order
 so that non-default groups transition before the default group:
 
 ```java
-// PowerManagerService.java, line 7805
+// PowerManagerService.java, line 7929
 private void goToSleepInternal(IntArray groupIds, long eventTime,
         int reason, int flags) {
     // ...
@@ -309,7 +315,7 @@ Each `PowerGroup` implements the actual wakefulness state transitions. The
 `wakePowerGroupLocked()` method handles waking:
 
 ```java
-// PowerManagerService.java, line 2412
+// PowerManagerService.java, line 2394
 private void wakePowerGroupLocked(final PowerGroup powerGroup, long eventTime,
         @WakeReason int reason, String details, int uid,
         String opPackageName, int opUid) {
@@ -328,7 +334,7 @@ the default group has adjacent display groups that are still interactive,
 the default group sleeps instead of dozing:
 
 ```java
-// PowerManagerService.java, line 2471
+// PowerManagerService.java, line 2469
 private boolean dozePowerGroupLocked(final PowerGroup powerGroup,
         long eventTime, @GoToSleepReason int reason, int uid,
         boolean allowSleepToDozeTransition) {
@@ -359,7 +365,7 @@ Its constructor creates the handler thread, suspend blockers, and the native
 wrapper:
 
 ```java
-// PowerManagerService.java, line 1216
+// PowerManagerService.java, line 1251
 public PowerManagerService(Context context) {
     this(context, new Injector());
 }
@@ -375,7 +381,7 @@ implementations with mocks. Key initialization steps:
 5. `sQuiescent` flag read from `ro.boot.quiescent` system property
 
 ```java
-// PowerManagerService.java, line 1304
+// PowerManagerService.java, line 1349
 synchronized (mLock) {
     mBootingSuspendBlocker =
             mInjector.createSuspendBlocker(this, "PowerManagerService.Booting");
@@ -410,7 +416,7 @@ It publishes two service interfaces:
 2. **Local service** (`PowerManagerInternal`) -- in-process API for other system services
 
 ```java
-// PowerManagerService.java, line 1361
+// PowerManagerService.java, line 1407
 @Override
 public void onStart() {
     publishBinderService(Context.POWER_SERVICE, mBinderService,
@@ -430,7 +436,7 @@ Internally, `PowerManagerService` maintains a summary of all active wake locks a
 a bitfield. This avoids iterating the full wake lock list for each decision:
 
 ```java
-// PowerManagerService.java, lines 234-244
+// PowerManagerService.java, lines 254-263
 // Summarizes the state of all active wakelocks.
 static final int WAKE_LOCK_CPU = 1 << 0;
 static final int WAKE_LOCK_SCREEN_BRIGHT = 1 << 1;
@@ -498,6 +504,8 @@ These can be triggered by the power button, a timeout, or programmatically.
 - `GO_TO_SLEEP_REASON_DISPLAY_GROUPS_TURNED_OFF` -- All display groups off
 - `GO_TO_SLEEP_REASON_DISPLAY_GROUP_REMOVED` -- Display group removed
 - `GO_TO_SLEEP_REASON_QUIESCENT` -- Quiescent boot mode
+- `GO_TO_SLEEP_REASON_DREAM_FAILED` -- Dream failed to start
+- `GO_TO_SLEEP_REASON_DREAM_SKIPPED` -- Dream skipped because policy disallowed it
 
 **Wake-up reasons** (from `PowerManager`):
 
@@ -537,7 +545,7 @@ as "default-group-adjacent," meaning they share power-button and lock behavior
 with the default group:
 
 ```java
-// PowerManagerService.java, line 872
+// PowerManagerService.java, line 902
 private boolean isDefaultGroupAdjacent(int groupId) {
     long flags = mDisplayManagerInternal.getDisplayGroupFlags(groupId);
     return (flags & DisplayGroup.FLAG_DEFAULT_GROUP_ADJACENT) != 0;
@@ -600,7 +608,7 @@ The Notifier runs on the main looper (not the power manager handler thread) to
 avoid interference with critical power management timing:
 
 ```java
-// PowerManagerService.java, line 1420
+// PowerManagerService.java, line 1468
 mNotifier = mInjector.createNotifier(Looper.getMainLooper(), mContext,
         mBatteryStats,
         mInjector.createSuspendBlocker(this,
@@ -614,8 +622,8 @@ mNotifier = mInjector.createNotifier(Looper.getMainLooper(), mContext,
 `PowerManagerService` uses message-based processing for deferred operations:
 
 ```java
-// PowerManagerService.java, lines 182-199
-private static final int MSG_USER_ACTIVITY_TIMEOUT = 1;
+// PowerManagerService.java, lines 197-214
+static final int MSG_USER_ACTIVITY_TIMEOUT = 1;
 private static final int MSG_SANDMAN = 2;
 private static final int MSG_SCREEN_BRIGHTNESS_BOOST_TIMEOUT = 3;
 private static final int MSG_CHECK_FOR_LONG_WAKELOCKS = 4;
@@ -646,6 +654,12 @@ affect power behavior:
 - `DOUBLE_TAP_TO_WAKE` -- Double-tap gesture
 - `THEATER_MODE_ON` -- Theater mode
 
+When `android.service.dreams.dream_policy_enabled` is enabled, `PowerManagerService`
+still registers `mSettingsObserver` on those `SCREENSAVER_*` URIs (`PowerManagerService.java:1564-1578`),
+but `updateSettingsLocked()` (`PowerManagerService.java:1677-1679`) skips
+`mLegacyDreamPolicy`. Instead, `DreamManagerService.SettingsObserver`
+(`DreamManagerService.java:529-550`) feeds `DreamPolicyState` (see section 29.18).
+
 ### 29.2.10 Battery Saver Integration
 
 Battery Saver mode is tightly integrated with `PowerManagerService` through the
@@ -662,7 +676,7 @@ frameworks/base/services/core/java/com/android/server/power/batterysaver/
 The `BatterySaverStateMachine` is conditionally created based on device support:
 
 ```java
-// PowerManagerService.java, line 1247
+// PowerManagerService.java, line 1282
 mBatterySaverSupported = mContext.getResources().getBoolean(
         com.android.internal.R.bool.config_batterySaverSupported);
 mBatterySaverStateMachine =
@@ -694,6 +708,8 @@ nativeSetPowerMode(Mode.LOW_POWER, true);
 
 This allows the vendor HAL to reduce CPU frequencies, disable big cores, lower
 GPU clocks, and take other power-saving actions.
+
+#### Battery Saver activation flow
 
 ```mermaid
 flowchart TD
@@ -738,7 +754,7 @@ to detect when the device is placed face-down. When detected, the screen
 timeout is shortened:
 
 ```java
-// PowerManagerService.java, line 1374
+// PowerManagerService.java, line 1379
 private void onFlip(boolean isFaceDown) {
     long millisUntilNormalTimeout = 0;
     final long currentTime = mClock.uptimeMillis();
@@ -776,7 +792,7 @@ camera-based) to determine if the user is looking at the screen. If the user
 is attentive, the screen timeout is extended:
 
 ```java
-// PowerManagerService.java, line 1243
+// PowerManagerService.java, line 1278
 mAttentionDetector = new AttentionDetector(this::onUserAttention, mLock);
 ```
 
@@ -796,7 +812,7 @@ placement. This prevents false wake-ups when the device is removed from the
 charger, and enables proper wake behavior when docked:
 
 ```java
-// PowerManagerService.java, line 1439
+// PowerManagerService.java, line 1499
 mWirelessChargerDetector = mInjector.createWirelessChargerDetector(
         sensorManager,
         mInjector.createSuspendBlocker(this,
@@ -1623,6 +1639,8 @@ relaxed.
 
 Both `AlarmManager` and `JobScheduler` listen for doze state changes:
 
+#### Doze restriction and maintenance flow
+
 ```mermaid
 flowchart TD
     DIC["DeviceIdleController\nstepIdleStateLocked()"] --> AM["AlarmManagerService\nidle-until alarm via setIdleUntil()"]
@@ -1680,6 +1698,8 @@ STANDBY_BUCKET_RARE       // Rarely used
 STANDBY_BUCKET_RESTRICTED // Very rarely used, manually restricted
 STANDBY_BUCKET_NEVER      // Never used
 ```
+
+#### App Standby Bucket hierarchy
 
 ```mermaid
 flowchart TD
@@ -1894,7 +1914,7 @@ In addition to App Standby Buckets, Android has a `LowPowerStandbyController`
 that provides an additional layer of standby restrictions:
 
 ```java
-// PowerManagerService.java, line 1253
+// PowerManagerService.java, line 1288
 mLowPowerStandbyController = mInjector.createLowPowerStandbyController(
         mContext, Looper.getMainLooper());
 ```
@@ -2200,6 +2220,8 @@ notifies applications so they can reduce their workload.
 The framework service `ThermalManagerService` sits between the HAL and
 applications:
 
+#### Thermal management architecture
+
 ```mermaid
 flowchart TD
     subgraph "Hardware"
@@ -2484,11 +2506,12 @@ The Thermal HAL has evolved through multiple versions:
 | 1.0 (HIDL) | `IThermal` | Basic temperature query |
 | 1.1 (HIDL) | `IThermalCallback` | Asynchronous callbacks |
 | 2.0 (HIDL) | `IThermal` | Throttling severity, cooling devices |
-| AIDL | `IThermal` | Skin temperature forecasting, cooling device callbacks |
+| AIDL (v1–v3) | `IThermal` | Skin temperature forecasting, cooling device callbacks |
 
-The current AIDL version adds critical features like `forecastSkinTemperature()`
-for proactive thermal management and `registerCoolingDeviceChangedCallbackWithType()`
-for monitoring cooling device state changes.
+The current AIDL version (v3 in `compatibility_matrix.202704.xml`) adds critical
+features like `forecastSkinTemperature()` for proactive thermal management and
+`registerCoolingDeviceChangedCallbackWithType()` for monitoring cooling device
+state changes.
 
 ### 29.7.13 Temperature Threshold Structure
 
@@ -2921,6 +2944,7 @@ The Power HAL has evolved significantly:
 | AIDL v4 | Added `SessionHint` |
 | AIDL v5 | Added FMQ channels, `createHintSessionWithConfig()`, `SessionMode`, `SessionTag` |
 | AIDL v6 | Added `getSupportInfo()`, headroom APIs, composition data |
+| AIDL v7 | Added `SessionMode.AUDIO_PERFORMANCE` (`compatibility_matrix.202704.xml` lists `5-7`) |
 
 ```
 hardware/interfaces/power/
@@ -2960,6 +2984,8 @@ scheduler and is the default on Android devices. Unlike traditional
 governors (like `ondemand`) that sample utilization periodically,
 `schedutil` uses the scheduler's own utilization tracking (PELT --
 Per-Entity Load Tracking) to make frequency decisions.
+
+#### `schedutil` frequency selection flow
 
 ```mermaid
 flowchart TD
@@ -3351,6 +3377,10 @@ Each wakeup source maintains statistics that are visible in:
 ```bash
 adb shell cat /d/wakeup_sources
 ```
+
+Starting in Android 17 QPR2, `SystemSuspend` can also read these statistics via a
+BPF iterator under `/sys/fs/bpf/wakeupsources/`. This replaces opening per-source
+sysfs nodes (see section 29.17).
 
 ### 29.10.8 Suspend and Resume Timeline
 
@@ -3997,6 +4027,8 @@ Two additional classes round out the wakefulness rework:
   screen-off timeout defaults and the rules for temporarily overriding them. For
   example, an accessibility service or attention check can extend the timeout.
 
+#### Android 17 wakefulness and wakelock architecture
+
 ```mermaid
 flowchart TD
     PMS["PowerManagerService<br/>(policy engine)"]
@@ -4023,8 +4055,8 @@ states themselves.
 
 ### 29.13.1 Interactive Doze and Non-Wakeup Deep Alarms
 
-Two Android 17 flags adjust how Doze (section 29.4) behaves, both aimed at
-wearables and always-on form factors:
+Android 17 adjusts Doze behavior (section 29.4) for wearables and always-on form
+factors:
 
 ```
 // frameworks/base/services/core/java/com/android/server/power/feature/power_flags.aconfig
@@ -4036,25 +4068,20 @@ flag {
 }
 ```
 
-```
-// frameworks/base/apex/jobscheduler/service/aconfig/device_idle.aconfig
-flag {
-    name: "allow_non_wake_up_deep_alarms"
-    namespace: "wear_frameworks"
-    description: "Allows using non-wakeup alarms to transition between deep alarm states."
-    ...
-}
-```
-
 `interactive_doze_experience` lets a device accept user interaction while still in
 a doze power state, instead of forcing a full wake transition first.
-`allow_non_wake_up_deep_alarms` lets `DeviceIdleController` advance its deep-doze
-step machine (section 29.4.2 and 29.4.5) with non-wakeup alarms. As a result, stepping
-deeper into idle no longer requires pulling the SoC out of suspend with a wakeup alarm. A third
-deviceidle flag, `remove_notification_seen_elevation`, stops
-`AppStandbyController` from promoting an app to a more active standby bucket
-merely because a notification was seen. This tightens the bucket-promotion logic
-from section 29.5.
+
+In Android 17 QPR2 (`r2`), `allow_non_wake_up_deep_alarms` was removed from
+`device_idle.aconfig`. `DeviceIdleController` now gates non-wakeup deep-doze step
+alarms directly through `mConstants.USE_NON_WAKE_UP_DEEP_ALARMS`, reading
+`R.bool.device_idle_use_non_wakeup_deep_alarms` on watches
+(`DeviceIdleController.java:1577-1580, 4388`). The earlier
+`remove_notification_seen_elevation` flag is also absent in Android 17 QPR2.
+`AppStandbyController` uses `DEFAULT_NOTIFICATION_SEEN_PROMOTED_BUCKET`
+(`STANDBY_BUCKET_RARE`) and `DEFAULT_RETAIN_NOTIFICATION_SEEN_IMPACT_FOR_PRE_T_APPS = false`
+(`AppStandbyController.java:1225-1244, 3381-3382`). Remaining flags in
+`device_idle.aconfig` include `offload_motion_context_for_device_idle`,
+`support_allow_while_idle_quota_zero`, and `quick_doze_on_lid_close`.
 
 ### 29.13.2 Device-Aware Thermal Status
 
@@ -4102,10 +4129,12 @@ public int getCurrentThermalStatusForDevice(int deviceId) {
 }
 ```
 
-A companion flag in the thermal service,
-`thermal_listener_lock_removal` (`frameworks/base/services/core/java/com/android/server/power/thermal/flags.aconfig`),
-removes the global lock around listener dispatch to reduce contention when many
-clients register thermal-status callbacks.
+A companion flag in the thermal service, `thermal_listener_lock_removal`, remains
+declared in
+`frameworks/base/services/core/java/com/android/server/power/thermal/flags.aconfig`.
+In Android 17 QPR2, however, `ThermalManagerService.java` has no runtime check for
+it; `notifyStatusListenersLocked()` still runs with `@GuardedBy("mLock")` at
+lines `329-340`.
 
 ## 29.14 Process Memory Guardian (pmgd)
 
@@ -4136,9 +4165,10 @@ drag down everything else. The `system/memory/guardian/README.md` frames this as
 ### 29.14.2 Process Model and Startup
 
 pmgd ships as the `pmgd` binary (the Soong module is named `pmg_daemon` with
-`stem: "pmgd"`) and is started by init. Its `pmgd.rc` declares the service in
-the `core` class running as the unprivileged `nobody` user, and enables it only
-after boot completes:
+`stem: "pmgd"`) and is started by init. In Android 17 QPR2, `pmgd.rc` runs
+`pmgd --set-property` during `boot` to set `pmgd.configured`. It enables the
+service only after boot completes and `pmgd.configured=true`, so unconfigured
+devices do not keep `pmgd` parked in memory:
 
 ```
 # system/memory/guardian/pmgd.rc
@@ -4148,9 +4178,10 @@ service pmgd /system/bin/pmgd
     group system readproc misc
     disabled
 
-on property:sys.boot_completed=1
-    # The pmgd service always starts but it will suspend forever if the feature
-    # flag is disabled.
+on boot
+    exec /system/bin/pmgd --set-property
+
+on property:sys.boot_completed=1 && property:pmgd.configured=true
     enable pmgd
 
 on post-fs-data
@@ -4158,10 +4189,13 @@ on post-fs-data
     write /data/misc/pmgd/history.json "{}"
 ```
 
-The daemon is feature-flagged. On startup it checks
-`pmgd_flags::memory_guardian_enabled()`. If the flag is off, it parks itself
-forever with `nix::unistd::pause()` rather than exiting. (init would just restart
-a process that exits.)
+The daemon checks `pmgd_flags::memory_guardian_enabled()` at startup. If the flag
+is off, it parks itself with `nix::unistd::pause()` rather than exiting. (init
+would restart a service that exits.) It also checks a runtime kill switch
+property,
+`persist.device_config.memory_management_native_boot.memory_guardian_kill_switch`.
+If that property becomes `"true"`, pmgd resets any `memory.high` limits via
+`teardown_all_processes()` and pauses until the next boot.
 
 ```rust
 // system/memory/guardian/src/main.rs
@@ -4171,12 +4205,11 @@ if !pmgd_flags::memory_guardian_enabled() {
 }
 ```
 
-The flags are declared in `system/memory/guardian/flags.aconfig` under the
-`android.memory.guardian.flags` package. These are `memory_guardian_enabled`
-(master switch) and `memory_guardian_uses_vendor_config` (whether to read the
-vendor JSON). The other two are `process_kill_enabled` (allow killing on a
-`memory.high` event) and `heap_dump_enabled` (capture a Perfetto heap dump
-before killing).
+In Android 17 QPR2, `system/memory/guardian/flags.aconfig` removes the earlier
+`process_kill_enabled` and `memory_guardian_uses_vendor_config` flags. Only two
+flags remain under `android.memory.guardian.flags`: `memory_guardian_enabled`
+(master switch) and `heap_dump_enabled` (capture a Perfetto heap dump before
+killing non-`system_server` targets).
 
 ### 29.14.3 Configuration
 
@@ -4207,21 +4240,21 @@ The fields map directly to the documented config:
 | `anon_limit_in_mb` | Hard anonymous-memory ceiling; exceeding it kills immediately |
 | `additional_task_profiles` | Extra task profiles to apply when monitoring starts |
 
-pmgd does not set the actual `memory.high` value directly. The value is expressed
-as a cgroup *task profile* (in `vendor/etc/task_profiles.json`) that writes
-`memory.high` via a `SetAttribute` action. pmgd applies that profile to the
-process when it begins monitoring. If the vendor config is missing and
-`memory_guardian_uses_vendor_config` is off, pmgd falls back to a built-in
-default. This default monitors `system_server` (UID 1000) with the
-`SystemServerMemoryHighLimitP99` profile.
+`ProfileConfig` supports three variants: `MemoryLimitOnly`, `Both` (memory limit
+plus optional `additional_task_profiles`), and `ProfilesWithoutMemoryLimit`. pmgd
+does not write `memory.high` directly; instead, it applies the configured task
+profile when monitoring begins. If `/vendor/etc/pmgd/config.json` is missing or
+cannot be parsed, `Configuration::load_config()` returns an empty target list and
+pmgd pauses.
 
 ### 29.14.4 The Monitoring Loop
 
-Once configured, pmgd watches the cgroup v2 hierarchy for its targets. It uses
-`inotify` plus `epoll`. It watches `/sys/fs/cgroup/system` for process
-appearance. For each found target it watches that process's `memory.events`
-file for `MODIFY` events. These fire when the kernel records a new `high` event
-(the process touched its `memory.high` ceiling):
+Once configured, pmgd watches the cgroup v2 hierarchy for its targets using
+`inotify` and `epoll`. In Android 17 QPR2, `Watcher::new()` watches both
+`/sys/fs/cgroup/system` and `/sys/fs/cgroup/apps` so vendor configs can monitor
+application UIDs (`>= 10000`) as well as system UIDs. For each found target,
+pmgd watches that process's `memory.events` file for `MODIFY` events, which fire
+when the kernel records a new `high` event:
 
 ```rust
 // system/memory/guardian/src/watcher.rs
@@ -4229,48 +4262,51 @@ file for `MODIFY` events. These fire when the kernel records a new `high` event
 // because that file system does not play nice with inotify.
 let flags = WatchMask::CREATE;
 let _cs_wd = inotify.watches().add("/sys/fs/cgroup/system", flags);
+let _apps_wd = inotify.watches().add("/sys/fs/cgroup/apps", flags);
 ```
 
-Per-process memory is read from the cgroup v2 files under
-`/sys/fs/cgroup/system/uid_<uid>/pid_<pid>/`: `memory.current`, `memory.high`,
-`memory.swap.current`, and `memory.stat` (for the `anon` and `file` line items):
+Per-process memory is read from cgroup v2 files under
+`/sys/fs/cgroup/{system|apps}/uid_<uid>/pid_<pid>/`: `memory.current`,
+`memory.high`, `memory.swap.current`, and `memory.stat` (for `anon` and `file`):
 
 ```rust
 // system/memory/guardian/src/memcg_proc_memory_util.rs
 fn read_cgroup_base_path(uid: u32, pid: u32) -> PathBuf {
-    let cgroup_base = format!("/sys/fs/cgroup/system/uid_{}/pid_{}/", uid, pid);
+    let group = if uid < FIRST_APPLICATION_UID { "system" } else { "apps" };
+    let cgroup_base = format!("/sys/fs/cgroup/{}/uid_{}/pid_{}/", group, uid, pid);
     PathBuf::from(&cgroup_base)
 }
 ```
 
 ### 29.14.5 The High-Memory Event Decision
 
-When a `memory.high` event fires and the high-event counter has actually
-increased, `handle_memory_high_event()` runs a two-stage decision (defined in
-`system/memory/guardian/src/main.rs`):
+When a `memory.high` event fires and the high-event counter has increased, pmgd
+runs `handle_memory_high_event()` as an `async` task on a single-threaded Tokio
+runtime (`system/memory/guardian/src/main.rs`):
 
 1. **Log a statsd atom unconditionally.** `log_threshold_exceeded()` emits a
    `MemcgMemoryExceedThresholdEvent` atom with the process's anon, file, and swap
-   kilobytes. This happens on *every* breach, even when killing is disabled.
+   kilobytes.
 2. **Anonymous-memory check.** If anonymous memory exceeds `anon_limit_in_mb`, the
    process is killed immediately (kill reason `AnonMemoryBreach`).
-3. **Reclaim wait.** Otherwise pmgd sleeps for `reclaim_wait_time_secs` to give
-   the kernel a chance to reclaim, then re-reads `memory.current` and
-   `memory.high`. If `memory.current >= memory.high` right after this first
-   grace period, the process is killed and the kill is logged with reason
-   `AnonMemoryBreach`. Only when the process has dropped back under the
-   ceiling does pmgd wait a second `reclaim_wait_time_secs` period. A breach
-   detected after that second wait is killed with reason
-   `TotalMemcgMemoryBreach`. If the process stays under the ceiling, pmgd
-   returns `ReclaimSuccessful` and throttles itself for five minutes
+3. **Reclaim wait.** Otherwise pmgd awaits `tokio::time::sleep()` for
+   `reclaim_wait_time_secs`, then re-reads `memory.current` and `memory.high`. If
+   `memory.current >= memory.high` right after this first grace period, the process
+   is killed with reason `AnonMemoryBreach`. Only when the process has dropped
+   back under the ceiling does pmgd wait a second `reclaim_wait_time_secs` period.
+   A breach detected after that second wait is killed with reason
+   `TotalMemcgMemoryBreach`. If the process stays under the ceiling, pmgd returns
+   `ReclaimSuccessful` and throttles itself for five minutes
    (`HOLD_BACK_AFTER_SUCCESSFUL_RECLAIM_IN_SECONDS = 300`) before re-arming.
+
+#### High-memory event decision flow
 
 ```mermaid
 flowchart TD
-    EV["memory.high event<br/>(memory.events MODIFY)"] --> LOG["Log MemcgMemoryExceedThresholdEvent atom"]
-    LOG --> KILLEN{"process_kill_enabled?"}
-    KILLEN -->|no| NOOP["No-op (logged only)"]
-    KILLEN -->|yes| ANON{"anon &gt; anon_limit_in_mb?"}
+    EV["memory.high event<br/>(memory.events MODIFY)"] --> KS{"Kill switch property<br/>enabled?"}
+    KS -->|yes| TEAR["Teardown limits &amp; pause"]
+    KS -->|no| LOG["Log MemcgMemoryExceedThresholdEvent atom"]
+    LOG --> ANON{"anon &gt; anon_limit_in_mb?"}
     ANON -->|yes| KILLA["Kill: AnonMemoryBreach"]
     ANON -->|no| WAIT["Sleep reclaim_wait_time_secs"]
     WAIT --> CMP{"memory.current &gt;= memory.high?"}
@@ -4280,11 +4316,6 @@ flowchart TD
     CMP2 -->|yes| KILLT["Kill: TotalMemcgMemoryBreach"]
     CMP2 -->|no| OK["ReclaimSuccessful<br/>(throttle 300s)"]
 ```
-
-The `process_kill_enabled` flag gates killing. When it is off,
-`handle_memory_high_event()` returns `NoOpDueToDisabledKill` after logging. So the
-daemon can run in observe-only mode and surface breaches via statsd without
-terminating anything.
 
 ### 29.14.6 Telemetry and Heap Dumps
 
@@ -4296,11 +4327,12 @@ pmgd's logging emits two kinds of statsd atoms (defined in
   `KillReason` (`AnonMemoryBreach` or `TotalMemcgMemoryBreach`) alongside the anon,
   file, and swap kilobytes.
 
-When `heap_dump_enabled` is set, pmgd shells out to `/system/bin/perfetto` before
-killing. It uses a heap-dump trace config (`system/memory/guardian/heap_dump.cfg`).
-This captures the offending process's heap for offline analysis. It then waits
-ten seconds (`WAIT_FOR_PERFETTO_INVOCATION_IN_SECONDS`) for the trace to flush
-before issuing the kill.
+For `system_server`, `create_perfetto_trace()` (`main.rs:481-488`) sleeps ten
+seconds (`WAIT_FOR_PERFETTO_INVOCATION_IN_SECONDS`) so Perfetto telemetry
+triggered asynchronously by the kill atom can collect a dump before the kill. For
+other targets when `heap_dump_enabled` is set, pmgd spawns `/system/bin/perfetto`
+with `system/memory/guardian/heap_dump.cfg` (`-c - --txt --upload`) and waits
+for completion before issuing the kill.
 
 ### 29.14.7 Reboot Rate Limiting
 
@@ -4355,12 +4387,275 @@ Two attribution refinements are worth noting:
   Android 17 fixed it so callers read the correct current policy.
 
 None of these changes alter the `dumpsys batterystats` checkin format used by
-Battery Historian (section 29.6.7 and 29.6.13). They are internal structure and
-attribution-correctness improvements.
+Battery Historian (section 29.6.7 and 29.6.13). In Android 17 QPR2,
+`BatteryStatsService` introduces an internal `BatteryStatsServiceProxy`
+interface (`LockingProxy`,
+`frameworks/base/services/core/java/com/android/server/am/BatteryStatsService.java:222-224, 3974-3993`)
+to stage future lockless `mClock` access. `PowerStatsStore` also adds
+reentrancy and file-locking safety checks.
+
+## 29.16 On-Device Wattson Attribution (`PowerAttributionService` and `wattson.bpf`)
+
+Android 17 QPR2 (`r2`) introduces live, on-device SoC energy modeling through
+`wattson.bpf` and `PowerAttributionService`. Unlike `BatteryStatsImpl`, which
+combines coarse hardware rails with power profiles, Wattson models per-process
+CPU and DSU energy directly from kernel scheduler and frequency tracepoints.
+
+### 29.16.1 Early-Boot `PowerAttributionService` Lifecycle
+
+`SystemServer` (`frameworks/base/services/java/com/android/server/SystemServer.java:1266-1270`)
+starts `PowerAttributionService` (`frameworks/base/services/core/java/com/android/server/power/stats/attribution/PowerAttributionService.java`)
+**before `ActivityManagerService`** when `android.bpfprogs.flags.Flags.wattsonOnDevice()`
+is enabled. In Android 17 QPR2, `wattson_on_device` is enabled as a read-write
+flag in `trunk_staging` and stays off by default in `cp4a`.
+
+During `onStart()` (`PowerAttributionService.java:105-132`), the service
+publishes the `"power_attribution"` binder service and posts `initPolling()` to
+`BackgroundThread`. `initPolling()` calls `nativeInit()`, discovers CPU-to-policy
+mapping from `/sys/devices/system/cpu/cpufreq/policy*/related_cpus`, sends it
+via `nativeSetTopology()`, and schedules 60-second polling
+(`POLLING_INTERVAL_MS`). Because it boots before AMS, `getProcessName(int pid)`
+(`PowerAttributionService.java:460-493`) checks `ActivityManagerInternal` when
+available and falls back to `/proc/<pid>/cmdline` and `/proc/<pid>/comm` (mapping
+PID `0` to `"[idle]"`).
+
+### 29.16.2 `wattson.bpf` Modeling and `.rodata` SoC LUTs
+
+`system/bpfprogs/Android.bp:148-170` builds `wattson.bpf` against
+`vmlinux_h_6_1` (disabling only `riscv64` and `x86_64`, so `arm` and `arm64`
+remain enabled) and installs it to `/system/etc/bpf/wattson/wattson.bpf`. At
+boot, `bpfloader` (`system/bpf/loader/bpfloader.rs:701-740, 895-903`) loads
+`WATTSON_FILE` when `wattson_on_device` is enabled and
+`persist.bpf.wattson.disable` is not true.
+
+`bpfloader` reads and sanitizes `ro.soc.model`, looks up the matching build-time
+SoC table generated by `system/bpf/loader/wattson_lut_generator.py`, and
+skips loading if no table matches. Before loading the ELF into the kernel,
+`populate_wattson_lut()` (`bpfloader.rs:643-689`) patches `gWattsonLut`
+(`struct wattson_rodata_lut`) and `num_cpus_in_system` directly inside the
+`.rodata` map.
+
+`system/bpfprogs/wattson.c` attaches four `tp_btf` BTF tracepoints (`KVER_6_1`):
+
+- `btf_sched_switch`: Attributes accrued active and idle-exit energy to the
+  previous and next `tgid` + `start_time` pair.
+- `btf_cpu_frequency`: Updates per-policy frequency indices and recomputes power
+  rates.
+- `btf_cpu_idle`: Tracks per-CPU shallow/deep idle transitions and cluster-wide
+  active CPU bitmasks.
+- `btf_devfreq_frequency`: Lazily caches the DSU devfreq pointer on the first
+  event and updates DSU power-curve lookups.
+
+Four BPF maps (`wattson.c:103-108`, `system/bpfprogs/include/bpf_wattson.h`)
+coordinate updates: `global_soc_map`, `cpu_state_map` (`MAX_CPUS = 16`),
+`processes_cache_map`, and `process_attribution_map`. Each CPU keeps a 4-entry
+`processes_cache_map` slot plus a `swapper` slot flushed every 1 s.
+`process_attribution_map` is an `LRU_PERCPU_HASH` of 4,096 entries keyed by
+`{tgid, start_time}` so recycled PIDs do not merge.
+
+#### Wattson on-device eBPF attribution pipeline
+
+```mermaid
+flowchart TD
+    BOOT["bpfloader-rs startup"] -->|"wattson_on_device &amp; !persist.bpf.wattson.disable"| LUT["Match ro.soc.model LUT &amp;<br/>patch .rodata gWattsonLut"]
+    LUT --> KBPF["Load wattson.bpf (KVER_6_1)<br/>tp_btf: sched_switch, cpu_frequency, cpu_idle, devfreq"]
+    KBPF --> MAPS["Update per-CPU cache &amp;<br/>process_attribution_map (tgid, start_time)"]
+    PAS["PowerAttributionService<br/>(early-boot before AMS)"] -->|"nativeSetTopology()"| SOC["global_soc_map (contiguous policies)"]
+    PAS -->|"60s poll: nativePollEnergy()"| BATCH["JNI batchLookupAndDelete()<br/>sum per-CPU energy &amp; duration"]
+    MAPS --> BATCH
+    BATCH --> LRU["LruCache&lt;Long, CpuEnergyAttributionStats&gt;<br/>(dumpsys / cmd power_attribution)"]
+```
+
+### 29.16.3 JNI Batch Consumption and Shell Inspection
+
+`frameworks/base/services/core/jni/com_android_server_power_stats_attribution_PowerAttributionService.cpp`
+opens `/sys/fs/bpf/wattson/map_wattson_global_soc_map` and
+`/sys/fs/bpf/wattson/map_wattson_process_attribution_map`. `nativeSetTopology()`
+remaps raw cpufreq policy IDs into contiguous indices (`MAX_POLICIES = 4`) and
+sets `soc.initialized = 1`.
+
+Each poll calls `nativePollEnergy()`, which drains entries in batches of 64 via
+`android::bpf::batchLookupAndDelete()`. It sums per-CPU `energy` and `duration`
+and returns `(key, energy, duration)` tuples where `key` packs
+`(tgid << 32) | (start_time_ms & UINT32_MAX)`. `PowerAttributionService`
+accumulates those deltas into an `LruCache` (`mMaxStatsSize = 2048`) exposed
+through `dumpsys power_attribution` and `cmd power_attribution dump` / `reset`.
+
+## 29.17 BPF-Backed `SystemSuspend` Wakelock Stats
+
+Section 29.10.7 notes that kernel wakeup sources live under sysfs. Reading
+hundreds of sysfs directories per poll adds open/read syscall overhead in
+`SystemSuspend`. In Android 17 QPR2 (`r2`), `SystemSuspend` replaces sysfs
+directory walks with a BPF iterator when supported.
+
+`system/bpfprogs/Android.bp:129-146` compiles `wakeupsourcesIter.bpf` against
+`vmlinux_h_6_12`. `bpfloader` (`system/bpf/loader/bpfloader.rs:458-464, 891-893`)
+loads `WAKEUPSOURCES_ITERATOR_FILE` (`KVER_6_12`) when
+`android.bpfprogs.flags.use_bpf_wakeup_sources` is enabled (`ENABLED` and
+`READ_ONLY` in `cp4a`). It pins `iterate_wakeupsources` and the `rb` ring
+buffer under `/sys/fs/bpf/wakeupsources/`.
+
+Inside `system/bpfprogs/wakeupsourcesIter.c`, the syscall BPF program calls
+kernel kfuncs `bpf_wakeup_sources_read_lock()`, `bpf_wakeup_sources_get_head()`,
+and `bpf_wakeup_sources_read_unlock()`. It traverses up to `MAX_LOOP_ITER`
+(`1000`) `struct wakeup_source` nodes via `BPF_CORE_READ` and computes live
+active and prevent-sleep times with `bpf_ktime_get_ns()`. The program then
+writes `wakeup_event_t` records
+(`system/bpfprogs/include/bpf_wakeupsource.h`) into `rb`. It returns `-E2BIG`
+if more than 1,000 entries exist, or `-ENOSPC` if `rb` fills.
+
+On the HAL side, `WakeLockEntryList::getKernelWakelockStats()`
+(`system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp:617-682`)
+initializes BPF mode once via `std::call_once`:
+
+1. It checks `use_bpf_wakeup_sources()`, `R_OK` access to
+   `/sys/fs/bpf/wakeupsources/prog_wakeupsourcesIter_iterate_wakeupsources`
+   (opened with `BPF_F_RDONLY`), and `R_OK | W_OK` access to
+   `/sys/fs/bpf/wakeupsources/map_wakeupsourcesIter_rb`.
+2. Each query runs the BPF program via `bpf_prog_test_run_opts()`, consumes `rb`
+   with `ring_buffer__consume()`, and sanitizes non-UTF8 names via
+   `sanitizeUtf8()`.
+3. If BPF is disabled or returns an error, `getKernelWakelockStats()` resizes
+   the partial vector and falls back cleanly to `getKernelWakelockStatsSysfs()`.
+
+## 29.18 Dream Policy Extraction (`DreamPolicy`)
+
+Previously, `PowerManagerService` duplicated dream eligibility checks, settings
+observers, and battery thresholds alongside `DreamManagerService`. In Android 17
+QPR2 (`r2`), `DreamManagerService` owns dream policy calculation and publishes
+an immutable `DreamPolicy` record to `PowerManagerService`.
+
+### 29.18.1 `DreamPolicy` and `DreamPolicyState`
+
+The extraction is gated by `android.service.dreams.Flags.dreamPolicyEnabled()`
+(`dream_policy_enabled` is `ENABLED` and `READ_ONLY` in `cp4a`).
+`DreamPolicy` (`frameworks/base/core/java/android/service/dreams/DreamPolicy.java:45-109`)
+carries four fields:
+
+- `shouldRequestOnScreenTimeout`: Whether a dream should start on screen
+  timeout.
+- `shouldKeepDreamingWhenUnplugged`: Whether the dream stays active on unplug.
+- `isDreamEnabled`: Whether dreams are enabled given user settings, charging
+  state, and battery thresholds.
+- `dreamRestrictions`: A bitmask of runtime conditions (`RESTRICTION_AMBIENT_DISPLAY_NOT_SUPPRESSED = 1 << 0`
+  and `RESTRICTION_DEVICE_KEPT_AWAKE = 1 << 1`).
+
+`DreamPolicyState` (`frameworks/base/services/core/java/com/android/server/dreams/DreamPolicyState.java`)
+inside `DreamManagerService` monitors `Settings.Secure` dream settings, dock
+and postured states, wireless-charging restrictions, battery drain cutoffs, and
+system dream components. It retains a 20-entry `RingBuffer<PolicyChangeRecord>`
+history for `dumpsys dreams` and pushes changes through
+`DreamManagerPolicyListener.onDreamPolicyChanged()`
+(`DreamManagerService.java:717-723`).
+
+### 29.18.2 `PowerManagerService` Integration and Fallbacks
+
+In `PowerManagerService` (`PowerManagerService.java:748-760`),
+`DreamManagerListener.onDreamPolicyChanged()` stores `mDreamPolicy`, sets
+`DIRTY_DREAM_POLICY` (`1 << 18`), and invokes `updatePowerStateLocked()`.
+`canDreamLocked()` (`PowerManagerService.java:4062-4092`) computes satisfied
+restrictions (whether the power group is kept awake and ambient display is not
+suppressed) and queries `mDreamPolicy.isDreamAllowed(satisfiedRestrictions)`.
+
+On the `!dreamPolicyEnabled()` fallback path, `PowerManagerService` still falls
+back to `PowerManagerDreamPolicy`
+(`frameworks/base/services/core/java/com/android/server/power/PowerManagerDreamPolicy.java`),
+and `DreamManagerService` (`DreamManagerService.java:790`) calls
+`DreamPolicyState.isDreamConditionActiveLegacy()` (`DreamPolicyState.java:186`).
+Three companion flags in `power_flags.aconfig:55-83` gate `DreamManagerStateListener`
+events (`dream_manager_state_listener_enabled`) and transition-to-doze fallbacks
+(`dream_failure_fallback_enabled`, `dream_skip_to_doze_fallback_enabled`). All three
+flags are `ENABLED` (`READ_ONLY` in `cp4a`, `READ_WRITE` in `trunk_staging`), and
+the fallbacks use `GO_TO_SLEEP_REASON_DREAM_FAILED` and
+`GO_TO_SLEEP_REASON_DREAM_SKIPPED`.
+
+## 29.19 `RebootScheduler` (`packages/modules/Scheduling`)
+
+In Android 17 QPR2 (`r2`), `packages/modules/Scheduling` introduces a centralized
+privileged reboot scheduler to coordinate unattended updates and reboots across
+system clients. It runs inside `RebootReadinessManagerService`
+(`packages/modules/Scheduling/service/java/com/android/server/scheduling/RebootReadinessManagerService.java:245-249`)
+and is **gated off by default** behind
+`com.android.scheduling.flags.enable_reboot_scheduler_implementation`
+(`packages/modules/Scheduling/flags/exported-flags.aconfig:4-10`, with no
+`build/release` enabled override).
+
+### 29.19.1 `RebootSchedulerManager` and Reboot Windows
+
+Privileged callers holding `Manifest.permission.REBOOT` retrieve
+`RebootSchedulerManager` (`@SystemService("reboot_scheduler")`,
+`packages/modules/Scheduling/framework/java/android/scheduling/RebootSchedulerManager.java:60-66`).
+Callers pass a submodule `tag` to `scheduleReboot(RebootParams, String tag)`,
+`cancelReboot(String tag)`, and `getScheduledReboot(String tag)` so multi-client
+processes such as GMS Core can manage independent requests.
+
+Public `RebootParams` (`RebootParams.java:41-68`) specifies
+`REBOOT_MODE_IMMEDIATE_WHEN_READY` or `REBOOT_MODE_WITHIN_WINDOW` and
+`REBOOT_MECHANISM_RESUME_ON_REBOOT` or `REBOOT_MECHANISM_REGULAR_REBOOT`. The
+internal `@hide` AIDL parcelable `RebootRequest` (`RebootRequest.aidl:75`) also
+carries a `RebootRequestUrgency` level.
+`RebootScheduler` (`packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootScheduler.java`)
+also exposes a global `RebootWindow` (`getUnifiedRebootWindow()` /
+`setUnifiedRebootWindow()`, defaulting to `02:00`–`04:00` local time) and
+randomizes scheduled evaluation inside the matching `RebootWindowGroup`.
+
+### 29.19.2 Pluggable Preconditions, LSKF, and SIM PIN Replay
+
+Condition evaluation lives in
+`packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/condition/Engine.java`.
+`Engine` separates mandatory checks (`DeviceNotInSosModeCondition`,
+`DeviceNotInCallCondition`) from configurable and urgency-aware monitors:
+`ChargingRequiredCondition`, `NetworkAvailabilityCondition`,
+`NoAlarmInTenMinutesCondition`, `DeviceIdleCondition`,
+`MinimumBatteryLevelMonitor`, and `MinimumStorageSpaceMonitor`.
+
+`RebootScheduler` currently schedules and fires evaluation only for
+`REBOOT_MODE_WITHIN_WINDOW` alarms (`RebootScheduler.java:340-385`,
+`findEarliestRebootWindowGroup()`). Immediate-mode tracking in
+`RebootRequestTracker` (`mImmediateRequests`) and
+`Engine.startRequestMonitoring()` (`condition/Engine.java:201`) is scaffolded
+but not yet wired to `RebootEvaluationCoordinator.launch()`. When an evaluation
+alarm fires inside the reboot window, `RebootEvaluationCoordinator`
+(`RebootEvaluationCoordinator.java:259-465`) acquires a `PARTIAL_WAKE_LOCK`
+(`120_000` ms timeout) and drives a multi-step state machine:
+
+1. **LSKF readiness**: Checks `LskfPreparationMonitor`, which registers
+   `ACTION_USER_SWITCHED` and `ACTION_USER_PRESENT` receivers across users
+   (handling HSUM and non-HSUM modes) and calls
+   `RecoverySystem.prepareForUnattendedUpdate()`.
+2. **Precondition filtering**: Runs `Engine.filterEligibleRequests()` for the
+   selected mechanism and urgency.
+3. **Client preparation**: Sequentially binds each opted-in client's
+   `RebootSchedulerListenerService` (`BIND_RESUME_ON_REBOOT_SERVICE`) for
+   pre-reboot confirmation.
+4. **SIM PIN replay and execution**: Calls
+   `TelephonyManager.prepareForUnattendedReboot()` (ignoring
+   `UnsupportedOperationException` on unsupported devices), then executes
+   `RecoverySystem.rebootAndApply()` or `PowerManager.reboot()`.
+
+`RebootSchedulerDataStore` (`RebootSchedulerDataStore.java`) persists active
+requests and the unified reboot window in `reboot_scheduler_state.pb` inside
+`com.android.scheduling` device-protected storage. On startup, `RebootScheduler`
+hydrates persisted requests after soft reboots and clears them after full
+reboots.
+
+#### RebootScheduler evaluation and unattended reboot flow
+
+```mermaid
+flowchart TD
+    REQ["RebootSchedulerManager<br/>(scheduleReboot / setUnifiedRebootWindow)"] --> STORE["RebootSchedulerDataStore<br/>(reboot_scheduler_state.pb)"]
+    REQ --> SCHED["RebootScheduler<br/>(randomized WITHIN_WINDOW alarm)"]
+    SCHED -->|"onRebootEvaluation()"| COORD["RebootEvaluationCoordinator<br/>(holds PARTIAL_WAKE_LOCK)"]
+    COORD --> LSKF["LskfPreparationMonitor<br/>(RecoverySystem.prepareForUnattendedUpdate)"]
+    LSKF --> ENG["condition/Engine<br/>(mandatory + configurable monitors)"]
+    ENG --> LISTEN["RebootSchedulerListenerService<br/>(sequential client prep)"]
+    LISTEN --> SIM["TelephonyManager.prepareForUnattendedReboot()<br/>(SIM PIN replay)"]
+    SIM --> EXEC["RecoverySystem.rebootAndApply() or<br/>PowerManager.reboot()"]
+```
 
 ---
 
-## 29.16 Try It
+## 29.20 Try It
 
 ### Experiment 1: Observe Wake Locks
 
@@ -4830,6 +5125,22 @@ adb shell dumpsys batterystats | grep "Wake lock" | head -20
 This audit script provides a snapshot of the entire power management state
 of the device.
 
+### Experiment 21: Inspect PowerAttribution and DreamPolicy
+
+Query on-device Wattson energy attribution and `DreamPolicy` state:
+
+```bash
+# Dump PowerAttribution service (or sort by power when wattson_on_device is enabled)
+adb shell dumpsys power_attribution
+adb shell cmd power_attribution dump --sort power
+
+# Inspect DreamPolicy and policy change history
+adb shell dumpsys dreams | grep -A 25 "DreamPolicyState:"
+
+# Check if BPF wakeup sources are active in SystemSuspend
+adb shell ls -l /sys/fs/bpf/wakeupsources/ 2>/dev/null
+```
+
 ---
 
 ## Summary
@@ -4885,7 +5196,11 @@ chapter:
 - `frameworks/base/services/core/java/com/android/server/power/WakefulnessSessionObserver.java`
   -- Screen-on session and timeout-override attribution
 - `frameworks/base/services/core/java/com/android/server/power/feature/power_flags.aconfig`
-  -- Power-service feature flags (wakelock, doze, timeout)
+  -- Power-service feature flags (wakelock, doze, timeout, dream fallback)
+- `frameworks/base/core/java/android/service/dreams/DreamPolicy.java`
+  -- Immutable dream eligibility and restriction record (Android 17 QPR2)
+- `frameworks/base/services/core/java/com/android/server/dreams/DreamPolicyState.java`
+  -- Dream policy state machine inside `DreamManagerService` (Android 17 QPR2)
 
 **Doze and Standby:**
 
@@ -4911,6 +5226,10 @@ chapter:
   -- Per-UID CPU power consumption tracking
 - `frameworks/base/services/core/java/com/android/server/power/stats/PowerAttributor.java`
   -- Energy attribution to UIDs
+- `frameworks/base/services/core/java/com/android/server/power/stats/attribution/PowerAttributionService.java`
+  -- Early-boot Wattson eBPF energy attribution service (Android 17 QPR2)
+- `frameworks/base/services/core/jni/com_android_server_power_stats_attribution_PowerAttributionService.cpp`
+  -- JNI `batchLookupAndDelete()` consumer for Wattson BPF maps (Android 17 QPR2)
 
 **Thermal:**
 
@@ -4959,15 +5278,36 @@ chapter:
 - `system/memory/guardian/src/memcg_proc_memory_util.rs`
   -- cgroup v2 `memory.current`/`memory.high`/`memory.stat` readers
 - `system/memory/guardian/src/watcher.rs`
-  -- inotify + epoll watcher over `/sys/fs/cgroup/system`
+  -- inotify + epoll watcher over `/sys/fs/cgroup/system` and `/sys/fs/cgroup/apps`
 - `system/memory/guardian/src/logging.rs`
   -- statsd atoms (`MemcgMemoryExceedThresholdEvent`, `MemcgMemoryProcessKillEvent`)
 - `system/memory/guardian/src/on_disk_utils.rs`
   -- Per-reboot kill history (`/data/misc/pmgd/history.json`)
 - `system/memory/guardian/flags.aconfig`
-  -- pmgd feature flags (`memory_guardian_enabled`, `process_kill_enabled`, ...)
+  -- pmgd feature flags (`memory_guardian_enabled`, `heap_dump_enabled`)
 - `system/memory/guardian/pmgd.rc`
-  -- init service definition
+  -- init service definition and `pmgd.configured` boot property hook
+
+**Wattson, SystemSuspend BPF, and RebootScheduler (Android 17 QPR2):**
+
+- `system/bpfprogs/wattson.c`
+  -- BTF tracepoint eBPF program for per-process energy modeling
+- `system/bpfprogs/wakeupsourcesIter.c`
+  -- Kernel wakeup-source ring-buffer iterator eBPF program
+- `system/bpf/loader/bpfloader.rs`
+  -- `.rodata` Wattson LUT patching and `wakeupsourcesIter.bpf` loading
+- `system/bpf/loader/wattson_lut_generator.py`
+  -- Build-time SoC power-curve LUT compiler
+- `system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp`
+  -- BPF-backed kernel wakelock reader with sysfs fallback
+- `packages/modules/Scheduling/framework/java/android/scheduling/RebootSchedulerManager.java`
+  -- Privileged reboot scheduling client API
+- `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootScheduler.java`
+  -- Windowed reboot scheduling and boot-lifecycle restoration
+- `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootEvaluationCoordinator.java`
+  -- Multi-stage precondition, LSKF, listener, and SIM PIN replay coordinator
+- `packages/modules/Scheduling/flags/exported-flags.aconfig`
+  -- `enable_reboot_scheduler_implementation` feature flag
 
 ### Architecture Decision Records
 

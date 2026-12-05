@@ -1209,7 +1209,7 @@ SNAP_TO_2_10_90  // First stage small
 SNAP_TO_2_90_10  // First stage large
 ```
 
-Split screen can also operate in "flexible" mode (`enableFlexibleSplit` flag) where more than two tasks can participate, and the divider positions are more fluid.
+Split screen can also operate in flexible mode (section 23.12.4), where more than two tasks can participate and divider positions are more fluid.
 
 Exit reasons are enumerated to track why split screen was dismissed:
 
@@ -1879,7 +1879,7 @@ private SurfaceControl mInputOverlayLayer;
 private SurfaceControl mPointerEventDispatcherOverlayLayer;
 ```
 
-The `INPUT_FEATURE_DISPLAY_TOPOLOGY_AWARE` flag on a window's layout params indicates that it should receive input events with display topology awareness, enabling seamless cursor movement across displays.
+The `INPUT_FEATURE_DISPLAY_TOPOLOGY_AWARE` flag on a window's layout params indicates that it should receive input events with display topology awareness, enabling seamless cursor movement across displays. In Android 17 QPR2, `NativeInputManager::setDisplayTopology()` routes `DisplayTopologyGraph` updates directly through `InputReader::onDisplayTopologyChanged()` so `PointerChoreographer` and `InputDispatcher` stay synchronized (see section 23.12.7).
 
 ### 23.6.6 InputChannel: The Event Delivery Mechanism
 
@@ -2212,9 +2212,8 @@ a subsystem along its dependency profile*:
 For most callers, `libinputservice` is invisible — its surface is
 "the cursor follows my mouse and the touch dots appear when developer
 options are on". Framework developers who trace why the cursor
-flickers, fades, or appears on the wrong display. For them, `PointerController`
-and its `MouseCursorController` / `TouchSpotController` collaborators
-hold the answer.
+flickers, fades, or appears on the wrong display can check `PointerController`
+and its `MouseCursorController` and `TouchSpotController` collaborators. In Android 17 QPR2, `PointerControllerContext` disables automatic mouse pointer fade by default (`InactivityTimeout::OFF`). `NativeInputManager` applies the short fade timeout per display when System UI lights-out mode is active (see section 23.12.7).
 
 ---
 
@@ -3059,8 +3058,7 @@ transition.
 A few desktop sub-features round out the surface presentation.
 
 `DesktopWallpaperActivity` (`.../desktopmode/DesktopWallpaperActivity.kt`) is a
-transparent activity that paints the wallpaper behind the freeform windows, gated
-by `enable_desktop_windowing_wallpaper_activity`. `DesktopImmersiveController`
+transparent activity that paints the wallpaper behind the freeform windows. `DesktopImmersiveController`
 (`.../desktopmode/DesktopImmersiveController.kt`) moves a freeform task in and out
 of a full-immersive state, via `moveTaskToImmersive()`. In this state the task
 fills the display and the status bar is transient. `DesktopHomeScreenPeekController`
@@ -3072,8 +3070,7 @@ First-run onboarding for the desktop
 gestures lives in `education/`. `AppHandleEducationController` introduces the
 app-handle drag that pulls an app into a freeform window
 (`enable_desktop_windowing_app_handle_education`). `AppToWebEducationController` introduces the app-to-web transition
-(`enable_desktop_windowing_app_to_web_education`,
-`enable_enhanced_app_to_web_transition`).
+(`enable_desktop_windowing_app_to_web_education`).
 
 **Cross-reference:** Chapter 22 (Activity and Window Management) covers the *WM-core* side of desktop windowing. It explains how `Task` windowing modes, the desktop task lifecycle, and `DesktopExperienceFlags` gating drive policy. This chapter covers the *Shell presentation* side: the surfaces, transition handlers, and caption decorations that animate desktop windows. Detailed desktop mode analysis is also in the companion report, Part 2, section 69.
 
@@ -3415,21 +3412,21 @@ For quick reference, the core architectural patterns:
 
 ## 23.12 Android 17 Window System Changes
 
-Android 17 does not restructure the window system. It does land focused changes on the parts this chapter owns: insets delivery, connected-display presentation, and caption-bar handling. The desktop *windowing-mode policy and lifecycle* live in WM core, and Chapter 22 covers them. The changes below are the window, surface, insets, and display-side pieces. Each flag here is a real entry in the Android 17 (`android17-release`) tree, so a reader can grep the same name in source.
+Android 17 (`android17-release` through `android17-qpr2-release`, `android-17.0.0_r2`, SDK `37.2` / `CINNAMON_BUN_2`) does not restructure the window system. It lands focused updates on insets delivery, connected-display presentation, caption-bar handling, native focus listeners, input routing, and desktop Shell behavior. The desktop *windowing-mode policy and lifecycle* live in WM core, and Chapter 22 covers them. The changes below cover the window, surface, insets, input, and display-side pieces. Several flags introduced in Android 17 r1 graduated into unconditional code in QPR2, while new QPR2 flags and APIs remain explicitly noted below.
 
 ### 23.12.1 Insets Delivery and Rotation
 
-Two `windowing_frontend` flags refine how insets reach clients.
+Android 17 refines how insets reach clients during rotation and animations.
 
 **Source file:** `frameworks/base/core/java/android/window/flags/windowing_frontend.aconfig`
 
-- `send_new_insets_state_with_rotation` -- *"Send the new InsetsState to the shell when the display rotates."* Before this, the insets snapshot and the rotation could be delivered out of step, so a client could briefly lay out against pre-rotation insets. The display-update path now bundles the fresh `InsetsState` with the rotation event. The flag is read in `DisplayUpdater.java`, `DeferredDisplayUpdater.java`, and `DisplayRotation.java` (all under `frameworks/base/services/core/java/com/android/server/wm/`) via `com.android.window.flags.Flags.sendNewInsetsStateWithRotation()`.
+- **Bundled insets with rotation** (introduced behind `send_new_insets_state_with_rotation` in r1, graduated in QPR2): Before Android 17, the insets snapshot and rotation could arrive out of step. Clients could briefly lay out against pre-rotation insets. `DisplayUpdater.java`, `DeferredDisplayUpdater.java`, and `DisplayRotation.java` (under `frameworks/base/services/core/java/com/android/server/wm/`) now bundle the fresh `InsetsState` directly with the rotation event.
 
 - `synced_insets_animation` -- *"Synchronize the applied insets to a view with the ongoing system insets animation."* This is a client-side change consumed in `frameworks/base/core/java/android/view/InsetsController.java` and `frameworks/base/core/java/android/view/ViewRootImpl.java`. It keeps the insets a view sees in step with the in-flight system-bar/IME animation. Content therefore does not jump a frame ahead of (or behind) the bar it is reacting to.
 
     This refines the insets contract described in section 23.9 rather than replacing it. The server still grants an `InsetsSourceControl` with a leash, and the client still animates it. The flag just tightens the timing of when the *applied* insets value updates.
 
-Insets delivery on rotation (Android 17):
+#### Insets delivery on rotation (Android 17)
 
 ```mermaid
 sequenceDiagram
@@ -3439,7 +3436,7 @@ sequenceDiagram
     participant Client as ViewRootImpl / InsetsController
 
     DR->>DU: rotation computed
-    Note over DU: sendNewInsetsStateWithRotation()<br/>bundles fresh InsetsState
+    Note over DU: Bundles fresh InsetsState<br/>with rotation update
     DU->>ISC: snapshot InsetsState for new rotation
     ISC->>Client: rotation + matching InsetsState together
     Note over Client: syncedInsetsAnimation()<br/>keeps applied insets in step<br/>with ongoing bar/IME animation
@@ -3447,21 +3444,19 @@ sequenceDiagram
 
 ### 23.12.2 Connected-Display Presentation
 
-The connected-display work (external monitors, large screens) adds display-side gates in the `lse_desktop_experience` namespace.
+Connected-display support (external monitors and large screens) graduated several Android 17 r1 behaviors in QPR2:
 
-**Source file:** `frameworks/base/core/java/android/window/flags/lse_desktop_experience.aconfig`
+- **Internal display presentation masking** (graduated from `mask_presentation_flags_on_internal_displays`): Masks `Display.FLAG_PRESENTATION` on internal displays for affected apps so internal panels are not treated as external targets.
+- **External display wallpaper presentations** (graduated from `enable_connected_displays_wallpaper_presentations`): Extends wallpaper presentation to connected external displays.
+- **PC freeform policy** (graduated from `disable_display_force_freeform_on_pc`): Stops forcing PC displays unconditionally into freeform windowing so policy decides the windowing mode.
+- **Presentation top-task handling** (graduated from `enable_presentation_stops_top_task_bugfix`): Corrects top-task tracking when a presentation appears on a display.
 
-- `mask_presentation_flags_on_internal_displays` -- *"Mask Display.FLAG_PRESENTATION for certain apps on internal displays."* Some apps treat any `FLAG_PRESENTATION` display as a secondary external screen. On a connected-display device the internal panel should not look like a presentation target to those apps. So the flag masks it for them.
-- `enable_connected_displays_wallpaper_presentations` -- extends wallpaper presentation to connected external displays.
-- `disable_display_force_freeform_on_pc` -- *"Prevents a display from being forced to freeform solely due to it being on PC."* A display attached to a PC form factor is no longer unconditionally pushed into freeform windowing; the windowing mode is decided by policy instead.
-- `enable_presentation_stops_top_task_bugfix` -- corrects top-task handling when a presentation is shown on a display.
-
-The display content-mode machinery itself is gated by `DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT`, read in `DisplayContent.java` (e.g. around the content-mode update paths). `DesktopExperienceFlags` (`frameworks/base/core/java/android/window/DesktopExperienceFlags.java`) is the Android 17 gating mechanism that wraps these window flags with a developer-options override. With it, the whole connected-display feature can be toggled coherently for testing.
+The display content-mode machinery itself is gated by `DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT`, read in `DisplayContent.java`. `DesktopExperienceFlags` (`frameworks/base/core/java/android/window/DesktopExperienceFlags.java`) wraps connected-display flags with a developer-options override so the feature toggles coherently for testing.
 
 On the Shell side, two transition handlers in `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/` own the surface choreography when displays come and go:
 
 - `DesktopModeMoveToDisplayTransitionHandler.kt` -- animates moving a desk task to another display.
-- `DisplayDisconnectTransitionHandler.kt` -- *"animate the transition from disconnecting a display,"* It migrates its content off the removed display. Its own source TODO notes that it may move out of the desktop package as it generalizes.
+- `DisplayDisconnectTransitionHandler.kt` -- migrates content off a disconnected display and animates the transition.
 
 These complement, rather than replace, the per-`DisplayContent` reparenting model from section 23.5. WM core still reparents `Task` containers across `DisplayContent` instances. These handlers provide the Shell-side animation for that reparent.
 
@@ -3469,28 +3464,25 @@ These complement, rather than replace, the per-`DisplayContent` reparenting mode
 
 Caption bars (the title bars on freeform/desktop windows from section 23.10.9) gained finer insets control in Android 17.
 
-- `FLAG_FORCE_CONSUMING_OPAQUE_CAPTION_BAR` (`frameworks/base/core/java/android/view/InsetsSource.java`) is a caption-specific sibling of `FLAG_FORCE_CONSUMING` (section 23.9.9). When set, the `captionBar()` insets are consumed *even when the caption bar is requested visible* -- unless the window opts into `APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND`. This lets the system keep app content out from under an opaque caption. It still lets apps that draw their own transparent caption background take the space.
-- `refactor_caption_sandboxing_to_core` (`lse_desktop_experience`) -- *"Refactor sandboxing of caption insets from app bounds from shell to core."* The logic that excludes caption insets from an app's reported bounds is moving from Shell into WM core. This consolidates where the app-bounds sandboxing decision is made.
-- `exclude_caption_insets_opt_out_api` (exported) -- *"Allow app developers to opt out from OVERRIDE_EXCLUDE_CAPTION_INSETS_FROM_APP_BOUNDS,"* giving apps a public API to opt out of the caption-insets exclusion behavior.
+- `FLAG_FORCE_CONSUMING_OPAQUE_CAPTION_BAR` (`frameworks/base/core/java/android/view/InsetsSource.java`) is a caption-specific sibling of `FLAG_FORCE_CONSUMING` (section 23.9.9). When set, `captionBar()` insets are consumed *even when the caption bar is requested visible*, unless the window opts into `APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND`. This keeps app content out from under opaque captions while allowing custom transparent caption backgrounds.
+- **Core-owned caption sandboxing** (graduated in QPR2 from `refactor_caption_sandboxing_to_core`): Logic that excludes caption insets from app bounds now lives in WM core rather than Shell.
+- `exclude_caption_insets_opt_out_api` (`frameworks/base/core/java/android/window/flags/lse_desktop_experience.aconfig`, exported) -- exposes `PROPERTY_COMPAT_ALLOW_EXCLUDE_CAPTION_INSETS` so apps can opt out of `OVERRIDE_EXCLUDE_CAPTION_INSETS_FROM_APP_BOUNDS`.
 
-Together these tighten the section 23.9 insets model for the desktop/caption case. Caption insets become a first-class, core-owned insets source with an explicit consume policy and an app opt-out, rather than a Shell-only adjustment to app bounds.
+Together these tighten the section 23.9 insets model for the desktop/caption case. Caption insets become a core-owned insets source with an explicit consume policy and an app opt-out.
 
 ### 23.12.4 Flexible Split
 
-The two-pane split from section 23.4.2 is generalizing toward flexible layouts in Android 17, gated by Shell flags in `frameworks/base/libs/WindowManager/Shell/aconfig/multitasking.aconfig`:
+The two-pane split from section 23.4.2 generalizes to flexible layouts in Android 17 (graduated in QPR2 from `enable_flexible_split` and `enable_flexible_two_app_split`).
 
-- `enable_flexible_split` -- read across `StageCoordinator.java` and `DesktopTasksController.kt` as `com.android.wm.shell.Flags.enableFlexibleSplit()`.
-- `enable_flexible_two_app_split` -- read in `SplitStatusBarHider.kt` and related split components as `enableFlexibleTwoAppSplit()`. It covers the two-app flexible split layout (including 10:90 / 90:10 ratios) and the matching status-bar handling.
-
-The new `LayoutEngine.kt` (`.../splitscreen/LayoutEngine.kt`) computes flexible-split bounds from a node tree (`calculateFlexibleSplit()`), which is the layout substrate for moving beyond a single fixed divider. This is an evolution of the `StageCoordinator` / `SplitLayout` model in section 23.4.2, not a replacement: the stage and listener structure is unchanged.
+`LayoutEngine.kt` (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/LayoutEngine.kt`) computes flexible-split bounds from a node tree via `calculateFlexibleSplit()`. `SplitStatusBarHider.kt` coordinates status-bar visibility for two-app flexible split ratios such as 10:90 and 90:10. This evolves the `StageCoordinator` / `SplitLayout` model in section 23.4.2 while keeping the stage and listener structure intact.
 
 ### 23.12.5 SurfaceControlViewHost and Surface Mirroring
 
-Android 17 lands a cluster of changes on the cross-process view-embedding path -- `SurfaceControlViewHost` (SCVH) and its engine `WindowlessWindowManager` -- plus a new public surface-mirroring API. SCVH is the mechanism that lets one process host a `View` hierarchy inside another process's `SurfaceControl` tree. Bubbles use it in 23.10.2, and window decorations use it in 23.10.9. These changes refine it rather than restructure it.
+Android 17 refines the cross-process view-embedding path (`SurfaceControlViewHost` and `WindowlessWindowManager`) and adds a public surface-mirroring API. Bubbles use SCVH in section 23.10.2, and window decorations use it in section 23.10.9.
 
-**A new public mirror API.** `AttachedSurfaceControl.createMirror()` (`@FlaggedApi(mirror_surface_api)`, `frameworks/base/core/java/android/view/AttachedSurfaceControl.java`; the working implementation is `ViewRootImpl.createMirror()`, line 13104) returns a new `SurfaceControl` that parents a *mirror* of the window's root surface hierarchy. Transforms applied to the returned control affect only the copy, not the original. So an app can show a live duplicate of its own content on another surface without rendering it again. The flag description is explicit: "allows apps to get [a] mirrored surface control of [their] own window." The caller owns the returned control and must `release()` it.
+**A new public mirror API.** `ViewRootImpl.createMirror()` (`ViewRootImpl.java:13690`) implements `AttachedSurfaceControl.createMirror()` (`@FlaggedApi(mirror_surface_api)`, `frameworks/base/core/java/android/view/AttachedSurfaceControl.java:259`). It returns a new `SurfaceControl` that parents a *mirror* of the window's root surface hierarchy. Transforms applied to the returned control affect only the copy, not the original. An app can therefore display a live duplicate of its own content without re-rendering it. The caller owns the returned control and must call `release()`.
 
-createMirror() parents an independent copy of the window's surface tree:
+#### createMirror() surface hierarchy
 
 ```mermaid
 graph TD
@@ -3505,33 +3497,98 @@ graph TD
     B -. "mirrored" .-> Bp
 ```
 
-**Identifiable embedded surfaces.** `SCVH.setView` now names the backing `SurfaceControl` with the hosting package -- `setName("SurfaceControlViewHost[" + context.getPackageName() + "]")`. The SCVH `Builder` gained `setTitle()` / `getTitle()` (`@FlaggedApi(scvh_set_focusable_api)`). Its title is threaded into the window `LayoutParams` (`wmLayoutParams.setTitle(mTitle)`) and the windowless input-handle name. Both make embedded surfaces identifiable in `dumpsys SurfaceFlinger` and Winscope, where every SCVH surface previously shared the generic name "SurfaceControlViewHost". A new `@hide getViewRoot()` exposes the wrapped `ViewRootImpl`.
+**Identifiable embedded surfaces.** The `SurfaceControlViewHost` constructor (`frameworks/base/core/java/android/view/SurfaceControlViewHost.java:409-413`) names the backing `SurfaceControl` using the hosting package (`"SurfaceControlViewHost[" + context.getPackageName() + "]"`). `SurfaceControlViewHost.LayoutParams` (`SurfaceControlViewHost.java:675, 724-733`) provides unflagged `setTitle()` and `getTitle()` methods. Its title flows via `wmLayoutParams.setTitle(mTitle)` (line 752) into `WindowlessWindowManager` (`WindowlessWindowManager.java:251-260, 304`) for leash, layer, and input-handle names. Embedded surfaces are therefore identifiable in `dumpsys SurfaceFlinger` and Winscope, while `@Hide getViewRoot()` (`SurfaceControlViewHost.java:533-536`) exposes the wrapped `ViewRootImpl`.
 
-**Focus and lifetime fixes.** The flag gating SCVH's focus-control API was renamed `scvh_set_focusable` -> `scvh_set_focusable_api`. A companion bugfix flag `scvh_surface_control_lifetime_fix` ("Fix lifetime issue with SurfaceControl's created by SCVH") closes a real lifetime bug in SCVH-created surfaces (both in `frameworks/base/core/java/android/window/flags/window_surfaces.aconfig`).
+**Focus and lifetime updates.** `SurfaceControlViewHost.LayoutParams` (`SurfaceControlViewHost.java:675-702`) and its focusability and title methods are unflagged in `android17-qpr2-release`. Android 17 QPR2 removed `@FlaggedApi(Flags.FLAG_SCVH_SET_FOCUSABLE_API)` from `SurfaceControlViewHost.java` and `core/api/current.txt`, leaving only the residual `scvh_set_focusable_api` entry at `frameworks/base/core/java/android/window/flags/window_surfaces.aconfig:71`. The QPR2 tree also retains the unconditional `SurfaceControl` lifetime fix (`SurfaceControlViewHost.java:607-609`) originally gated by `scvh_surface_control_lifetime_fix`.
 
-**Windowless input plumbing refactor.** `WindowlessWindowManager` now passes a single `WindowInputChannelParams` struct (`frameworks/base/core/java/android/view/WindowInputChannelParams.aidl`) to `grantInputChannel()` / `updateInputChannel()` instead of long positional argument lists. It also calls `dispatchStateToClients()` on state changes, so embedded hosts learn about host-token and configuration updates. It forwards `onConfigurationChanged` and the host `InputTransferToken` through `onDispatchAttachedToWindow`. The dead `addToDisplayWithoutInputChannel()` override was removed.
+**Windowless input plumbing refactor.** `WindowlessWindowManager` passes a single `WindowInputChannelParams` struct (`frameworks/base/core/java/android/view/WindowInputChannelParams.aidl`) to `grantInputChannel()` and `updateInputChannel()` instead of long positional argument lists. It calls `dispatchStateToClients()` on state changes so embedded hosts receive host-token and configuration updates. Separately, `ISurfaceControlViewHost.aidl:35-36` defines two distinct oneway methods: `onConfigurationChanged(Configuration)` forwards configuration updates, and `onDispatchAttachedToWindow(InputTransferToken)` delivers the host `InputTransferToken`.
 
-These are distinct from out-of-process rendering (Chapter 13, section 13.41). SCVH shares SurfaceControls and input channels to embed a *live View hierarchy* from another process. That hierarchy still renders in the embedded process. OOPR instead ships a *recorded command buffer* for SurfaceFlinger to replay. Both cross the process boundary through SurfaceControl transactions, but they solve different problems.
+These are distinct from out-of-process rendering (Chapter 13, section 13.41). SCVH shares `SurfaceControl`s and input channels to embed a live `View` hierarchy from another process, and that hierarchy still renders in the embedded process. OOPR instead ships a recorded command buffer for SurfaceFlinger to replay.
+
+### 23.12.6 WindowManagerNativeService and FocusNotificationController
+
+Android 17 QPR2 introduces a lightweight Binder service so native and Rust daemons can observe window focus without linking `IWindowManager`.
+
+**Source files:**
+
+- `frameworks/base/core/java/android/view/IWindowManagerNative.aidl`
+- `frameworks/base/core/java/android/view/IFocusListener.aidl`
+- `frameworks/base/services/core/java/com/android/server/wm/WindowManagerNativeService.java`
+- `frameworks/base/services/core/java/com/android/server/wm/FocusNotificationController.java`
+- `frameworks/native/services/hidservice/rust/focus_tracker.rs`
+
+In `WindowManagerService.systemReady()` (`WindowManagerService.java:6176-6181`), WMS registers `WindowManagerNativeService` under `"window_native"` when `com.android.hardware.input.Flags.enableHidApiInputReports()` is enabled. Callers of `registerFocusListener()` and `unregisterFocusListener()` must hold `android.Manifest.permission.MONITOR_INPUT` (`WindowManagerNativeService.java:42-53`).
+
+`FocusNotificationController` caches per-display `FocusTarget(displayId, uid, pid)` entries and `mGloballyFocusedDisplayId` under `mService.mGlobalLock`. On registration, it posts the current globally focused display and cached per-display targets to `BackgroundThread`. Three WM Core hooks drive live broadcasts:
+
+1. `WindowManagerService.reportFocusChanged()` (`WindowManagerService.java:6259`) calls `onFocusChanged(lastTarget, newTarget)`, emitting `onFocusChanged(displayId, -1, -1)` when focus leaves a display and the new `(uid, pid)` when focus arrives.
+2. `RootWindowContainer.updateFocusedWindowLocked()` (`RootWindowContainer.java:506`) calls `setFocusedDisplay(topFocusedDisplayId)`, emitting `onFocusedDisplayChanged(displayId)`.
+3. `DisplayContent.removeImmediately()` (`DisplayContent.java:3993`) calls `onDisplayRemoved(mDisplayId)` to clear stale display focus.
+
+In `frameworks/native/services/hidservice/rust/focus_tracker.rs`, the Rust `FocusTracker` connects to `"window_native"` when active HID input-report clients exist. It gates HID `hidraw` reports to the UID of the currently focused window.
+
+#### Native Focus Notification Flow (`WindowManagerNativeService`)
+
+```mermaid
+flowchart LR
+    RWC["RootWindowContainer<br/>(updateFocusedWindowLocked)"] -->|"setFocusedDisplay()"| FNC["FocusNotificationController<br/>(BackgroundThread)"]
+    WMS["WindowManagerService<br/>(reportFocusChanged)"] -->|"onFocusChanged()"| FNC
+    DC["DisplayContent<br/>(removeImmediately)"] -->|"onDisplayRemoved()"| FNC
+    WNS["WindowManagerNativeService<br/>('window_native', IWindowManagerNative)"] -->|"registerFocusListener()"| FNC
+    FNC -->|"IFocusListener callbacks"| HID["hidservice<br/>(FocusTracker)"]
+    HID -->|"get_interface('window_native')"| WNS
+```
+
+### 23.12.7 Input Routing, VirtualTouchpad, and Pointer Behavior
+
+Android 17 QPR2 lands four targeted input-pipeline updates spanning virtual touchpads, display topology synchronization, pointer auto-fade, and keyboard window cycling.
+
+**VirtualTouchpad API.** `InputManager.createVirtualTouchpad()` (`frameworks/base/core/java/android/hardware/input/InputManager.java:1299-1304`) is a `@Hide` API gated by `com.android.hardware.input.Flags.enableVirtualTouchpadApi()` and requiring `Manifest.permission.INJECT_EVENTS` (`InputManagerService.java:1141-1148`). It returns a `VirtualTouchpad` (`VirtualTouchpad.java`, `VirtualTouchpadConfig.aidl`, `VirtualTouchpadButtonEvent.java`) that sends synchronized multi-touch frames (`sendTouchEvents`) and button events (`sendButtonEvent`). On the backend, `VirtualInputDeviceController.createVirtualTouchpad()` (`VirtualInputDeviceController.java:214-228`) opens a `uinput` touchpad handled by native `VirtualTouchpad` (`frameworks/native/libs/input/VirtualInputDevice.cpp:1077-1265`). A companion flag `virtual_touchpad_system_api` (`input_framework.aconfig:311-315`) reserves future `@SystemApi` exposure.
+
+**Display topology routing via `InputReader`.** `NativeInputManager::setDisplayTopology()` (`frameworks/base/services/core/jni/com_android_server_input_InputManagerService.cpp:751-761`) converts the Java topology graph and calls `InputReader::onDisplayTopologyChanged()` (`frameworks/native/services/inputflinger/reader/InputReader.cpp:1041-1047`). `InputReader` queues `NotifyDisplayTopologyArgs` down the `InputListener` pipeline. `PointerChoreographer::notifyDisplayTopology()` (`PointerChoreographer.cpp:134-151`) keeps `mTopology` current and falls back `mCurrentMouseDisplayId` to `primaryDisplayId` when needed. `InputDispatcher::notifyDisplayTopology()` (`InputDispatcher.cpp:4884-4900`) updates `mWindowInfos` and cancels active pointer touches and drags on affected displays when `cancel_touches_on_topology_change` is enabled.
+
+**Mouse pointer auto-fade and display-aware lights-out.** `PointerControllerContext` (`frameworks/base/libs/input/PointerControllerContext.cpp:44`) now initializes `mLocked.inactivityTimeout` to `InactivityTimeout::OFF` instead of `NORMAL`, disabling automatic mouse cursor fading during normal desktop use. `DisplayPolicy` (`DisplayPolicy.java:2867-2871`) passes `displayId` into `InputManagerService.setSystemUiLightsOut(displayId, lightsOut)` whenever fullscreen state or `APPEARANCE_LOW_PROFILE_BARS` changes. `NativeInputManager` stores per-display state in `mLocked.displaysWithLightsOut` (`com_android_server_input_InputManagerService.cpp:1575-1594`). It applies the 3-second `InactivityTimeout::SHORT` timeout only to non-`TOUCH` pointer controllers whose active display is in lights-out mode.
+
+**Global Keyboard Window Navigation.** `android.view.flags.Flags.enableGlobalKeyboardWindowNavigation()` (`frameworks/base/core/java/android/view/flags/view_flags.aconfig:214-218`) enables `FocusCycler` (`frameworks/base/services/core/java/com/android/server/wm/FocusCycler.java`, initialized in `WindowManagerService.java:6173-6175`). `FocusCycler` registers for `KEY_GESTURE_TYPE_CYCLE_GLOBAL_FOCUS` and `KEY_GESTURE_TYPE_CYCLE_GLOBAL_FOCUS_REVERSE` (`Meta + Back` shortcuts). It cycles input focus across visible system bars, PiP menus, notification shade, the active app window, and embedded caption bars.
+
+### 23.12.8 Verified Transparent Region, Touch Passthrough, and Structured WindowInfosUpdate
+
+Android 17 QPR2 extends `TrustedPresentationThresholds` and `SurfaceControlViewHost` for transparent host overlays and modernizes `WindowInfosUpdate` IPC.
+
+**`SIGNAL_MODE_VERIFIED_TRANSPARENT_REGION` and touch passthrough.** Behind `com.android.window.flags.verified_transparent_region_for_tpl` (`frameworks/base/core/java/android/window/flags/window_surfaces.aconfig:144-149`), `TrustedPresentationThresholds` adds `SIGNAL_MODE_VERIFIED_TRANSPARENT_REGION = 2` (`TrustedPresentationThresholds.java:72`). `SurfaceControlViewHost` adds `setVerifiedRegionInputDispatchEnabled(boolean)` and `isVerifiedRegionInputDispatchEnabled()` (`SurfaceControlViewHost.java:782-799`), forwarding through `ViewRootImpl` to `WindowlessWindowManager.updateTransparencyVerificationState()` (`WindowlessWindowManager.java:885-906`). `WindowlessWindowManager` notifies `SurfaceView` via `ISurfaceControlViewHostParent.setTransparencyVerificationRequired(required, dispatchInput)` (`SurfaceView.java:515-526`). The host `ViewRootImpl.performTraversals()` (`ViewRootImpl.java:5047-5068`) calls `SurfaceControl.Transaction.setSurfaceControlsToVerifyTransparency(sc, aggregatedRequests)`.
+
+On the server side, `TrustedPresentationListenerController.subtractTransparentRegion()` (`TrustedPresentationListenerController.java:453-460, 698-706`) subtracts `windowHandle.verifiedTransparentRegion` from that window's own `mTmpWindowOcclusion` rect before unioning it into `transparentCoveredRegionsAbove`. As a result, another window above can still occlude that region when evaluating `SIGNAL_MODE_VERIFIED_TRANSPARENT_REGION`. Because verification uses periodic sampling rather than per-frame evaluation, `TrustedPresentationThresholds` documents a weaker visibility guarantee than default presentation checks. On the native side, `LayerSnapshot` (`frameworks/native/services/surfaceflinger/FrontEnd/LayerSnapshot.h:88`) and `WindowInfo` (`frameworks/native/libs/gui/include/gui/WindowInfo.h:277`) wire `layerIdsToVerifyTransparency` and `verifiedTransparentRegion`, while `InputDispatcher` does not yet consume `verifiedTransparentRegion` directly.
+
+**Structured AIDL `WindowInfosUpdate`.** `frameworks/native/libs/gui/android/gui/WindowInfosUpdate.aidl` converts `WindowInfosUpdate` (`windowInfos`, `displayInfos`, `vsyncId`, `timestamp`) from manual C++ parceling to structured AIDL. `IWindowInfosListener.aidl`, `WindowInfosListenerReporter`, and `SurfaceComposerClient::addWindowInfosListener()` now pass this structured parcelable directly.
+
+### 23.12.9 Desktop Shell, Letterbox Cleanup, and PiP Overlay Actions
+
+Additional QPR2 changes refine desktop Shell input handling, rotation tiling, task-level letterboxing, and PiP overlays:
+
+- **Desktop status bar input layer removal.** `AppHandleViewHolder.kt:120-122` skips creating `statusBarInputLayer` when `R.bool.config_removeStatusBarInputLayer` or `Flags.removeStatusBarInputLayerOnDesktop()` (`lse_desktop_experience.aconfig:1712`) is true. Shell defaults `config_removeStatusBarInputLayer` to `true` (`config.xml:201`), while `SystemUIDesktopCommonOverlay` overrides it to `false`. `DesktopStatusBar.kt:227-232` instead sets a `touchableRegion` exclusion around app handles so touches pass directly to the caption handle below.
+- **Desktop tiling on rotation and task minimization.** `DesktopTasksController.kt:1436` preserves left/right tiled sessions across display rotations behind `enable_window_repositioning_on_rotation` (`lse_desktop_experience.aconfig:1383`). For task lifecycle, `minimizeTask()` (`DesktopTasksController.kt:2586, 2608`) honors `restore_tiling_on_unminimize` (`lse_desktop_experience.aconfig:1742`). Meanwhile, `closeTask()` (`DesktopTasksController.kt:2804, 2815, 2838`) gates policy checks with `enable_close_task_policy_check_bugfix` (`lse_desktop_experience.aconfig:360`) and routes hide-then-remove via `desktop_hide_and_remove` (`lse_desktop_experience.aconfig:82`).
+- **Task-level letterbox cleanup.** Behind `app_compat_refactoring_use_activity_leash_for_letterboxing` (`large_screen_experiences_app_compat.aconfig:113`), Shell letterbox controllers clean up task-level letterbox surfaces when a task vanishes. Specifically, `MultiSurfaceLetterboxController`, `SingleSurfaceLetterboxController`, `RoundedCornersLetterboxController`, and `LetterboxInputController` remove task surfaces while keeping task-level spy input detectors when individual activities close.
+- **PiP overlay actions.** `PictureInPictureParams` (`frameworks/base/core/java/android/app/PictureInPictureParams.java:208`, flag `android.app.enable_pip_overlay_actions`) and `PipOverlayMenuView` (`PipOverlayMenuView.java:142`) add always-visible primary and secondary overlay CTA actions independent of PiP menu visibility.
 
 ---
 
 ## Try It
 
-Use a device or emulator running Android 17 (`android17-release`) to observe the structures this chapter describes. The window system exposes most of its state through `dumpsys window`.
+Use a device or emulator running Android 17 (`android17-qpr2-release`) to observe the structures this chapter describes. The window system exposes most of its state through `dumpsys window`.
 
-1. **Walk the WindowContainer tree.** Run `adb shell dumpsys window containers`. Trace the hierarchy from `RootWindowContainer` down through `DisplayContent`, the `DisplayArea` nodes, `TaskDisplayArea`, `Task`, `ActivityRecord`, and `WindowState` (section 23.1.4). Confirm system windows (status bar, nav bar, IME) sit in their own `DisplayArea.Tokens` nodes separate from the app `TaskDisplayArea`.
+1. **Walk the WindowContainer tree.** Run `adb shell dumpsys window containers`. Trace the hierarchy from `RootWindowContainer` down through `DisplayContent`, `DisplayArea`, `TaskDisplayArea`, `Task`, `ActivityRecord`, and `WindowState` (section 23.1.4). Confirm system windows sit in `DisplayArea.Tokens` nodes separate from `TaskDisplayArea`.
 
-2. **Inspect per-display insets.** With an app open, run `adb shell dumpsys window displays` and find the `InsetsState` / `InsetsSourceProvider` block (section 23.9). Show or hide the IME and dump again. See the `ime()` source appear and disappear. See the focused window's `InsetsControlTarget` change.
+2. **Inspect per-display insets.** With an app open, run `adb shell dumpsys window displays` and locate `InsetsState` (section 23.9). Toggle the IME and dump again. Watch the `ime()` source and `InsetsControlTarget` update.
 
-3. **Watch a transition.** Run `adb shell dumpsys window`. Locate the transition/`TransitionController` state in the dump (there is no `transitions` sub-command). Then launch and close an app, and dump again while it runs. Observe a `Transition` move through collecting/ready/playing, and note the track assignment (section 23.3.9).
+3. **Watch a transition.** Run `adb shell dumpsys window`. Locate the `TransitionController` state in the dump (there is no `transitions` sub-command). Launch and close an app, then dump again while it runs. Observe a `Transition` move through collecting, ready, and playing states (section 23.3.9).
 
     Capture a Winscope trace during the launch. Then replay the leash animation (section 23.7.2) frame by frame.
 
-4. **Exercise the Android 17 paths.** If the device supports connected displays or desktop windowing, enable the desktop-experience developer toggle. It is backed by `DesktopExperienceFlags` (section 23.12.2). Then attach an external display.
+4. **Exercise the Android 17 QPR2 paths.** Enable the desktop-experience toggle backed by `DesktopExperienceFlags` (section 23.12.2) and attach an external display. Move a window between displays and check `dumpsys window displays` for the reparented `Task`.
 
-    Move a window between displays and watch `dumpsys window displays` show the `Task` reparent to the second `DisplayContent`. Rotate the device with an app that reacts to insets. See the bundled rotation + `InsetsState` delivery (section 23.12.1).
+    Run `adb shell dumpsys input` to verify display topology and pointer inactivity settings (section 23.12.7). Check `adb shell service check window_native` when `enable_hid_api_input_reports` is active (section 23.12.6).
 
-5. **Map a window type to its layer.** Pick a window from `dumpsys window windows`, note its type and the `DisplayArea` it landed in. Reconcile that against the type-to-`DisplayArea` routing in sections 23.8.5 and 23.8.10.
+5. **Map a window type to its layer.** Pick a window from `dumpsys window windows`, note its type, and locate its `DisplayArea`. Reconcile that against the type-to-`DisplayArea` routing in sections 23.8.5 and 23.8.10.
 
 ## Summary
 
@@ -3584,8 +3641,10 @@ The window system is evolving in several clear directions:
 
 3. **Parallel transitions**: The track-based parallel transition machinery in `TransitionController` (WM Core) and the Shell `Transitions` class continues to evolve toward more concurrent animation support.
 
-4. **Multi-display maturity**: Android 17 flags like `enable_connected_displays_wallpaper_presentations` and `mask_presentation_flags_on_internal_displays`, the `DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT` gate, and the cross-display desk handlers (`DesktopModeMoveToDisplayTransitionHandler`, `DisplayDisconnectTransitionHandler`) indicate deeper multi-display support. This support goes beyond mirroring toward true multi-display computing (see section 23.12).
+4. **Multi-display maturity**: `DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT`, cross-display desk handlers (`DesktopModeMoveToDisplayTransitionHandler`, `DisplayDisconnectTransitionHandler`), and `InputReader::onDisplayTopologyChanged()` advance multi-display computing and topology-synchronized input beyond simple mirroring (section 23.12).
 
-5. **Flexible split**: The `enableFlexibleSplit` and `enableFlexibleTwoAppSplit` flags suggest movement toward more dynamic multi-window layouts beyond the traditional two-pane split.
+5. **Flexible split and desktop Shell polish**: `LayoutEngine.kt` (`calculateFlexibleSplit()`) and desktop rotation tiling (`enable_window_repositioning_on_rotation`) advance multi-window layouts. Removal of the desktop status bar input layer (`remove_status_bar_input_layer_on_desktop`) simplifies desktop input handling.
+
+6. **Lightweight native and embedded plumbing**: `WindowManagerNativeService` (`"window_native"`) exposes per-display focus to native daemons like `hidservice`. `VirtualTouchpad` adds trackpad emulation, and `WindowInfosUpdate.aidl` moves surface-to-input snapshots onto structured AIDL.
 
 For the 100-section deep dive into every subsystem, implementation detail, and edge case, see the companion three-part report. Part 1 has sections 1-45, Part 2 has sections 46-75, and Part 3 has sections 76-100.

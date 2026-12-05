@@ -26,19 +26,19 @@ gives `system_server` an enormous head start. All preloaded framework classes,
 common libraries, and shared resources are already mapped into its address
 space via copy-on-write memory.
 
-The entry point in `SystemServer.java` is minimal. At line 710:
+The entry point in `SystemServer.java` is minimal. At line 734:
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 710
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 734
 public static void main(String[] args) {
     new SystemServer().run();
 }
 ```
 
-The constructor records basic start information (line 714-727):
+The constructor records basic start information (lines 738-751):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 714
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 738
 public SystemServer() {
     // Check for factory test mode.
     mFactoryTestMode = FactoryTest.getMode();
@@ -62,7 +62,7 @@ initialization steps.
 
 ### 20.1.2 The run() Method -- Initializing the World
 
-The `run()` method (line 852) is where all initialization happens. It follows
+The `run()` method (line 860) is where all initialization happens. It follows
 a carefully ordered sequence:
 
 ```
@@ -97,10 +97,10 @@ Several critical early steps deserve attention.
 **Binder thread pool configuration:**
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 510
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 518
 private static final int sMaxBinderThreads = 31;
 // ...
-// line 948
+// line 956
 BinderInternal.setMaxThreads(sMaxBinderThreads);
 ```
 
@@ -111,9 +111,10 @@ simultaneously serves hundreds of client processes.
 **Main looper preparation:**
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 954
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 959
 android.os.Process.setThreadPriority(
         android.os.Process.THREAD_PRIORITY_FOREGROUND);
+MessageQueue.setUseDeliQueue(true);
 Looper.prepareMainLooper();
 Looper.getMainLooper().setSlowLogThresholdMs(
         SLOW_DISPATCH_THRESHOLD_MS, SLOW_DELIVERY_THRESHOLD_MS);
@@ -126,7 +127,7 @@ thresholds help identify performance problems.
 **System context creation:**
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1176
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1175
 private void createSystemContext() {
     ActivityThread activityThread = ActivityThread.systemMain();
     mSystemContext = activityThread.getSystemContext();
@@ -145,7 +146,7 @@ content providers, and the rest of the framework APIs.
 **SystemServiceManager creation:**
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1001
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1009
 mSystemServiceManager = new SystemServiceManager(mSystemContext);
 mSystemServiceManager.setStartInfo(mRuntimeRestart,
         mRuntimeStartElapsedTime, mRuntimeStartUptime);
@@ -173,7 +174,10 @@ frameworks/base/services/
   +-- java/              # SystemServer.java entry point
   +-- core/              # Core services (many sub-packages)
   +-- accessibility/     # AccessibilityManagerService
+  +-- aiseal/            # AiSealSystemService
+  +-- allowlist/         # AllowlistService
   +-- appfunctions/      # AppFunctionManagerService
+  +-- appinteraction/    # AppInteractionManagerService (Android 17 QPR2)
   +-- appprediction/     # AppPredictionManagerService
   +-- appwidget/         # AppWidgetService
   +-- autofill/          # AutofillManagerService
@@ -186,7 +190,8 @@ frameworks/base/services/
   +-- coverage/          # CoverageService
   +-- credentials/       # CredentialManagerService
   +-- devicepolicy/      # DevicePolicyManagerService
-  +-- flags/             # FeatureFlagsService
+  +-- files/             # FileService
+  +-- lskfreset/         # LskfResetManagerService
   +-- midi/              # MidiService
   +-- musicrecognition/  # MusicRecognitionManagerService
   +-- net/               # NetworkStackClient / ConnectivityModuleConnector helpers
@@ -198,6 +203,7 @@ frameworks/base/services/
   +-- searchui/          # SearchUiManagerService
   +-- selectiontoolbar/  # SelectionToolbarManagerService
   +-- serial/            # SerialManagerService (Android 17 wired serial API)
+  +-- signalcollector/   # SignalCollectorService
   +-- smartspace/        # SmartspaceManagerService
   +-- supervision/       # SupervisionService
   +-- systemcaptions/    # SystemCaptionsManagerService
@@ -210,16 +216,17 @@ frameworks/base/services/
   +-- ...                # plus more feature modules
 ```
 
-The `serial/` module is new in Android 17: it hosts `SerialManagerService`,
-the system_server half of the wired Serial API covered in 20.29.
+The `serial/` module hosts `SerialManagerService`, the `system_server` half of
+the wired Serial API covered in 20.29. In Android 17 QPR2, `services/flags/` and
+`FeatureFlagsService` were removed after platform flags moved to `aconfigd`.
 
 ### 20.1.4 The Four Startup Phases
 
 After initialization, `SystemServer.run()` calls four methods in strict
-sequence (lines 1047-1050):
+sequence (lines 1049-1052):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1043
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1045
 // Start services.
 try {
     t.traceBegin("StartServices");
@@ -233,10 +240,10 @@ try {
 ```
 
 After all services are started, the main thread enters `Looper.loop()` at
-line 1097 and never returns:
+line 1096 and never returns:
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1097
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1096
 // Loop forever.
 Looper.loop();
 throw new RuntimeException("Main thread loop unexpectedly exited");
@@ -279,22 +286,22 @@ frameworks/base/services/core/java/com/android/server/SystemService.java
 
 The class is annotated `@SystemApi(client = Client.SYSTEM_SERVER)`, making
 it a stable API surface for system server modules. Its core structure is
-straightforward (lines 72, 337-360):
+straightforward (lines 71, 336-358):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/SystemService.java, line 72
+// frameworks/base/services/core/java/com/android/server/SystemService.java, line 71
 @SystemApi(client = Client.SYSTEM_SERVER)
 public abstract class SystemService {
 
     private final Context mContext;
     private final List<Class<?>> mDependencies;
 
-    // line 337
+    // line 336
     public SystemService(@NonNull Context context) {
         this(context, Collections.emptyList());
     }
 
-    // line 357
+    // line 356
     public SystemService(@NonNull Context context,
                          @NonNull List<Class<?>> dependencies) {
         mContext = context;
@@ -322,10 +329,10 @@ specific test. In production, most services pass an empty list.
 | `onUserStopped(TargetUser)` | User stopped | Final cleanup after process teardown |
 | `onUserCompletedEvent(TargetUser, type)` | After user events complete | Deferred non-urgent processing |
 
-The `onStart()` method is the only abstract method (line 412):
+The `onStart()` method is the only abstract method (line 408):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/SystemService.java, line 412
+// frameworks/base/services/core/java/com/android/server/SystemService.java, line 408
 public abstract void onStart();
 ```
 
@@ -345,16 +352,16 @@ must be dispatched to background threads.
 `SystemService` provides three mechanisms for publishing interfaces:
 
 **1. Binder service** -- accessible by other processes via `ServiceManager`
-(line 633-663):
+(lines 616-647):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/SystemService.java, line 633
+// frameworks/base/services/core/java/com/android/server/SystemService.java, line 616
 protected final void publishBinderService(@NonNull String name,
         @NonNull IBinder service) {
     publishBinderService(name, service, false);
 }
 
-// line 661
+// line 643
 protected final void publishBinderService(String name, IBinder service,
         boolean allowIsolated, int dumpPriority) {
     ServiceManager.addService(name, service, allowIsolated, dumpPriority);
@@ -362,10 +369,10 @@ protected final void publishBinderService(String name, IBinder service,
 ```
 
 **2. Local service** -- accessible only within `system_server` via
-`LocalServices` (line 680-682):
+`LocalServices` (lines 660-662):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/SystemService.java, line 680
+// frameworks/base/services/core/java/com/android/server/SystemService.java, line 660
 protected final <T> void publishLocalService(Class<T> type, T service) {
     LocalServices.addService(type, service);
 }
@@ -384,7 +391,7 @@ is still used by services that predate the `SystemService` framework.
 Boot phases allow services to synchronize their initialization with the
 overall system readiness. Each phase is a numeric constant, and services
 receive them in ascending order. The phases defined in `SystemService.java`
-(lines 80-124):
+(lines 79-129):
 
 | Phase | Value | Constant | Meaning |
 |-------|-------|----------|---------|
@@ -426,11 +433,11 @@ service that needs to start third-party app components should wait until
 
 ### 20.2.5 TargetUser and User Lifecycle
 
-The `TargetUser` inner class (lines 147-246) wraps user information for
+The `TargetUser` inner class (lines 153-250) wraps user information for
 lifecycle callbacks:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/SystemService.java, line 147
+// frameworks/base/services/core/java/com/android/server/SystemService.java, line 153
 public static final class TargetUser {
     private final @UserIdInt int mUserId;
     private final boolean mFull;
@@ -441,12 +448,12 @@ public static final class TargetUser {
 }
 ```
 
-Services can override `isUserSupported(TargetUser)` (line 483) to opt out of
+Services can override `isUserSupported(TargetUser)` (line 468) to opt out of
 lifecycle callbacks for specific user types. For example, a service that
 only works for full users (not profiles) can return `false` for profile
 users, avoiding unnecessary per-user initialization.
 
-The `UserCompletedEventType` (lines 254-326) allows batched notification
+The `UserCompletedEventType` (lines 252-324) allows batched notification
 of completed user events. This is a performance optimization -- services
 that need to react to multiple user events can handle them together in
 `onUserCompletedEvent()` rather than individually.
@@ -454,10 +461,10 @@ that need to react to multiple user events can handle them together in
 ### 20.2.6 The SystemServiceManager
 
 The `SystemServiceManager` (defined in `SystemServiceManager.java`,
-lines 75-138) is the orchestrator:
+lines 79-120) is the orchestrator:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/SystemServiceManager.java, line 75
+// frameworks/base/services/core/java/com/android/server/SystemServiceManager.java, line 79
 public final class SystemServiceManager implements Dumpable {
     private List<SystemService> mServices;
     private Set<String> mServiceClassnames;
@@ -474,10 +481,10 @@ It provides several `startService()` variants:
 3. **From JAR** -- `startServiceFromJar(String, String)` -- for services in
    standalone APEX JARs (like WiFi, Bluetooth, Connectivity)
 
-The JAR-based loading (line 167-173) uses `PathClassLoader`:
+The JAR-based loading (lines 171-177) uses `PathClassLoader`:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/SystemServiceManager.java, line 167
+// frameworks/base/services/core/java/com/android/server/SystemServiceManager.java, line 171
 public SystemService startServiceFromJar(String className, String path) {
     PathClassLoader pathClassLoader =
             SystemServerClassLoaderFactory.getOrCreateClassLoader(
@@ -506,29 +513,30 @@ Listed in start order from `SystemServer.java`:
 | # | Service | Class | Purpose |
 |---|---------|-------|---------|
 | 1 | Watchdog | `Watchdog` | Deadlock detection (started first) |
-| 2 | PlatformCompat | `PlatformCompat` | App compatibility framework |
-| 3 | FileIntegrityService | `FileIntegrityService` | fs-verity support |
-| 4 | Installer | `Installer` | Package installation daemon interface |
-| 5 | DeviceIdentifiersPolicyService | `DeviceIdentifiersPolicyService` | Device ID access policy |
-| 6 | FeatureFlagsService | `FeatureFlagsService` | Runtime flag overrides |
+| 2 | ProtoLogConfigurationServiceImpl | `ProtoLogConfigurationServiceImpl` | ProtoLog group config (`"protolog"` + `"protolog_configuration"`) |
+| 3 | PlatformCompat | `PlatformCompat` | App compatibility framework |
+| 4 | FileIntegrityService | `FileIntegrityService` | fs-verity support |
+| 5 | Installer | `Installer` | Package installation daemon interface |
+| 6 | DeviceIdentifiersPolicyService | `DeviceIdentifiersPolicyService` | Device ID access policy |
 | 7 | UriGrantsManagerService | `UriGrantsManagerService.Lifecycle` | Content URI permission grants |
 | 8 | PowerStatsService | `PowerStatsService` | Rail power data tracking |
-| 9 | AccessCheckingService | `AccessCheckingService` | Permissions and app-ops |
-| 10 | **ActivityTaskManagerService** | `ActivityTaskManagerService.Lifecycle` | Activity/task management |
-| 11 | **ActivityManagerService** | `ActivityManagerService.Lifecycle` | Process lifecycle management |
-| 12 | DataLoaderManagerService | `DataLoaderManagerService` | Incremental data loading |
-| 13 | **PowerManagerService** | `PowerManagerService` | Power state management |
-| 14 | ThermalManagerService | `ThermalManagerService` | Thermal throttling |
-| 15 | RecoverySystemService | `RecoverySystemService.Lifecycle` | OTA and recovery |
-| 16 | LightsService | `LightsService` | LED and backlight control |
-| 17 | **DisplayManagerService** | `DisplayManagerService` | Display management |
-| 18 | DomainVerificationService | `DomainVerificationService` | App link verification |
-| 19 | **PackageManagerService** | `PackageManagerService` | Package/APK management |
-| 20 | UserManagerService | `UserManagerService.LifeCycle` | Multi-user management |
-| 21 | OverlayManagerService | `OverlayManagerService` | Runtime resource overlays |
-| 22 | ResourcesManagerService | `ResourcesManagerService` | Resource package management |
-| 23 | SensorPrivacyService | `SensorPrivacyService` | Camera/mic privacy toggles |
-| 24 | SensorService | `SensorService` | Sensor HAL interface |
+| 9 | PowerAttributionService | `PowerAttributionService` | Wattson eBPF energy attribution (gated by `wattsonOnDevice()`) |
+| 10 | AccessCheckingService | `AccessCheckingService` | Permissions and app-ops |
+| 11 | **ActivityTaskManagerService** | `ActivityTaskManagerService.Lifecycle` | Activity/task management |
+| 12 | **ActivityManagerService** | `ActivityManagerService.Lifecycle` | Process lifecycle management |
+| 13 | DataLoaderManagerService | `DataLoaderManagerService` | Incremental data loading |
+| 14 | **PowerManagerService** | `PowerManagerService` | Power state management |
+| 15 | ThermalManagerService | `ThermalManagerService` | Thermal throttling |
+| 16 | RecoverySystemService | `RecoverySystemService.Lifecycle` | OTA and recovery |
+| 17 | LightsService | `LightsService` | LED and backlight control |
+| 18 | **DisplayManagerService** | `DisplayManagerService` | Display management |
+| 19 | DomainVerificationService | `DomainVerificationService` | App link verification |
+| 20 | **PackageManagerService** | `PackageManagerService` | Package/APK management |
+| 21 | UserManagerService | `UserManagerService.LifeCycle` | Multi-user management |
+| 22 | OverlayManagerService | `OverlayManagerService` | Runtime resource overlays |
+| 23 | ResourcesManagerService | `ResourcesManagerService` | Resource package management |
+| 24 | SensorPrivacyService | `SensorPrivacyService` | Camera/mic privacy toggles |
+| 25 | SensorService | `SensorService` | Sensor HAL interface |
 
 ### 20.3.2 Core Services
 
@@ -549,6 +557,7 @@ still essential. From `startCoreServices()`:
 | 10 | BugreportManagerService | `BugreportManagerService` | Bugreport capture |
 | 11 | GpuService | `GpuService` | GPU driver management |
 | 12 | RemoteProvisioningService | `RemoteProvisioningService` | Remote key provisioning |
+| 13 | SafetyEvaluatorManagerService | `SafetyEvaluatorManagerService` | OEM opt-in safety evaluator host (`config_defaultSafetyEvaluatorService`) |
 
 ### 20.3.3 Other Services (Major Subset)
 
@@ -573,18 +582,24 @@ area:
 | AttestationVerificationService | `AttestationVerificationManagerService` | `security/` | Attestation verification |
 | AdvancedProtectionService | `AdvancedProtectionService.Lifecycle` | `security/advancedprotection/` | Advanced protection mode |
 | CredentialManagerService | `CredentialManagerService` | `credentials/` | Credential management |
+| DataLeakPreventionService | `DataLeakPreventionService.Lifecycle` | `dataleakprevention/` | Data leak prevention policies (gated by `enableDataLeakPrevention()`) |
+| CrossDeviceTrustManagerService | `CrossDeviceTrustManagerService` | `trust/crossdevice/primary/` | Cross-device trust enrollment (gated by `enableCrossDeviceUnlock()`) |
 
 #### Window, Display, and Input
 
 | Service | Class | Source Package | Purpose |
 |---------|-------|---------------|---------|
 | **WindowManagerService** | `WindowManagerService` | `wm/` | Window management and composition |
+| WindowManagerNativeService | `WindowManagerNativeService` | `wm/` | Lightweight `"window_native"` focus listener service for native/Rust daemons (gated by `enableHidApiInputReports()`) |
 | **InputManagerService** | `InputManagerService.Lifecycle` | `input/` | Input event routing |
+| GestureIntentService | `GestureIntentService.Lifecycle` | `gesture/` | Gesture intent detectors and listeners (gated by `enableGestureIntent()` + config) |
+| HidPermissionManagerService | `HidPermissionManagerService.Lifecycle` | `hid/` | HID device permission broker (gated by `hidApi()`) |
 | InputMethodManagerService | `InputMethodManagerService.Lifecycle` | `inputmethod/` | Soft keyboard management |
 | AccessibilityManagerService | `AccessibilityManagerService.Lifecycle` | `accessibility/` | Accessibility features |
 | DeviceStateManagerService | `DeviceStateManagerService` | `devicestate/` | Foldable/posture states |
 | ColorDisplayService | `ColorDisplayService` | `display/color/` | Night light, color correction |
 | UiModeManagerService | `UiModeManagerService` | core | Car/TV/watch mode detection |
+| ClockManagerService | `ClockManagerService.Lifecycle` | `customization/clock/` | System clock customization (gated by `clockManagerService()`) |
 
 #### Networking
 
@@ -668,6 +683,7 @@ area:
 | AppBindingService | `AppBindingService.Lifecycle` | `appbinding/` | System app binding |
 | BackgroundInstallControlService | `BackgroundInstallControlService` | `pm/` | Background install control |
 | GameManagerService | `GameManagerService.Lifecycle` | `app/` | Game mode management |
+| AppInteractionManagerService | `AppInteractionManagerService` | `services/appinteraction/` | App interaction session access control (gated by `appInteractionAccessControlEnabled()`) |
 
 #### Communication
 
@@ -719,7 +735,7 @@ area:
 | Service | Class | Source Package | Purpose |
 |---------|-------|---------------|---------|
 | UsbService | `UsbService.Lifecycle` | `usb/` | USB host/device management |
-| SerialManagerService | `SerialManagerService.Lifecycle` | `serial/` | Android 17 wired serial port API (gated by `enable_wired_serial_api`); see 20.29 |
+| SerialManagerService | `SerialManagerService.Lifecycle` | `serial/` | Android 17 wired serial port API (unconditional in QPR2); see 20.29 |
 | HardwarePropertiesManagerService | `HardwarePropertiesManagerService` | core | CPU/GPU temperatures |
 | ConsumerIrService | `ConsumerIrService` | core | IR blaster |
 | VibratorManagerService | `VibratorManagerService.Lifecycle` | `vibrator/` | Haptic feedback |
@@ -741,8 +757,9 @@ area:
 | AmbientContextManagerService | `AmbientContextManagerService` | `ambientcontext/` | Ambient context detection |
 | WearableSensingManagerService | `WearableSensingManagerService` | `wearable/` | Wearable sensor processing |
 | OnDeviceIntelligenceManagerService | Loaded from APEX | On-device intelligence | On-device AI services |
-| PccSandboxManagerService | `PccSandboxManagerService` | `privatecompute/` | Private Compute Core sandbox management (gated by `enable_pcc_framework_support`) |
-| ContentRestrictionService | `ContentRestrictionService.Lifecycle` | `contentrestriction/` | Content classification/restriction API (gated by `content_restriction_api`) |
+| PccSandboxManagerService | `PccSandboxManagerService` | `privatecompute/` | Private Compute Core sandbox management (unconditional in QPR2) |
+| ContentSafetyManagerService | `ContentSafetyManagerService` | `contentsafety/` | Content safety orchestration (gated by `enableContentsafety()`) |
+| ContentRestrictionService | `ContentRestrictionService.Lifecycle` | `contentrestriction/` | Content classification/restriction API (gated by `android.app.contentsafety.flags.Flags.contentRestrictionApi()`) |
 
 #### System Infrastructure
 
@@ -752,6 +769,10 @@ area:
 | IncidentCompanionService | `IncidentCompanionService` | `incident/` | Incident reporting |
 | StatsCompanion | Loaded from APEX | statsd module | Metrics collection helper |
 | StatsPullAtomService | `StatsPullAtomService` | `stats/` | Pull-based metrics atoms |
+| AnomalyDetectorService | `AnomalyDetectorService` | Profiling APEX | Anomaly detection service (unconditional in QPR2) |
+| SignalCollectorService | `SignalCollectorService` | `services/signalcollector/` | Anomaly signal collection (unconditional in QPR2) |
+| UprobeStatsBridgeService | `UprobeStatsBridgeService` | UprobeStats APEX | User-space probe stats bridge (unconditional in QPR2) |
+| TradeInModeService | `TradeInModeService` | core | Trade-in evaluation mode (non-watch/TV/auto, unconditional in QPR2) |
 | BinaryTransparencyService | `BinaryTransparencyService` | core | Binary integrity verification |
 | PinnerService | `PinnerService` | `pinner/` | Pin critical files in RAM |
 | TracingServiceProxy | `TracingServiceProxy` | `tracing/` | Perfetto trace coordination |
@@ -778,18 +799,21 @@ standalone JAR files:
 ### 20.3.5 Core Server Package Structure
 
 The `frameworks/base/services/core/java/com/android/server/` directory
-contains 107 sub-packages and 75 top-level Java files. Here is the complete
+contains 112 sub-packages and 76 top-level Java files. Here is the complete
 sub-package listing organized by functional domain (a few closely related
 packages that live outside `core/` are noted where they appear):
 
 #### Process and Activity Management
 - `am/` -- ActivityManagerService, process management, broadcast dispatch
-- `wm/` -- WindowManagerService, ActivityTaskManagerService, window policy
+- `wm/` -- WindowManagerService, WindowManagerNativeService, ActivityTaskManagerService, window policy
 - `app/` -- GameManagerService
 - `appbinding/` -- AppBindingService
+- `appfunctions/` -- AppFunctionManagerService helpers (main service lives in `services/appfunctions/`)
 - `apphibernation/` -- AppHibernationService
+- `appinteraction/` -- AppInteractionManagerService helpers (main service lives in `services/appinteraction/`)
 - `appop/` -- AppOpsService (app operation permissions)
 - `appwindowlayout/` -- AppWindowLayoutSettingsService
+- `policy/` -- PhoneWindowManager, WindowManagerPolicy
 
 #### Package Management
 - `pm/` -- PackageManagerService, UserManagerService, Installer
@@ -798,10 +822,11 @@ packages that live outside `core/` are noted where they appear):
 
 #### Security
 - `biometrics/` -- BiometricService, FaceService, FingerprintService
+- `dataleakprevention/` -- DataLeakPreventionService
 - `locksettings/` -- LockSettingsService
 - `permission/` -- PermissionManagerLocal, PermissionBpfMap (AccessCheckingService lives in the separate `services/permission/` module)
-- `security/` -- KeyChain, attestation, advanced protection
-- `trust/` -- TrustManagerService
+- `security/` -- KeyChain, attestation, advanced protection (and `services/core/java/android/security/KeyStoreAuthorization.java`)
+- `trust/` -- TrustManagerService, CrossDeviceTrustManagerService
 - `sensorprivacy/` -- SensorPrivacyService
 - `selinux/` -- SELinux audit logging
 
@@ -812,6 +837,8 @@ packages that live outside `core/` are noted where they appear):
 
 #### Input and Accessibility
 - `input/` -- InputManagerService
+- `gesture/` -- GestureIntentService
+- `hid/` -- HidPermissionManagerService
 - `inputmethod/` -- InputMethodManagerService
 - `accessibility/` -- AccessibilityManagerService
 
@@ -851,6 +878,7 @@ packages that live outside `core/` are noted where they appear):
 #### Content
 - `content/` -- ContentService
 - `contentcapture/` -- ContentCaptureManagerService
+- `contentsafety/` -- ContentSafetyManagerService
 - `search/` -- SearchManagerService
 - `accounts/` -- AccountManagerService
 
@@ -864,19 +892,24 @@ packages that live outside `core/` are noted where they appear):
 - `devicestate/` -- DeviceStateManagerService
 
 #### System Services
-- `flags/` -- aconfig flag declarations only (FeatureFlagsService lives in the separate `services/flags/` module)
+- `adb/` -- AdbService
+- `bitmapoffload/` -- BitmapOffloadService
+- `flags/` -- aconfig flag declarations only (`services/flags/` and `FeatureFlagsService` were removed in Android 17 QPR2)
 - `compat/` -- PlatformCompat
 - `crashrecovery/` -- CrashRecoveryHelper (the engine now lives in the `packages/modules/CrashRecovery/` module)
 - `criticalevents/` -- CriticalEventLog
 - `cpu/` -- CpuMonitorService
 - `gpu/` -- GpuService
 - `incident/` -- IncidentCompanionService
+- `modes/` -- ContextualModeManagerService
+- `personalcontext/` -- PersonalContextManagerService
 - `stats/` -- StatsPullAtomService, StatsBootstrapAtomService (StatsCompanion itself ships in the statsd APEX)
 - `tracing/` -- TracingServiceProxy
 - `logcat/` -- LogcatManagerService
 - `os/` -- BugreportManagerService, SchedulingPolicyService
 - `recoverysystem/` -- RecoverySystemService
 - `resources/` -- ResourcesManagerService
+- `uilatencystats/` -- UiLatencyStatsService
 - `uri/` -- UriGrantsManagerService
 - `utils/` -- Utility classes
 
@@ -889,6 +922,7 @@ packages that live outside `core/` are noted where they appear):
 - `vr/` -- VR mode support
 - `om/` -- OverlayManagerService
 - `wallpaper/` -- WallpaperManagerService
+- `customization/` -- ClockManagerService (`customization/clock/`)
 - `theming/` -- ThemeManagerService
 - `webkit/` -- WebViewUpdateService
 - `sensors/` -- SensorService
@@ -912,7 +946,8 @@ packages that live outside `core/` are noted where they appear):
 - `locales/` -- LocaleManagerService
 - `grammaticalinflection/` -- GrammaticalInflectionService
 - `memory/` -- Memory management
-- `privatecompute/` -- Private compute services
+- `multisensory/` -- MultisensoryService
+- `privatecompute/` -- Private compute services (`PccSandboxManagerService`)
 - `role/` -- Role management helpers
 - `signedconfig/` -- Signed configuration
 - `testharness/` -- Test harness mode
@@ -925,46 +960,67 @@ packages that live outside `core/` are noted where they appear):
 
 ### 20.4.1 startBootstrapServices()
 
-The bootstrap phase (line 1192-1462 of `SystemServer.java`) starts the
+The bootstrap phase (lines 1191-1465 of `SystemServer.java`) starts the
 services that form the critical dependency chain. The exact order is
 significant because of mutual dependencies:
 
 ```mermaid
 graph TD
-    subgraph "startBootstrapServices()"
+    subgraph S1["Stage 1: Runtime, Watchdog & Integrity"]
+        direction LR
         A1["ArtModuleServiceInitializer"] --> A2["Watchdog.start()"]
-        A2 --> A3["ProtoLog init"]
+        A2 --> A3["ProtoLogConfigurationServiceImpl<br/>(protolog + protolog_configuration)"]
         A3 --> A4["PlatformCompat"]
         A4 --> A5["FileIntegrityService"]
-        A5 --> A6["Installer"]
-        A6 --> A7["DeviceIdentifiersPolicyService"]
-        A7 --> A8["FeatureFlagsService"]
-        A8 --> A9["UriGrantsManagerService"]
-        A9 --> A10["PowerStatsService"]
-        A10 --> A11["IStatsService (native)"]
-        A11 --> A12["MemtrackProxyService (native)"]
+    end
+
+    subgraph S2["Stage 2: Installer, Identity & Power Stats"]
+        direction LR
+        A6["Installer"] --> A7["DeviceIdentifiersPolicyService"]
+        A7 --> A8["UriGrantsManagerService"]
+        A8 --> A9["PowerStatsService"]
+        A9 --> A10["PowerAttributionService<br/>(if wattsonOnDevice)"]
+    end
+
+    subgraph S3["Stage 3: Native Metrics & Activity Core"]
+        direction LR
+        A11["IStatsService (native)"] --> A12["MemtrackProxyService (native)"]
         A12 --> A13["AccessCheckingService"]
         A13 --> A14["ActivityTaskManagerService"]
         A14 --> A15["ActivityManagerService"]
-        A15 --> A16["DataLoaderManagerService"]
-        A16 --> A17["IncrementalService (native)"]
+    end
+
+    subgraph S4["Stage 4: Storage, Power & Thermal"]
+        direction LR
+        A16["DataLoaderManagerService"] --> A17["IncrementalService (native)"]
         A17 --> A18["PowerManagerService"]
         A18 --> A19["ThermalManagerService"]
         A19 --> A20["AMS.initPowerManagement()"]
-        A20 --> A21["RecoverySystemService"]
-        A21 --> A22["LightsService"]
+    end
+
+    subgraph S5["Stage 5: Recovery, Display & Domains"]
+        direction LR
+        A21["RecoverySystemService"] --> A22["LightsService"]
         A22 --> A23["DisplayManagerService"]
         A23 --> A24["PHASE_WAIT_FOR_DEFAULT_DISPLAY (100)"]
         A24 --> A25["DomainVerificationService"]
-        A25 --> A26["PackageManagerService"]
-        A26 --> A27["UserManagerService"]
+    end
+
+    subgraph S6["Stage 6: Packages, Users & Watchdog Init"]
+        direction LR
+        A26["PackageManagerService"] --> A27["UserManagerService"]
         A27 --> A28["AMS.setSystemProcess()"]
         A28 --> A29["Watchdog.init()"]
-        A29 --> A30["OverlayManagerService"]
-        A30 --> A31["ResourcesManagerService"]
+    end
+
+    subgraph S7["Stage 7: Overlays, Resources & Sensors"]
+        direction LR
+        A30["OverlayManagerService"] --> A31["ResourcesManagerService"]
         A31 --> A32["SensorPrivacyService"]
         A32 --> A33["SensorService"]
     end
+
+    S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7
 
     style A14 fill:#fdd,stroke:#333
     style A15 fill:#fdd,stroke:#333
@@ -976,23 +1032,23 @@ graph TD
 
 Key dependency relationships in the bootstrap phase:
 
-1. **Watchdog starts first** (line 1208-1210): It must be running before any
+1. **Watchdog starts first** (lines 1207-1210): It must be running before any
    service that might deadlock.
-2. **Installer before PackageManager** (line 1244): `installd` must
+2. **Installer before PackageManager** (line 1246): `installd` must
    create critical directories before PMS scans packages.
-3. **AMS and ATMS together** (line 1290-1303): These two are tightly coupled
+3. **AMS and ATMS together** (lines 1292-1301): These two are tightly coupled
    -- ATMS manages activities/tasks while AMS manages processes.
-4. **PowerManager early** (line 1316): Many services need power management.
-5. **DisplayManager before PMS** (line 1349): Package manager needs
+4. **PowerManager early** (line 1318): Many services need power management.
+5. **DisplayManager before PMS** (line 1352): Package manager needs
    display metrics for density-based resource selection.
-6. **PHASE_WAIT_FOR_DEFAULT_DISPLAY** (line 1355): All services needing
+6. **PHASE_WAIT_FOR_DEFAULT_DISPLAY** (line 1357): All services needing
    display information wait here.
-7. **PackageManager pauses Watchdog** (line 1372-1374): PMS initialization is
+7. **PackageManager pauses Watchdog** (lines 1376-1383): PMS initialization is
    so slow that the Watchdog is explicitly paused.
 
 ### 20.4.2 startCoreServices()
 
-Core services (line 1467-1549) are simpler -- no circular dependencies:
+Core services (lines 1470-1557) are simpler -- no circular dependencies:
 
 ```
 startCoreServices()
@@ -1008,12 +1064,13 @@ startCoreServices()
   +-- BugreportManagerService
   +-- GpuService
   +-- RemoteProvisioningService
+  +-- SafetyEvaluatorManagerService (if config_defaultSafetyEvaluatorService)
   +-- CpuMonitorService (debug builds only)
 ```
 
 ### 20.4.3 startOtherServices()
 
-The `startOtherServices()` method (line 1550-3677) is by far the longest.
+The `startOtherServices()` method (lines 1562-3713) is by far the longest.
 It contains conditional service starts based on device features, form
 factor (phone/watch/TV/auto), and feature flags. The high-level flow:
 
@@ -1181,21 +1238,21 @@ fails to respond within the timeout period (default: 60 seconds), the Watchdog
 kills `system_server`, triggering a runtime restart. This is preferable to
 leaving the device in an unresponsive state.
 
-From the class documentation (line 84-86):
+From the class documentation (lines 86-89):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 84
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 86
 /**
  * This class calls its monitor every minute. Killing this process if they
- * don't return.
+ * don't return
  **/
 public class Watchdog implements Dumpable {
 ```
 
-The Watchdog is a singleton (line 484-490):
+The Watchdog is a singleton (lines 489-495):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 484
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 489
 public static Watchdog getInstance() {
     if (sWatchdog == null) {
         sWatchdog = new Watchdog();
@@ -1209,18 +1266,18 @@ public static Watchdog getInstance() {
 The default timeout is 60 seconds. A 10-second alternative exists. It is selected
 only by manually flipping the hard-coded `DB` constant in the source. The
 constant is `false` in the tree. The alternative is not tied to
-debuggable/userdebug builds (line 101):
+debuggable/userdebug builds (line 103):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 101
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 103
 private static final long DEFAULT_TIMEOUT = DB ? 10 * 1000 : 60 * 1000;
 ```
 
 The pre-watchdog timeout ratio divides the full timeout into check intervals
-(line 107):
+(line 109):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 107
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 109
 private static final int PRE_WATCHDOG_TIMEOUT_RATIO = 4;
 ```
 
@@ -1231,10 +1288,10 @@ kills the process.
 
 ### 20.5.3 Completion States
 
-The Watchdog defines four states (lines 114-117):
+The Watchdog defines four states (lines 116-119):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 114
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 116
 static final int COMPLETED = 0;
 static final int WAITING = 1;
 static final int WAITED_UNTIL_PRE_WATCHDOG = 2;
@@ -1254,12 +1311,12 @@ stateDiagram-v2
 
 ### 20.5.4 HandlerChecker
 
-The core monitoring mechanism is the `HandlerChecker` inner class (line
-263-436). Each `HandlerChecker` is associated with a Handler (and therefore
+The core monitoring mechanism is the `HandlerChecker` inner class (lines
+268-445). Each `HandlerChecker` is associated with a Handler (and therefore
 a specific thread's Looper):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 263
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 268
 public static class HandlerChecker implements Runnable {
     private final Handler mHandler;
     private final String mName;
@@ -1282,10 +1339,10 @@ The check mechanism works as follows:
    slow message), the `Runnable` never executes, and `mCompleted` remains
    `false`.
 
-The `run()` method (lines 373-390):
+The `run()` method (lines 378-395):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 373
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 378
 @Override
 public void run() {
     final int size = mMonitors.size();
@@ -1303,7 +1360,7 @@ public void run() {
 }
 ```
 
-There is an important optimization (line 311-321). The HandlerChecker skips
+There is an important optimization (lines 316-326). The HandlerChecker skips
 posting if the checker has no registered monitors *and* the target looper is
 currently polling (idle). It also skips posting if the checker is paused. An
 idle looper means the thread is not blocked, so there is no need to waste time
@@ -1312,11 +1369,11 @@ because the monitors themselves still need to run.
 
 ### 20.5.5 Monitored Threads
 
-The Watchdog constructor (line 492-549) registers checkers for all
+The Watchdog constructor (lines 497-554) registers checkers for all
 critical system_server threads:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 492
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 497
 private Watchdog() {
     mThread = new Thread(this::run, "watchdog");
 
@@ -1368,10 +1425,10 @@ The seven monitored worker threads plus the monitor thread total eight checkers.
 ### 20.5.6 The Monitor Interface
 
 Services that hold critical locks should implement `Watchdog.Monitor`
-(line 460-462):
+(lines 465-467):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 460
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 465
 public interface Monitor {
     void monitor();
 }
@@ -1381,11 +1438,11 @@ The `monitor()` method should attempt to acquire the service's lock and
 return. If the lock is held by a deadlocked thread, `monitor()` will block,
 and the Watchdog will detect the deadlock.
 
-The `BinderThreadMonitor` (line 453-458) checks that at least one Binder
+The `BinderThreadMonitor` (lines 458-463) checks that at least one Binder
 thread is available:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 453
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 458
 private static final class BinderThreadMonitor implements Watchdog.Monitor {
     @Override
     public void monitor() {
@@ -1399,10 +1456,10 @@ monitor will trigger the Watchdog.
 
 ### 20.5.7 The Watchdog Run Loop
 
-The main Watchdog loop (line 858-900+) runs continuously:
+The main Watchdog loop (lines 863-910+) runs continuously:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 858
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 863
 private void run() {
     boolean preWatchdogTriggered = false;
     // ...
@@ -1468,10 +1525,10 @@ When the Watchdog detects an OVERDUE state:
    Then init restarts the zygote service. That restart tears down
    and respawns the entire Java runtime.
 
-The native processes of interest (lines 126-148):
+The native processes of interest (lines 128-150):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 126
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 128
 public static final String[] NATIVE_STACKS_OF_INTEREST = new String[] {
     "/system/bin/audioserver",
     "/system/bin/cameraserver",
@@ -1500,11 +1557,11 @@ public static final String[] NATIVE_STACKS_OF_INTEREST = new String[] {
 ### 20.5.9 Watchdog Pause Mechanism
 
 For known long-running operations, the Watchdog provides pause/resume
-APIs. For example, PackageManagerService initialization (line 1364-1370
+APIs. For example, PackageManagerService initialization (lines 1375-1384
 in SystemServer.java):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1364
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1375
 try {
     Watchdog.getInstance().pauseWatchingCurrentThread("packagemanagermain");
     mPackageManagerService = PackageManagerService.main(
@@ -1515,10 +1572,10 @@ try {
 }
 ```
 
-Similarly, DEX optimization pauses the Watchdog (line 1972-1978):
+Similarly, DEX optimization pauses the Watchdog (lines 2041-2048):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1972
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 2041
 try {
     Watchdog.getInstance().pauseWatchingCurrentThread("dexopt");
     mPackageManagerService.updatePackagesIfNeeded();
@@ -1535,10 +1592,10 @@ resumes when the counter reaches zero.
 
 ### 20.5.10 Timeout History and Loop Breaking
 
-The Watchdog tracks timeout history to detect crash loops (line 120-123):
+The Watchdog tracks timeout history to detect crash loops (lines 122-125):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 120
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 122
 private static final String TIMEOUT_HISTORY_FILE =
         "/data/system/watchdog-timeout-history.txt";
 private static final String PROP_FATAL_LOOP_COUNT =
@@ -1640,10 +1697,11 @@ holding its internal lock.
 - **Priority**: `THREAD_PRIORITY_FOREGROUND` (-2)
 - **Purpose**: Runs the main message loop; receives all `SystemService`
   lifecycle callbacks
-- **Initialized at**: `SystemServer.run()` line 937
+- **Initialized at**: `SystemServer.run()` line 962
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 937
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 961
+MessageQueue.setUseDeliQueue(true);
 Looper.prepareMainLooper();
 ```
 
@@ -1832,15 +1890,19 @@ a monitor lock). It lives in
 `frameworks/base/core/java/android/os/CombinedDeliMessageQueue/MessageQueue.java`
 together with `frameworks/base/core/java/android/os/MessageStack.java`.
 The legacy variant sits under
-`frameworks/base/core/java/android/os/LegacyMessageQueue/`.
+`frameworks/base/core/java/android/os/LegacyMessageQueue/`. In Android 17
+QPR2, `SystemServer.run()` calls `MessageQueue.setUseDeliQueue(true)` at
+line 961 before preparing the main looper. When the build uses the
+`CombinedDeliMessageQueue` variant, that call enables DeliQueue on the
+`system_server` process.
 
 ### 20.6.6 Binder Threads
 
 In addition to the named threads, `system_server` maintains a pool of
-up to 31 Binder threads (line 493 of SystemServer.java):
+up to 31 Binder threads (line 518 of SystemServer.java):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 493
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 518
 private static final int sMaxBinderThreads = 31;
 ```
 
@@ -1868,24 +1930,50 @@ When implementing a system service, choosing the right thread is critical:
 ### 20.6.8 SystemServerInitThreadPool
 
 During boot, `system_server` uses a temporary thread pool for parallel
-initialization (line 944):
+initialization (line 969):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 944
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 969
 SystemServerInitThreadPool.start();
 ```
 
 This pool allows multiple independent initialization tasks to run
 concurrently, reducing boot time. Examples include:
 
-- `SystemConfig.getInstance()` (line 1156)
-- Secondary Zygote preloading (line 1581)
-- Sensor manager service startup (line 1743)
-- HIDL services startup (line 1750)
-- WebView preparation (line 3420)
+- `SystemConfig.getInstance()` (line 1171)
+- Secondary Zygote preloading (line 1603)
+- Sensor manager service startup (line 1800)
+- HIDL services startup (line 1807)
+- WebView preparation (line 3469)
 
 The pool is shut down after initialization completes and is not used
 during normal operation.
+
+### 20.6.9 LooperDoctor Stall Monitoring
+
+Android 17 QPR2 adds `LooperDoctor`
+(`frameworks/base/core/java/android/os/LooperDoctor.java`) to catch handler
+thread stalls and queue bloat before a Watchdog timeout occurs. When
+`android.os.Flags.messageQueueMonitoringEnabled()`
+(`message_queue_monitoring_enabled`) is set, `LooperDoctor.install(thread)`
+attaches a shared monitor to key `system_server` handler threads:
+
+- `FgThread` (`frameworks/base/core/java/com/android/server/FgThread.java:54`)
+- `IoThread` (`frameworks/base/services/core/java/com/android/server/IoThread.java:45`)
+- `UiThread` (`frameworks/base/services/core/java/com/android/server/UiThread.java:55`)
+- `PackageManagerService` background and package-handler threads
+  (`frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java:1874, 1922`)
+- `AppSchedulingModuleThread` and `AppSchedulingModuleIoThread`
+  (`frameworks/base/apex/jobscheduler/service/java/com/android/server/AppSchedulingModuleThread.java:84`,
+  `AppSchedulingModuleIoThread.java:86`)
+
+`LooperDoctor` uses a single demand-driven `LooperDoctorThread` and lock-free
+`VarHandle` / `LockSupport` wakeups to avoid priority inversions. It checks
+three default thresholds (`LooperDoctor.java:100-103`): messages delayed past
+5,000 ms (`LateMessage`) and queues exceeding 1,000 items (`QueueLength`). It
+also flags handlers running past 500 ms (`LateHandler`). When triggered (throttled
+to once every six hours per `LooperDoctor` instance), it emits Perfetto
+triggers and captures the thread call stack without dumping log spam.
 
 ---
 
@@ -1903,10 +1991,10 @@ single monolithic service, but were split to separate process management
 - `frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java`
 - `frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java`
 
-The startup sequence in `startBootstrapServices()` (lines 1274-1283):
+The startup sequence in `startBootstrapServices()` (lines 1292-1300):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1274
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1292
 t.traceBegin("StartActivityManager");
 ActivityTaskManagerService atm = mSystemServiceManager.startService(
         ActivityTaskManagerService.Lifecycle.class).getService();
@@ -1942,10 +2030,10 @@ Key observations:
 - Activity transitions
 
 Later in `startBootstrapServices()`, critical cross-references are
-established (lines 1406-1418):
+established (lines 1420-1431):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1406
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1420
 t.traceBegin("SetSystemProcess");
 mActivityManagerService.setSystemProcess();
 t.traceEnd();
@@ -1970,10 +2058,10 @@ one of the most complex services in Android.
 
 **Source:** `frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java`
 
-WMS starts in `startOtherServices()` (lines 1722-1730):
+WMS starts in `startOtherServices()` (lines 1779-1787):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1722
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1779
 t.traceBegin("StartWindowManagerService");
 mSystemServiceManager.startBootPhase(t,
         SystemService.PHASE_WAIT_FOR_SENSOR_SERVICE);
@@ -1997,19 +2085,27 @@ because its dump output is essential for debugging display issues.
 After WMS starts, several critical callbacks fire:
 
 ```java
-// line 1733
+// line 1790
 mActivityManagerService.setWindowManager(wm);
 
-// line 1737
+// line 1794
 wm.onInitReady();
 
-// line 1758
+// line 1815
 inputManager.setWindowManagerCallbacks(wm.getInputManagerCallback());
 inputManager.start();
 
-// line 1763
+// line 1821
 mDisplayManagerService.windowManagerAndInputReady();
 ```
+
+In Android 17 QPR2, `WindowManagerService` also hosts `WindowManagerNativeService`
+(`frameworks/base/services/core/java/com/android/server/wm/WindowManagerNativeService.java`).
+When `com.android.hardware.input.Flags.enableHidApiInputReports()` is on,
+`WindowManagerService.systemReady()` (lines 6176-6181) registers it as a
+standalone `"window_native"` Binder service. That lets native and Rust daemons
+observe focus changes via `IWindowManagerNative` and `IFocusListener` without
+depending on the full `IWindowManager` interface.
 
 This dance of cross-references is why WMS, AMS, InputManager, and
 DisplayManager are all in the bootstrap/early-other phase -- they cannot
@@ -2023,10 +2119,10 @@ its initialization is one of the longest operations during boot.
 
 **Source:** `frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java`
 
-PMS starts in `startBootstrapServices()` (lines 1362-1374):
+PMS starts in `startBootstrapServices()` (lines 1375-1386):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1362
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1375
 t.traceBegin("StartPackageManagerService");
 try {
     Watchdog.getInstance().pauseWatchingCurrentThread("packagemanagermain");
@@ -2059,7 +2155,7 @@ display power, doze mode, battery saver, and shutdown.
 **Source:** `frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java`
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1300
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1318
 t.traceBegin("StartPowerManager");
 mPowerManagerService = mSystemServiceManager.startService(
         PowerManagerService.class);
@@ -2071,7 +2167,7 @@ wake locks during initialization. After AMS starts, power management
 is fully initialized:
 
 ```java
-// line 1310
+// line 1328
 t.traceBegin("InitPowerManagement");
 mActivityManagerService.initPowerManagement();
 t.traceEnd();
@@ -2085,7 +2181,7 @@ notification policies, and interactions with the status bar.
 **Source:** `frameworks/base/services/core/java/com/android/server/notification/NotificationManagerService.java`
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 2341
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 2402
 t.traceBegin("StartNotificationManager");
 mSystemServiceManager.startService(NotificationManagerService.class);
 SystemNotificationChannels.removeDeprecated(context);
@@ -2106,7 +2202,7 @@ power state, and display adapters.
 **Source:** `frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java`
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1339
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1352
 t.traceBegin("StartDisplayManager");
 mDisplayManagerService = mSystemServiceManager.startService(
         DisplayManagerService.class);
@@ -2116,7 +2212,7 @@ The critical PHASE_WAIT_FOR_DEFAULT_DISPLAY (100) boot phase follows
 immediately:
 
 ```java
-// line 1344
+// line 1357
 t.traceBegin("WaitForDisplay");
 mSystemServiceManager.startBootPhase(t,
         SystemService.PHASE_WAIT_FOR_DEFAULT_DISPLAY);
@@ -2235,15 +2331,15 @@ Common patterns:
 ### 20.8.5 The SystemServer Dumper
 
 SystemServer registers a special `system_server_dumper` Binder service
-(line 974) that acts as a central dump coordinator:
+(line 1005) that acts as a central dump coordinator:
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 974
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1005
 ServiceManager.addService("system_server_dumper", mDumper);
 mDumper.addDumpable(this);
 ```
 
-The `SystemServerDumper` (lines 759-834) accepts `Dumpable` objects and
+The `SystemServerDumper` (lines 783-858) accepts `Dumpable` objects and
 provides a unified interface for dumping their state:
 
 ```bash
@@ -2265,10 +2361,10 @@ specific Binder service.
 ### 20.9.1 The reportWtf Pattern
 
 Throughout `SystemServer.java`, failed service starts are caught with
-a consistent pattern (line 1095-1098):
+a consistent pattern (lines 1110-1113):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1095
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1110
 private void reportWtf(String msg, Throwable e) {
     Slog.w(TAG, "***********************************************");
     Slog.wtf(TAG, "BOOT FAILURE " + msg, e);
@@ -2283,17 +2379,17 @@ failures are caught and reported with `reportWtf()` rather than crashing
 ### 20.9.2 Early WTF Handling
 
 Before AMS is fully initialized, WTFs cannot be immediately processed
-(there is no dropbox yet). `SystemServer` buffers them (lines 1015-1016):
+(there is no dropbox yet). `SystemServer` buffers them (line 1041):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1016
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1041
 RuntimeInit.setDefaultApplicationWtfHandler(SystemServer::handleEarlySystemWtf);
 ```
 
-Later, after AMS is ready, pending WTFs are flushed (lines 3224-3230):
+Later, after AMS is ready, pending WTFs are flushed (lines 3277-3282):
 
 ```java
-// line 3225
+// line 3277
 synchronized (SystemService.class) {
     if (sPendingWtfs != null) {
         mActivityManagerService.schedulePendingSystemServerWtfs(sPendingWtfs);
@@ -2305,10 +2401,10 @@ synchronized (SystemService.class) {
 ### 20.9.3 Pending Shutdown Check
 
 Before starting services, `SystemServer` checks if a shutdown was pending
-from a previous session (lines 1100-1150):
+from a previous session (lines 1115-1165):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1100
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1115
 private void performPendingShutdown() {
     final String shutdownAction = SystemProperties.get(
             ShutdownThread.SHUTDOWN_ACTION_PROPERTY, "");
@@ -2326,10 +2422,10 @@ completed before normal boot continues.
 
 ### 20.9.4 Safe Mode
 
-Safe mode is detected after WindowManagerService starts (line 1851):
+Safe mode is detected after WindowManagerService starts (line 1925):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1851
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1925
 final boolean safeMode = wm.detectSafeMode();
 if (safeMode) {
     Settings.Global.putInt(context.getContentResolver(),
@@ -2347,10 +2443,10 @@ In safe mode:
 ### 20.9.5 FD Leak Detection
 
 On debug builds, `SystemServer` spawns a thread to monitor file descriptor
-usage (line 642-695):
+usage (lines 666-719):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 642
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 666
 private static void spawnFdLeakCheckThread() {
     final int enableThreshold = SystemProperties.getInt(
             SYSPROP_FDTRACK_ENABLE_THRESHOLD, 1600);
@@ -2368,10 +2464,10 @@ when the process runs out of file descriptors.
 
 ### 20.9.6 CriticalEventLog
 
-After all services start, a critical event is logged (line 1038):
+After all services start, a critical event is logged (line 1056):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1038
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1056
 CriticalEventLog.getInstance().logSystemServerStarted();
 ```
 
@@ -2392,21 +2488,21 @@ action (such as entering recovery mode or disabling problematic apps).
 independent init tasks concurrently:
 
 ```java
-// line 944
+// line 969
 SystemServerInitThreadPool.start();
 
-// line 1156 - SystemConfig loading
+// line 1171 - SystemConfig loading
 SystemServerInitThreadPool.submit(SystemConfig::getInstance, ...);
 
-// line 1581 - Secondary Zygote preload
+// line 1603 - Secondary Zygote preload
 mZygotePreload = SystemServerInitThreadPool.submit(() -> { ... });
 
-// line 1743 - Sensor manager
+// line 1800 - Sensor manager
 SystemServerInitThreadPool.submit(() -> {
     startISensorManagerService();
 });
 
-// line 1750 - HIDL services
+// line 1807 - HIDL services
 SystemServerInitThreadPool.submit(() -> {
     startHidlServices();
 });
@@ -2422,7 +2518,7 @@ for lazy initialization.
 **4. Boot time tracking**: Timing information is tracked and reported:
 
 ```java
-// line 1049
+// line 1067
 if (!mRuntimeRestart && !isFirstBootOrUpgrade()) {
     final long uptimeMillis = SystemClock.elapsedRealtime();
     // ...
@@ -2438,10 +2534,10 @@ A WTF is logged if boot takes longer than 60 seconds.
 
 ### 20.10.2 Memory Optimization
 
-Early in `run()`, `system_server` clears its growth limit (line 911):
+Early in `run()`, `system_server` clears its growth limit (line 935):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 911
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 935
 VMRuntime.getRuntime().clearGrowthLimit();
 ```
 
@@ -2456,7 +2552,7 @@ Several optimizations ensure Binder IPC performance:
 **Background scheduling disabled:**
 
 ```java
-// line 929
+// line 953
 BinderInternal.disableBackgroundScheduling(true);
 ```
 
@@ -2466,7 +2562,7 @@ foreground priority, preventing starvation.
 **Blocking call warnings:**
 
 ```java
-// line 880
+// line 904
 Binder.setWarnOnBlocking(true);
 ```
 
@@ -2477,7 +2573,7 @@ logs warnings when they occur.
 **Transaction callback:**
 
 ```java
-// line 1062
+// line 1080
 Binder.setTransactionCallback(new IBinderCallback() {
     @Override
     public void onTransactionError(int pid, int code, int flags, int err) {
@@ -2533,7 +2629,7 @@ The `SystemServiceManager.startServiceFromJar()` method creates a
 `PathClassLoader` for each standalone JAR:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/SystemServiceManager.java, line 167
+// frameworks/base/services/core/java/com/android/server/SystemServiceManager.java, line 171
 public SystemService startServiceFromJar(String className, String path) {
     PathClassLoader pathClassLoader =
             SystemServerClassLoaderFactory.getOrCreateClassLoader(
@@ -2564,7 +2660,7 @@ mechanism.
 Example from WiFi:
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 2256
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 2282
 t.traceBegin("StartWifi");
 mSystemServiceManager.startServiceFromJar(
         WIFI_SERVICE_CLASS, WIFI_APEX_SERVICE_JAR_PATH);
@@ -2572,7 +2668,7 @@ mSystemServiceManager.startServiceFromJar(
 
 Where:
 ```java
-// line 434
+// line 454
 private static final String WIFI_APEX_SERVICE_JAR_PATH =
         "/apex/com.android.wifi/javalib/service-wifi.jar";
 private static final String WIFI_SERVICE_CLASS =
@@ -2604,10 +2700,10 @@ Here is the complete mapping of APEX paths used in `SystemServer.java`:
 ### 20.12.1 Device-Specific Services
 
 After the standard services start, `SystemServer` loads OEM-specific
-services from a resource array (lines 3232-3244):
+services from a resource array (lines 3327-3339):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 3232
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 3327
 t.traceBegin("StartDeviceSpecificServices");
 final String[] classes = mSystemContext.getResources().getStringArray(
         R.array.config_deviceSpecificSystemServices);
@@ -2654,7 +2750,7 @@ the `PRODUCT_SYSTEM_SERVER_JARS` classpath.
 Automotive (Android Automotive OS) devices start:
 
 ```java
-// line 3432
+// line 3481
 t.traceBegin("StartCarServiceHelperService");
 final SystemService cshs = mSystemServiceManager
         .startService(CAR_SERVICE_HELPER_SERVICE_CLASS);
@@ -2682,8 +2778,8 @@ TV devices get additional media services:
 Embedded/IoT devices running Android Things:
 
 ```java
-// line 2941
-if (RoSystemFeatures.hasFeatureEmbedded(context)) {
+// line 3017
+if (mPackageManager.hasSystemFeature(PackageManager.FEATURE_EMBEDDED)) {
     t.traceBegin("StartIoTSystemService");
     mSystemServiceManager.startService(IOT_SERVICE_CLASS);
     t.traceEnd();
@@ -2699,10 +2795,10 @@ if (RoSystemFeatures.hasFeatureEmbedded(context)) {
 All services are now running, and the boot phases up to
 `PHASE_THIRD_PARTY_APPS_CAN_START` have run. The very last step of
 `startOtherServices()` before the main loop is to launch SystemUI
-(lines 3655-3661):
+(lines 3704-3710):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 3655
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 3704
 t.traceBegin("StartSystemUI");
 try {
     startSystemUi(context, windowManagerF);
@@ -2722,10 +2818,10 @@ The final boot phase is not dispatched by `SystemServer` itself. It is
 dispatched much later, by `ActivityManagerService.finishBooting()` once
 the boot has actually completed
 (`frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java`,
-line 5967):
+line 6404):
 
 ```java
-// frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java, line 5967
+// frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java, line 6404
 mSystemServiceManager.startBootPhase(t, SystemService.PHASE_BOOT_COMPLETED);
 ```
 
@@ -2739,15 +2835,15 @@ now:
 
 ### 20.13.3 The Infinite Loop
 
-Finally, the main thread enters the event loop (line 1081):
+Finally, the main thread enters the event loop (line 1096):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1081
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1096
 Looper.loop();
 throw new RuntimeException("Main thread loop unexpectedly exited");
 ```
 
-The `RuntimeException` on line 1082 is a safety net -- `Looper.loop()`
+The `RuntimeException` on line 1097 is a safety net -- `Looper.loop()`
 should never return. If it does, something is catastrophically wrong.
 
 From this point forward, all work in `system_server` happens through:
@@ -3013,10 +3109,10 @@ at all.
 ### 20.16.2 Updating the Watchdog Timeout
 
 After all services are started, the Watchdog timeout is updated from
-system settings (line 1053):
+system settings (line 1055):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1053
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1055
 updateWatchdogTimeout(t);
 ```
 
@@ -3025,7 +3121,7 @@ This call registers a `SettingsObserver` that watches for changes to
 adjusted dynamically by the server-side configuration system:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 615
+// frameworks/base/services/core/java/com/android/server/Watchdog.java, line 622
 void updateWatchdogTimeout(long timeoutMillis) {
     if (!DB && !Build.IS_USERDEBUG
             && timeoutMillis
@@ -3153,7 +3249,7 @@ asynchronous message passing instead.
 `system_server` has special heap configuration compared to regular apps:
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 911
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 935
 VMRuntime.getRuntime().clearGrowthLimit();
 ```
 
@@ -3171,10 +3267,10 @@ Regular apps typically have:
 ### 20.18.2 Shared Memory Optimization
 
 Early in `run()`, `system_server` initializes a shared memory region
-(lines 1021-1022):
+(lines 995-996):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1021
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 995
 ApplicationSharedMemory instance = ApplicationSharedMemory.create();
 ApplicationSharedMemory.setInstance(instance);
 ```
@@ -3206,10 +3302,10 @@ virtual memory size would suggest.
 3. **GC during PMS init**: PackageManagerService allocates heavily
    during package scanning. The ArtModuleServiceInitializer is loaded
    early (before PMS) specifically to avoid the class linker competing
-   with GC (as noted in the code comment at line 1182-1186):
+   with GC (as noted in the code comment at lines 1195-1201):
 
 ```java
-// line 1180
+// line 1195
 // This needs to happen before DexUseManagerLocal init. We do it
 // here to avoid colliding with a GC. ArtModuleServiceInitializer
 // is a class from a separate dex file "service-art.jar", so
@@ -3225,7 +3321,7 @@ virtual memory size would suggest.
 
 The `SystemServerInitThreadPool` provides a temporary thread pool
 specifically for parallelizing initialization work during boot. It is
-started early (line 944) and shut down after initialization completes.
+started early (line 969) and shut down after initialization completes.
 
 **Source:** `frameworks/base/services/core/java/com/android/server/SystemServerInitThreadPool.java`
 
@@ -3234,11 +3330,11 @@ started early (line 944) and shut down after initialization completes.
 Tasks are submitted as lambdas with descriptive names:
 
 ```java
-// SystemConfig loading - line 1156
+// SystemConfig loading - line 1171
 SystemServerInitThreadPool.submit(
         SystemConfig::getInstance, "ReadingSystemConfig");
 
-// Secondary Zygote preload - line 1581
+// Secondary Zygote preload - line 1603
 mZygotePreload = SystemServerInitThreadPool.submit(() -> {
     String[] abis32 = Build.SUPPORTED_32_BIT_ABIS;
     if (abis32.length > 0
@@ -3247,17 +3343,17 @@ mZygotePreload = SystemServerInitThreadPool.submit(() -> {
     }
 }, "SecondaryZygotePreload");
 
-// Native sensor manager - line 1743
+// Native sensor manager - line 1800
 SystemServerInitThreadPool.submit(() -> {
     startISensorManagerService();
 }, "StartISensorManagerService");
 
-// HIDL services - line 1750
+// HIDL services - line 1807
 SystemServerInitThreadPool.submit(() -> {
     startHidlServices();
 }, "StartHidlServices");
 
-// WebView preparation - line 3420
+// WebView preparation - line 3469
 webviewPrep = SystemServerInitThreadPool.submit(() -> {
     ConcurrentUtils.waitForFutureNoInterrupt(
             mZygotePreload, "Zygote preload");
@@ -3284,7 +3380,7 @@ if (webviewPrep != null) {
 
 ### 20.19.4 Dumping State
 
-The pool is registered as a dumpable (line 945):
+The pool is registered as a dumpable (line 970):
 
 ```java
 mDumper.addDumpable(SystemServerInitThreadPool.getInstance());
@@ -3300,10 +3396,10 @@ have completed during boot.
 ### 20.20.1 Transaction Callbacks
 
 After all services start, `system_server` installs a Binder transaction
-callback (lines 1062-1067):
+callback (lines 1080-1085):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 1062
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1080
 Binder.setTransactionCallback(new IBinderCallback() {
     @Override
     public void onTransactionError(int pid, int code, int flags, int err) {
@@ -3322,18 +3418,16 @@ requeuing the transaction).
 ### 20.20.2 Post-GC Memory Metrics
 
 `system_server` also registers a post-GC callback for memory monitoring
-(lines 1071-1078):
+(lines 1089-1093); in Android 17 QPR2, both feature-flag checks were
+removed so registration is unconditional:
 
 ```java
-// line 1071
-if (android.app.Flags.reportPostgcMemoryMetrics()
-        && com.android.libcore.readonly.Flags.postCleanupApis()) {
-    VMRuntime.addPostCleanupCallback(new Runnable() {
-        @Override public void run() {
-            MetricsLoggerWrapper.logPostGcMemorySnapshot();
-        }
-    });
-}
+// line 1089
+VMRuntime.addPostCleanupCallback(new Runnable() {
+    @Override public void run() {
+        MetricsLoggerWrapper.logPostGcMemorySnapshot();
+    }
+});
 ```
 
 This collects memory metrics after each GC cycle, providing insights
@@ -3346,61 +3440,69 @@ into the long-term memory behavior of `system_server`.
 ### 20.21.1 Flag-Gated Service Starts
 
 Many service starts in modern AOSP are gated by feature flags. This
-allows services to be enabled/disabled without code changes:
+allows services to be enabled or disabled without code changes:
 
 ```java
-// Example: IntrusionDetectionService (line 1842)
-if (!isWatch && !isTv && !isAutomotive
-        && android.security.Flags.aflApi()) {
-    t.traceBegin("StartIntrusionDetectionService");
-    mSystemServiceManager.startService(IntrusionDetectionService.class);
+// Example: DataLeakPreventionService (line 1720)
+if (android.app.dataleakprevention.flags.Flags.enableDataLeakPrevention()) {
+    t.traceBegin("StartDataLeakPreventionService");
+    mSystemServiceManager.startService(DataLeakPreventionService.Lifecycle.class);
     t.traceEnd();
 }
 
-// Example: TradeInModeService (line 1873)
-if (!isWatch && !isTv && !isAutomotive && enableTradeInMode()) {
-    t.traceBegin("StartTradeInModeService");
-    mSystemServiceManager.startService(TradeInModeService.class);
+// Example: AppInteractionManagerService (line 1874)
+if (appInteractionAccessControlEnabled()) {
+    t.traceBegin("StartAppInteractionManager");
+    mSystemServiceManager.startService(AppInteractionManagerService.class);
     t.traceEnd();
 }
 
-// Example: the Android 17 wired Serial API (line 2551), gated by
-// the android.hardware.serial.flags.enable_wired_serial_api flag
-if (android.hardware.serial.flags.Flags.enableWiredSerialApi()) {
-    t.traceBegin("StartSerialManagerService");
-    mSystemServiceManager.startService(SerialManagerService.Lifecycle.class);
-    t.traceEnd();
+// Example: ContentSafetyManagerService (line 2151)
+if (android.app.contentsafety.flags.Flags.enableContentsafety()) {
+    startContentSafetyManagerService(t);
 }
 
-// Example: ContentRestrictionService (line 3142)
-if (android.app.contentrestriction.flags.Flags.contentRestrictionApi()) {
+// Example: ContentRestrictionService (line 3194)
+if (android.app.contentsafety.flags.Flags.contentRestrictionApi()) {
     t.traceBegin("StartContentRestrictionService");
     mSystemServiceManager.startService(ContentRestrictionService.Lifecycle.class);
     t.traceEnd();
 }
 ```
 
-Some services that earlier releases gated behind a flag have since
-graduated. In Android 17 `AdvancedProtectionService` (line 1867) is
-gated only by form factor (`!isWatch && !isTv && !isAutomotive`). It no
-longer requires the `android.security.Flags.aapmApi()` check that it
-carried while the API was stabilizing.
+Several services that earlier releases gated behind flags have graduated.
+In Android 17, `AdvancedProtectionService` (line 1896) and
+`IntrusionDetectionService` (line 1868) are gated only by form factor
+(`!isWatch && !isTv && !isAutomotive`). In Android 17 QPR2, six more
+services drop their launch-flag guards and start unconditionally when
+configured. Those services are `PccSandboxManagerService` (line 1886),
+`TradeInModeService` (line 1902), `SerialManagerService` (line 2593),
+`AnomalyDetectorService` (line 3100), `SignalCollectorService` (line 3108),
+and `UprobeStatsBridgeService` (line 3117).
 
-### 20.21.2 FeatureFlagsService
+### 20.21.2 FeatureFlagsService Removal and ProtoLog Dual-Registration
 
-The `FeatureFlagsService` is started in the bootstrap phase (line 1256):
+Earlier Android releases started `com.android.server.flags.FeatureFlagsService`
+in `startBootstrapServices()` to distribute runtime flag overrides. In
+Android 17 QPR2, after platform flags migrated to `aconfigd`
+(`ConfigInfrastructure`), `SystemServer.java` removes `FeatureFlagsService`
+and deletes the `frameworks/base/services/flags/` module.
+
+At the top of `startBootstrapServices()`, `ProtoLogConfigurationServiceImpl`
+now receives `mSystemContext` and registers under both `Context.PROTOLOG_SERVICE`
+(`"protolog"`) and `Context.PROTOLOG_CONFIGURATION_SERVICE`
+(`"protolog_configuration"`, lines 1214-1220):
 
 ```java
-// line 1256
-t.traceBegin("StartFeatureFlagsService");
-mSystemServiceManager.startService(FeatureFlagsService.class);
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1214
+t.traceBegin("StartProtoLogConfigurationService");
+final var protoLogService = new ProtoLogConfigurationServiceImpl(mSystemContext);
+ServiceManager.addService(
+        Context.PROTOLOG_SERVICE, protoLogService);
+ServiceManager.addService(
+        Context.PROTOLOG_CONFIGURATION_SERVICE, protoLogService);
 t.traceEnd();
 ```
-
-This service is started early because other services need to read flag
-values during their initialization. It provides the mechanism for
-distributing runtime flag overrides and keeping processes in sync with
-the latest flag values.
 
 ### 20.21.3 Crash Recovery as a Module
 
@@ -3412,7 +3514,7 @@ implementation only by a string class name so the code can live in a
 mainline-style module rather than in the platform JAR:
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 406
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 414
 private static final String CRASHRECOVERY_MODULE_LIFECYCLE_CLASS =
         "com.android.server.crashrecovery.CrashRecoveryModule$Lifecycle";
 ```
@@ -3421,7 +3523,7 @@ After `PackageManagerService.systemReady()`, the module is started by
 name -- there is no flag check and no `else` fallback to the old adaptor:
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 3259
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 3311
 t.traceBegin("StartCrashRecoveryModule");
 mSystemServiceManager.startService(CRASHRECOVERY_MODULE_LIFECYCLE_CLASS);
 t.traceEnd();
@@ -3632,15 +3734,15 @@ updatable, but it all runs in the same process.
 
 | Constant | Value | Location |
 |----------|-------|----------|
-| `sMaxBinderThreads` | 31 | `SystemServer.java:493` |
-| `DEFAULT_TIMEOUT` | 60,000ms | `Watchdog.java:101` |
-| `PRE_WATCHDOG_TIMEOUT_RATIO` | 4 | `Watchdog.java:107` |
-| `SLOW_DISPATCH_THRESHOLD_MS` | 100ms | `SystemServer.java:346` |
-| `SLOW_DELIVERY_THRESHOLD_MS` | 200ms | `SystemServer.java:347` |
-| `DEFAULT_SYSTEM_THEME` | `Theme_DeviceDefault_System` | `SystemServer.java:499` |
-| `SERVICE_CALL_WARN_TIME_MS` | 50ms | `SystemServiceManager.java:78` |
-| `DEFAULT_MAX_USER_POOL_THREADS` | 3 | `SystemServiceManager.java:92` |
-| `USER_POOL_SHUTDOWN_TIMEOUT_SECONDS` | 30s | `SystemServiceManager.java:97` |
+| `sMaxBinderThreads` | 31 | `SystemServer.java:518` |
+| `DEFAULT_TIMEOUT` | 60,000ms | `Watchdog.java:103` |
+| `PRE_WATCHDOG_TIMEOUT_RATIO` | 4 | `Watchdog.java:109` |
+| `SLOW_DISPATCH_THRESHOLD_MS` | 100ms | `SystemServer.java:360` |
+| `SLOW_DELIVERY_THRESHOLD_MS` | 200ms | `SystemServer.java:361` |
+| `DEFAULT_SYSTEM_THEME` | `Theme_DeviceDefault_System` | `SystemServer.java:524` |
+| `SERVICE_CALL_WARN_TIME_MS` | 50ms | `SystemServiceManager.java:82` |
+| `DEFAULT_MAX_USER_POOL_THREADS` | 3 | `SystemServiceManager.java:96` |
+| `USER_POOL_SHUTDOWN_TIMEOUT_SECONDS` | 30s | `SystemServiceManager.java:101` |
 
 ### 20.24.5 Essential dumpsys Commands
 
@@ -3853,7 +3955,7 @@ if (!ctx.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH)) {
 }
 ```
 
-The backup lifecycle for both types:
+#### Key-Value vs. Full Backup Lifecycle
 
 ```mermaid
 flowchart TB
@@ -4133,7 +4235,9 @@ checkpoint aborts.
 
 RescueParty registers as a `PackageHealthObserver` and implements a graduated
 escalation strategy. Each successive mitigation attempt escalates to a more
-aggressive level:
+aggressive level.
+
+#### Normal Failure vs. Boot-Loop Escalation
 
 ```mermaid
 flowchart TB
@@ -4326,10 +4430,11 @@ ClipboardService extends `SystemService` and publishes two interfaces on
 startup:
 
 ```java
-// ClipboardService.java, line 251-254
+// ClipboardService.java, line 278-282
 @Override
 public void onStart() {
-    publishBinderService(Context.CLIPBOARD_SERVICE, new ClipboardImpl());
+    mClipboardImpl = new ClipboardImpl();
+    publishBinderService(Context.CLIPBOARD_SERVICE, mClipboardImpl);
     LocalServices.addService(ClipboardManagerInternal.class, new ClipboardInternalImpl());
 }
 ```
@@ -4356,7 +4461,7 @@ Clipboard data is stored in `Clipboard` objects indexed by a composite key
 of `(userId, deviceId)`:
 
 ```java
-// ClipboardService.java, line 182
+// ClipboardService.java, line 200
 @GuardedBy("mLock")
 private final SparseArrayMap<Integer, Clipboard> mClipboards = new SparseArrayMap<>();
 ```
@@ -4427,7 +4532,7 @@ Starting with Android 12, the system shows a toast notification whenever an
 app reads the clipboard. This is the "Pasted from <app>" message users see:
 
 ```java
-// ClipboardService.java, line 161
+// ClipboardService.java, line 176
 private static final long ACCESS_NOTIFICATION_SUPPRESSION_TIMEOUT_MILLIS = 1000L;
 ```
 
@@ -4450,7 +4555,7 @@ To reduce the window during which sensitive data (passwords, credit cards)
 sits on the clipboard, the service implements auto-clear:
 
 ```java
-// ClipboardService.java, line 139
+// ClipboardService.java, line 151
 public static final long DEFAULT_CLIPBOARD_TIMEOUT_MILLIS = 3600000; // 1 hour
 ```
 
@@ -4512,7 +4617,7 @@ ClipboardService detects the execution environment at construction time and
 installs an appropriate clipboard monitor:
 
 ```java
-// ClipboardService.java, line 223-238
+// ClipboardService.java, line 249-266
 if (Build.IS_EMULATOR) {
     mClipboardMonitor = new EmulatorClipboardMonitor(/* callback */);
 } else if (Build.IS_ARC) {
@@ -4574,14 +4679,14 @@ The key components are:
 
 DownloadProvider uses a SQLite database (`downloads.db`, version 114). The
 schema has two tables, both created in `onCreate()`. The main `downloads`
-table (`createDownloadsTable()`, line 528) tracks every download's
+table (`createDownloadsTable()`, line 531) tracks every download's
 URI, file path, status, bytes downloaded, MIME type, notification
 visibility, retry count, ETag, and more. The `request_headers` table
-(`createHeadersTable()`, line 568) stores the extra HTTP request
+(`createHeadersTable()`, line 571) stores the extra HTTP request
 headers a caller attached to a download.
 
 ```java
-// DownloadProvider.java, line 97-101
+// DownloadProvider.java, line 98-101
 private static final String DB_NAME = "downloads.db";
 private static final int DB_VERSION = 114;
 private static final String DB_TABLE = "downloads";
@@ -4719,8 +4824,8 @@ that could only open the handful of UART paths an OEM listed in
 The new wired Serial API enumerates
 real USB serial adapters and asks the user for consent per port. It then
 hands the app a file descriptor it can read and write. This is the platform
-piece behind the Web Serial API on Android. The whole feature is gated by the
-`android.hardware.serial.flags.enable_wired_serial_api` flag.
+piece behind the Web Serial API on Android. In Android 17 QPR2, the launch
+flag guards are removed, so `SerialManagerService` starts unconditionally.
 
 ### 20.29.1 Three-Layer Architecture
 
@@ -4763,23 +4868,15 @@ graph TD
 
 `SerialManagerService`
 (`frameworks/base/services/serial/java/com/android/server/serial/SerialManagerService.java`)
-extends `ISerialManager.Stub` and is started from `startOtherServices()`.
-The start is flag-gated, and when wired serial is off the legacy
-`SerialService` is started instead (and only on non-watch devices):
+extends `ISerialManager.Stub` and starts from `startOtherServices()`.
+In Android 17 QPR2, `SystemServer` starts it unconditionally instead of
+branching back to the legacy `SerialService`:
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java, line 2551
-if (android.hardware.serial.flags.Flags.enableWiredSerialApi()) {
-    t.traceBegin("StartSerialManagerService");
-    mSystemServiceManager.startService(SerialManagerService.Lifecycle.class);
-    t.traceEnd();
-} else {
-    if (!isWatch) {
-        t.traceBegin("StartSerialService");
-        mSystemServiceManager.startService(SerialService.Lifecycle.class);
-        t.traceEnd();
-    }
-}
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 2593
+t.traceBegin("StartSerialManagerService");
+mSystemServiceManager.startService(SerialManagerService.Lifecycle.class);
+t.traceEnd();
 ```
 
 The service is a `SystemService` via its inner `Lifecycle` class. The class
@@ -4789,14 +4886,14 @@ can be loaded and torn down (used only when the `persistent_access` flag
 is on):
 
 ```java
-// frameworks/base/services/serial/java/com/android/server/serial/SerialManagerService.java, line 573
+// frameworks/base/services/serial/java/com/android/server/serial/SerialManagerService.java, line 572
 public static class Lifecycle extends SystemService {
     @Override
     public void onStart() {
-        if (enableWiredSerialApi()) {
-            mService = new SerialManagerService(mContext);
-            publishBinderService(Context.SERIAL_SERVICE, mService);
-        }
+        traceBegin("createSerialManager", 0);
+        mService = new SerialManagerService(mContext);
+        publishBinderService(Context.SERIAL_SERVICE, mService);
+        traceEnd(0);
     }
     // onUserUnlocking() / onUserStopping() ...
 }
@@ -4811,7 +4908,7 @@ connect/disconnect events. The constant for the daemon name and the
 lazy-connect logic live together:
 
 ```java
-// frameworks/base/services/serial/java/com/android/server/serial/SerialManagerService.java, line 91
+// frameworks/base/services/serial/java/com/android/server/serial/SerialManagerService.java, line 90
 private static final String NATIVE_SERIAL_SERVICE_NAME = "native_serial";
 ```
 
@@ -4850,7 +4947,7 @@ binary at `frameworks/native/services/serialservice/`. It registers a
 lazy binder service so it only starts when first needed:
 
 ```rust
-// frameworks/native/services/serialservice/rust/service.rs, line 53
+// frameworks/native/services/serialservice/rust/service.rs, line 47
 binder::register_lazy_service(
     "native_serial",
     BnSerialManager::new_async_binder(
@@ -4886,42 +4983,40 @@ class extends the old `android.hardware.SerialManager` so existing
 callers keep compiling. `getPorts()` returns rich `SerialPort` objects for
 the new flow. The legacy `getSerialPorts()` and
 `openSerialPort(path, speed)` methods are overridden to route the old
-config-port behavior through the new service. `SystemServiceRegistry`
-picks which manager to register based on the same flag:
+config-port behavior through the new service. In Android 17 QPR2,
+`SystemServiceRegistry` registers the new manager unconditionally and
+redirects the old class name to `Context.SERIAL_SERVICE`:
 
 ```java
-// frameworks/base/core/java/android/app/SystemServiceRegistry.java, line 913
-if (enableWiredSerialApi()) {
-    registerService(Context.SERIAL_SERVICE, android.hardware.serial.SerialManager.class,
-            ...);
-    // Redirect requests for the old SerialManager class to the new one.
-    SYSTEM_SERVICE_NAMES.put(android.hardware.SerialManager.class, Context.SERIAL_SERVICE);
-} else {
-    registerService(Context.SERIAL_SERVICE, android.hardware.SerialManager.class, ...);
-}
+// frameworks/base/core/java/android/app/SystemServiceRegistry.java, line 976
+registerService(Context.SERIAL_SERVICE, android.hardware.serial.SerialManager.class,
+        ...);
+// Redirect requests for the old SerialManager class to the new one.
+SYSTEM_SERVICE_NAMES.put(android.hardware.SerialManager.class, Context.SERIAL_SERVICE);
 ```
 
-So with the flag off, the platform behaves exactly as before. With the flag
-on, both the modern and legacy `SerialManager` class names resolve to the new,
-consent-gated implementation backed by the `native_serial` daemon.
+Both the modern and legacy `SerialManager` class names now resolve to the
+consent-gated implementation backed by `SerialManagerService` and the
+`native_serial` daemon.
 
 ---
 
-## 20.30 Three Flag-Gated Android 17 Services
+## 20.30 Selected Android 17 Services: Graduated and Flag-Gated
 
-Android 17 adds three more managers to `system_server`, each started only
-when an aconfig flag is on. They appear in the service table earlier in this
-chapter; the following describes what each does and how it is gated.
+Android 17 introduced three managers in `system_server`: `MultisensoryService`,
+`ContentRestrictionService`, and `PccSandboxManagerService`. By Android 17
+QPR2, `PccSandboxManagerService` has graduated to unconditional startup,
+while the other two remain flag-gated.
 
 `MultisensoryService`
 (`frameworks/base/services/core/java/com/android/server/multisensory/MultisensoryService.java`)
 plays coordinated audio-haptic feedback for the Multisensory Design System,
 pairing vibration with audio playback. It registers under
 `Context.MULTISENSORY_MANAGER_SERVICE`. `SystemServer` starts it only off TV
-devices and only when the flag is set:
+devices and only when the flag is set (lines 1732-1736):
 
 ```java
-// frameworks/base/services/java/com/android/server/SystemServer.java
+// frameworks/base/services/java/com/android/server/SystemServer.java, line 1732
 if (!isTv && android.os.multisensory.Flags.enableMultisensoryFeedback()) {
     mSystemServiceManager.startService(MultisensoryService.Lifecycle.class);
 }
@@ -4931,26 +5026,214 @@ if (!isTv && android.os.multisensory.Flags.enableMultisensoryFeedback()) {
 (`frameworks/base/services/contentrestriction/java/com/android/server/contentrestriction/ContentRestrictionService.java`)
 handles per-user content restrictions, classifying and enforcing content
 limits through a delegated app service with role-based access. It registers
-under `Context.CONTENT_RESTRICTION_SERVICE` and starts when
-`android.app.contentrestriction.flags.Flags.contentRestrictionApi()` is on.
+under `Context.CONTENT_RESTRICTION_SERVICE`. In Android 17 QPR2, its gate moves
+to `android.app.contentsafety.flags.Flags.contentRestrictionApi()`
+(`SystemServer.java:3194-3198`).
 
 `PccSandboxManagerService`
 (`frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java`)
-manages components that run in the Private Compute Core sandbox (see
-Chapter 51 for PCC itself). It publishes both a Binder interface and a native
-service interface for sandbox communication. It registers under
-`Context.PCC_SANDBOX_SERVICE`, gated by
-`android.app.privatecompute.flags.Flags.enablePccFrameworkSupport()`; the
-service re-checks the same flag in `onStart()` before publishing.
-
-None of the three is a stub. Each has a working implementation, but all three
-stay unstarted on a stock build until their flag is turned on.
+manages components running in the Private Compute Core (PCC) sandbox (see
+Chapter 51 for PCC itself). It publishes both `Context.PCC_SANDBOX_SERVICE` and
+the native `"pcc_sandbox_native"` interface (`PccSandboxManagerService.java:31, 66-67`).
+In Android 17 QPR2, `SystemServer` starts it unconditionally (lines 1886-1888)
+without the earlier `enable_pcc_framework_support` guard. When
+`enablePccAssistantEgress()` is on, it also initializes `EgressValidationHelper`
+and `EgressReminderHandler` for 180-day egress reminders (`PccSandboxManagerService.java:42-49`).
 
 ---
 
-## 20.31 Try It
+## 20.31 Android 17 QPR2 Platform Updates
 
-### 20.31.1 Listing All System Services
+Android 17 QPR2 (`android17-qpr2-release`, SDK `37.2`) brings three structural
+changes to `system_server` beyond individual new services. It defines SDK
+minor-version constants, moves `KeyStoreAuthorization` out of the bootclasspath,
+and graduates several platform services to unconditional startup.
+
+### 20.31.1 SDK Minor-Version Constants (37.1 and 37.2)
+
+Android 17 keeps `Build.VERSION_CODES.CINNAMON_BUN` at `37`
+(`frameworks/base/core/java/android/os/Build.java:1300`) and
+`Build.VERSION_CODES_FULL.CINNAMON_BUN` at `3700000` (`Build.java:1527`). Minor
+platform releases increment `Build.VERSION.SDK_INT_FULL` instead of `SDK_INT`.
+`Build.java` defines `SDK_INT_MULTIPLIER = 100000` (`Build.java:1322`) and parses
+the `"ro.build.version.sdk_full"` system property via `Build.parseFullVersion()`
+(`Build.java:456-457, 1575`):
+
+```java
+// frameworks/base/core/java/android/os/Build.java, line 1527
+public static final int CINNAMON_BUN = VERSION_CODES.CINNAMON_BUN * SDK_INT_MULTIPLIER;
+// line 1533
+public static final int CINNAMON_BUN_1 =
+        VERSION_CODES.CINNAMON_BUN * SDK_INT_MULTIPLIER + 1;
+// line 1540
+public static final int CINNAMON_BUN_2 =
+        VERSION_CODES.CINNAMON_BUN * SDK_INT_MULTIPLIER + 2;
+```
+
+That encoding maps Android 17.1 (`37.1`) to `3700001` (`CINNAMON_BUN_1`) and
+Android 17.2 (`37.2`, QPR2) to `3700002` (`CINNAMON_BUN_2`). System services and
+platform apps check `Build.VERSION.SDK_INT_FULL` against `VERSION_CODES_FULL`
+when gating behavior to minor quarterly releases.
+
+### 20.31.2 KeyStoreAuthorization Relocation into services/core
+
+In Android 17 QPR2, `android.security.KeyStoreAuthorization` moves from the
+global framework bootclasspath into
+`frameworks/base/services/core/java/android/security/KeyStoreAuthorization.java`.
+Its only callers live inside `system_server`: `BiometricService`,
+`AuthSession`, `AuthenticationClient`, `TrustManagerService`, and
+`LockSettingsService`. Compiling the client wrapper directly into `services.core`
+removes it from every app process's bootclasspath while keeping the
+`"android.security.authorization"` Binder protocol unchanged (`KeyStoreAuthorization.java:36-53`).
+
+### 20.31.3 Service Graduations in Android 17 QPR2
+
+Besides `PccSandboxManagerService` and `SerialManagerService`, four more services
+drop their launch-flag checks in `SystemServer.java`:
+
+| Service | Location | QPR2 Startup Behavior |
+|---------|----------|----------------------|
+| `TradeInModeService` | `SystemServer.java:1902-1906` | Starts on non-watch, non-TV, non-automotive builds |
+| `AnomalyDetectorService` | `SystemServer.java:3100-3106` | Starts unconditionally via `try/catch` (`Profiling` module) |
+| `SignalCollectorService` | `SystemServer.java:3108-3114` | Starts unconditionally via `try/catch` (`services/signalcollector/`) |
+| `UprobeStatsBridgeService` | `SystemServer.java:3117-3127` | Starts unconditionally from `service-uprobestats-bridge.jar` |
+
+`AnomalyDetectorService`
+(`packages/modules/Profiling/anomaly-detector/service/java/com/android/os/profiling/anomaly/AnomalyDetectorService.java:224-226`)
+and `SignalCollectorService`
+(`frameworks/base/services/signalcollector/java/com/android/server/signalcollector/SignalCollectorService.java:76-81`)
+coordinate binder-spam and atom-driven anomaly detection. `UprobeStatsBridgeService`
+(`packages/modules/UprobeStats/service/java/com/android/uprobestats/UprobeStatsBridgeService.java:33-47`)
+publishes `"uprobestats_bridge"` from the UprobeStats APEX.
+
+---
+
+## 20.32 New System Services in Android 17 QPR2
+
+Android 17 QPR2 adds ten system services across `startBootstrapServices()`,
+`startCoreServices()`, `startOtherServices()`, and `WindowManagerService.systemReady()`.
+Most remain gated behind aconfig flags or OEM resource overlays so unconfigured
+builds incur minimal overhead.
+
+### 20.32.1 Startup Placement Overview
+
+#### Android 17 QPR2 New Services by Startup Phase
+
+```mermaid
+flowchart TB
+    subgraph Bootstrap["startBootstrapServices()"]
+        PAS["PowerAttributionService<br/>(wattsonOnDevice)"]
+    end
+    subgraph Core["startCoreServices()"]
+        SEMS["SafetyEvaluatorManagerService<br/>(config_defaultSafetyEvaluatorService)"]
+    end
+    subgraph Other["startOtherServices()"]
+        DLP["DataLeakPreventionService<br/>(enableDataLeakPrevention)"]
+        GIS["GestureIntentService<br/>(enableGestureIntent + config)"]
+        WMNS["WindowManagerNativeService<br/>(WMS.systemReady + enableHidApiInputReports)"]
+        AIMS["AppInteractionManagerService<br/>(appInteractionAccessControlEnabled)"]
+        CSMS["ContentSafetyManagerService<br/>(enableContentsafety)"]
+        CMS["ClockManagerService<br/>(clockManagerService)"]
+        HPMS["HidPermissionManagerService<br/>(hidApi)"]
+        CDTMS["CrossDeviceTrustManagerService<br/>(enableCrossDeviceUnlock)"]
+    end
+
+    Bootstrap --> Core --> Other
+```
+
+### 20.32.2 Early-Boot and Native-Facing Services
+
+**`PowerAttributionService`**
+(`frameworks/base/services/core/java/com/android/server/power/stats/attribution/PowerAttributionService.java:57`)
+starts in `startBootstrapServices()` right after `PowerStatsService` and before
+`ActivityTaskManagerService` (`SystemServer.java:1266-1270`). When
+`android.bpfprogs.flags.Flags.wattsonOnDevice()` is enabled, it registers
+`"power_attribution"` (`PowerAttributionService.java:109`) and initializes Wattson
+eBPF energy attribution on `BackgroundThread`, disabling itself gracefully if
+the kernel lacks support.
+
+**`WindowManagerNativeService`**
+(`frameworks/base/services/core/java/com/android/server/wm/WindowManagerNativeService.java:32`)
+is hosted inside `WindowManagerService` and registers separately as `"window_native"`
+during `WindowManagerService.systemReady()` (`WindowManagerService.java:6176-6181`)
+when `com.android.hardware.input.Flags.enableHidApiInputReports()` is active. It
+exposes `IWindowManagerNative` and `IFocusListener` (enforcing `MONITOR_INPUT`)
+for lightweight native and Rust daemons such as `hidservice` without pulling in
+the full `IWindowManager` interface.
+
+**`GestureIntentService`**
+(`frameworks/base/services/core/java/com/android/server/gesture/GestureIntentService.java:47`)
+starts in `startOtherServices()` (`SystemServer.java:1760-1767`) only when both
+`android.view.flags.Flags.enableGestureIntent()` and
+`R.bool.config_enableGestureIntentService` are true. It publishes
+`Context.GESTURE_INTENT_SERVICE` (`"gesture_intent"`) and routes subscriptions
+between `IGestureIntentDetector` providers and `IGestureIntentListener` clients.
+
+**`HidPermissionManagerService`**
+(`frameworks/base/services/core/java/com/android/server/hid/HidPermissionManagerService.java:52`)
+starts when `com.android.hardware.input.Flags.hidApi()` is enabled
+(`SystemServer.java:2587-2591`) and registers `"hid_permission"`. Restricted to
+`SYSTEM_UID` callers, it acts as a stateless broker that launches SystemUI's
+`HidPermissionActivity` to prompt the user for HID device access.
+
+### 20.32.3 Security, Privacy, and Trust Services
+
+**`DataLeakPreventionService`**
+(`frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java:105`)
+starts in `startOtherServices()` behind
+`android.app.dataleakprevention.flags.Flags.enableDataLeakPrevention()`
+(`SystemServer.java:1720-1724`). Its `Lifecycle` publishes
+`DataLeakPreventionManagerInternal` locally, registers `Context.DATA_LEAK_PREVENTION_SERVICE`
+(`"data_leak_prevention"`) when the flag is on, and installs an activity-start
+interceptor at `PHASE_ACTIVITY_MANAGER_READY`.
+
+**`SafetyEvaluatorManagerService`**
+(`frameworks/base/libs/safetyevaluator/services/com/android/server/safetyevaluator/SafetyEvaluatorManagerService.java:71`)
+is an OEM opt-in service started in `startCoreServices()`
+(`SystemServer.java:1541-1545`) only when `R.string.config_defaultSafetyEvaluatorService`
+is non-empty. It registers `Context.SAFETY_EVALUATOR_SERVICE`
+(`"safety_evaluator_manager"`) and `SafetyEvaluatorManagerInternal`, managing
+per-user `ServiceConnector` bindings to an external `ISafetyEvaluatorService` host.
+
+**`CrossDeviceTrustManagerService`**
+(`frameworks/base/services/core/java/com/android/server/trust/crossdevice/primary/CrossDeviceTrustManagerService.java:39`)
+starts after `TrustManagerService` (`SystemServer.java:2630-2634`) behind
+`android.security.Flags.enableCrossDeviceUnlock()`. It registers
+`Context.CROSS_DEVICE_TRUST_SERVICE` (`"cross_device_trust"`), enforces
+`MANAGE_CROSS_DEVICE_TRUST` and `FEATURE_SECURE_LOCK_SCREEN`, and provides
+scaffolded `enroll()` and `unenroll()` Binder entry points.
+
+### 20.32.4 App Interaction, Content Safety, and Customization
+
+**`AppInteractionManagerService`**
+(`frameworks/base/services/appinteraction/java/com/android/server/appinteraction/AppInteractionManagerService.java:63`)
+starts at `SystemServer.java:1874-1878` when
+`android.permission.flags.Flags.appInteractionAccessControlEnabled()` is enabled.
+It publishes `Context.APP_INTERACTION_SERVICE` (`"app_interaction"`) and
+`AppInteractionManagerInternal` to enforce user consent and session access
+policies for cross-app interactions.
+
+**`ContentSafetyManagerService`**
+(`frameworks/base/services/core/java/com/android/server/contentsafety/ContentSafetyManagerService.java:108`)
+starts via `startContentSafetyManagerService()` (`SystemServer.java:2151-2156, 3721-3725`)
+behind `android.app.contentsafety.flags.Flags.enableContentsafety()`. It
+publishes `Context.CONTENT_SAFETY_SERVICE` (`"content_safety"`, with
+`allowIsolated = true`) and coordinates `ContentSafetyService`, a sandboxed
+`ContentSafetySandboxedService` (in PCC or an isolated process), and
+`ContentSafetySettingsService`.
+
+**`ClockManagerService`**
+(`frameworks/base/services/core/java/com/android/server/customization/clock/ClockManagerService.java:83`)
+starts at `SystemServer.java:2487-2491` behind
+`android.app.Flags.clockManagerService()`. It publishes
+`Context.CLOCK_MANAGER_SERVICE` (`"clock_manager"`) and persists per-user custom
+clock descriptions and assets.
+
+---
+
+## 20.33 Try It
+
+### 20.33.1 Listing All System Services
 
 Use `service list` to see all registered Binder services:
 
@@ -4977,7 +5260,7 @@ Count the total:
 adb shell service list | head -1
 ```
 
-### 20.31.2 Inspecting system_server Process
+### 20.33.2 Inspecting system_server Process
 
 View basic process information:
 
@@ -4995,7 +5278,7 @@ adb shell cat /proc/$(adb shell pidof system_server)/status | head -20
 adb shell dumpsys meminfo system_server
 ```
 
-### 20.31.3 Dumpsys Commands
+### 20.33.3 Dumpsys Commands
 
 `dumpsys` is the primary tool for inspecting service state. Each service
 implements a `dump()` method:
@@ -5027,7 +5310,7 @@ adb shell dumpsys system_server_dumper --name SystemServer
 adb shell dumpsys system_server_dumper --name Watchdog
 ```
 
-### 20.31.4 Inspecting Boot Phases
+### 20.33.4 Inspecting Boot Phases
 
 Boot phase transitions are logged and can be traced:
 
@@ -5054,7 +5337,7 @@ duration_ms: 60000
 EOF
 ```
 
-### 20.31.5 Observing Service Start Order
+### 20.33.5 Observing Service Start Order
 
 The SystemServer logs each service start with timing information:
 
@@ -5066,7 +5349,7 @@ adb shell logcat -s SystemServer SystemServiceManager
 adb shell logcat | grep -E "PHASE_|startBootPhase"
 ```
 
-### 20.31.6 Watchdog Diagnostics
+### 20.33.6 Watchdog Diagnostics
 
 ```bash
 # Dump Watchdog state
@@ -5082,7 +5365,7 @@ adb shell logcat -b crash | grep -i watchdog
 adb shell cat /data/system/watchdog-timeout-history.txt
 ```
 
-### 20.31.7 Thread Inspection
+### 20.33.7 Thread Inspection
 
 ```bash
 # List all system_server threads with names
@@ -5098,7 +5381,7 @@ adb shell kill -3 $(adb shell pidof system_server)
 adb shell ls -la /data/anr/
 ```
 
-### 20.31.8 Service Dependencies and Boot Timing
+### 20.33.8 Service Dependencies and Boot Timing
 
 ```bash
 # View how long each service took to start
@@ -5114,7 +5397,7 @@ adb shell service check package
 adb shell service call activity 1  # IBinder.FIRST_CALL_TRANSACTION
 ```
 
-### 20.31.9 Examining SystemServiceManager State
+### 20.33.9 Examining SystemServiceManager State
 
 ```bash
 # Dump all registered system services
@@ -5128,7 +5411,7 @@ This shows:
 - Service start times
 - Active user IDs
 
-### 20.31.10 Monitoring Binder Thread Pool
+### 20.33.10 Monitoring Binder Thread Pool
 
 ```bash
 # Check Binder thread usage
@@ -5143,7 +5426,7 @@ adb shell cat /sys/kernel/debug/binder/proc/$(adb shell pidof system_server) \
     2>/dev/null | head -50
 ```
 
-### 20.31.11 Forcing a Watchdog Timeout (Development Only)
+### 20.33.11 Forcing a Watchdog Timeout (Development Only)
 
 On userdebug/eng builds, you can test the Watchdog by inducing a deadlock.
 **WARNING: This will crash system_server and restart the runtime.**
@@ -5153,7 +5436,7 @@ On userdebug/eng builds, you can test the Watchdog by inducing a deadlock.
 adb shell settings put global system_server_watchdog_timeout_ms 10000
 ```
 
-### 20.31.12 Tracing Service Startup with Perfetto
+### 20.33.12 Tracing Service Startup with Perfetto
 
 ```bash
 # Push the trace config init will hand to perfetto on the next boot
@@ -5184,7 +5467,7 @@ The trace will show all the `TimingsTraceAndSlog` spans from SystemServer,
 including every service start and boot phase transition, with precise
 timestamps.
 
-### 20.31.13 Simulating Boot Phases
+### 20.33.13 Simulating Boot Phases
 
 You can watch boot phases progress in real time during a reboot:
 
@@ -5207,7 +5490,7 @@ SystemServiceManager: Starting phase 600
 SystemServiceManager: Starting phase 1000
 ```
 
-### 20.31.14 Examining Service Registration
+### 20.33.14 Examining Service Registration
 
 To see how a specific service is registered:
 
@@ -5221,7 +5504,7 @@ adb shell service check package
 adb shell dumpsys -l
 ```
 
-### 20.31.15 Monitoring Looper Statistics
+### 20.33.15 Monitoring Looper Statistics
 
 ```bash
 # Dump looper statistics to see message processing times

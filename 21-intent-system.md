@@ -30,10 +30,10 @@ The Javadoc in the source captures this precisely:
 The Intent class itself is enormous, containing hundreds of standard
 action constants, category constants, extra key definitions, and flag declarations. The
 actual data carried by an individual Intent instance, however, fits into a compact set of
-private fields (around line 8129 in the source):
+private fields (around line 8072 in the source):
 
 ```java
-// frameworks/base/core/java/android/content/Intent.java, line ~8129
+// frameworks/base/core/java/android/content/Intent.java, line ~8072
 private String mAction;
 private Uri mData;
 private String mType;
@@ -51,8 +51,8 @@ private ClipData mClipData;
 private int mContentUserHint = UserHandle.USER_CURRENT;
 ```
 
-The `mExtendedFlags` field (line 8138) is the carrier for the Android 17 intent-redirect
-defenses; it holds the `EXTENDED_FLAG_*` bits described in Section 21.9.4.
+The `mExtendedFlags` field (line 8081) carries the Android 17 intent-redirect defenses.
+It holds the `EXTENDED_FLAG_*` bits described in Section 21.9.4 and Section 21.11.
 
 These fields partition into two tiers of importance.
 
@@ -200,7 +200,7 @@ flowchart TD
 
 ### 21.1.4 The filterEquals Contract
 
-A critical method on Intent is `filterEquals()`, defined around line 12088:
+A critical method on Intent is `filterEquals()`, defined around line 12039:
 
 ```java
 // frameworks/base/core/java/android/content/Intent.java
@@ -309,8 +309,8 @@ intent.setType("image/jpeg");  // This clears mData!
 intent.setDataAndType(Uri.parse("content://media/images/1"), "image/jpeg");
 ```
 
-The source code confirms this mutual exclusion pattern (`setData()` at line 10488,
-`setType()` at line 10545, `setDataAndType()` at line 10605):
+The source code confirms this mutual exclusion pattern (`setData()` at line 10443,
+`setType()` at line 10500, `setDataAndType()` at line 10560):
 
 ```java
 public @NonNull Intent setData(@Nullable Uri data) {
@@ -339,7 +339,7 @@ mechanism. When a selector is set, the system uses the selector Intent for resol
 instead of the main Intent. However, the main Intent's identity (for `filterEquals`)
 remains based on the main Intent, not the selector.
 
-From the source (`setSelector()` at line ~10740):
+From the source (`setSelector()` at line ~10695):
 
 ```java
 // Intent.java
@@ -372,12 +372,12 @@ This avoids task confusion if the user launched the browser normally before.
 
 ### 21.1.8 ClipData and URI Permission Grants
 
-The `mClipData` field (line 8144) serves a dual purpose: carrying rich content and
+The `mClipData` field (line 8087) serves a dual purpose: carrying rich content and
 enabling URI permission grants on multiple URIs. When `FLAG_GRANT_READ_URI_PERMISSION`
 or `FLAG_GRANT_WRITE_URI_PERMISSION` is set, the grant applies to both the main `mData`
 URI and all URIs in the ClipData items.
 
-From the `setClipData()` javadoc (line ~10758):
+From the `setClipData()` javadoc (line ~10734):
 
 > "The main feature of using this over the extras for data is that
 > FLAG_GRANT_READ_URI_PERMISSION and FLAG_GRANT_WRITE_URI_PERMISSION will operate on
@@ -407,7 +407,7 @@ shareIntent.setClipData(clip);
 
 ### 21.1.9 Intent Copy Modes
 
-The Intent class defines three copy modes (line ~8152):
+The Intent class defines three copy modes (line ~8095):
 
 ```java
 private static final int COPY_MODE_ALL = 0;      // Full copy
@@ -635,7 +635,7 @@ Higher values indicate more specific matches. The `MATCH_ADJUSTMENT_NORMAL` valu
 (`0x8000`) is added to successful matches as a quality baseline.
 
 The data matching logic from `IntentFilter.matchData()` (the private overload at
-line ~1743) follows a hierarchical evaluation:
+line ~1746) follows a hierarchical evaluation:
 
 ```mermaid
 flowchart TD
@@ -681,7 +681,7 @@ that are absent from the Intent do not cause failure. If the filter has no categ
 it only matches Intents with no categories.
 
 ```java
-// IntentFilter.java, line ~1905
+// IntentFilter.java, line ~1908
 public final String matchCategories(Set<String> categories) {
     if (categories == null) {
         return null;  // Success: no categories required
@@ -737,11 +737,11 @@ match quality (more specific matches first).
 
 ### 21.2.5 The Full match() Method
 
-The complete `match()` method in IntentFilter (line ~2453) orchestrates all three tests
+The complete `match()` method in IntentFilter (line ~2416) orchestrates all three tests
 plus the newer extras matching:
 
 ```java
-// IntentFilter.java, line ~2453
+// IntentFilter.java, line ~2416
 public final int match(String action, String type, String scheme,
         Uri data, Set<String> categories, String logTag, boolean supportWildcards,
         @Nullable Collection<String> ignoreActions, @Nullable Bundle extras) {
@@ -774,14 +774,14 @@ public final int match(String action, String type, String scheme,
 
 Note the fourth test: extras matching. While still a hidden API, this allows system
 services to create IntentFilters that match against specific extra values. The
-`matchExtras()` method (line ~1942) checks that every key-value pair in the filter's
+`matchExtras()` method (line ~1944) checks that every key-value pair in the filter's
 extras exists with an identical value in the Intent's extras. On a mismatch, it returns
-the `NO_MATCH_EXTRAS` sentinel (`-5`, defined at line 303).
+the `NO_MATCH_EXTRAS` sentinel (`-5`, defined at line 304).
 
 The convenience method that most client code uses:
 
 ```java
-// IntentFilter.java, line ~2387
+// IntentFilter.java, line ~2379
 public final int match(ContentResolver resolver, Intent intent,
         boolean resolve, String logTag) {
     String type = resolve ? intent.resolveType(resolver) : intent.getType();
@@ -909,11 +909,15 @@ The `ACTION_CHOOSER` intent wraps the original intent in `EXTRA_INTENT` and opti
 adds `EXTRA_INITIAL_INTENTS` for additional options. It is handled by
 `com.android.intentresolver.ChooserActivity` in the unbundled IntentResolver module
 (`packages/modules/IntentResolver`), registered for `ACTION_CHOOSER` via the
-`.ChooserActivityLauncher` activity-alias in the module's manifest. The legacy
-`com.android.internal.app.ChooserActivity` (a `ResolverActivity` subclass) still exists
-in `frameworks/base` but no longer carries the `ACTION_CHOOSER` filter. Either way, this
-path serves only the explicit `Intent.createChooser()` / `ACTION_CHOOSER` case, not
-ordinary multi-match disambiguation.
+`.ChooserActivityLauncher` activity-alias in `AndroidManifest-app.xml`. In Android 17 QPR2,
+`packages/modules/IntentResolver` removed its copies of `ResolverActivity` and
+`IntentForwarderActivity` to focus exclusively on Sharesheet (`ChooserActivity`), as
+detailed in Section 21.13. The legacy `com.android.internal.app.ChooserActivity` (a
+`ResolverActivity` subclass) still exists in `frameworks/base` without the `ACTION_CHOOSER`
+filter, while `com.android.internal.app.ResolverActivity` continues to serve ordinary
+multi-match disambiguation.
+
+#### Implicit Intent Disambiguation Sequence
 
 ```mermaid
 sequenceDiagram
@@ -988,7 +992,7 @@ frameworks/base/core/java/android/app/PendingIntent.java
 The PendingIntent class wraps an `IIntentSender` binder token:
 
 ```java
-// PendingIntent.java, line ~135
+// PendingIntent.java, line ~141
 public final class PendingIntent implements Parcelable {
     private final IIntentSender mTarget;
     private IBinder mWhitelistToken;
@@ -1059,7 +1063,7 @@ compatibility change `PENDING_INTENT_EXPLICIT_MUTABILITY_REQUIRED` (change ID
 `160794467`) enforces this:
 
 ```java
-// PendingIntent.java, line ~442
+// PendingIntent.java, line ~443
 private static void checkPendingIntent(int flags, @NonNull Intent intent,
         @NonNull Context context, boolean isActivityResultType) {
     final boolean isFlagImmutableSet = (flags & PendingIntent.FLAG_IMMUTABLE) != 0;
@@ -1083,7 +1087,7 @@ From Android 14 (API 34), creating a mutable PendingIntent with an implicit
 Intent is blocked via `BLOCK_MUTABLE_IMPLICIT_PENDING_INTENT` (change ID `236704164`):
 
 ```java
-// PendingIntent.java, line ~481
+// PendingIntent.java, line ~482
 public static boolean isNewMutableDisallowedImplicitPendingIntent(int flags,
         @NonNull Intent intent, boolean isActivityResultType) {
     if (isActivityResultType) return false;
@@ -1125,7 +1129,7 @@ flowchart LR
 ### 21.3.6 The getActivity Implementation Path
 
 The actual creation of a PendingIntent for an activity follows a detailed path through
-the system. From `PendingIntent.getActivityAsUser()` (line ~573):
+the system. From `PendingIntent.getActivityAsUser()` (line ~574):
 
 ```java
 // PendingIntent.java
@@ -1189,7 +1193,12 @@ the original Intent if the original field was null/empty. The fill-in flags over
 this: if `FILL_IN_ACTION` is set, the action is always replaced even if the original
 had one.
 
-For immutable PendingIntents, the fill-in Intent is ignored entirely.
+For immutable PendingIntents, the fill-in Intent is ignored entirely. In `PendingIntentRecord.sendInner()`
+(`frameworks/base/services/core/java/com/android/server/am/PendingIntentRecord.java:509-519`),
+any `IMMUTABLE_FLAGS` injected by the fill-in are stripped, restoring only the creator's
+original immutable flags. `PendingIntentRecord.sendInner()` (`:561`) also uses `SafeActivityOptions.cloneWithCallerOptions()`
+to avoid mutating shared `key.options` across concurrent sends. In addition, Android 17 QPR2
+forces creator-token stamping on all fill-in intents (Section 21.11.4).
 
 ### 21.3.8 The OnFinished Callback
 
@@ -1282,7 +1291,7 @@ frameworks/base/services/core/java/com/android/server/am/BroadcastProcessQueue.j
 `BroadcastQueue` is an abstract base class defining the queue interface:
 
 ```java
-// BroadcastQueue.java, line ~44
+// BroadcastQueue.java, line ~45
 public abstract class BroadcastQueue {
     final @NonNull ActivityManagerService mService;
     final @NonNull Handler mHandler;
@@ -1310,7 +1319,7 @@ Key abstract operations:
 Every broadcast in transit is represented by a `BroadcastRecord`:
 
 ```java
-// BroadcastRecord.java, line ~82
+// BroadcastRecord.java, line ~87
 final class BroadcastRecord extends Binder {
     final @NonNull Intent intent;           // the broadcast intent
     final @Nullable ComponentName targetComp;
@@ -1383,7 +1392,7 @@ stateDiagram-v2
 The modern broadcast implementation uses per-process queues:
 
 ```java
-// BroadcastProcessQueue.java, line ~67
+// BroadcastProcessQueue.java, line ~71
 class BroadcastProcessQueue {
     final @NonNull BroadcastConstants constants;
     final @NonNull String processName;
@@ -1445,6 +1454,8 @@ In a `BroadcastRecord`, the `ordered` field is `true` for ordered broadcasts. Th
 `resultCode`, `resultData`, and `resultExtras` fields carry the rolling result that
 each receiver can modify. The `resultAbort` field is set when a receiver calls
 `abortBroadcast()`.
+
+#### Ordered Broadcast Delivery Sequence
 
 ```mermaid
 sequenceDiagram
@@ -1568,11 +1579,11 @@ final boolean deferUntilActive;   // BROADCAST_TYPE_DEFERRABLE_UNTIL_ACTIVE
 
 `BroadcastProcessQueue` uses these to pick which of its three pending deques a record
 lands in. `getQueueForBroadcast()`
-(`frameworks/base/services/core/java/com/android/server/am/BroadcastProcessQueue.java:269-277`)
+(`frameworks/base/services/core/java/com/android/server/am/BroadcastProcessQueue.java:264-272`)
 routes urgent records to `mPendingUrgent`, offload records to `mPendingOffload`, and
 everything else to the normal `mPending`. The urgent bit itself comes from
 `BroadcastRecord.calculateUrgent()`
-(`frameworks/base/services/core/java/com/android/server/am/BroadcastRecord.java:867-882`),
+(`frameworks/base/services/core/java/com/android/server/am/BroadcastRecord.java:946-961`),
 which returns true when the intent carries `FLAG_RECEIVER_FOREGROUND`, or when
 `BroadcastOptions.isInteractive()` or `BroadcastOptions.isAlarmBroadcast()` is set. So
 interactive and alarm broadcasts share the same urgent tier -- they are not ranked
@@ -1588,6 +1599,8 @@ an ANR (Application Not Responding):
 
 The `receiverTime` field in `BroadcastRecord` tracks when the current receiver started
 execution. The `anrCount` field tracks how many ANRs a particular broadcast has caused.
+
+#### Broadcast ANR Timeout Flow
 
 ```mermaid
 sequenceDiagram
@@ -1698,6 +1711,16 @@ The history includes:
 - Timing information (enqueue, dispatch, finish)
 - Any ANRs that occurred
 
+In Android 17 QPR2, `BroadcastHistory`
+(`frameworks/base/services/core/java/com/android/server/am/BroadcastHistory.java:57-91`)
+also maintains a separate `mSelfBroadcastHistory` ring buffer. It records self-broadcasts
+redirected to the sender's process (Section 21.12), sized by
+`BroadcastConstants.MAX_SELF_BROADCAST_HISTORY` (`bcast_max_self_broadcast_history`).
+In addition, `BroadcastQueueImpl.enqueueBroadcastLocked()`
+(`BroadcastQueueImpl.java:860-899`) enforces `MAX_PENDING_BROADCASTS_PER_SENDER_PROCESS`
+(default `10_000`) per sender process. The older `limit_pending_broadcasts_per_sender_uid`
+flag was removed in QPR2.
+
 ### 21.4.15 Background Broadcast Restrictions: Historical Evolution
 
 The restrictions on implicit broadcasts to manifest receivers have evolved across
@@ -1785,7 +1808,7 @@ Not all filters with `autoVerify` actually need verification. The `needsVerifica
 method checks the requirements:
 
 ```java
-// IntentFilter.java, line ~754
+// IntentFilter.java, line ~756
 public final boolean needsVerification() {
     return getAutoVerify() && handlesWebUris(true);
 }
@@ -1799,7 +1822,7 @@ The `handlesWebUris(true)` method verifies that:
 4. When `onlyWebSchemes=true`, all declared schemes are `http` or `https`
 
 ```java
-// IntentFilter.java, line ~704
+// IntentFilter.java, line ~707
 public final boolean handlesWebUris(boolean onlyWebSchemes) {
     if (!hasAction(Intent.ACTION_VIEW)
         || !hasCategory(Intent.CATEGORY_BROWSABLE)
@@ -1851,6 +1874,8 @@ located in:
 ```
 frameworks/base/services/core/java/com/android/server/pm/verify/domain/
 ```
+
+#### Digital Asset Links Verification Flow
 
 ```mermaid
 sequenceDiagram
@@ -1914,6 +1939,8 @@ The verification has several important timing characteristics:
    `IntentFilterVerifier`.)
 5. **Re-verification**: When an app is updated, verification may be re-triggered if
    the intent filters changed
+
+#### Multi-Domain Verification Sequence
 
 ```mermaid
 sequenceDiagram
@@ -2007,7 +2034,7 @@ frameworks/base/core/java/android/content/IntentFilter.java
 The IntentFilter class maintains separate collections for each matching dimension:
 
 ```java
-// IntentFilter.java, line ~335
+// IntentFilter.java, line ~339
 private int mPriority;
 private int mOrder;
 private final ArraySet<String> mActions;
@@ -2119,7 +2146,7 @@ When multiple filters match, the one with the highest match quality wins.
 The `AuthorityEntry` inner class handles host and port matching:
 
 ```java
-// IntentFilter.java, line ~1176; match(Uri, boolean) at ~1264
+// IntentFilter.java, line ~1179; match(Uri, boolean) at ~1264
 public static final class AuthorityEntry {
     private final String mOrigHost;
     private final String mHost;
@@ -2169,10 +2196,10 @@ order.
 
 The truncation happens during package scanning, not at dispatch time, and it is done by
 `ComponentResolver.adjustPriority()`
-(`frameworks/base/services/core/java/com/android/server/pm/resolution/ComponentResolver.java:493`).
+(`frameworks/base/services/core/java/com/android/server/pm/resolution/ComponentResolver.java:494`).
 When a package's components are registered, `addAllComponents()` collects the
 package's *activity* intent filters and runs `adjustPriority()` over each one
-(`ComponentResolver.java:202`). The method only ever lowers a priority, never raises
+(`ComponentResolver.java:211`). The method only ever lowers a priority, never raises
 it. A filter that already declares `priority <= 0` is left alone. The rules for the
 rest are:
 
@@ -2199,7 +2226,7 @@ Two details are worth keeping straight. First, `adjustPriority()` runs only over
 activity filters: receivers are registered with `newIntents == null`
 (`ComponentResolver.java:367`), so manifest-receiver priority is not clamped by this
 path. Second, this is unrelated to `PackageImpl.capPermissionPriorities()`
-(`frameworks/base/core/java/com/android/internal/pm/parsing/pkg/PackageImpl.java:3127`),
+(`frameworks/base/core/java/com/android/internal/pm/parsing/pkg/PackageImpl.java:3167`),
 which zeroes the priority of `<permission-group>` declarations and has nothing to do
 with intent-filter `mPriority`.
 
@@ -2225,7 +2252,7 @@ Recent AOSP versions added `UriRelativeFilterGroup` for more granular URI matchi
 This is gated behind the `FLAG_RELATIVE_REFERENCE_INTENT_FILTERS` feature flag:
 
 ```java
-// IntentFilter.java, line ~1620
+// IntentFilter.java, line ~1624
 @FlaggedApi(Flags.FLAG_RELATIVE_REFERENCE_INTENT_FILTERS)
 public final void addUriRelativeFilterGroup(@NonNull UriRelativeFilterGroup group) {
     Objects.requireNonNull(group);
@@ -2376,7 +2403,7 @@ The `PATTERN_SIMPLE_GLOB` is the most commonly used. Unlike regex, `*` does not 
 "any sequence" -- it means zero or more repetitions of the character immediately before
 it. An unescaped `.` is a single-character wildcard on its own, whether or not a `*`
 follows it. `matchGlobPattern()` skips the literal comparison for any unescaped `.`
-(`frameworks/base/core/java/android/os/PatternMatcher.java:303-304`). Only an escaped
+(`frameworks/base/core/java/android/os/PatternMatcher.java:304-305`). Only an escaped
 `\\.` matches a literal dot.
 
 Together, `.*` is the way to match an arbitrary sequence. Examples:
@@ -2384,11 +2411,11 @@ Together, `.*` is the way to match an arbitrary sequence. Examples:
 - `"/products/.*"` matches `/products/`, `/products/123`, and `/products/123/details`,
   while `"/products/*"` matches `/products/`, `/products//`, ... but *not* `/products`.
   A trailing `X*` still requires the match string not to be exhausted. The
-  end-of-pattern fallback at `PatternMatcher.java:316-319` tolerates only a leftover
+  end-of-pattern fallback at `PatternMatcher.java:318-320` tolerates only a leftover
   `.*`
 - `"/items/.*\\.json"` matches `/items/data.json` and `/items/list.json`
 - As a `PATTERN_SUFFIX`, the pattern is a plain `String.endsWith()` check with no glob
-  interpretation (`PatternMatcher.java:236-237`). The suffix that matches any string
+  interpretation (`PatternMatcher.java:239`). The suffix that matches any string
   that ends in `.pdf` is `".pdf"`. Writing `"*.pdf"` would match only strings that
   literally end in the five characters `*.pdf`
 
@@ -2459,9 +2486,12 @@ flowchart TD
     K --> L[IntentForwarderActivity wraps for cross-profile delivery]
 ```
 
-The `IntentForwarderActivity` (`com.android.internal.app.IntentForwarderActivity`) is the
-system component that performs the actual cross-profile forwarding. `ResolveInfo` objects
-from cross-profile resolution carry a `userHandle` field to identify their origin.
+The `IntentForwarderActivity` (`com.android.internal.app.IntentForwarderActivity`,
+registered in `frameworks/base/core/res/AndroidManifest.xml:11056-11078`) is the
+system component that performs the actual cross-profile forwarding. (In Android 17 QPR2,
+`packages/modules/IntentResolver` removed its unused `IntentForwarderActivity` copy.)
+`ResolveInfo` objects from cross-profile resolution carry a `userHandle` field to
+identify their origin.
 
 ### 21.7.4 Default Cross-Profile Filters
 
@@ -2676,26 +2706,21 @@ flowchart TD
 
 ### 21.9.4 Intent Redirect Prevention
 
-The `prevent_intent_redirect` feature defends against the confused-deputy
-class of attacks. In these attacks, one app embeds an Intent inside another Intent's
-extras and a privileged receiver blindly relaunches it. The feature is surfaced through
-`FLAG_PREVENT_INTENT_REDIRECT` and the `preventIntentRedirect()` flag accessor. The flag is imported into `Intent.java`:
+The `prevent_intent_redirect` feature defends against the confused-deputy class of attacks.
+In these attacks, one app embeds an Intent inside another Intent's extras and a privileged
+receiver blindly relaunches it.
 
-```java
-// frameworks/base/core/java/android/content/Intent.java, lines 22-23
-import static android.security.Flags.FLAG_PREVENT_INTENT_REDIRECT;
-import static android.security.Flags.preventIntentRedirect;
-```
+In Android 17, this defense uses a **creator-token** system. When an Intent carries
+nested Intents in its extras or ClipData, the system stamps each nested Intent with a
+token that identifies the creator. The system also records which extra keys hold those
+nested Intents. When the inner Intent is later launched, this lets the platform re-check
+the original creator's permissions instead of the relaunching app's.
 
-In the Android 17 tree this is no longer a single boolean: it is a wired-up
-**creator-token** system. When an Intent carries nested Intents in its extras or
-ClipData, the system stamps each nested Intent with a token that identifies the creator.
-The system also records which extra keys hold those nested Intents. When the inner
-Intent is later launched, this lets the platform re-check the original creator's
-permissions instead of the relaunching app's. The flag definition lives at
-`frameworks/base/core/java/android/security/responsible_apis_flags.aconfig`
+In Android 17 QPR2, `Intent.java` removed the runtime `prevent_intent_redirect` flag
+checks, making creator-token protection unconditional. The exported flag declaration remains at
+`frameworks/base/core/java/android/security/responsible_apis_flags.aconfig:240-246`
 (`name: "prevent_intent_redirect"`, bug `361143368`, `is_fixed_read_only: true`). The
-full token mechanism and its `EXTENDED_FLAG_*` markers are covered in Section 21.11.
+full token mechanism and QPR2 hardening updates are covered in Section 21.11.
 
 ### 21.9.5 URI Permission Grants
 
@@ -2804,11 +2829,11 @@ final @Nullable String[] excludedPackages;     // these packages are excluded
 ```
 
 `excludedPermissions` (set through `BroadcastOptions.setRequireNoneOfPermissions()`,
-`frameworks/base/core/java/android/app/BroadcastOptions.java:637`) lets a sender keep a
+`frameworks/base/core/java/android/app/BroadcastOptions.java:618-620`) lets a sender keep a
 broadcast away from receivers holding a particular permission. The in-tree use is
 Wi-Fi P2P, which fans one event out over several sends and uses exclusions to stop any
 app from receiving it twice. `sendBroadcastWithExcludedPermissions()`
-(`packages/modules/Wifi/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java:6163-6199`)
+(`packages/modules/Wifi/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java:6529-6564`)
 first sends the legacy location-gated copy. Then it sends a second copy to holders of
 the newer `NEARBY_WIFI_DEVICES` permission with `ACCESS_FINE_LOCATION` excluded. As a
 result, apps already served by the first send are skipped. Callers layer on their own exclusions the
@@ -2937,7 +2962,7 @@ the caller should not be allowed to hit.
 
 The dispatcher picks the newer path when the `enable_intent_matching_flags` feature flag
 is on (`frameworks/base/services/core/java/com/android/server/pm/SaferIntentUtils.java`,
-the call to `enforceIntentFilterMatchingWithIntentMatchingFlags` around line 268). The
+the call to `enforceIntentFilterMatchingWithIntentMatchingFlags` at line 288). The
 flag is declared in
 `frameworks/base/core/java/android/security/responsible_apis_flags.aconfig`:
 
@@ -3003,7 +3028,7 @@ enforces the rules.
 
 The Android 17 generation reads its policy from a new per-component manifest attribute,
 `android:intentMatchingFlags`. The attribute is declared in
-`frameworks/base/core/res/res/values/attrs_manifest.xml` (line ~2073). It is accepted on
+`frameworks/base/core/res/res/values/attrs_manifest.xml` (line 2071). It is accepted on
 `<activity>`, `<activity-alias>`, `<receiver>`, `<service>`, and `<provider>`:
 
 ```xml
@@ -3025,7 +3050,7 @@ The values map to constants in
 | `allowNullAction` | `INTENT_MATCHING_FLAGS_ALLOW_NULL_ACTION` (`1 << 2`) | Used with `enforceIntentFilter` to let null-action intents through |
 
 The reader fetches the component's value via `comp.getIntentMatchingFlags()`
-(`ParsedMainComponentImpl.getIntentMatchingFlags()`, line ~118). It then computes two
+(`ParsedMainComponentImpl.getIntentMatchingFlags()`, line 119). It then computes two
 booleans: `enforceIntentFilter` and `allowNullAction`. The first is on by default when
 the feature flag is set. It is turned off when the component declares `none` or omits
 `enforceIntentFilter`. The block
@@ -3076,8 +3101,8 @@ frameworks/base/core/java/android/content/Intent.java
 
 ### 21.11.1 Extended Flags
 
-The Intent carries a parallel flag word, `mExtendedFlags` (line 8138), distinct from the
-public `mFlags`. Three bits are defined (lines ~7999-8013):
+The Intent carries a parallel flag word, `mExtendedFlags` (line 8081), distinct from the
+public `mFlags`. Three bits are defined (lines 7944-7956):
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
@@ -3091,28 +3116,26 @@ application code," but set by the system during resolution and parceling.
 ### 21.11.2 The Creator Token
 
 When an Intent crosses a process boundary carrying nested Intents, the system attaches a
-`CreatorTokenInfo` record (the private inner class at line ~12551):
+`CreatorTokenInfo` record (the private inner class at line 12502):
 
 ```java
-// Intent.java, line ~12551
+// Intent.java, line 12502
 private static class CreatorTokenInfo {
     private IBinder mCreatorToken;                 // identifies the creator
     private ArraySet<NestedIntentKey> mNestedIntentKeys; // where nested intents live
 }
 ```
 
-The token is a Binder minted for the creating app. The hidden accessors
-`setCreatorToken()`, `getCreatorToken()`, and `removeCreatorTokenInfo()` (lines ~12623-12650)
-manage it. During `writeToParcel()` the token is only serialized when
-`preventIntentRedirect()` is true (line ~12955), so devices with the flag off pay no
-parceling cost.
+The token is an `ActivityManagerService.IntentCreatorToken` Binder minted for the creating
+app (`ActivityManagerService.java:21926`). The hidden accessors `setCreatorToken()`,
+`getCreatorToken()`, and `removeCreatorTokenInfo()` (`Intent.java:12573-12600`) manage it.
+During `writeToParcel()` (`Intent.java:12861-12930`), `Intent` serializes `mCreatorTokenInfo`
+unconditionally in Android 17 QPR2.
 
-The crucial behavior is described in the Javadoc of `removeLaunchSecurityProtection()`
-(line ~12900):
+The opt-out method is `removeLaunchSecurityProtection()` (`Intent.java:12856-12859`):
 
 ```java
-// Intent.java
-@FlaggedApi(FLAG_PREVENT_INTENT_REDIRECT)
+// Intent.java, line 12856
 public void removeLaunchSecurityProtection() {
     mExtendedFlags &= ~EXTENDED_FLAG_MISSING_CREATOR_OR_INVALID_TOKEN;
     removeCreatorTokenInfo();
@@ -3120,20 +3143,21 @@ public void removeLaunchSecurityProtection() {
 ```
 
 When a foreign embedded Intent arrives without a trusted creator token, the system marks
-it `EXTENDED_FLAG_MISSING_CREATOR_OR_INVALID_TOKEN` (this happens in the read path around
-line 940). At launch time the platform then refuses to honor it. Or it refuses to let it
-grant URI access to targets that the original creator could not reach. `removeLaunchSecurityProtection()`
-is the documented opt-out for the rare app that genuinely needs the legacy behavior.
+it `EXTENDED_FLAG_MISSING_CREATOR_OR_INVALID_TOKEN` (`maybeMarkAsMissingCreatorTokenInternal()`
+at `Intent.java:971-978`). At launch time the platform then refuses to honor it. Or it
+refuses to let it grant URI access to targets that the original creator could not reach.
+`removeLaunchSecurityProtection()` is the documented opt-out for rare apps that need the
+legacy behavior.
 
 ### 21.11.3 Collecting Nested Intent Keys
 
 To check redirects efficiently, the system must know which extra keys (and which ClipData
 items) hold Intents, without unparceling the entire extras Bundle. The client collects
-these keys with `collectExtraIntentKeys()` (line ~12658), which records a
+these keys with `collectExtraIntentKeys()` (`Intent.java:12608`), which records a
 `NestedIntentKey` for every nested Intent it finds:
 
 ```java
-// Intent.java, NestedIntentKey types (line ~12561)
+// Intent.java, NestedIntentKey types (lines 12526-12543)
 NESTED_INTENT_KEY_TYPE_EXTRA_PARCEL        = 1 << 0; // an Intent extra
 NESTED_INTENT_KEY_TYPE_EXTRA_PARCEL_ARRAY  = 1 << 1; // an element of an Intent[] extra
 NESTED_INTENT_KEY_TYPE_EXTRA_PARCEL_LIST   = 1 << 2; // an element of an Intent list extra
@@ -3143,9 +3167,11 @@ NESTED_INTENT_KEY_TYPE_CLIP_DATA           = 1 << 3; // an Intent inside ClipDat
 Each key records its type, the extra key string, and an index (for array/list/ClipData
 cases). Once collection runs, the Intent is stamped `EXTENDED_FLAG_NESTED_INTENT_KEYS_COLLECTED`
 so the work is not repeated. The system server has a catch-all: `collectExtraIntentKeys(true)`
-(the `forceUnparcel` overload at line ~12674). It re-collects keys server-side if the
-client never did. This is governed by the
-`prevent_intent_redirect_collect_nested_keys_on_server_if_not_collected` flag.
+(`Intent.java:12624`). When `ActivityManagerService.addCreatorToken()` sees uncollected
+nested intents (`ActivityManagerService.java:22059-22071`), it unconditionally runs
+`intent.collectExtraIntentKeys(true)` server-side.
+
+#### Creator Token Verification Flow
 
 ```mermaid
 flowchart TD
@@ -3158,26 +3184,223 @@ flowchart TD
     F -->|No| H["EXTENDED_FLAG_MISSING_CREATOR_OR_INVALID_TOKEN set; block launch / deny URI grant"]
 ```
 
-### 21.11.4 Rollout Flags
+### 21.11.4 QPR2 Flag Graduation and Fill-In Hardening
 
-The redirect defense ships behind a family of staged flags. The flags are in
-`frameworks/base/core/java/android/security/responsible_apis_flags.aconfig`, all under bug
-`361143368`. As a result, the platform can tune behavior without a code change:
+In Android 17 QPR2, the original rollout flags graduated out of runtime code. Both
+`frameworks/base` and `packages/modules/IntentResolver` removed runtime checks for
+`prevent_intent_redirect`, `prevent_intent_redirect_abort_or_throw_exception`,
+`prevent_intent_redirect_collect_nested_keys_on_server_if_not_collected`, and
+`prevent_intent_redirect_show_toast`. Creator-token stamping, server-side key fallback, and
+launch enforcement now run unconditionally. `responsible_apis_flags.aconfig:240-246` retains
+the `prevent_intent_redirect` entry only as an exported read-only API declaration.
 
-| Flag | Behavior when enabled |
-|------|----------------------|
-| `prevent_intent_redirect` | Master switch; turns on token stamping and checks |
-| `prevent_intent_redirect_abort_or_throw_exception` | Abort the launch or throw a SecurityException on a bad redirect |
-| `prevent_intent_redirect_collect_nested_keys_on_server_if_not_collected` | Server collects nested keys if the client did not |
-| `prevent_intent_redirect_show_toast` | Show a toast when an activity start is blocked |
-| `prevent_intent_redirect_throw_exception_if_nested_keys_not_collected` | Throw if an intent did not collect nested keys |
+QPR2 also closes several redirect bypasses and adds two follow-on flags in
+`frameworks/base/core/java/android/security/responsible_apis_flags.aconfig`:
 
-This staged design lets Google ship token plumbing first (collect-only, toast, metrics).
-Then it can flip to hard enforcement (`abort_or_throw_exception`) once breakage is
-understood. This mirrors the metrics-then-block pattern that Safer Intent matching uses in
-Section 21.10.
+1. **`PendingIntent` `fillIn` hardening (`isCreatorSameAsTarget` disabled)**:
+    `ActivityManagerService.addCreatorToken(Intent, String, boolean alwaysStamp)`
+    (`ActivityManagerService.java:22054-22094`) computes `isCreatorSameAsTarget` to skip
+    stamping when the creator package matches the target component's package. On a
+    `PendingIntent` `fillIn` intent, that shortcut is unsafe because the fill-in component is
+    not guaranteed to match the merged intent's final target. An attacker could place a
+    spoofed component matching the creator package into `fillInIntent` to bypass stamping.
+    In QPR2, both `ActivityTaskManagerService.startActivityIntentSender()`
+    (`ActivityTaskManagerService.java:1401`) and `ActivityManagerService.sendIntentSender()`
+    (`ActivityManagerService.java:6783`) pass `alwaysStamp = true`, disabling the shortcut.
 
-## 21.12 Try It
+2. **Additional bypass and race fixes**:
+    `ActivityTaskManagerService.startNextMatchingActivity()` (`:1494-1501`) now calls
+    `addCreatorToken()` after resolving and setting the target component, preventing a
+    caller-supplied dummy component from bypassing checks. `ActivityManager.AppTask.getTaskInfo()`
+    (`ActivityManager.java:6678-6685`) calls `info.baseIntent.prepareToEnterProcess()` for
+    non-system callers. `PendingIntentRecord.sendInner()` (`PendingIntentRecord.java:561`)
+    uses `SafeActivityOptions.cloneWithCallerOptions()` instead of mutating shared
+    `key.options` in-place, preventing TOCTOU option races across concurrent sends.
+
+3. **Follow-on QPR2 flags**:
+    `PendingIntent.FinishedDispatcher` (`PendingIntent.java:387, 1611-1617`) calls
+    `prepareIntentForDispatcher()` to invoke `prepareToEnterProcess()` before `OnFinished`
+    runs, gated by `prevent_intent_redirect_in_finished_dispatcher` (enabled in
+    `trunk_staging`, not enabled by default in `cp4a`).
+    `fix_intent_redirect_uri_grant_intersection` (`responsible_apis_flags.aconfig:199-206`,
+    also enabled in `trunk_staging` and not in `cp4a`) gates strict per-URI intersection
+    during the creator-token dual-check.
+
+## 21.12 Optimized Self-Broadcast Delivery (Android 17 QPR2)
+
+When an app sends a broadcast within its own process, routing through the server's
+`BroadcastProcessQueue` adds IPC overhead. It can also keep the process prioritized
+unnecessarily. Android 17 QPR2 introduces client-side self-broadcast redirection behind
+`com.android.server.am.downgrade_self_broadcasts`
+(`frameworks/base/services/core/java/com/android/server/am/broadcasts_flags.aconfig:25-29`),
+which is `ENABLED` (`READ_ONLY`) in `cp4a`
+(`build/release/aconfig/cp4a/com.android.server.am/downgrade_self_broadcasts_flag_values.textproto`).
+
+### 21.12.1 Self-Broadcast Qualification and Server Redirection
+
+At enqueue time, `BroadcastQueueImpl.enqueueBroadcastLocked()`
+(`frameworks/base/services/core/java/com/android/server/am/BroadcastQueueImpl.java:853-858`)
+checks `r.isSelfBroadcast(skipReasons)` and `Flags.downgradeSelfBroadcasts()`.
+`BroadcastRecord.isSelfBroadcast()`
+(`frameworks/base/services/core/java/com/android/server/am/BroadcastRecord.java:703-750`)
+returns true only when all of these conditions hold:
+
+1. `callingUid == realCallingUid`, excluding broadcasts sent on behalf of another UID
+    (such as via `PendingIntent`).
+2. `callerPackage` and `callerApp` are non-null, `receivers` is non-empty, and at least
+    one receiver was not skipped at enqueue.
+3. Any explicit `intent.getComponent()` matches `callerPackage`.
+4. Every non-skipped receiver belongs to the sender's process: `filter.receiverList.app == callerApp`
+    for `BroadcastFilter` entries, and matching `callerApp.userId` plus
+    `callerApp.getProcessName()` for manifest `ResolveInfo` entries.
+
+`BroadcastController` (`frameworks/base/services/core/java/com/android/server/am/BroadcastController.java:624-633`)
+also populates caller attribution fields for synthetic sticky deliveries during
+`registerReceiver()` when the registering process matches the original publisher's UID and
+process name. This allows self-sent sticky broadcasts to use the same redirection path.
+
+When qualified, `BroadcastQueueImpl.redirectSelfBroadcastLocked()`
+(`BroadcastQueueImpl.java:2817-2853`) bypasses `BroadcastProcessQueue` scheduling. It
+packs the receivers and metadata into a `SelfBroadcastData` parcelable
+(`frameworks/base/core/java/android/app/SelfBroadcastData.aidl`) and sends it via oneway
+`IApplicationThread.scheduleSelfBroadcast(data)` (`ActivityThread.java:1277-1283`). It
+then marks the `BroadcastRecord` receivers `DELIVERY_DELIVERED` with reason
+`"self-broadcast"`. It also appends the record to `BroadcastHistory.mSelfBroadcastHistory`
+(`BroadcastHistory.java:234-243`) and emits a `SELF_BROADCAST_REDIRECTED` statsd atom plus
+a Perfetto `"self_broadcast_delivered"` instant event carrying a `traceCookie`.
+
+### 21.12.2 Client-Side Self-Broadcast Execution Flow
+
+```mermaid
+sequenceDiagram
+    participant App as App Process
+    participant BQ as BroadcastQueueImpl
+    participant AT as ActivityThread
+    participant SBQ as SelfBroadcastQueue
+    participant Rcv as Receivers
+
+    App->>BQ: sendBroadcast (same-process receivers)
+    BQ->>BQ: BroadcastRecord.isSelfBroadcast == true
+    BQ-->>App: oneway scheduleSelfBroadcast(SelfBroadcastData)
+    BQ->>BQ: Mark DELIVERY_DELIVERED and record mSelfBroadcastHistory
+    AT->>SBQ: SelfBroadcastQueue.getInstance().enqueue(data)
+    alt Unordered registered receiver and no resultTo
+        SBQ->>Rcv: dispatchReceiver with NO_OP_FINISH_CONTROLLER
+        Note over SBQ: Assumed delivered,<br/>loop advances immediately
+    else Ordered, manifest, or resultTo present
+        SBQ->>Rcv: dispatchReceiver with SelfBroadcastFinishController
+        Rcv-->>SBQ: PendingResult.finish invokes finishReceiver
+        SBQ->>SBQ: Propagate result or<br/>abortBroadcast,<br/>advance index
+    end
+    opt resultTo != null
+        SBQ->>AT: checkAndDeliverResultTo via scheduleRegisteredReceiver
+    end
+```
+
+On the client side, `SelfBroadcastQueue`
+(`frameworks/base/core/java/android/app/SelfBroadcastQueue.java:48-386`) confines all
+queue operations and receiver dispatches to the main thread `Looper` (`mHandler`),
+eliminating internal locks. Receiver completion was refactored behind the
+`ReceiverFinishController` interface
+(`frameworks/base/core/java/android/content/ReceiverFinishController.java`), which decouples
+`BroadcastReceiver.PendingResult.finish()` from Binder IPC. Unordered registered receivers
+without a `resultTo` callback run as assumed-delivered using `NO_OP_FINISH_CONTROLLER`.
+Ordered broadcasts, manifest receivers, and broadcasts with `resultTo` use
+`SelfBroadcastFinishController`, pausing after each receiver until `finishReceiver()` posts
+back to `SelfBroadcastQueue`. When all receivers complete, `checkAndDeliverResultTo()`
+(`SelfBroadcastQueue.java:260-288`) delivers the final result to `resultTo` with
+`NO_OP_FINISH_CONTROLLER` so no finish IPC goes back to `system_server`. Each broadcast and
+receiver emits nested Atrace async slices on the `"self_broadcast_execution"` track keyed by
+`traceCookie`.
+
+## 21.13 IntentResolver Slimming and Tap-to-Share (Android 17 QPR2)
+
+Android 17 QPR2 narrows the scope of the `packages/modules/IntentResolver` module to
+Sharesheet alone while adding proximity-based Tap-to-Share integration.
+
+### 21.13.1 IntentResolver Module Slimming
+
+In Android 17 QPR2, `packages/modules/IntentResolver` removes its copies of
+`ResolverActivity` (along with `ResolverViewModel`, `ResolverHelper`, and
+`ResolverMultiProfilePagerAdapter`) and `IntentForwarderActivity`. The module's app
+manifest (`packages/modules/IntentResolver/AndroidManifest-app.xml:37-61`) declares only
+`ChooserActivity` and `.ChooserActivityLauncher` for `ACTION_CHOOSER`. Target parsing in
+`ChooserRequestReader.kt` also drops URI-encoded target intents (`IntentOrUri` removed)
+and removes retired rollout flags including `prevent_intent_redirect` and
+`interactive_chooser`.
+
+Ordinary multi-match disambiguation and cross-profile intent forwarding stay in
+`frameworks/base`. `PackageManagerService` continues to resolve ambiguous intents to
+`com.android.internal.app.ResolverActivity` (`PackageManagerService.java:9026`), and
+`frameworks/base/core/res/AndroidManifest.xml:11056-11078` hosts
+`com.android.internal.app.IntentForwarderActivity` and its profile forwarding aliases.
+
+### 21.13.2 Tap-to-Share Architecture
+
+The platform adds a flagged `@SystemApi` / `@TestApi` service bridge for proximity sharing
+(such as NFC tap) under `frameworks/base/core/java/android/service/chooser/`:
+
+- **`TapToShareService`** (`TapToShareService.java:94-150`, `@SystemApi`,
+    `@FlaggedApi(Flags.FLAG_TAP_TO_SHARE)`): an abstract `Service` implemented by a single
+    privileged system component declaring `TAP_TO_SHARE_SERVICE_INTERFACE`
+    (`"android.service.chooser.TapToShareService"`) and protected by
+    `BIND_TO_TAP_TO_SHARE_SERVICE` (`AndroidManifest-lib.xml:37`). Subclasses start and
+    stop proximity detection in `onSessionStart()` and `onSessionEnd()`, then call
+    `performTapToShare()` when a peer device is detected.
+- **`TapToShareClient`** (`TapToShareClient.java:56-197`, `@TestApi`,
+    `@FlaggedApi(Flags.FLAG_TAP_TO_SHARE)`): binds to `ITapToShareService`, registers an
+    `ITapToShareCallback`, and relays peer detection to a `SessionListener`.
+
+Inside `packages/modules/IntentResolver/java/src/com/android/intentresolver/tapsharing/`,
+`TapShareModule` (`TapShareModule.kt:39-67`) injects `TapShareController` when
+`android.service.chooser.Flags.tapToShare()` is true, or `NoOpTapShareController` when
+disabled. `TapShareComponentsInteractor` (`TapShareComponentsInteractor.kt:50-136`) reads
+and validates three component names from `SecureSettings`: `TAP_EVENT_SERVICE_COMPONENT`,
+`TAP_SHARE_FULFILLMENT_ACTIVITY_COMPONENT`, and `tap_share_education_activity_component`.
+`TapShareController` (`TapShareController.kt:54-126`) probes the fulfillment activity
+without `CATEGORY_DEFAULT` (`isMatching()`). It then awaits a tap via
+`TapEventServiceConnector.awaitNearbyDeviceSelection()`. On tap, it emits a
+`TapShareSelectionResult` that `ChooserActivity` (`ChooserActivity.java:706-734`)
+launches after any target refinement.
+
+For user onboarding, `TapShareNotificationInteractor`
+(`TapShareNotificationInteractor.kt:42-135`) gates an educational banner on
+`com.android.intentresolver.Flags.tapShareNotification()`. It verifies that all three Tap
+Share components are available. The interactor suppresses the prompt after dismissal, first
+use, or `MAX_SHOWS` (`3`) impressions stored in `TapShareNotificationRepository`
+(`SharedPreferences` `"tap_to_share"`). `TapShareNotificationViewModel`
+(`packages/modules/IntentResolver/java/src/com/android/intentresolver/tapsharing/ui/TapShareNotificationViewModel.kt:41-81`) restricts the banner to tall screens and builds
+an `ACTION_SYSTEM_TUTORIAL` intent for the education activity. Although `tap_to_share` is
+`ENABLED` in `cp2a` and `tap_share_notification` is `ENABLED` in `cp3a`, activation is not
+automatic. An OEM must still configure the three Tap-to-Share component settings and a
+privileged `TapToShareService` provider.
+
+### 21.13.3 Tap-to-Share Session and Fulfillment Flow
+
+```mermaid
+sequenceDiagram
+    participant Chooser as ChooserActivity
+    participant TSC as TapShareController
+    participant TESC as TapEventService<br/>Connector
+    participant Client as TapToShareClient
+    participant Service as TapToShareService
+    participant Fulfill as Fulfillment Activity
+
+    Chooser->>TSC: Start TapShareController in ViewModel scope
+    TSC->>TSC: Probe fulfillment activity without CATEGORY_DEFAULT
+    TSC->>TESC: awaitNearbyDeviceSelection(referrer, userContext)
+    TESC->>Client: startSession(component, referrer, listener)
+    Client->>Service: bindService and registerCallback
+    Service->>Service: onSessionStart begins peer detection
+    Service-->>Client: performTapToShare via ITapToShareCallback
+    Client-->>TESC: onDeviceTapped()
+    TESC->>Client: endSession()
+    TESC-->>TSC: Resume coroutine
+    TSC-->>Chooser: Emit TapShareSelectionResult
+    Chooser->>Fulfill: Launch targetIntent after refinement
+```
+
+## 21.14 Try It
 
 This section provides hands-on exercises to explore the Intent system using real AOSP
 tools and source code.
@@ -3527,41 +3750,44 @@ Navigate through these key methods in the AOSP source, tracing the data flow:
 
 ```
 1. Intent field declarations:
-   frameworks/base/core/java/android/content/Intent.java:8129-8148
+   frameworks/base/core/java/android/content/Intent.java:8072-8089
 
 2. Intent.filterEquals() - understand identity:
-   frameworks/base/core/java/android/content/Intent.java:12088
+   frameworks/base/core/java/android/content/Intent.java:12039
 
 3. IntentFilter.match() - the complete matching algorithm:
-   frameworks/base/core/java/android/content/IntentFilter.java:2453
+   frameworks/base/core/java/android/content/IntentFilter.java:2416
 
 4. IntentFilter.matchData() - the complex data matching:
-   frameworks/base/core/java/android/content/IntentFilter.java:1743
+   frameworks/base/core/java/android/content/IntentFilter.java:1746
 
 5. ComponentResolverBase.componentExists() - explicit lookup:
    frameworks/base/services/core/java/com/android/server/pm/resolution/
-       ComponentResolverBase.java:78
+       ComponentResolverBase.java:79
 
 6. BroadcastRecord delivery states:
    frameworks/base/services/core/java/com/android/server/am/
-       BroadcastRecord.java:194-228
+       BroadcastRecord.java:199-211
 
 7. PendingIntent.checkPendingIntent() - security validation:
-   frameworks/base/core/java/android/app/PendingIntent.java:442
+   frameworks/base/core/java/android/app/PendingIntent.java:443
 
 8. CrossProfileIntentFilter access control:
    frameworks/base/services/core/java/com/android/server/pm/
        CrossProfileIntentFilter.java:42
 
 9. IntentFilter.needsVerification() - App Link eligibility:
-   frameworks/base/core/java/android/content/IntentFilter.java:755
+   frameworks/base/core/java/android/content/IntentFilter.java:756
 
 10. SaferIntentUtils - Android 17 Safer Intent matching:
     frameworks/base/services/core/java/com/android/server/pm/
-        SaferIntentUtils.java:278
+        SaferIntentUtils.java:283
 
 11. Intent creator-token redirect hardening:
-    frameworks/base/core/java/android/content/Intent.java:12551-12903
+    frameworks/base/core/java/android/content/Intent.java:12502-12859
+
+12. Client-side self-broadcast queue (Android 17 QPR2):
+    frameworks/base/core/java/android/app/SelfBroadcastQueue.java:48
 ```
 
 ### Exercise 21.15: Build a Broadcast Delivery Monitor
@@ -3729,6 +3955,12 @@ Key source files examined:
 | `frameworks/base/services/core/java/com/android/server/pm/CrossProfileIntentFilter.java` | Cross-profile routing |
 | `frameworks/base/services/core/java/com/android/server/pm/SaferIntentUtils.java` | Safer Intent matching enforcement (Android 17) |
 | `frameworks/base/core/java/android/security/responsible_apis_flags.aconfig` | Feature flags for intent matching and redirect prevention |
+| `frameworks/base/core/java/android/app/SelfBroadcastQueue.java` | Client-side self-broadcast execution (Android 17 QPR2) |
+| `frameworks/base/core/java/android/content/ReceiverFinishController.java` | Pluggable broadcast receiver finish controller (Android 17 QPR2) |
+| `frameworks/base/core/java/android/service/chooser/TapToShareService.java` | System service bridge for proximity Tap-to-Share (Android 17 QPR2) |
+| `frameworks/base/core/java/android/service/chooser/TapToShareClient.java` | Sharesheet client wrapper for TapToShareService (Android 17 QPR2) |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/tapsharing/TapShareController.kt` | Sharesheet Tap-to-Share coordinator (Android 17 QPR2) |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/tapsharing/TapShareNotificationInteractor.kt` | Tap-to-Share onboarding prompt logic (Android 17 QPR2) |
 
 The resolution algorithm applies three sequential tests -- action, data, and category --
 each of which must pass. The match quality hierarchy (EMPTY < SCHEME < HOST < PORT <
@@ -3743,6 +3975,12 @@ Android 17 layers on two more mechanisms. The first is Safer Intent matching. Th
 match (driven by the new `intentMatchingFlags` manifest attribute). The second is a
 creator-token system. It blocks intent redirect attacks. It does this by re-checking the original
 creator's identity when a nested Intent is relaunched.
+
+Android 17 QPR2 refines these foundations. Creator-token protection graduates out of its
+rollout flags and closes `PendingIntent` `fillIn` bypasses (`alwaysStamp = true`).
+`BroadcastQueueImpl` redirects same-process broadcasts to `SelfBroadcastQueue` on the
+client main thread. Meanwhile, `packages/modules/IntentResolver` slims down to
+`ChooserActivity` alone and adds proximity Tap-to-Share integration.
 
 ### Version History of Major Intent System Changes
 
@@ -3762,6 +4000,7 @@ creator's identity when a nested Intent is relaunched.
 | 14 (U) | 34 | Mutable implicit PendingIntent blocked |
 | 15 (V) | 35 | Null action intent blocking, `ENFORCE_INTENTS_TO_MATCH_INTENT_FILTERS` (AppCompat generation), UriRelativeFilterGroup query/fragment matching API |
 | 17 | 37 | `intentMatchingFlags` manifest attribute, IntentMatchingFlags enforcement generation, creator-token intent-redirect hardening, Intent Firewall component-class and extra-key/value filters |
+| 17 QPR2 | 37.2 | `SelfBroadcastQueue` client-side self-broadcast redirection, `IntentResolver` slimmed to `ChooserActivity` with Tap-to-Share (`TapToShareService`), `PendingIntent` `fillIn` creator-token hardening, `prevent_intent_redirect` flag graduation |
 
 ### Design Principles
 

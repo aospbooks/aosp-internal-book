@@ -1616,19 +1616,23 @@ sequenceDiagram
 This guarantees that any `Runnable` posted to the handler *after*
 `scheduleTraversals()` will execute *after* the traversal completes.  The
 AOSP source contains a comment inside `scheduleTraversals()` (around line
-3315) that explicitly calls this behavior "load-bearing for public API
-correctness." The comment includes a worked `textView.setText(...)` /
-`getHandler().post(...)` example that demonstrates the contract.
+3520) that explicitly calls this behavior "load-bearing for public API
+correctness."  The comment includes a worked `textView.setText(...)` /
+`getHandler().post(...)` example that demonstrates the contract.  In Android 17
+QPR2, `ViewRootImpl` replaces single-field barrier tracking with a lock-free
+`mTraversalState` state machine (`ViewRootImpl.java:3538-3637`).
+`removeSyncBarrier()` (`ViewRootImpl.java:3639-3653`) defers barrier removal to
+the UI thread (`mHandler`) when called off the UI thread.
 
 ### 25.4.9 Frame Rate Voting
 
 `ViewRootImpl` participates in frame-rate voting for Variable Refresh Rate
 (VRR) and Adaptive Refresh Rate (ARR) displays. Android 17 expands this
-considerably (see Section 25.13).  An app can hint the refresh rate it wants
+considerably (see Section 25.12.1).  An app can hint the refresh rate it wants
 through the public `View.setRequestedFrameRate(float)` API:
 
 ```
-Source: frameworks/base/core/java/android/view/View.java (line 35127)
+Source: frameworks/base/core/java/android/view/View.java (line 35674)
 
     public void setRequestedFrameRate(float frameRate) { ... }
 ```
@@ -1649,7 +1653,7 @@ from the *integer* `Surface.FRAME_RATE_CATEGORY_*` values that the votes are
 resolved into:
 
 ```
-Source: frameworks/base/core/java/android/view/View.java (line 5958)
+Source: frameworks/base/core/java/android/view/View.java (line 6047)
 
     public static final float REQUESTED_FRAME_RATE_CATEGORY_DEFAULT       = Float.NaN;
     public static final float REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE  = -1;
@@ -1660,7 +1664,7 @@ Source: frameworks/base/core/java/android/view/View.java (line 5958)
 
 During `performTraversals()`, `ViewRootImpl` aggregates the per-view votes
 into `mPreferredFrameRateCategory` / `mPreferredFrameRate` (fields declared
-around line 1228 of `ViewRootImpl.java`). Before it reports to SurfaceFlinger,
+around line 1307 of `ViewRootImpl.java`). Before it reports to SurfaceFlinger,
 it resolves them to one of the `Surface` integer categories:
 
 | `Surface` category | Value | Typical use |
@@ -1672,7 +1676,7 @@ it resolves them to one of the `Surface` integer categories:
 | `FRAME_RATE_CATEGORY_HIGH` | 5 | Active scrolling, animation |
 
 These integer values are defined in
-`frameworks/base/core/java/android/view/Surface.java` (lines 315-346).  The
+`frameworks/base/core/java/android/view/Surface.java` (lines 315-354).  The
 mechanism reduces power consumption by lowering the refresh rate when the
 screen content is static, while still ramping up for scrolling and animation.
 
@@ -2724,7 +2728,7 @@ That feature never became broadly useful and has since been **removed** from
 the platform.  The vestige in the current source is a comment on the
 `@hide` `tryCreateView(View, String, Context, AttributeSet)` method in
 `frameworks/base/core/java/android/view/LayoutInflater.java` (around line
-930).  The comment says the method was "originally for internal use by
+941).  The comment says the method was "originally for internal use by
 precompiled layouts, which have since been removed."  In Android 17 every inflation therefore goes
 through the standard `XmlPullParser` path described in this section:
 
@@ -3294,31 +3298,33 @@ public class UserCard extends LinearLayout {
 
 | Concept | Primary File | Key Method/Class |
 |---------|-------------|-----------------|
-| View measurement | `View.java:28787` | `measure()`, `onMeasure()` |
-| View layout | `View.java:26040` | `layout()`, `onLayout()` |
-| View drawing | `View.java:25493` | `draw()`, `onDraw()` |
-| MeasureSpec | `View.java:31989` | `MeasureSpec` inner class |
-| Touch dispatch (View) | `View.java:16932` | `dispatchTouchEvent()` |
-| Touch dispatch (ViewGroup) | `ViewGroup.java:2756` | `dispatchTouchEvent()` |
-| Touch interception | `ViewGroup.java:3421` | `onInterceptTouchEvent()` |
-| Touch handling | `View.java:18447` | `onTouchEvent()` |
-| Traversal orchestration | `ViewRootImpl.java:3924` | `performTraversals(long)` |
-| Schedule traversals | `ViewRootImpl.java:3307` | `scheduleTraversals()` |
-| Measure entry | `ViewRootImpl.java:5472` | `performMeasure()` |
-| Layout entry | `ViewRootImpl.java:5538` | `performLayout()` |
-| Draw entry | `ViewRootImpl.java:6161` | `draw()` |
-| Display list recording | `View.java:24306` | `updateDisplayListIfDirty()` |
-| Invalidation | `View.java:21431` | `invalidate()` |
-| Layout request | `View.java:28723` | `requestLayout()` |
-| Choreographer frame | `Choreographer.java:1201` | `doCallbacks()` |
-| Frame-rate request | `View.java:35127` | `setRequestedFrameRate()` |
-| Window insets | `WindowInsets.java:80` | `WindowInsets`, `Type` |
-| Insets dispatch | `View.java:13081` | `dispatchApplyWindowInsets()` |
-| Accessibility | `View.java:9564` | `createAccessibilityNodeInfo()` |
-| Layout inflation | `LayoutInflater.java:509` | `inflate()` |
-| ThreadedRenderer | `ThreadedRenderer.java:67` | `ThreadedRenderer` |
-| Focus search | `FocusFinder.java:38` | `FocusFinder` |
-| ViewRootImpl setup | `ViewRootImpl.java:1649` | `setView()` |
+| View measurement | `View.java:29149` | `measure()`, `onMeasure()` |
+| View layout | `View.java:26416` | `layout()`, `onLayout()` |
+| View drawing | `View.java:25870` | `draw()`, `onDraw()` |
+| MeasureSpec | `View.java:32300` | `MeasureSpec` inner class |
+| Touch dispatch (View) | `View.java:17326` | `dispatchTouchEvent()` |
+| Touch dispatch (ViewGroup) | `ViewGroup.java:2817` | `dispatchTouchEvent()` |
+| Touch interception | `ViewGroup.java:3480` | `onInterceptTouchEvent()` |
+| Touch handling | `View.java:18834` | `onTouchEvent()` |
+| Traversal orchestration | `ViewRootImpl.java:4258` | `performTraversals(long)` |
+| Schedule traversals | `ViewRootImpl.java:3518` | `scheduleTraversals()` |
+| Measure entry | `ViewRootImpl.java:5896` | `performMeasure()` |
+| Layout entry | `ViewRootImpl.java:5962` | `performLayout()` |
+| Draw entry | `ViewRootImpl.java:6561` | `draw()` |
+| Display list recording | `View.java:24678` | `updateDisplayListIfDirty()` |
+| Invalidation | `View.java:21823` | `invalidate()` |
+| Layout request | `View.java:29085` | `requestLayout()` |
+| Choreographer frame | `Choreographer.java:1412` | `doCallbacks()` |
+| Frame-rate request | `View.java:35674` | `setRequestedFrameRate()` |
+| Backdrop render effect | `View.java:24390` | `setBackdropRenderEffect()` |
+| Gesture tunneling | `ViewGroup.java:3507` | `dispatchGestureIntentEvent()` |
+| Window insets | `WindowInsets.java:81` | `WindowInsets`, `Type` |
+| Insets dispatch | `View.java:13510` | `dispatchApplyWindowInsets()` |
+| Accessibility | `View.java:9676` | `createAccessibilityNodeInfo()` |
+| Layout inflation | `LayoutInflater.java:511` | `inflate()` |
+| ThreadedRenderer | `ThreadedRenderer.java:68` | `ThreadedRenderer` |
+| Focus search | `FocusFinder.java:40` | `FocusFinder` |
+| ViewRootImpl setup | `ViewRootImpl.java:1724` | `setView()` |
 
 ---
 
@@ -3340,17 +3346,17 @@ pick a sensible refresh rate per frame instead of always running the panel at
 its peak.  The relevant pieces, all in
 `frameworks/base/core/java/android/view/View.java`:
 
-- **`setRequestedFrameRate(float)`** (line 35127) -- an app's explicit vote,
+- **`setRequestedFrameRate(float)`** (line 35674) -- an app's explicit vote,
   either a positive Hz value or one of the negative
-  `REQUESTED_FRAME_RATE_CATEGORY_*` sentinels (line 5958).
+  `REQUESTED_FRAME_RATE_CATEGORY_*` sentinels (line 6047).
 - **`setFrameContentVelocity(float)`** / **`getFrameContentVelocity()`**
-  (line 35083) -- the *View Velocity* API.  A scrolling container reports how
+  (line 35630) -- the *View Velocity* API.  A scrolling container reports how
   fast its content is moving (pixels/second).  HWUI and the platform map that
   velocity to a frame-rate category.  Fast flings get a high refresh rate and
   slow drifts get a lower one.
 
 ```
-Source: frameworks/base/core/java/android/view/View.java (line 35083)
+Source: frameworks/base/core/java/android/view/View.java (line 35630)
 
     @FlaggedApi(FLAG_VIEW_VELOCITY_API)
     public void setFrameContentVelocity(float pixelsPerSecond) { ... }
@@ -3358,7 +3364,7 @@ Source: frameworks/base/core/java/android/view/View.java (line 35083)
 
 `ViewRootImpl` aggregates these signals into `mPreferredFrameRateCategory`,
 `mPreferredFrameRate`, and an `mIsFrameRateBoosting` flag (fields declared
-around line 1228 of
+around line 1307 of
 `frameworks/base/core/java/android/view/ViewRootImpl.java`).  During the
 traversal it resolves them to the integer `Surface.FRAME_RATE_CATEGORY_*`
 values.  Then it reports them to SurfaceFlinger.  This is also why
@@ -3376,9 +3382,15 @@ graph TD
     SF --> Panel["Display driver picks<br/>refresh rate"]
 ```
 
-On Multiple-Refresh-Rate (MRR) panels the platform skips the
-`setFrameRateCategory` calls (gated by a `hasArrSupport` check).  So the same
-toolkit code is a no-op on hardware that cannot vary its refresh rate.
+On Multiple-Refresh-Rate (MRR) panels, `ViewRootImpl` skips `setFrameRateCategory`
+calls and clears fixed frame-rate votes when an explicit category is present.
+At `ViewRootImpl.java:14954-15001`, both behaviors are gated on
+`sToolkitDisableCategoryOnMrrFlagValue` (`android.view.flags.toolkit_disable_category_on_mrr`,
+enabled in `cp3a`) together with `mDisplay.hasArrSupport()`.  The older
+`enable_has_arr_support` flag is no longer checked in `Display.java` or
+`DisplayModeDirector.java`, so `Display.hasArrSupport()` (`Display.java:1363-1368`)
+reads `mDisplayInfo.hasArrSupport` directly.  As a result, category votes do
+not reach SurfaceFlinger on hardware that cannot vary its refresh rate.
 
 ### 25.12.2 Synchronized Window Insets Animations
 
@@ -3393,7 +3405,7 @@ The default-on behavior is exposed to the inset-controller host through
 `usesSyncedInsetsAnimationByDefault()`:
 
 ```
-Source: frameworks/base/core/java/android/view/InsetsController.java (line 244)
+Source: frameworks/base/core/java/android/view/InsetsController.java (line 243)
 
     /**
      * @return {@code true} if the default synchronized insets animation is
@@ -3412,6 +3424,12 @@ not want the synchronized path.  From an app's perspective the
 the synchronization happens below the callback, inside `InsetsController` and
 `ViewRootImpl`.
 
+In Android 17 QPR2, `ViewTreeObserver` adds `WindowInsetsAnimationListener`
+(`ViewTreeObserver.java:389-410`) behind the enabled
+`com.android.window.flags.insets_animation_lifecycle_listener` flag.  When
+registered without a `WindowInsetsAnimation.Callback`, its `onPrepare` and
+`onEnd` callbacks let insets animations run off the UI thread.
+
 ### 25.12.3 HWUI: Moving Rendering Out of the App Process
 
 Section 25.5 described HWUI's UI-thread / render-thread split inside the app
@@ -3423,15 +3441,18 @@ lists without round-tripping every layer through the app.
 
 This work is staged behind the libgui aconfig flag
 `out_of_process_rendering`, declared in
-`frameworks/native/libs/gui/libgui_flags.aconfig` and consumed by
-`frameworks/base/libs/hwui/hwui/OutOfProcessRendering.cpp`.  It also touches
-the `CanvasContext` / render-pipeline abstractions (for example, it allows
-drawing without a `Surface` and passes a separate rendering size through to
-HWUI).  For app developers the surface stays the same.  You still record
-display lists with a `RecordingCanvas` into a `RenderNode` (Section 25.5.3).
-The `ThreadedRenderer` still drives `syncAndDrawFrame()`.  Where the GPU work
-ultimately executes is becoming an implementation detail the platform can
-relocate without changing the recording API.
+`frameworks/native/libs/gui/libgui_flags.aconfig:114-118`, which remains off
+by default in the `cp4a` release config.  In Android 17 QPR2, `CanvasContext`
+(`frameworks/base/libs/hwui/renderthread/CanvasContext.cpp:96-100`) selects
+`SkiaIpcPipeline` (`frameworks/base/libs/hwui/pipeline/skia/SkiaIpcPipeline.cpp:44-95`)
+when `useIpcCanvas` is true.  `SkiaIpcPipeline` connects through `OoprClient`,
+`IPCRecordingCanvas`, and `RenderNode::getOoprNodeHandle()` (`RenderNode.h:310-311`)
+to send rendering commands to SurfaceFlinger.  For app developers the API
+stays the same: you still record display lists with `RecordingCanvas` into a
+`RenderNode` (Section 25.5.3).  `ThreadedRenderer` still drives
+`syncAndDrawFrame()`.  Where the GPU work ultimately executes is becoming an
+implementation detail the platform can relocate without changing the recording
+API.
 
 A smaller but visible HWUI change in this release is that `ViewRootImpl`
 abstracts the rounded-corner radii callback *through* HWUI rather than
@@ -3452,7 +3473,168 @@ accurate release over release.
 
 ---
 
-## 25.13 Try It: Hands-On Experiments
+## 25.13 Android 17 QPR2 Updates
+
+Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2` / `CINNAMON_BUN_2`) expands
+backdrop rendering, HWUI pipelines, peripheral gesture routing, and text and
+font infrastructure.  Several graphics and view APIs ship enabled in the `cp4a`
+release configuration, while others remain behind feature flags.
+
+### 25.13.1 Public Backdrop Effects and BlurRegion
+
+In Android 17 QPR2, backdrop effects become public API through
+`View.setBackdropRenderEffect(@Nullable RenderEffect)`
+(`frameworks/base/core/java/android/view/View.java:24390-24395`) and
+`RenderNode.setBackdropRenderEffect(@Nullable RenderEffect)`
+(`frameworks/base/graphics/java/android/graphics/RenderNode.java:1023-1026`).
+Both methods are gated by `com.android.graphics.hwui.flags.set_backdrop_render_effect_api`
+(`frameworks/base/libs/hwui/aconfig/hwui_flags.aconfig:263-269`), which is
+enabled read-only in `cp4a`.
+
+Calling `View.setBackdropRenderEffect()` delegates to
+`mRenderNode.setBackdropRenderEffect()`, invalidates parent caches, and
+invalidates view properties.  In JNI, `nSetBackdropRenderEffect`
+(`frameworks/base/libs/hwui/jni/android_graphics_RenderNode.cpp:262-267`)
+passes the underlying `SkImageFilter` pointer to
+`mutateLayerProperties().setBackdropImageFilter(...)`.  HWUI then filters the
+backdrop content behind the node before drawing the node itself.
+
+For window-level background blur, `BackgroundBlurDrawable`
+(`frameworks/base/core/java/com/android/internal/graphics/drawable/BackgroundBlurDrawable.java:277,422-423,497-500`)
+migrates onto `android.view.BlurRegion` (`BlurRegion.java:30`) and
+`RoundedRectBlurRegion` (`RoundedRectBlurRegion.java:29`).  Each region wraps
+a native `BlurRegionWrapper` (`frameworks/base/core/jni/android_view_BlurRegion.cpp:35-99`).
+The UI thread snapshots blur radius and alpha into `RoundedRectBlurRegion`, and
+the render thread updates bounds before `ViewRootImpl.dispatchBlurRegions()`
+(`ViewRootImpl.java:14260-14274`) sends the transaction to SurfaceFlinger.
+
+### 25.13.2 HWUI Codec, ADPF Timeline, and Paint Updates
+
+HWUI adds three pipeline updates in `frameworks/base/libs/hwui/`; the
+flag-gated paths below remain off by default in the `cp4a` release
+configuration:
+
+- **Rust PNG codec**: `EnsureDecodersRegistered()`
+  (`frameworks/base/libs/hwui/hwui/CodecRegistration.cpp:27-34`) registers
+  `SkPngRustDecoder`, and `EncodePng()`
+  (`frameworks/base/libs/hwui/utils/PngEncoder.h:48-61`) delegates to
+  `SkPngRustEncoder` when `com.android.graphics.hwui.flags.enable_rust_png`
+  (`hwui_flags.aconfig:241-246`) is enabled.
+- **ADPF Timeline API**: `HintSessionWrapper::setSurfaces()`
+  (`frameworks/base/libs/hwui/renderthread/HintSessionWrapper.cpp:302-315`)
+  and `init()` (`165-188`) bind `ANativeWindow` and `ASurfaceControl` handles
+  through `APerformanceHint_setNativeSurfaces` and `ASessionCreationConfig`
+  auto-timing behind `com.android.graphics.hwui.flags.adpf_hwui_timeline`
+  (`hwui_flags.aconfig:327-332`).
+- **Paint and renderer flags**: Unconditionally, `android::Paint`
+  (`frameworks/base/libs/hwui/hwui/Paint.h:44-74`) drops public `SkPaint`
+  inheritance and exposes `toSkPaint()`.  For staged work,
+  `hwui_flags.aconfig:288-339` defines four off-by-default flags in `cp4a`:
+  `vulkan_default_and_fallback`, `wide_color_gamut_by_default`,
+  `native_paint_auxiliary_effects`, and `progressive_blur_api`.
+
+### 25.13.3 GestureIntentService and View-Tree Gesture Tunneling
+
+Android 17 QPR2 introduces a scaffolded abstract gesture infrastructure that
+decouples conceptual user actions from raw input hardware.  The entire stack
+is hidden (`@Hide`), flag-gated, and disabled by default in `cp4a`.
+
+At the system level, `GestureIntentService`
+(`frameworks/base/services/core/java/com/android/server/gesture/GestureIntentService.java:47`)
+is registered in `SystemServer.java:1760-1767` under
+`Context.GESTURE_INTENT_SERVICE` (`"gesture_intent"`, `Context.java:5061`).
+It starts only when both `android.view.flags.Flags.enableGestureIntent()`
+(`gesture_intent_flags.aconfig:5`) and `R.bool.config_enableGestureIntentService`
+(default `false` in `core/res/res/values/config.xml:8556`) are true.
+`GestureIntentManager` (`frameworks/base/core/java/android/view/gesture/GestureIntentManager.java:48`)
+bridges detectors holding `INJECT_GESTURE_INTENTS` and app listeners for
+`GestureIntent` events (`ACTION_PRIMARY = 1`, `ACTION_DISMISS = 2`,
+`GestureIntent.java:37-63`).
+
+Inside the view hierarchy, `android.view.flags.abstract_gesture_action_view_api`
+(`view_flags.aconfig:310-314`) gates view-tree gesture tunneling.  Views
+declare interest with `setSubscribedGestureIntentActions()`
+(`View.java:32655-32750`), and `ViewGroup` aggregates child subscription
+bitmasks in `mChildGestureIntentActionSubscribedActions`
+(`ViewGroup.java:3490,3581-3616`).  `ViewRootImpl.dispatchGestureIntentEvent()`
+(`ViewRootImpl.java:13088-13093`) delegates to `ViewGroup.dispatchGestureIntentEvent()`
+(`ViewGroup.java:3507-3525`), which has no production callers yet in QPR2.
+
+#### View-tree gesture tunneling dispatch path
+
+```mermaid
+flowchart LR
+    VRI["ViewRootImpl.<br/>dispatchGestureIntentEvent()"] --> INT{"ViewGroup.<br/>onInterceptGestureIntentEvent()?"}
+    INT -->|"true"| GRP["ViewGroup.<br/>onGestureIntentEvent()"]
+    INT -->|"false"| FOC["Focused child<br/>dispatchGestureIntentEvent()"]
+    FOC -->|"handled"| DONE["Return true"]
+    FOC -->|"unhandled"| SELF["super.<br/>dispatchGestureIntentEvent()"]
+    SELF -->|"handled"| DONE
+    SELF -->|"unhandled"| UNFOC["dispatchUnfocusedGestureEvent()<br/>(reverse child order)"]
+```
+
+If neither `onInterceptGestureIntentEvent()` nor the focused subtree handles
+the `GestureIntent`, `ViewGroup` checks its own subscription before falling
+back to `dispatchUnfocusedGestureEvent()` (`ViewGroup.java:3544-3565`).  That
+fallback iterates subscribed unfocused children in reverse addition order.
+
+### 25.13.4 Fonts, Text Rendering, and Minikin Updates
+
+Text and font loading receive several updates across `frameworks/base`,
+`frameworks/minikin`, and `external/gf-fonts`:
+
+- **Lazy font loading reverted**: Experimental lazy `SkData` and `SkTypeface`
+  loading in `MinikinFontSkia` and `Typeface` was reverted before QPR2
+  (`frameworks/base` commit `57b41843fc8e`).  Companion `hb_font` lazy
+  initialization in `frameworks/minikin` was also reverted (`f93ea31e`).
+  `MinikinFontSkia` (`frameworks/base/libs/hwui/hwui/MinikinSkia.cpp:37-46`)
+  continues to hold an eager `sk_sp<SkTypeface>`.
+- **Supplemental font updates**: `FontUpdateRequest.TYPE_UPDATE_SUPPLEMENTAL_FONT_FILE`
+  (`frameworks/base/core/java/android/graphics/fonts/FontUpdateRequest.java:50`)
+  and `FontFamilyUpdateRequest.FontFamily.TYPE_FALLBACK_SUPPLEMENTAL`
+  (`FontFamilyUpdateRequest.java:127`) support updating supplemental files and
+  appending fallback families.  `PersistentSystemFontConfig`
+  (`frameworks/base/services/core/java/com/android/server/graphics/fonts/PersistentSystemFontConfig.java:49,59,62`)
+  and `UpdatableFontDir` (`UpdatableFontDir.java:371,416-427`) persist them
+  behind `com.android.text.flags.add_supplemental_font` (`flags.aconfig:204-209`,
+  enabled in `trunk_staging` only).
+- **`preload="always"` and per-app font overrides**: `FontConfig.FontFamily`
+  adds `PRELOAD_STRATEGY_LOCALE`, `PRELOAD_STRATEGY_ALWAYS`, and
+  `PRELOAD_STRATEGY_NONE` (`frameworks/base/core/java/android/text/FontConfig.java:719-735`).
+  `FontListParser` (`FontListParser.java:268,293-301`) parses the `preload`
+  attribute, and Zygote `Typeface.init()` (`Typeface.java:1837-1847`) warms up
+  `always` families unconditionally.  Behind `com.android.text.flags.default_font_customization`
+  (`flags.aconfig:212-216`, `trunk_staging` only), `FontManagerService` loads
+  `R.array.config_defaultGenericFamilies` (`FontManagerService.java:284-288`),
+  and `ActivityThread` reads `"android.graphics.text.default_font"` manifest
+  metadata to call `Typeface.overrideDefaultFontForApp()`
+  (`ActivityThread.java:8677-8683`, `Typeface.java:203-235`).
+- **Minikin fallback scoring**: `FontCollection::calcLocaleMatchingScore()`
+  (`frameworks/minikin/libs/minikin/FontCollection.cpp:483-512`) adds region
+  matching via `Locale::isEqualRegion()` (`Locale.cpp:457-459`) behind
+  `com.android.text.flags.use_region_for_font_fallback` (`flags.aconfig:188-195`).
+  `FontCollection` (`FontCollection.cpp:446-457`) also scores characters by
+  default emoji presentation (`isEmojiPresentation(ch)`) when explicit variation
+  selectors are absent.  Both `use_region_for_font_fallback` (inherited from
+  `cp3a`) and `com.android.text.flags.emoji_presentation_font_fallback`
+  (`flags.aconfig:198-202`) are enabled read-only in `cp4a`.
+- **`external/gf-fonts` consolidation**: `external/gf-fonts` replaces 15 removed
+  `external/google-fonts/*` repositories in the manifest.  Its `Android.bp`
+  (`external/gf-fonts/Android.bp:31-65`) gates the `google-fonts` `filegroup`
+  on `RELEASE_ENABLE_SUPPLEMENTAL_FONT_FOR_DESKTOP` and `has_desktop`.
+  `external/gf-fonts/supplemental_desktop_fonts.mk:17-60` installs all 42
+  desktop metric-compatible TTFs (including `Arimo`, `Cousine`, `Tinos`,
+  `Gelasio`, `ComedicSans`, `ComicRelief`, and `Whendings1`--`4`).
+  Separately, `frameworks/base/data/fonts/alias_desktop.json:1-23` maps
+  desktop family aliases such as `courier`/`courier-new` to `codecs`,
+  `times`/`times-new-roman` to `tisane`, `georgia` to `geotic`, and
+  `comic-sans` to `comedic-sans`.  It also maps `arial` variants to `arimo`
+  (or `arvos` under `RELEASE_ENABLE_ARVOS_FONT`), and `wingdings`--`wingdings-4`
+  to `whendings-1`--`whendings-4`.
+
+---
+
+## 25.14 Try It: Hands-On Experiments
 
 ### Experiment 25.1: Trace the Measure-Layout-Draw Cycle
 
@@ -4276,8 +4458,13 @@ View System, covering:
 
 - **Android 17 Updates** (Section 25.12): Expanded Adaptive Refresh Rate
   pipeline and View Velocity API, default synchronized window-insets
-  animations, and HWUI's move to out-of-process rendering.  All are
-  refinements on top of an otherwise stable core.
+  animations, `WindowInsetsAnimationListener`, and HWUI `SkiaIpcPipeline`
+  out-of-process rendering.
+
+- **Android 17 QPR2 Updates** (Section 25.13): Public `setBackdropRenderEffect`
+  APIs, `BlurRegion` migration, HWUI Rust PNG and ADPF timeline hooks, and
+  scaffolded `GestureIntentService` tunneling.  Also covers supplemental font
+  updates, Minikin scoring, and `external/gf-fonts`.
 
 The view system is where every line of application UI code ultimately
 executes.  Understanding its internals is essential to build high-performance Android

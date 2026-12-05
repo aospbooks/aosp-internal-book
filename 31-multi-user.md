@@ -168,7 +168,7 @@ User metadata is stored on disk in `/data/system/users/`:
 The `userlist.xml` format:
 
 ```xml
-<users nextSerialNumber="15" version="11">
+<users nextSerialNumber="15" version="12">
     <user id="0" />
     <user id="10" />
     <user id="11" />
@@ -347,6 +347,7 @@ graph TB
 | `USER_TYPE_FULL_GUEST` | `FLAG_FULL` | 1 | No | May be ephemeral |
 | `USER_TYPE_FULL_DEMO` | `FLAG_FULL` | 3 | No | Demo/kiosk mode |
 | `USER_TYPE_FULL_RESTRICTED` | `FLAG_FULL` | Config | No | Restricted profile |
+| `USER_TYPE_FULL_DEDICATED_TASK` | `FLAG_FULL` | 1 | No | Single-task kiosk session (flagged) |
 | `USER_TYPE_PROFILE_MANAGED` | `FLAG_PROFILE` | Config | Yes | Work profile |
 | `USER_TYPE_PROFILE_CLONE` | `FLAG_PROFILE` | 1/parent | Yes | App cloning |
 | `USER_TYPE_PROFILE_PRIVATE` | `FLAG_PROFILE` | 1 | Yes | Private Space |
@@ -357,8 +358,10 @@ graph TB
 
 `USER_TYPE_PROFILE_TEST` is registered only on `Build.IS_DEBUGGABLE` builds (see
 `getDefaultBuilders()` in `UserTypeFactory.java`); it borrows the managed-profile
-badges and exists purely for instrumentation. The catalog above reflects the
-default builders registered in `getDefaultBuilders()`.
+badges and exists purely for instrumentation. `USER_TYPE_FULL_DEDICATED_TASK`
+(gated by `android.multiuser.Flags.kioskUser()`, replacing earlier kiosk-user
+naming) defines a single-task full user hidden from the user switcher. The
+catalog above reflects the default builders registered in `getDefaultBuilders()`.
 
 ### 31.2.3 Full System User
 
@@ -541,6 +544,8 @@ access.
 | `authAlwaysRequiredToDisableQuietMode` | boolean | Require auth to unlock profile |
 | `deleteAppWithParent` | boolean | Remove apps when parent removes them |
 | `itemsRestrictedOnHomeScreen` | boolean | Restrict home screen items |
+| `showInUserSwitcher` | `NO`, `YES` | Visibility in user switcher UI |
+| `acceptSharedTokens` | boolean | Accept shared tokens (AAOS Slim Profiles) |
 
 ---
 
@@ -989,7 +994,7 @@ sequenceDiagram
 ```
 
 ```java
-// Source: frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java:21426
+// Source: frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java:22567
 public UserHandle createManagedProfile(
         @NonNull ManagedProfileProvisioningParams provisioningParams,
         @NonNull String callerPackage) {
@@ -998,7 +1003,7 @@ public UserHandle createManagedProfile(
     // delegates to createManagedProfileInternal()
 }
 
-// Line 21440
+// Line 22581
 private UserHandle createManagedProfileInternal(
         @NonNull ManagedProfileProvisioningParams provisioningParams,
         @NonNull CallerIdentity caller) {
@@ -1009,7 +1014,7 @@ private UserHandle createManagedProfileInternal(
 }
 ```
 
-The separate `createAndManageUser()` method (line 12166) does *not* create a
+The separate `createAndManageUser()` method (line 12650) does *not* create a
 work profile. It is a device-owner-only operation. It creates a new full
 secondary user (`USER_TYPE_FULL_SECONDARY`, or `USER_TYPE_FULL_DEMO` in demo
 mode) via `UserManagerInternal.createUserEvenWhenDisallowed()`. Then it sets the
@@ -1024,10 +1029,11 @@ A work profile cycles through several states during its lifetime:
 
 ```mermaid
 stateDiagram-v2
+    direction LR
     [*] --> Creating: createManagedProfile
     Creating --> Running: startUserInBackground
-    Running --> Paused: requestQuietMode<br/>Enabled(true)
-    Paused --> Running: requestQuietMode<br/>Enabled(false)
+    Running --> Paused: Enable quiet mode
+    Paused --> Running: Disable quiet mode
     Running --> Removing: removeUser
     Paused --> Removing: removeUser
     Removing --> [*]: cleanup complete
@@ -1040,7 +1046,7 @@ This is surfaced as "Pause work apps" in Settings and the work tab toggle in
 the launcher:
 
 ```java
-// Source: frameworks/base/core/java/android/os/UserManager.java:6008
+// Source: frameworks/base/core/java/android/os/UserManager.java:6051
 public boolean requestQuietModeEnabled(
         boolean enableQuietMode,
         @NonNull UserHandle userHandle,
@@ -1065,7 +1071,7 @@ When quiet mode is **disabled**:
 4. Notifications resume delivery
 
 ```java
-// Source: frameworks/base/services/core/java/com/android/server/pm/UserManagerService.java:2307
+// Source: frameworks/base/services/core/java/com/android/server/pm/UserManagerService.java:2612
 private void setQuietModeEnabled(int userId, boolean enableQuietMode,
         IntentSender target, String callingPackage) {
     // Toggle FLAG_QUIET_MODE
@@ -1074,7 +1080,7 @@ private void setQuietModeEnabled(int userId, boolean enableQuietMode,
 }
 ```
 
-The public entry point `requestQuietModeEnabled()` (line 2149) takes a
+The public entry point `requestQuietModeEnabled()` (line 2454) takes a
 `@QuietModeFlag int flags` and rejects a non-null `target` when *enabling* quiet
 mode. A target only makes sense when disabling and waiting for unlock.
 
@@ -1094,7 +1100,7 @@ Two flags control special quiet mode behavior (defined in
 When a parent user is removed, all associated profiles are removed first:
 
 ```java
-// Source: frameworks/base/services/core/java/com/android/server/pm/UserManagerService.java:7075
+// Source: frameworks/base/services/core/java/com/android/server/pm/UserManagerService.java:7447
 private boolean removeUserWithProfilesUnchecked(int userId) {
     // 1. Find all profiles where profileGroupId == userId
     // 2. removeUserUnchecked() for each profile
@@ -1183,7 +1189,7 @@ restrictions that apply only within the work profile:
 #### Profile-Scoped Restrictions
 
 ```java
-// Source: frameworks/base/services/core/java/com/android/server/pm/UserManagerService.java:4053
+// Source: frameworks/base/services/core/java/com/android/server/pm/UserManagerService.java:4383
 // (updateUserRestrictionsInternalLR)
 // Restrictions are merged from three sources:
 // BASE    → mBaseUserRestrictions (per-user defaults)
@@ -1280,7 +1286,8 @@ private static UserTypeDetails.Builder getDefaultTypeProfilePrivate() {
             .setName(USER_TYPE_PROFILE_PRIVATE)
             .setBaseType(FLAG_PROFILE)
             .setProfileParentRequired(true)
-            .setMaxAllowed(1)
+            .setMaxAllowed(android.multiuser.Flags.privateProfilesForAll()
+                    ? getMaxSwitchableUsers() : 1)
             .setMaxAllowedPerParent(1)
             .setEnabled(!android.multiuser.Flags.blockPrivateSpaceCreation()
                     || !ActivityManager.isLowRamDeviceStatic() ? 1 : 0)
@@ -1312,10 +1319,13 @@ private static UserTypeDetails.Builder getDefaultTypeProfilePrivate() {
 ```
 
 The enablement predicate replaced the older `isPrivateProfileEnabled()` helper,
-which was removed during the Android 17 development cycle. Private Space is now
+which was removed during the Android 17 development cycle. `UserManager.canAddPrivateProfile()`
+(`@TestApi`) was also removed in Android 17 QPR2. Private Space is now
 gated by the `android.multiuser.Flags.blockPrivateSpaceCreation()` flag combined
 with a low-RAM device check. On a low-RAM device with the block flag set, the
-type is disabled. The default restrictions (`getDefaultPrivateProfileRestrictions()`)
+type is disabled. `getDefaultTypeProfilePrivate()` scales the device-wide cap
+when `android.multiuser.Flags.privateProfilesForAll()` is enabled, while keeping
+`maxAllowedPerParent` at 1. The default restrictions (`getDefaultPrivateProfileRestrictions()`)
 add `DISALLOW_BLUETOOTH_SHARING` on top of the common `DISALLOW_WALLPAPER`.
 
 ### 31.5.2 Key Differences from Work Profiles
@@ -1999,13 +2009,14 @@ HSUM configuration:
 ```java
 // From UserTypeFactory.java
 private static UserTypeDetails.Builder getDefaultTypeSystemHeadless() {
+    // ... adds DISALLOW_MODIFY_ACCOUNTS and (under hsuDeniedLocation) DISALLOW_SHARE_LOCATION
     return new UserTypeDetails.Builder()
             .setName(USER_TYPE_SYSTEM_HEADLESS)
             .setBaseType(FLAG_SYSTEM)
-            .setDefaultUserInfoPropertyFlags(FLAG_PRIMARY
-                    | (android.multiuser.Flags.hsuNotAdmin() ? 0 : FLAG_ADMIN))
+            .setDefaultUserInfoPropertyFlags(FLAG_PRIMARY)
             .setMaxAllowed(1)
-            .setDefaultRestrictions(getDefaultHeadlessSystemUserRestrictions());
+            .setDefaultRestrictions(restrictions)
+            .setDefaultSecureSettings(secureSettings);
 }
 ```
 
@@ -2101,16 +2112,19 @@ Restriction value types:
 
 ### 31.8.10 User Version Migration
 
-The user data format has evolved over Android releases. The current version is 11:
+The user data format has evolved over Android releases. The current version in
+Android 17 QPR2 is 12:
 
 ```java
-// From UserManagerService.java
-private static final int USER_VERSION = 11;
+// From UserManagerService.java:362
+private static final int USER_VERSION = 12;
 ```
 
-When the device updates, `UserManagerService` runs migration logic for each
-version step. Examples are adding new fields and converting user types from the
-old `FLAG`-based system to the modern `userType` string system.
+When the device updates, `UserManagerService.upgradeIfNecessaryLP()` runs
+migration logic for each version step. Examples include adding new fields and
+converting from the old `FLAG`-based system to `userType` strings. Version 12
+also migrates guest `DISALLOW_CONFIG_WIFI` to `DISALLOW_CONFIG_WIFI_SHARED` and
+strips `FLAG_ADMIN` from the headless system user (`UserManagerService.java:5690-5721`).
 
 ### 31.8.11 Profile Association and Resolution
 
@@ -2707,19 +2721,31 @@ source.
 In Headless System User Mode the system user (user 0) is not a human user. On
 automotive and other HSUM devices it still runs apps. Android 17 makes those
 apps manageable and visible rather than anonymous. `getDefaultTypeSystemHeadless()`
-now conditionally attaches a badge, an activity allowlist, and an allowlist mode
-to the headless system user type:
+(`UserTypeFactory.java:500-545`) conditionally attaches a badge, an activity
+allowlist, and location restrictions to the headless system user type:
 
 ```java
-// Source: frameworks/base/services/core/java/com/android/server/pm/UserTypeFactory.java
+// Source: frameworks/base/services/core/java/com/android/server/pm/UserTypeFactory.java:500
 private static UserTypeDetails.Builder getDefaultTypeSystemHeadless() {
+    final Bundle restrictions = getDefaultSystemUserRestrictions();
+    restrictions.putBoolean(UserManager.DISALLOW_MODIFY_ACCOUNTS, true);
+    if (android.multiuser.Flags.hsuDeniedLocation()) {
+        restrictions.putBoolean(UserManager.DISALLOW_SHARE_LOCATION, true);
+    }
+
+    final Bundle secureSettings = new Bundle();
+    if (android.multiuser.Flags.hsuDeniedLocation()) {
+        secureSettings.putString(Settings.Secure.LOCATION_MODE,
+                String.valueOf(Settings.Secure.LOCATION_MODE_OFF));
+    }
+
     final UserTypeDetails.Builder builder = new UserTypeDetails.Builder()
             .setName(USER_TYPE_SYSTEM_HEADLESS)
             .setBaseType(FLAG_SYSTEM)
-            .setDefaultUserInfoPropertyFlags(FLAG_PRIMARY
-                    | (android.multiuser.Flags.hsuNotAdmin() ? 0 : FLAG_ADMIN))
+            .setDefaultUserInfoPropertyFlags(FLAG_PRIMARY)
             .setMaxAllowed(1)
-            .setDefaultRestrictions(getDefaultHeadlessSystemUserRestrictions());
+            .setDefaultRestrictions(restrictions)
+            .setDefaultSecureSettings(secureSettings);
 
     if (android.multiuser.Flags.hsuAllowlistActivities()) {
         builder.setActivitiesAllowlist(
@@ -2740,8 +2766,11 @@ private static UserTypeDetails.Builder getDefaultTypeSystemHeadless() {
 }
 ```
 
-Three behaviors fall out of this, each behind its own `android.multiuser.Flags`
-gate:
+The earlier `hsuNotAdmin()` gate graduated in Android 17 QPR2, so
+`USER_TYPE_SYSTEM_HEADLESS` now sets `FLAG_PRIMARY` without `FLAG_ADMIN`
+unconditionally. The `USER_VERSION = 12` upgrade also strips `FLAG_ADMIN` from
+existing headless system user records. Three additional behaviors remain gated
+under `android.multiuser.Flags`:
 
 - **`hsuAppManagement()`** gives HSU apps a badge so they are visually
   distinguishable in Settings (the badge resources are `ic_hsu_*`). The
@@ -2751,27 +2780,23 @@ gate:
 - **`hsuAllowlistActivities()`** restricts which activities the headless system
   user may launch, via the `hsu_allowlist_activities` array and
   `config_hsuActivitiesAllowlistMode`.
-- **`hsuNotAdmin()`** drops `FLAG_ADMIN` from the headless system user, so the
-  HSU is no longer implicitly an admin user.
+- **`hsuDeniedLocation()`** adds `DISALLOW_SHARE_LOCATION` and sets
+  `Settings.Secure.LOCATION_MODE` to `LOCATION_MODE_OFF` on HSU and restricted
+  profiles.
 
 HSU notifications also gained dedicated handling on the SystemUI side: the new
 `HsuCoordinator` (in
 `frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/coordinator/HsuCoordinator.kt`)
 filters or allowlists notifications originating from the headless system user.
 
-The `getDefaultHeadlessSystemUserRestrictions()` baseline also adds
-`DISALLOW_MODIFY_ACCOUNTS`, so the headless system user cannot add or modify
-accounts.
+The HSU baseline restrictions also add `DISALLOW_MODIFY_ACCOUNTS` unconditionally,
+so the headless system user cannot add or modify accounts.
 
-How the Android 17 HSU options layer onto the headless system user type:
+#### Headless System User Configuration Options
 
 ```mermaid
 graph TB
-    HSU["USER_TYPE_SYSTEM_HEADLESS<br/>user 0, FLAG_SYSTEM"]
-
-    HSU --> NOTADMIN{"hsuNotAdmin()"}
-    NOTADMIN -->|true| DROP["Drop FLAG_ADMIN<br/>HSU is not admin"]
-    NOTADMIN -->|false| KEEP["Keep FLAG_ADMIN"]
+    HSU["USER_TYPE_SYSTEM_HEADLESS<br/>user 0, FLAG_SYSTEM, FLAG_PRIMARY"]
 
     HSU --> APPMGMT{"hsuAppManagement()"}
     APPMGMT -->|true| BADGE["ic_hsu_* badge<br/>visible in Settings"]
@@ -2779,28 +2804,37 @@ graph TB
     HSU --> ALLOWACT{"hsuAllowlistActivities()"}
     ALLOWACT -->|true| ALLOW["hsu_allowlist_activities<br/>+ allowlist mode"]
 
+    HSU --> NOLOC{"hsuDeniedLocation()"}
+    NOLOC -->|true| LOC["DISALLOW_SHARE_LOCATION<br/>+ LOCATION_MODE_OFF"]
+
     style HSU fill:#e3f2fd
-    style DROP fill:#fce4ec
     style BADGE fill:#e8f5e9
     style ALLOW fill:#fff3e0
+    style LOC fill:#fce4ec
 ```
 
 ### 31.9.2 New User Restrictions
 
-Android 17 adds two user restrictions, both defined in
+Android 17 adds user restrictions defined in
 `frameworks/base/core/java/android/os/UserManager.java`:
 
 | Restriction | String key | Effect |
 |---|---|---|
 | `DISALLOW_ADD_GUEST` | `no_add_guest` | The user cannot create a guest user |
 | `DISALLOW_TASK_CONTINUITY_HANDOFF` | `no_task_continuity_handoff` | Blocks cross-device task continuity (handoff) for the user |
+| `DISALLOW_INSTALL_UNKNOWN_SOURCES_INCLUDING_REGISTERED_APP_STORES` | `no_install_unknown_sources_including_registered_app_stores` | Blocks sideloading and installs from registered app stores |
 
 `DISALLOW_ADD_GUEST` complements the existing `DISALLOW_ADD_USER` and
 `DISALLOW_ADD_PRIVATE_PROFILE` (`no_add_private_profile`) controls, giving
-device policy a way to forbid guest creation specifically. Both new keys are
-registered in the `UserManager` restriction `@StringDef`/`@interface` set. They
-flow through `setUserRestriction()` and the merge logic in
-`updateUserRestrictionsInternalLR()` like any other restriction.
+device policy a way to forbid guest creation specifically. In QPR2,
+`DISALLOW_INSTALL_UNKNOWN_SOURCES_INCLUDING_REGISTERED_APP_STORES`
+(`UserManager.java:776-777`, gated by `android.permission.flags.Flags.FLAG_REGISTERED_APP_STORE`)
+supersedes `DISALLOW_INSTALL_UNKNOWN_SOURCES` by also blocking registered app
+stores. All three keys are registered in the `UserManager` restriction
+`@StringDef` set and flow through `setUserRestriction()` and
+`updateUserRestrictionsInternalLR()`. Also in QPR2, the deprecated
+three-argument `UserManager.getUsers(boolean, boolean, boolean)` overload was
+removed in favor of `getUsers()`, `getAliveUsers()`, and `getUsers(boolean)`.
 
 ### 31.9.3 Private Space and Supervising Profile Flag Cleanup
 
@@ -2862,9 +2896,194 @@ queries exactly as described in §31.8.8.
 
 ---
 
-## 31.10 Try It
+## 31.10 Android 17 QPR2 Multi-User Additions
 
-### 31.10.1 Listing Users
+Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2`) extends multi-user isolation
+and management across SystemUI, lock settings, enterprise logging, Mainline
+modules, and AAOS. Several additions ship behind aconfig flags or as initial
+scaffolding and are noted as such below.
+
+### 31.10.1 SystemUI HSUM Login Screen (UserSelectionScene)
+
+SystemUI introduces `UserSelectionScene` (`frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/login/ui/composable/UserSelectionScene.kt:59-123`)
+for signed-out user selection on Headless System User Mode devices.
+`SceneContainerFrameworkModule` (`frameworks/base/packages/SystemUI/src/com/android/systemui/scene/SceneContainerFrameworkModule.kt:66, 134, 145, 176-178`)
+registers `Scenes.UserSelection` when
+`com.android.systemui.enable_hsum_login_screen_in_sysui`
+(`frameworks/base/packages/SystemUI/aconfig/users_and_accounts.aconfig:54`) is
+enabled. `SceneContainerStartable.handleUserSwitching()`
+(`frameworks/base/packages/SystemUI/src/com/android/systemui/scene/domain/startable/SceneContainerStartable.kt:389-404`)
+switches to `Scenes.UserSelection` under the same flag.
+
+In `android-17.0.0_r2`, this Flexiglass scene remains scaffolded.
+`UserSelectionScene` renders only a containerized or full-screen background
+`Box` (`TODO(b/530817759)`), and `UserSelectionViewModel`
+(`frameworks/base/packages/SystemUI/src/com/android/systemui/login/ui/viewmodel/UserSelectionViewModel.kt:30-45`)
+exposes only blur state. `SceneContainerStartable` also carries
+`TODO(b/530129410)` to restrict scene entry to HSUM devices running user 0.
+
+On the framework side, `UserManager.isHeadlessSystemUserLoginScreen()`
+(`frameworks/base/core/java/android/os/UserManager.java:2981-2990`, `@TestApi`
+gated by `android.multiuser.Flags.isHsuLoginTestApi()`) reports whether the
+headless system user serves as a login screen. It checks
+`isHeadlessSystemUserMode()` and reads
+`com.android.internal.R.bool.config_hsuAsLoginScreen` (`config.xml:3496`,
+`false` by default). `UserManagerServiceShellCommand` exposes this check via
+`adb shell cmd user is-headless-system-user-login-screen`
+(`UserManagerServiceShellCommand.java:546-554`).
+
+### 31.10.2 CE Storage Locking for Stopped Users
+
+Newly created Android users start with Credential-Encrypted (CE) storage
+unlocked. When a caller sets a lockscreen knowledge factor (LSKF) before a
+user's first start, that user could otherwise start in `RUNNING_UNLOCKED`
+instead of `RUNNING_LOCKED`.
+
+`LockSettingsService` closes this gap with `lockUserIfItsNotRunning()`
+(`frameworks/base/services/core/java/com/android/server/locksettings/LockSettingsService.java:3691-3715`),
+gated by `android.security.Flags.lockCeStorageWhenUserNotRunning()`
+(`frameworks/base/core/java/android/security/flags.aconfig:229-236`):
+
+- When `setLockCredentialInternal()` transitions a user from
+  `CREDENTIAL_TYPE_NONE` to a non-empty credential
+  (`LockSettingsService.java:3631-3633`), `LockSettingsService` calls
+  `lockUserIfItsNotRunning(userId)`.
+- `lockUserIfItsNotRunning()` skips `USER_SYSTEM` and any user for which
+  `UserManagerInternal.isUserRunning(userId)` returns `true`.
+- For stopped secondary users, `lockUserIfItsNotRunning()` calls `lockUser(userId)`
+  (`LockSettingsService.java:4008-4032`). That method locks CE storage via
+  `StorageManager.lockCeStorage()`, wipes Keystore super keys via `lockKeystore()`,
+  resets strong auth flags, and clears cached password metrics.
+
+### 31.10.3 Per-User Enterprise Security and Network Logging
+
+`SecurityLogMonitor` (`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/SecurityLogMonitor.java`)
+moves from a single global batch buffer to per-user buffers when both
+`Flags.policyStreamliningSecurityLoggingEnabled()` and
+`Flags.multiUserManagementReporting()`
+(`frameworks/base/core/java/android/app/admin/flags/flags.aconfig:1071-1076`)
+are enabled (`isMultiUserLoggingEnabled()`, `SecurityLogMonitor.java:258-261`).
+
+#### SecurityLogMonitor Per-User Batch Routing
+
+```mermaid
+flowchart LR
+    LOGD["logd SecurityLog"] --> MERGE["SecurityLogMonitor.mergeBatchLocked()"]
+    MERGE --> LOOP["mUserLogStates.valueAt(i)"]
+    LOOP --> REDACT["SecurityLog.redactEvents()<br/>per UserLogState policy"]
+    REDACT --> COPY["copyAndAssignIds()<br/>per-user mNextId"]
+    COPY --> BUF["Per-user mPendingLogs<br/>retrieved by userId"]
+    MERGE -.->|"if mAuditLogEnabled"| AUDIT["Global mAuditLogEventBuffer"]
+```
+
+Each entry in `mUserLogStates` (`SparseArray<UserLogState>`,
+`SecurityLogMonitor.java:123-164`) stores `mDeviceWideSecurityLoggingEnabled`,
+`mUserSpecificSecurityLoggingEnabled`, an isolated `mPendingLogs` queue, and an
+independent `mNextId` sequence. In `DevicePolicyManagerService`
+(`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java`),
+`enforceUserSecurityLoggingPolicy()` and `enforceDeviceSecurityLoggingPolicy()`
+(`:16386-16405`) route `Reporting.USER_SECURITY_LOGGING` and
+`Reporting.DEVICE_SECURITY_LOGGING` through `setSecurityLoggingParams()`
+(`:16342-16375`) into `SecurityLogMonitor.setLoggingParams(userId, deviceWide, ...)`
+(`SecurityLogMonitor.java:324-367`). During `mergeBatchLocked()`
+(`:673-697`), `SecurityLogMonitor` redacts and copies events per active
+`UserLogState`, and `retrieveLogs(int userId)` (`:538-564`) enforces per-user
+rate limits.
+
+`NetworkLogger` (`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/NetworkLogger.java:62-66, 88, 137-180`)
+applies the same `multi_user_management_reporting` flag. It replaces its single
+handler with `SparseArray<NetworkLoggingHandler> mNetworkLoggingHandlers` keyed
+by `userId` (or `UserHandle.USER_ALL` for device-wide logging).
+
+### 31.10.4 Health Connect Per-User Injector Lifecycle
+
+Previously, `HealthConnectInjector` maintained a single static instance
+(`sHealthConnectInjector`), forcing `HealthConnectManagerService` to shut down
+thread pools, clear caches, and tear down `TransactionManager` on every user
+switch. Behind the beta flag `com.android.healthfitness.beta.Flags.multiUserSupport()`
+(`packages/modules/HealthFitness/flags/healthfitness-mainline-beta-flags.aconfig:86-91`),
+`HealthConnectInjector` now isolates state per user:
+
+- `HealthConnectInjector` (`packages/modules/HealthFitness/service/java/com/android/server/healthconnect/injector/HealthConnectInjector.java:122-123, 564-613`)
+  stores per-user injectors in `ConcurrentHashMap<UserHandle, HealthConnectInjector> sInjectors`.
+  `getOrCreateInstanceForUser(Context)` looks up or constructs an injector bound
+  to `userContext.getUser()`.
+- On `onUserSwitching()`, `HealthConnectManagerService`
+  (`packages/modules/HealthFitness/service/java/com/android/server/healthconnect/HealthConnectManagerService.java:119-140`)
+  cancels scheduled jobs and clears the step tracker on the outgoing user's
+  injector without shutting down its thread pools or database.
+- On `onUserStopped()`, `HealthConnectManagerService`
+  (`HealthConnectManagerService.java:195-204`) calls
+  `HealthConnectInjector.removeInstanceForUser()`, shuts down that user's
+  thread pools and `TransactionManager`, and stops migration state.
+- `isUserSupported()` (`HealthConnectManagerService.java:208-212`) continues to
+  exclude profiles (`!userManager.isProfile()`).
+
+### 31.10.5 DeviceLock Offline Secondary-User Kiosk Provisioning
+
+`DeviceLock` enables offline kiosk provisioning for secondary users when the
+kiosk APK is already preinstalled for another user on the device. In
+`ProvisionHelperImpl`
+(`packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/ProvisionHelperImpl.java:207-218, 515-578`):
+
+1. `createInstallKioskAppCallback()` checks `canUsePreinstalledKiosk(isTrustedKioskInstalled)`
+   before falling back to Play Store installation. Production builds allow
+   preinstalled kiosks only after prior online provisioning marks a trusted
+   kiosk (`isTrustedKioskInstalled`) to prevent package squatting. Debuggable
+   builds allow them by default (`isDebuggingPreinstalledKioskAllowed()`).
+2. `canEnsurePackageInstalledForCurrentUser(packageName)` checks whether the
+   package exists for the current user, then queries
+   `PackageManager.getPackageInfo(packageName, PackageManager.MATCH_ANY_USER)`
+   (`:558-567`).
+3. If another user already holds the APK, `installExistingPackageForUser()`
+   (`:569-578`) calls
+   `PackageInstaller.installExistingPackage(packageName, INSTALL_REASON_UNKNOWN, null)`
+   so secondary users complete Setup Wizard provisioning without internet access.
+
+### 31.10.6 PCC Multi-User Content Protection Consent and Egress Reminders
+
+`PccSandboxManagerService` (`frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java:86-104`)
+routes multi-user lifecycle callbacks to two helpers. `onUserUnlocking()`
+(`:86-90`) forwards to `mEgressValidationHelper.onUserUnlocking()`. When
+`Flags.enablePccAuditabilityUpdates()` is enabled, `onUserStopped()` (`:93-97`)
+and `onUserUnlocked()` (`:100-104`) forward to `PccSandboxManagerServiceImpl`
+(`frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerServiceImpl.java:347-359, 2298-2306`).
+Two multi-user controls enforce per-user consent and notifications:
+
+- **Per-user Content Protection consent:** Before `ContentProtectionHandler`
+  (`frameworks/base/services/core/java/com/android/server/privatecompute/ContentProtectionHandler.java:130-166`) fetches
+  `ContentProtectionModel` from `OnDeviceIntelligenceManager`,
+  `hasUserConsentForCurrentAssistant(userId)` queries
+  `RoleManager.getRoleHoldersAsUser(RoleManager.ROLE_ASSISTANT, UserHandle.of(userId))`.
+  It then calls `PccSandboxManagerServiceImpl.hasUserConsent(userId, assistantPackage)`
+  (`PccSandboxManagerServiceImpl.java:1780-1798`), which clears calling identity
+  and builds a user-scoped context (`createContextAsUser(UserHandle.of(userId), 0)`)
+  to check `UnderstanderSettings.isUnderstanderEnabled()`.
+- **Per-user 180-day egress reminders:** `EgressReminderHandler`
+  (`frameworks/base/services/core/java/com/android/server/privatecompute/EgressReminderHandler.java:153, 220-255, 442-447`) and
+  `PccEgressPeriodicService` (`frameworks/base/services/core/java/com/android/server/privatecompute/PccEgressPeriodicService.java:30-54`)
+  evaluate reminders across `UserManager.getUserHandles(true)`. The handler
+  resolves per-user `PersonalContextManager` instances via `createContextAsUser()`
+  and prunes database state when `ACTION_USER_REMOVED` fires or a user becomes
+  inactive.
+
+### 31.10.7 AAOS Slim Profiles Cross-Reference
+
+Android 17 QPR2 adds **Slim Profiles** in AAOS for multi-user multi-display
+(MUMD) passenger zones, gated by `android.car.feature.manage_slim_profile`
+and `android.multiuser.Flags.addUserPropertyAcceptSharedTokens()`. On the
+framework side, `UserProperties` adds the `acceptSharedTokens` property
+(`frameworks/base/core/java/android/content/pm/UserProperties.java:81, 130, 1430`).
+`CarUserService` creates non-ephemeral guest users with that property,
+auto-provisions and auto-starts mapped passenger zones at boot, and syncs
+driver app uninstallations via `CarPackageManagerService`. See Chapter 62
+(Device Form Factors, Section 62.1.4) for the full AAOS implementation.
+
+---
+
+## 31.11 Try It
+
+### 31.11.1 Listing Users
 
 ```bash
 # List all users with their details
@@ -2895,7 +3114,7 @@ Users:
     State: RUNNING_UNLOCKED
 ```
 
-### 31.10.2 Creating Users
+### 31.11.2 Creating Users
 
 ```bash
 # Create a secondary user
@@ -2912,7 +3131,7 @@ adb shell pm create-user --profileOf 0 \
     --user-type android.os.usertype.profile.PRIVATE "Private"
 ```
 
-### 31.10.3 Switching Users
+### 31.11.3 Switching Users
 
 ```bash
 # Switch to user 10
@@ -2926,7 +3145,7 @@ adb shell am get-current-user
 adb shell dumpsys user
 ```
 
-### 31.10.4 Managing Profiles
+### 31.11.4 Managing Profiles
 
 ```bash
 # Quiet mode has no `cmd user` shell command; it is toggled
@@ -2940,7 +3159,7 @@ adb shell cmd user is-profile 11
 adb shell cmd user get-profile-parent 11
 ```
 
-### 31.10.5 User Restrictions
+### 31.11.5 User Restrictions
 
 ```bash
 # Set a restriction on user 10
@@ -2966,7 +3185,7 @@ Common restrictions:
 | `no_remove_user` | Cannot remove this user |
 | `no_user_switch` | Cannot switch away from this user |
 
-### 31.10.6 Inspecting Storage Layout
+### 31.11.6 Inspecting Storage Layout
 
 ```bash
 # List per-user data directories
@@ -2985,7 +3204,7 @@ adb shell ls /data/system/users/
 adb shell cat /data/system/users/10.xml
 ```
 
-### 31.10.7 Removing Users
+### 31.11.7 Removing Users
 
 ```bash
 # Remove user 10 (and all its profiles)
@@ -2995,7 +3214,7 @@ adb shell pm remove-user 10
 adb shell pm remove-user --set-ephemeral-if-in-use 10
 ```
 
-### 31.10.8 Monitoring User Events
+### 31.11.8 Monitoring User Events
 
 ```bash
 # Watch for user-related broadcasts
@@ -3008,7 +3227,7 @@ adb logcat -s UserManagerService
 adb logcat | grep -E "onUserStart|onUserStop|switchUser|UserState"
 ```
 
-### 31.10.9 Checking User Visibility
+### 31.11.9 Checking User Visibility
 
 ```bash
 # Check if a specific user is visible
@@ -3021,7 +3240,7 @@ adb shell cmd user is-user-visible --display 2 10
 adb shell dumpsys user
 ```
 
-### 31.10.10 Private Space Operations
+### 31.11.10 Private Space Operations
 
 ```bash
 # Create Private Space profile
@@ -3036,11 +3255,14 @@ adb shell pm create-user --profileOf 0 \
 adb shell pm get-max-users --user-type android.os.usertype.profile.PRIVATE
 ```
 
-### 31.10.11 Headless System User Mode Testing
+### 31.11.11 Headless System User Mode Testing
 
 ```bash
 # Check if device is in headless system user mode
 adb shell getprop ro.fw.mu.headless_system_user
+
+# Check if HSU acts as a login screen (requires is_hsu_login_test_api)
+adb shell cmd user is-headless-system-user-login-screen
 
 # Emulate headless system user mode (sets
 # persist.debug.user_mode_emulation=headless and reboots;
@@ -3051,7 +3273,7 @@ adb shell cmd user set-system-user-mode-emulation --reboot headless
 adb shell getprop persist.user.hsum_boot_strategy
 ```
 
-### 31.10.12 User Type Inspection
+### 31.11.12 User Type Inspection
 
 ```bash
 # Each user's type is printed in the service dump ("Type: ...")
@@ -3061,7 +3283,7 @@ adb shell dumpsys user | grep -E "UserInfo|Type:"
 adb shell dumpsys user | grep -A 30 "UserProperties"
 ```
 
-### 31.10.13 Performance Monitoring
+### 31.11.13 Performance Monitoring
 
 ```bash
 # Time user creation
@@ -3074,7 +3296,7 @@ adb logcat -s SystemServerTiming | grep -i user
 adb shell dumpsys user | grep -E "Start time|Unlock time"
 ```
 
-### 31.10.14 Multi-User Debugging Checklist
+### 31.11.14 Multi-User Debugging Checklist
 
 When investigating multi-user issues, check these in order:
 

@@ -50,14 +50,14 @@ share the same lock and reduce cross-lock contention.
 ### 22.1.2 Class Declaration and Inheritance
 
 ```java
-// frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java, line 602
+// frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java, line 639
 public class ActivityManagerService extends IActivityManager.Stub
         implements Watchdog.Monitor, BatteryStatsImpl.BatteryCallback,
                    ActivityManagerGlobalLock, OomAdjuster.HostingTypeProvider {
 ```
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java, line 339
+// frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java, line 351
 public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
 ```
 
@@ -73,10 +73,10 @@ AMS and ATMS use different global locks, which is a critical design decision
 for concurrency:
 
 ```java
-// In AMS (line 782):
+// In AMS (line 834):
 final ActivityManagerGlobalLock mGlobalLock = ActivityManagerService.this;
 
-// The process-specific lock (line 820):
+// The process-specific lock (line 872):
 final ActivityManagerGlobalLock mProcLock = ENABLE_PROC_LOCK
         ? new ActivityManagerProcLock() : mGlobalLock;
 ```
@@ -110,34 +110,36 @@ The naming convention for methods reflects this:
 
 ```java
 // frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
-private CachedAppOptimizer mCachedAppOptimizer;  // line 740 - freezer/compaction
-OomAdjuster mOomAdjuster;                          // line 741 - OOM adjustment engine
-ProcessStateController mProcessStateController;    // line 743 - owns the OomAdjuster
-private BroadcastQueue mBroadcastQueue;            // line 835 - broadcast dispatch
-BroadcastController mBroadcastController;           // line 839 - broadcast management
-public final IntentFirewall mIntentFirewall;       // line 774 - intent filtering
+private CachedAppOptimizer mCachedAppOptimizer;  // line 791 - freezer/compaction
+OomAdjuster mOomAdjuster;                          // line 792 - OOM adjustment engine
+ProcessStateController mProcessStateController;    // line 794 - owns the OomAdjuster
+public final IntentFirewall mIntentFirewall;       // line 825 - intent filtering
+private MemoryLimiter mMemoryLimiter;              // line 827 - cgroup memory limits
+private MemoryBudgetService mMemoryBudgetService;  // line 828 - dynamic memory budgets
+private BroadcastQueue mBroadcastQueue;            // line 887 - broadcast dispatch
+BroadcastController mBroadcastController;          // line 891 - broadcast management
 ```
 
 In Android 17 the OOM adjustment machinery was moved out of the `am` package
 into a new `com.android.server.am.psc` (Process State Controller) sub-package.
 AMS no longer constructs an `OomAdjuster` directly; instead it builds a
 `ProcessStateController` and obtains the adjuster from it
-(`ActivityManagerService.java`, lines 2600-2605). Section 22.7 covers this new
+(`ActivityManagerService.java`, lines 2796-2805). Section 22.7 covers this new
 package in detail.
 
 Important timing constants defined in AMS:
 
 ```java
-// line 648: How long before a started process must attach
+// line 686: How long before a started process must attach
 static final int PROC_START_TIMEOUT = 10 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 
-// line 651: How long for bindApplication to complete before ANR
+// line 689: How long for bindApplication to complete before ANR
 static final int BIND_APPLICATION_TIMEOUT = 15 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 
-// line 655: Delay before killing an unused app zygote
+// line 693: Delay before killing an unused app zygote
 static final int KILL_APP_ZYGOTE_DELAY_MS = 5 * 1000;
 
-// line 664-665: Broadcast timeouts
+// line 702-703: Broadcast timeouts
 static final int BROADCAST_FG_TIMEOUT = 10 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 static final int BROADCAST_BG_TIMEOUT = 60 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 ```
@@ -146,10 +148,10 @@ static final int BROADCAST_BG_TIMEOUT = 60 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
-ActivityTaskSupervisor mTaskSupervisor;              // line 426
-ActivityClientController mActivityClientController;  // line 427
-RootWindowContainer mRootWindowContainer;            // line 429
-WindowManagerService mWindowManager;                 // line 430
+ActivityTaskSupervisor mTaskSupervisor;              // line 438
+ActivityClientController mActivityClientController;  // line 440
+RootWindowContainer mRootWindowContainer;            // line 442
+WindowManagerService mWindowManager;                 // line 443
 
 // Process tracking
 final ProcessMap<WindowProcessController> mProcessNames = new ProcessMap<>();
@@ -276,7 +278,7 @@ Every running activity is represented server-side by an `ActivityRecord`
 instance. The lifecycle states are defined as an enum:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, line 553
+// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, line 565
 enum State {
     INITIALIZING,
     STARTED,
@@ -320,11 +322,11 @@ stateDiagram-v2
 
 ### 22.2.2 ActivityRecord Key Fields
 
-The `ActivityRecord` class (declared at line 372) extends `WindowToken`,
+The `ActivityRecord` class (declared at line 375) extends `WindowToken`,
 making it simultaneously an activity representation and a window container:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, line 372
+// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, line 375
 final class ActivityRecord extends WindowToken {
 ```
 
@@ -359,13 +361,13 @@ int launchMode;
 Timeout constants that protect against hung applications:
 
 ```java
-// line 409: Pause must complete within 500ms
+// line 413: Pause must complete within 500ms
 private static final int PAUSE_TIMEOUT = 500;
 
-// line 418: Stop must complete within 11s
+// line 422: Stop must complete within 11s
 static final int STOP_TIMEOUT = 11 * 1000;
 
-// line 422: Destroy must complete within 10s
+// line 426: Destroy must complete within 10s
 private static final int DESTROY_TIMEOUT = 10 * 1000;
 ```
 
@@ -426,11 +428,11 @@ sequenceDiagram
 
 ### 22.2.4 Inside execute()
 
-The `ActivityStarter.execute()` method (line 837) is the main entry point.
+The `ActivityStarter.execute()` method (line 872) is the main entry point.
 Let us trace its logic:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java, line 837
+// frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java, line 872
 int execute() {
     // ...
     try {
@@ -475,7 +477,7 @@ int execute() {
 
 ### 22.2.5 Inside executeRequest()
 
-The `executeRequest()` method (line 1087) performs extensive validation:
+The `executeRequest()` method (line 1132) performs extensive validation:
 
 1. **Caller validation**: Resolves the calling `WindowProcessController` and
    extracts PID/UID.
@@ -503,10 +505,10 @@ The `executeRequest()` method (line 1087) performs extensive validation:
 
 ### 22.2.6 Inside startActivityInner()
 
-This is the core method (line 2015) where the actual task targeting happens:
+This is the core method (line 2062) where the actual task targeting happens:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java, line 2015
+// frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java, line 2062
 int startActivityInner(final ActivityRecord r, ActivityRecord sourceRecord,
         IVoiceInteractionSession voiceSession, IVoiceInteractor voiceInteractor,
         int startFlags, ActivityOptions options, Task inTask,
@@ -526,6 +528,8 @@ int startActivityInner(final ActivityRecord r, ActivityRecord sourceRecord,
 ```
 
 The method then follows this decision tree:
+
+#### `startActivityInner()` Task Decision Tree
 
 ```mermaid
 flowchart TD
@@ -594,7 +598,7 @@ class: `WindowContainer`. Understanding this hierarchy is essential for
 understanding how the system manages windows, tasks, and displays.
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/WindowContainer.java, line 117
+// frameworks/base/services/core/java/com/android/server/wm/WindowContainer.java, line 124
 class WindowContainer<E extends WindowContainer> extends ConfigurationContainer<E>
         implements Comparable<WindowContainer>, Animatable, Identifiable {
 ```
@@ -753,17 +757,17 @@ graph TB
 
 ### 22.3.4 Task (Back Stack) Internals
 
-The `Task` class (line 207) extends `TaskFragment`:
+The `Task` class (line 211) extends `TaskFragment`:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/Task.java, line 207
+// frameworks/base/services/core/java/com/android/server/wm/Task.java, line 211
 class Task extends TaskFragment {
 ```
 
 And `TaskFragment` extends `WindowContainer`:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/TaskFragment.java, line 123
+// frameworks/base/services/core/java/com/android/server/wm/TaskFragment.java, line 124
 class TaskFragment extends WindowContainer<WindowContainer> {
 ```
 
@@ -792,10 +796,10 @@ static final int REPARENT_LEAVE_ROOT_TASK_IN_PLACE = 2;
 A key architectural insight is that `ActivityRecord` extends `WindowToken`:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/WindowToken.java, line 63
+// frameworks/base/services/core/java/com/android/server/wm/WindowToken.java, line 69
 class WindowToken extends WindowContainer<WindowState> {
 
-// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, line 372
+// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, line 375
 final class ActivityRecord extends WindowToken {
 ```
 
@@ -810,7 +814,7 @@ are children in the container tree.
 ### 22.3.6 WindowState Core Fields
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/WindowState.java, line 277
+// frameworks/base/services/core/java/com/android/server/wm/WindowState.java, line 289
 class WindowState extends WindowContainer<WindowState>
         implements WindowManagerPolicy.WindowState, InsetsControlTarget, InputTarget {
 ```
@@ -834,7 +838,7 @@ Key fields of `WindowState`:
 ### 22.3.7 DisplayContent and Display Areas
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java, line 299
+// frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java, line 306
 class DisplayContent extends RootDisplayArea
         implements WindowManagerPolicy.DisplayContentInfo {
 ```
@@ -879,10 +883,10 @@ graph TB
     end
 ```
 
-The `TaskDisplayArea` (line 73) is particularly important:
+The `TaskDisplayArea` (line 74) is particularly important:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/TaskDisplayArea.java, line 73
+// frameworks/base/services/core/java/com/android/server/wm/TaskDisplayArea.java, line 74
 final class TaskDisplayArea extends DisplayArea<WindowContainer> {
 ```
 
@@ -892,10 +896,10 @@ find out which activity is currently focused.
 
 ### 22.3.8 RootWindowContainer
 
-The `RootWindowContainer` (line 167) is the apex of the entire hierarchy:
+The `RootWindowContainer` (line 170) is the apex of the entire hierarchy:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java, line 167
+// frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java, line 170
 class RootWindowContainer extends WindowContainer<DisplayContent>
         implements DisplayManager.DisplayListener {
 ```
@@ -944,16 +948,15 @@ sequenceDiagram
 
 ### 22.4.2 Server-Side: WMS.addWindow()
 
-The `addWindow()` method in WMS (line 1672) is one of the most important
+The `addWindow()` method in WMS (line 1717) is one of the most important
 methods in the entire window management system. It performs extensive
 validation and setup:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java, line 1672
-public int addWindow(Session session, IWindow client, LayoutParams attrs,
+// frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java, line 1717
+public AddWindowResult addWindow(Session session, IWindow client, LayoutParams attrs,
         int viewVisibility, int displayId, int requestUserId,
-        @InsetsType int requestedVisibleTypes,
-        InputChannel outInputChannel, WindowRelayoutResult result) {
+        @InsetsType int requestedVisibleTypes) {
 ```
 
 ### 22.4.3 Step-by-Step addWindow() Flow
@@ -1001,7 +1004,7 @@ The token validation in `addWindow()` is a critical security gate. The system
 verifies that the window type matches the token:
 
 ```java
-// around line 1817 (simplified)
+// around line 1865 (simplified)
 if (rootType >= FIRST_APPLICATION_WINDOW && rootType <= LAST_APPLICATION_WINDOW) {
     activity = token.asActivityRecord();
     if (activity == null) {
@@ -1034,9 +1037,9 @@ This ensures that:
 When validation passes, a new `WindowState` is created:
 
 ```java
-// around line 1892
+// around line 1941
 final WindowState win = new WindowState(this, session, client, token, parentWindow,
-        appOp[0], attrs, viewVisibility, session.mUid, userId,
+        appOp[0], attrs, viewVisibility, userId,
         session.mCanAddInternalSystemWindow);
 ```
 
@@ -1060,15 +1063,15 @@ After creation, the window goes through:
 
 ### 22.4.6 The addWindowInner() Method
 
-After the main validation, `addWindowInner()` (line 2044) handles type-specific
+After the main validation, `addWindowInner()` (line 2106) handles type-specific
 setup:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java, line 2044
-private int addWindowInner(@NonNull WindowState win, @NonNull DisplayPolicy displayPolicy,
-        @NonNull ActivityRecord activity, @NonNull DisplayContent displayContent,
-        @NonNull IWindow client, @NonNull LayoutParams attrs, int uid,
-        @NonNull WindowRelayoutResult result) {
+// frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java, line 2106
+private AddWindowResult addWindowInner(@NonNull WindowState win,
+        @NonNull DisplayPolicy displayPolicy, @NonNull ActivityRecord activity,
+        @NonNull DisplayContent displayContent, @NonNull IWindow client,
+        @NonNull LayoutParams attrs, int uid) {
     // ...
     win.mToken.addWindow(win);                          // add to token
     displayPolicy.addWindowLw(win, attrs);
@@ -1103,7 +1106,7 @@ still adding its window.
 Each app process that creates windows establishes a `Session` with WMS:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/Session.java, line 104
+// frameworks/base/services/core/java/com/android/server/wm/Session.java, line 110
 class Session extends IWindowSession.Stub implements IBinder.DeathRecipient {
     final WindowManagerService mService;
     final IWindowSessionCallback mCallback;
@@ -1115,21 +1118,19 @@ The Session acts as a per-process proxy. The two window-add entry points (both
 forwarding into `WMS.addWindow()`) are:
 
 ```java
-// line 264
-public int addToDisplay(IWindow window, WindowManager.LayoutParams attrs,
-        int viewVisibility, int displayId, @InsetsType int requestedVisibleTypes,
-        InputChannel outInputChannel, WindowRelayoutResult result) {
+// line 274
+public AddWindowResult addToDisplay(IWindow window, WindowManager.LayoutParams attrs,
+        int viewVisibility, int displayId, @InsetsType int requestedVisibleTypes) {
     return mService.addWindow(this, window, attrs, viewVisibility, displayId,
-            UserHandle.getUserId(mUid), requestedVisibleTypes, outInputChannel, result);
+            UserHandle.getUserId(mUid), requestedVisibleTypes);
 }
 
-// line 272
-public int addToDisplayAsUser(IWindow window, WindowManager.LayoutParams attrs,
+// line 281
+public AddWindowResult addToDisplayAsUser(IWindow window, WindowManager.LayoutParams attrs,
         int viewVisibility, int displayId, int userId,
-        @InsetsType int requestedVisibleTypes,
-        InputChannel outInputChannel, WindowRelayoutResult result) {
+        @InsetsType int requestedVisibleTypes) {
     return mService.addWindow(this, window, attrs, viewVisibility, displayId, userId,
-            requestedVisibleTypes, outInputChannel, result);
+            requestedVisibleTypes);
 }
 ```
 
@@ -1143,7 +1144,7 @@ process dies, all its windows are automatically cleaned up.
 ### 22.5.1 Class Overview
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java, line 412
+// frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java, line 416
 public class WindowManagerService extends IWindowManager.Stub
         implements Watchdog.Monitor, WindowManagerPolicy.WindowManagerFuncs {
 ```
@@ -1158,50 +1159,50 @@ WMS implements three interfaces:
 
 ```java
 // Active sessions (one per client process)
-final ArraySet<Session> mSessions = new ArraySet<>();      // line 637
+final ArraySet<Session> mSessions = new ArraySet<>();      // line 641
 
 // Master window map: IWindow Binder -> WindowState
-final HashMap<IBinder, WindowState> mWindowMap = new HashMap<>(); // line 640
+final HashMap<IBinder, WindowState> mWindowMap = new HashMap<>(); // line 644
 
 // Input token -> WindowState mapping
-final HashMap<IBinder, WindowState> mInputToWindowMap = new HashMap<>(); // line 643
+final HashMap<IBinder, WindowState> mInputToWindowMap = new HashMap<>(); // line 647
 
 // The global lock (shared with ATMS)
-final WindowManagerGlobalLock mGlobalLock;                 // line 647
+final WindowManagerGlobalLock mGlobalLock;                 // line 651
 
 // Windows currently being resized
-final ArrayList<WindowState> mResizingWindows = new ArrayList<>(); // line 654
+final ArrayList<WindowState> mResizingWindows = new ArrayList<>(); // line 658
 
 // Windows with changing frames
-final ArrayList<WindowState> mFrameChangingWindows = new ArrayList<>(); // line 660
+final ArrayList<WindowState> mFrameChangingWindows = new ArrayList<>(); // line 664
 ```
 
 ### 22.5.3 Key Component References
 
 ```java
 // Policy and layout
-WindowManagerPolicy mPolicy;                          // line 614
-final WindowSurfacePlacer mWindowPlacerLocked;        // line 549
-final StartingSurfaceController mStartingSurfaceController; // line 526
+WindowManagerPolicy mPolicy;                          // line 618
+final WindowSurfacePlacer mWindowPlacerLocked;        // line 553
+final StartingSurfaceController mStartingSurfaceController; // line 530
 
 // External services
-final IActivityManager mActivityManager;              // line 616
-final ActivityManagerInternal mAmInternal;            // line 617
+final IActivityManager mActivityManager;              // line 620
+final ActivityManagerInternal mAmInternal;            // line 621
 ActivityTaskManagerService mAtmService;               // (set during init)
 
 // Display settings
-final DisplayWindowSettings mDisplayWindowSettings;   // line 629
+final DisplayWindowSettings mDisplayWindowSettings;   // line 633
 final DisplayAreaPolicy.Provider mDisplayAreaPolicyProvider;
 
 // Tracing and debugging
-final WindowTracing mWindowTracing;                   // line 483
+final WindowTracing mWindowTracing;                   // line 487
 final TransitionTracer mTransitionTracer;
 ```
 
 ### 22.5.4 Constants and Configuration
 
 ```java
-// Focus update modes (line 438 onward)
+// Focus update modes (line 442 onward)
 static final int UPDATE_FOCUS_NORMAL = 0;
 static final int UPDATE_FOCUS_WILL_ASSIGN_LAYERS = 1;
 static final int UPDATE_FOCUS_PLACING_SURFACES = 2;
@@ -1262,6 +1263,8 @@ The key thread model rules:
 
 The `WindowSurfacePlacer` is responsible for triggering layout passes:
 
+#### Window Layout Traversal Flow
+
 ```mermaid
 flowchart TD
     Trigger["State change triggers<br/>requestTraversal()"] --> Schedule["Schedule traversal<br/>via Handler"]
@@ -1277,6 +1280,8 @@ flowchart TD
 
 WMS maintains the concept of the "focused window" -- the window that receives
 keyboard input. Focus updates happen through `updateFocusedWindowLocked()`:
+
+#### Focus Update Decision Flow
 
 ```mermaid
 flowchart TD
@@ -1521,6 +1526,8 @@ private Task computeTargetTask() {
 
 Decision tree:
 
+#### `computeTargetTask()` Decision Tree
+
 ```mermaid
 flowchart TD
     Start["computeTargetTask()"] --> CheckNewTask{"FLAG_ACTIVITY_NEW_TASK<br/>and no resultTo,<br/>no inTask?"}
@@ -1710,10 +1717,14 @@ AMS no longer constructs an `OomAdjuster` directly. Instead it builds a
 `ProcessStateController` and obtains the adjuster from it:
 
 ```java
-// ActivityManagerService.java, lines 2600-2605
+// ActivityManagerService.java, lines 2796-2805
 mProcessStateController = new ProcessStateController
         .Builder(mProcessList, activeUids, oomConstants, new OomAdjusterCallback())
-        .setHandlerThread(handlerThread)
+        .setLockObject(this)
+        .setProcLockObject(this.mProcLock)
+        .setProcStatsUpdater(mProcStatsUpdater)
+        .setTopProcessChangeCallback(this::updateTopAppListeners)
+        .setProcessLruUpdater(mProcessList)
         .setHostingTypeProvider(this)
         .build();
 mOomAdjuster = mProcessStateController.getOomAdjuster();
@@ -1737,23 +1748,23 @@ priority. In Android 17 these constants moved from `ProcessList` to
 
 ```java
 // frameworks/base/services/core/java/com/android/server/am/psc/Constants.java
-public static final int SYSTEM_ADJ = -900;                       // line 173 - System process
-public static final int PERSISTENT_PROC_ADJ = -800;              // line 170 - Persistent services
-public static final int PERSISTENT_SERVICE_ADJ = -700;           // line 166 - Persistent bindings
-public static final int FOREGROUND_APP_ADJ = 0;                  // line 162 - Current foreground app
-public static final int PERCEPTIBLE_RECENT_FOREGROUND_APP_ADJ = 50;  // line 158 - Recently top, now FGS
-public static final int VISIBLE_APP_ADJ = 100;                   // line 147 - Visible but not foreground
-public static final int PERCEPTIBLE_APP_ADJ = 200;               // line 139 - Perceptible (e.g. BG music)
-public static final int PERCEPTIBLE_MEDIUM_APP_ADJ = 225;        // line 134 - Perceptible medium
-public static final int PERCEPTIBLE_LOW_APP_ADJ = 250;           // line 129 - Perceptible low
-public static final int BACKUP_APP_ADJ = 300;                    // line 125 - Backup in progress
-public static final int HEAVY_WEIGHT_APP_ADJ = 400;              // line 121 - Heavy-weight app
-public static final int SERVICE_ADJ = 500;                       // line 116 - Background service
-public static final int HOME_APP_ADJ = 600;                      // line 112 - Home app
-public static final int PREVIOUS_APP_ADJ = 700;                  // line 102 - Previous app (quick switch)
-public static final int SERVICE_B_ADJ = 800;                     // line 90  - Old service (B list)
-public static final int CACHED_APP_MIN_ADJ = 900;                // line 77  - Cached app (invisible)
-public static final int CACHED_APP_MAX_ADJ = 999;                // line 76
+public static final int SYSTEM_ADJ = -900;                       // line 178 - System process
+public static final int PERSISTENT_PROC_ADJ = -800;              // line 174 - Persistent services
+public static final int PERSISTENT_SERVICE_ADJ = -700;           // line 170 - Persistent bindings
+public static final int FOREGROUND_APP_ADJ = 0;                  // line 166 - Current foreground app
+public static final int PERCEPTIBLE_RECENT_FOREGROUND_APP_ADJ = 50;  // line 162 - Recently top, now FGS
+public static final int VISIBLE_APP_ADJ = 100;                   // line 151 - Visible but not foreground
+public static final int PERCEPTIBLE_APP_ADJ = 200;               // line 143 - Perceptible (e.g. BG music)
+public static final int PERCEPTIBLE_MEDIUM_APP_ADJ = 225;        // line 138 - Perceptible medium
+public static final int PERCEPTIBLE_LOW_APP_ADJ = 250;           // line 133 - Perceptible low
+public static final int BACKUP_APP_ADJ = 300;                    // line 129 - Backup in progress
+public static final int HEAVY_WEIGHT_APP_ADJ = 400;              // line 125 - Heavy-weight app
+public static final int SERVICE_ADJ = 500;                       // line 120 - Background service
+public static final int HOME_APP_ADJ = 600;                      // line 116 - Home app
+public static final int PREVIOUS_APP_ADJ = 700;                  // line 106 - Previous app (quick switch)
+public static final int SERVICE_B_ADJ = 800;                     // line 94  - Old service (B list)
+public static final int CACHED_APP_MIN_ADJ = 900;                // line 81  - Cached app (invisible)
+public static final int CACHED_APP_MAX_ADJ = 999;                // line 80
 ```
 
 `ProcessList` still imports these (e.g.
@@ -1815,7 +1826,7 @@ CPU allocation. These constants moved to `psc/Constants.java` alongside the OOM
 adj values:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/am/psc/Constants.java, lines 192-206
+// frameworks/base/services/core/java/com/android/server/am/psc/Constants.java, lines 204-218
 public static final int SCHED_GROUP_UNDEFINED = Integer.MIN_VALUE;
 public static final int SCHED_GROUP_BACKGROUND = 0;
 static final int SCHED_GROUP_RESTRICTED = 1;
@@ -1836,7 +1847,7 @@ The scheduling group maps directly to Linux cgroup settings:
 Each running process is tracked by a `ProcessRecord`:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/am/ProcessRecord.java, line 91
+// frameworks/base/services/core/java/com/android/server/am/ProcessRecord.java, line 89
 class ProcessRecord extends ProcessRecordInternal implements WindowProcessListener,
         ... {
     final ActivityManagerService mService;       // where we came from
@@ -1868,7 +1879,7 @@ When a new activity needs to be launched in a process that does not yet exist,
 the system forks it from the Zygote. The flow goes through `ProcessList.startProcess()`:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/am/ProcessList.java, line 2505
+// frameworks/base/services/core/java/com/android/server/am/ProcessList.java, line 2498
 private Process.ProcessStartResult startProcess(HostingRecord hostingRecord,
         String entryPoint, ProcessRecord app, int uid, int[] gids,
         int runtimeFlags, int zygotePolicyFlags, int mountExternal,
@@ -1919,7 +1930,7 @@ The `startProcessLocked()` method uses policy flags, defined in
 `android.os.Process`, to hint to the Zygote about process priority:
 
 ```java
-// frameworks/base/core/java/android/os/Process.java, lines 669-694
+// frameworks/base/core/java/android/os/Process.java, lines 715-743
 public static final int ZYGOTE_POLICY_FLAG_EMPTY = 0;
 public static final int ZYGOTE_POLICY_FLAG_LATENCY_SENSITIVE = 1 << 0; // Top app
 public static final int ZYGOTE_POLICY_FLAG_BATCH_LAUNCH = 1 << 1;      // Boot-time batch
@@ -1935,7 +1946,7 @@ ProcessList communicates with the Low Memory Killer Daemon through a local
 socket using a binary protocol:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/am/ProcessList.java, lines 297-308
+// frameworks/base/services/core/java/com/android/server/am/ProcessList.java, lines 309-320
 static final byte LMK_TARGET = 0;          // Set kill thresholds
 static final byte LMK_PROCPRIO = 1;        // Set process priority
 static final byte LMK_PROCREMOVE = 2;      // Process removed
@@ -1960,10 +1971,10 @@ In Android 17 the `OomAdjuster` is an abstract class in the `psc` package, with
 the concrete logic in `OomAdjusterImpl`:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/am/psc/OomAdjuster.java, line 190
+// frameworks/base/services/core/java/com/android/server/am/psc/OomAdjuster.java, line 186
 public abstract class OomAdjuster {
 
-// frameworks/base/services/core/java/com/android/server/am/psc/OomAdjusterImpl.java, line 125
+// frameworks/base/services/core/java/com/android/server/am/psc/OomAdjusterImpl.java, line 130
 public class OomAdjusterImpl extends OomAdjuster {
 ```
 
@@ -1990,6 +2001,8 @@ The computation considers:
 5. **Recent use** -- The previous app gets `PREVIOUS_APP_ADJ`
 6. **Home app** -- Gets `HOME_APP_ADJ` (special protection)
 7. **Cached** -- Everything else falls into the cached range (900-999)
+
+#### `computeOomAdjLSP()` Priority Flow
 
 ```mermaid
 flowchart TD
@@ -2051,7 +2064,7 @@ PROCESS_STATE_CACHED_EMPTY = 19;          // Cached, no content
 Modern Android (11+) uses the CachedAppOptimizer to freeze cached processes:
 
 ```java
-// ActivityManagerService.java, line 740
+// ActivityManagerService.java, line 791
 private CachedAppOptimizer mCachedAppOptimizer;
 ```
 
@@ -2107,7 +2120,7 @@ every lifecycle transition flows through it.
 ### 22.8.1 setState() Implementation
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, line 5732
+// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, line 6030
 void setState(State state, String reason) {
     ProtoLog.v(WM_DEBUG_STATES, "State movement: %s from:%s to:%s reason:%s",
             this, mState, state, reason);
@@ -2217,7 +2230,7 @@ Resuming activities is one of the most complex operations in the framework.
 The entry point is `Task.resumeTopActivityUncheckedLocked()`:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/Task.java, line 5369
+// frameworks/base/services/core/java/com/android/server/wm/Task.java, line 5632
 boolean resumeTopActivityUncheckedLocked(ActivityRecord prev, ActivityOptions options,
         boolean deferPause) {
 ```
@@ -2304,7 +2317,7 @@ After an activity launches, the framework waits for it to report idle. The
 `ActivityTaskSupervisor` manages this:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java, line 194
+// frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java, line 198
 private static final int IDLE_TIMEOUT = 10 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 ```
 
@@ -2322,7 +2335,7 @@ When `startActivityInner()` finds an existing task to reuse (via
 `resolveReusableTask()` or `computeTargetTask()`), it calls `recycleTask()`:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java, line 2511
+// frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java, line 2631
 int recycleTask(Task targetTask, ActivityRecord targetTaskTop, Task reusedTask,
         NeededUriGrants intentGrants) {
     // Should not recycle task from a different user
@@ -2539,7 +2552,7 @@ system can display a "starting window" (splash screen) to give immediate
 visual feedback. There are two types:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, lines 400-402
+// frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java, lines 404-406
 static final int STARTING_WINDOW_TYPE_NONE = 0;
 static final int STARTING_WINDOW_TYPE_SNAPSHOT = 1;
 static final int STARTING_WINDOW_TYPE_SPLASH_SCREEN = 2;
@@ -2586,7 +2599,7 @@ sequenceDiagram
 When the starting window is added to WMS, it gets special handling:
 
 ```java
-// WindowManagerService.java, in addWindowInner() (around line 2056)
+// WindowManagerService.java, in addWindowInner() (line 2119)
 if (type == TYPE_APPLICATION_STARTING && activity != null) {
     activity.attachStartingWindow(win);
     ProtoLog.v(WM_DEBUG_STARTING_WINDOW, "addWindow: %s startingWindow=%s",
@@ -2614,6 +2627,8 @@ final void performSurfacePlacement() {
 ```
 
 The layout loop:
+
+#### `WindowSurfacePlacer` Layout Loop
 
 ```mermaid
 flowchart TD
@@ -2653,7 +2668,7 @@ layout rules:
 The `DisplayPolicy` is consulted during `addWindow()`:
 
 ```java
-// WMS.addWindow(), around line 1896
+// WMS.addWindow(), around line 1945
 displayPolicy.adjustWindowParamsLw(win, win.mAttrs);
 // ...
 res = displayPolicy.validateAddingWindowLw(attrs, callingPid, callingUid);
@@ -2885,7 +2900,7 @@ sequenceDiagram
 ATMS keeps a list of registered `android.app.AnrController` objects:
 
 ```java
-// ActivityTaskManagerService.java, line 587
+// ActivityTaskManagerService.java, line 605
 @GuardedBy("itself")
 private final List<AnrController> mAnrController = new ArrayList<>();
 ```
@@ -2911,7 +2926,7 @@ used for kiosk-mode applications, enterprise device management, and
 educational deployments.
 
 ```java
-// ActivityTaskManagerService.java, line 526
+// ActivityTaskManagerService.java, line 543
 private LockTaskController mLockTaskController;
 ```
 
@@ -2931,7 +2946,7 @@ The `LockTaskController` enforces restrictions at multiple points:
 1. **Activity start** -- `isAllowedToStart()` checks
    `isLockTaskModeViolation()`:
    ```java
-   // ActivityStarter.java, in isAllowedToStart() (around line 2396)
+   // ActivityStarter.java, in isAllowedToStart() (around line 2492)
    if (!newTask) {
        if (mService.getLockTaskController().isLockTaskModeViolation(
                targetTask, isNewClearTask)) {
@@ -2955,7 +2970,7 @@ The `LockTaskController` enforces restrictions at multiple points:
 ### 22.17.1 RecentTasks Manager
 
 ```java
-// ActivityTaskManagerService.java, line 481
+// ActivityTaskManagerService.java, line 496
 private RecentTasks mRecentTasks;
 ```
 
@@ -3009,6 +3024,8 @@ One of the most critical operations in the system is determining which
 activities should be visible. This is driven by
 `RootWindowContainer.ensureActivitiesVisible()`:
 
+#### `ensureActivitiesVisible()` Occlusion Walk
+
 ```mermaid
 flowchart TD
     Trigger["Activity state changed"] --> EAV["ensureActivitiesVisible()"]
@@ -3035,7 +3052,7 @@ them to remain visible.
 ### 22.18.2 The occludesParent() Check
 
 ```java
-// ActivityRecord.java, line 662
+// ActivityRecord.java, line 676
 private boolean mOccludesParent;
 ```
 
@@ -3354,7 +3371,7 @@ The `ActivityClientController` is the server-side endpoint for activity-level
 operations initiated by the client process:
 
 ```java
-// ActivityTaskManagerService.java, line 427
+// ActivityTaskManagerService.java, line 440
 ActivityClientController mActivityClientController;
 ```
 
@@ -3397,12 +3414,12 @@ server-side state machine to trigger the next state transition.
 
 ### 22.24.1 Role and Responsibilities
 
-The `ActivityTaskSupervisor` (line 184) acts as a coordination layer between
+The `ActivityTaskSupervisor` (line 188) acts as a coordination layer between
 ATMS and the container hierarchy:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java, line 184
-public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+// frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java, line 188
+public class ActivityTaskSupervisor implements RecentTasks.Callbacks, OnRoleHoldersChangedListener {
 ```
 
 Key responsibilities:
@@ -3418,7 +3435,7 @@ Key responsibilities:
 After an activity starts, it must report idle within `IDLE_TIMEOUT` (10s):
 
 ```java
-// line 194
+// line 198
 private static final int IDLE_TIMEOUT = 10 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 ```
 
@@ -3434,7 +3451,7 @@ their initialization. When all activities report idle, the system can:
 `ActivityTaskSupervisor` has its own handler for deferred operations:
 
 ```java
-// line 2813
+// line 2846
 private final class ActivityTaskSupervisorHandler extends Handler {
     @Override
     public void handleMessage(Message msg) {
@@ -3464,7 +3481,7 @@ The `ActivityStartController` manages the creation and recycling of
 `ActivityStarter` instances:
 
 ```java
-// ActivityTaskManagerService.java, line 527
+// ActivityTaskManagerService.java, line 544
 private ActivityStartController mActivityStartController;
 ```
 
@@ -3527,7 +3544,7 @@ Each `DisplayContent` manages a complete display with its own:
 - Rotation controller
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java, line 299
+// frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java, line 306
 class DisplayContent extends RootDisplayArea
         implements WindowManagerPolicy.DisplayContentInfo {
 ```
@@ -3599,11 +3616,11 @@ When a window is added with `addWindow()`, an `InputChannel` is created if
 the window accepts input:
 
 ```java
-// WMS.addWindow(), around line 1907
-final boolean openInputChannels = (outInputChannel != null
-        && (attrs.inputFeatures & INPUT_FEATURE_NO_INPUT_CHANNEL) == 0);
+// WMS.addWindowInner(), line 2248
+final boolean openInputChannels =
+        (attrs.inputFeatures & INPUT_FEATURE_NO_INPUT_CHANNEL) == 0;
 if (openInputChannels) {
-    win.openInputChannel(outInputChannel);
+    result.inputChannel = win.openInputChannel();
 }
 ```
 
@@ -3695,7 +3712,7 @@ Activity launches use a two-phase approach:
 1. **Prepare phase**: Validate, resolve, check permissions (can fail)
 2. **Commit phase**: Create task, add activity, schedule resume (should not fail)
 
-The comment "From now on, no exceptions or errors allowed!" at line 1977 in
+The comment "From now on, no exceptions or errors allowed!" at line 2039 in
 `addWindow()` marks the boundary between these phases.
 
 ### 22.28.4 The Deferred Execution Pattern
@@ -3774,6 +3791,11 @@ frameworks/base/services/core/java/com/android/server/am/
     psc/ProcessStateController.java -- Process state coordination
     psc/Constants.java             -- Process state controller constants
     CachedAppOptimizer.java        -- Freezer + compaction
+    MemoryLimiter.java             -- Cgroup memory limits + budgets
+    MemoryBudgetService.java       -- Dynamic memory budget binder service
+    ManifestMemoryBudgets.java     -- Manifest-declared memory budgets
+    ProcessStateDataSource.java    -- Perfetto trace-stop state dumps
+    ProcStatsUpdaterImpl.java      -- Offloaded association stats updates
     ActiveServices.java            -- Service lifecycle management
     BroadcastQueue.java            -- Broadcast dispatch
     BroadcastController.java       -- Broadcast coordination
@@ -3821,6 +3843,8 @@ frameworks/base/services/core/java/com/android/server/wm/
     StartingSurfaceController.java   -- Splash screen management
     AppCompatController.java         -- App compatibility
     LaunchParamsController.java      -- Launch positioning
+    WindowManagerNativeService.java -- Standalone window_native service
+    FocusNotificationController.java -- Per-display focus listener dispatch
     WindowProcessController.java     -- ATMS's per-process state
 ```
 
@@ -4039,6 +4063,8 @@ whose `calculateInitialBounds()` derives an "ideal" size from the stable display
 bounds scaled by `DESKTOP_MODE_INITIAL_BOUNDS_SCALE`. It leaves
 `DESKTOP_MODE_LANDSCAPE_APP_PADDING` for landscape apps.
 
+#### Desktop Mode Launch Bounds Calculation
+
 ```mermaid
 flowchart TD
     Start["startActivityInner() -> computeLaunchParams()"] --> LPC["LaunchParamsController.calculate()"]
@@ -4058,7 +4084,7 @@ desktop-aware policies. `AppCompatConfiguration` caches the device's desktop
 capability at construction:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/AppCompatConfiguration.java, line 409
+// frameworks/base/services/core/java/com/android/server/wm/AppCompatConfiguration.java, line 422
 mCanEnterDesktopMode = DesktopModeHelper.canEnterDesktopMode(mContext);
 ```
 
@@ -4108,7 +4134,7 @@ A `DisplayContent` whose smallest width is at least
 from `getIgnoreOrientationRequest()` unless that behavior was turned off:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java, line 7195
+// frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java, line 7419
 boolean getIgnoreOrientationRequest() {
     if (mHasSetIgnoreOrientationRequest) {
         return super.getIgnoreOrientationRequest();
@@ -4131,7 +4157,7 @@ For apps targeting SDK 37 (`Build.VERSION_CODES.CINNAMON_BUN`), that opt-out is
 disabled. `AppCompatResizeOverrides` carries the compat change:
 
 ```java
-// frameworks/base/services/core/java/com/android/server/wm/AppCompatResizeOverrides.java, line 53
+// frameworks/base/services/core/java/com/android/server/wm/AppCompatResizeOverrides.java, line 54
 @ChangeId
 @EnabledAfter(targetSdkVersion = Build.VERSION_CODES.BAKLAVA)
 static final long DISABLE_OPT_OUT_UNIVERSAL_RESIZABLE_BY_DEFAULT = 447301631L;
@@ -4175,12 +4201,12 @@ signals to match what the app would see on a portrait phone.
 Two resources gate it:
 
 ```xml
-<!-- frameworks/base/core/res/res/values/config.xml, line 6781, 6789 -->
+<!-- frameworks/base/core/res/res/values/config.xml, line 6982, 7000 -->
 <bool name="config_isCameraCompatSimulateRequestedOrientationTreatmentEnabled">true</bool>
 <bool name="config_isCameraCompatSimReqOrientationLandscapeTreatmentEnabled">false</bool>
 ```
 
-`AppCompatConfiguration` reads both at line 394 into
+`AppCompatConfiguration` reads both at lines 404-411 into
 `mIsCameraCompatSimReqOrientationTreatmentEnabled` and
 `mIsCameraCompatLandscapeTreatmentEnabled`. The first is the master switch for
 the treatment, queried through `isCameraCompatSimReqOrientationTreatmentEnabled()`
@@ -4202,7 +4228,7 @@ panels differ enough (for example in density) that the exemption causes
 problems, an OEM can remove it:
 
 ```xml
-<!-- frameworks/base/core/res/res/values/config.xml, line 3553 -->
+<!-- frameworks/base/core/res/res/values/config.xml, line 3648 -->
 <bool name="config_enableSelfKillRecoveryBetweenInternalDisplays">false</bool>
 ```
 
@@ -4217,12 +4243,234 @@ display-compat mode used for games.
 
 ---
 
-## 22.33 Try It: Tracing and Debugging
+## 22.33 Android 17 QPR2: AMS MemoryLimiter, Tracing, Self-Broadcasts, and WM Updates
+
+Android 17 QPR2 (`android17-qpr2-release`, SDK `37.2` / `CINNAMON_BUN_2`) expands process
+memory enforcement, Perfetto state tracing, broadcast routing, and WindowManager Shell behavior.
+
+### 22.33.1 `MemoryLimiter` Expansion and Manifest Memory Budgets
+
+`MemoryLimiter` (`frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java`,
+line 114) enforces Linux cgroup v2 `memory.high` and `memory.swap.max` limits on app targets.
+`ActivityManagerService` creates it at lines 2749 and 2835 and invokes `onSystemReady()`
+at line 10200. Each `ProcessRecord` binds a `MemoryLimiter.Limiter` at lines 686, 790,
+and 1732 to report PID and process-state changes.
+
+#### `MemoryLimiter` Control and Breach Detection Flow
+
+```mermaid
+flowchart TD
+    AMS["AMS + ProcessRecord<br/>(procstate and PID updates)"] --> Ctrl["ControllerEnabled<br/>(MemoryLimiter.java)"]
+    UID["LimiterUidObserver<br/>(UID_OBSERVER_PROCSTATE / GONE)"] --> Ctrl
+    WM["WindowMetricsListener<br/>(DisplayInfo bounds and density)"] --> Ctrl
+    Manifest["ManifestMemoryBudgets<br/>(app and process budgets)"] --> Ctrl
+
+    Ctrl -->|"write cgroup limits"| JNI["com_android_server_am_MemoryLimiter.cpp<br/>(memory.high and memory.swap.max)"]
+    Events["memory.events.local"] -->|"inotify + epoll"| JNI
+    JNI -->|"onLimitExceeded()"| Atom["ControllerEnabled.onLimitExceeded()<br/>FrameworkStatsLog:<br/>MEMORY_LIMITER_OVER_LIMIT_EVENT"]
+    Atom --> Breach{"LIMIT_TYPE_ANON_SWAP?"}
+
+    Breach -->|"No"| Done["Return (logged only)"]
+    Breach -->|"Yes"| Prof["ProfilingServiceHelper<br/>+ delayed kill (30s)"]
+    Prof --> Exit["ApplicationExitInfo<br/>REASON_MEMORY_LIMITER"]
+```
+
+QPR2 adds several subsystems to `MemoryLimiter`:
+
+- **UID-level limits**: Behind `com.android.server.am.Flags.memoryLimiterUid()` (enabled in
+    `cp4a`), `LimiterUidObserver` (`MemoryLimiter.java`, lines 1281-1403) monitors UID
+    state transitions. It manages UID-level `LimiterEnabled` instances alongside per-process
+    limit stacks (`memory_limiter_limit_stack`, enabled in `cp4a`). On a UID-group
+    `LIMIT_TYPE_ANON_SWAP` breach (`pid == 0`), `onLimitExceeded()` (lines 1816-1824)
+    schedules delayed kills across every PID in that UID.
+
+- **`memory.events.local` monitoring**: In
+    `frameworks/base/services/core/jni/com_android_server_am_MemoryLimiter.cpp`, `mMemWatcher`
+    (line 649) uses `inotify` and `epoll` on `memory.events.local`
+    (`CgroupFile::kMemoryEvent`, line 682). It watches only `MonitoredLimit::kMemoryHigh`
+    (`readMemoryEvents().high`, line 483). `MonitoredLimit::kSwapMax` is not watched:
+    `getEventCount()` returns `0` (line 485), and `unwatch()` (lines 415-416) and
+    `setExceeded()` (lines 585-586) are no-ops. Once `memory.high` triggers, `Monitor::run()`
+    (lines 1052-1166) switches to 30-second `epoll_wait` timeouts (`RED_POLL_PERIOD_MS`,
+    line 68). Those timeouts poll `testAnonSwap()` (`anon + shmem + memory.swap.current`) to
+    detect `LIMIT_TYPE_ANON_SWAP` breaches.
+
+- **`pmgd` exemption**: `ControllerEnabled.initializeExemptList()` (`MemoryLimiter.java`,
+    lines 1548-1567) populates `mExemptList` with
+    `config_defaultOnDeviceSandboxedInferenceService` and `mInjector.readPmgdProcesses()`.
+    Separately, `LimiterEnabled.baselineLimits()` (line 2060) skips system UIDs
+    (`mUid < FIRST_APPLICATION_UID`) using `mSystemAppLimits = ProcessLimits.sIgnored` (line
+    1543).
+
+- **`ManifestMemoryBudgets` and `WindowMetrics` scaling**: `ManifestMemoryBudgets`
+    (`frameworks/base/services/core/java/com/android/server/am/ManifestMemoryBudgets.java`,
+    line 40) reads package and process `MemoryBudgetInfo` declarations. It filters entries by
+    active device feature (`FEATURE_AUTOMOTIVE`, `FEATURE_LEANBACK`, or `FEATURE_WATCH`).
+    Behind `com.android.server.am.Flags.memoryLimiterSetsMemoryBudget()` (enabled in `cp4a`),
+    `LimiterEnabled.manifestLimits()` (lines 2104-2149) caps manifest budgets at system
+    ceilings. For display-scaled budgets, `WindowMetricsListener` (lines 959-1071 and
+    1222-1255) reads `DisplayInfo` from `DisplayManager` and recalculates limits on display
+    changes.
+
+- **`PackageManager.getMemoryBudgets()`**: `ApplicationInfo.memoryBudgets`
+    (`ApplicationInfo.java`, lines 121-122) is `@Hide` and is populated only when
+    `GET_MEMORY_BUDGETS` is requested. Behind `android.app.Flags.memoryBudgetsEnabled()`
+    (enabled in `cp4a`), `PackageManager.getMemoryBudgets(ApplicationInfo)`
+    (`frameworks/base/core/java/android/content/pm/PackageManager.java`, lines 6244-6245)
+    provides the public `@FlaggedApi` accessor. `ApplicationPackageManager.getMemoryBudgets()`
+    (`frameworks/base/core/java/android/app/ApplicationPackageManager.java`, lines 551-567)
+    lazily calls `getApplicationInfoAsUser(..., GET_MEMORY_BUDGETS, userId)` and caches the
+    result on `info.memoryBudgets`. `MemoryBudgetService` (`MemoryBudgetService.java`,
+    line 34) is registered as `"memory_budget"` at `ActivityManagerService.java`, line 2268
+    for runtime dynamic budgets.
+
+- **`AppExitInfo` and `statsd` atoms**: Behind
+    `android.app.Flags.memoryLimiterAppExitinfo()` (enabled in `cp4a`),
+    `Injector.killProcess()` (`MemoryLimiter.java`, lines 888-896) tags kills with
+    `ApplicationExitInfo.REASON_MEMORY_LIMITER` (`ApplicationExitInfo.java`, line 194) and
+    `SUBREASON_KILL_UID` or `SUBREASON_KILL_PID`. Breach callbacks also emit
+    `FrameworkStatsLog.MEMORY_LIMITER_OVER_LIMIT_EVENT` atoms (lines 1756-1779). A
+    token-bucket throttle (`MemoryLimiter.java`, lines 1684-1718) caps bursts at
+    `MAX_TOKENS = 8` and refills 1 token per 15-minute `TOKEN_PERIOD_MS`.
+
+### 22.33.2 `ProcessStateDataSource` and Perfetto State Tracks
+
+`ProcessStateDataSource`
+(`frameworks/base/services/core/java/com/android/server/am/ProcessStateDataSource.java`,
+line 49) registers the `"android.process_state"` Perfetto data source at
+`ActivityManagerService.java`, line 10178. It writes end-of-trace process and freezer
+baselines using `setWillNotifyOnStop(true)` and `setPostponeStop(true)` (lines 71-74).
+
+When a Perfetto session stops, `Instance.onStop()` (lines 218-230) dispatches `emit()`
+onto a `"ProcessStateDS"` `HandlerThread` and calls `stopDone()` afterward. Inside `emit()`
+(lines 83-110), `ProcessStateDataSource` snapshots `mAms.mProcessList.getLruProcessesLOSP()`
+under `mProcLock` before releasing the lock and invoking `trace()`. Releasing `mProcLock`
+first avoids lock-inversion deadlocks with Perfetto's `DataSource` locks. Each trace packet
+packs two snapshot messages:
+
+- `AndroidProcessStateSnapshot` (lines 114-143) -- Captures PID, UID, `proc_state`,
+    `oom_score`, `capability_flags`, `process_name`, `start_seq_id`, `start_time_ms`, and
+    the kernel `process_group` mapped via `OomAdjuster.schedGroupToThreadGroup()`.
+
+- `AndroidFreezerStateSnapshot` (lines 151-183) -- Captures UID, PID, and either
+    `frozen_dur_ms` or `unfrozen_dur_ms` plus `unfreeze_reason` for processes with active
+    freeze history.
+
+For continuous events, `PerfettoCategories`
+(`frameworks/base/core/java/android/os/PerfettoCategories.java`, lines 57-83) defines
+four named process tracks. `ActivityManagerService` and `AppExitInfoTracker` (line 1096)
+emit `"proc_lifecycle"` events. `OomAdjuster` (line 2511) and `Process` (lines 1416 and 1437)
+emit `"proc_state"` events. `BroadcastQueueImpl` (lines 2505 and 2988) emits `"broadcast"`
+events, and `CachedAppOptimizer` (lines 2981 and 3047) emits `"freezer"` events.
+
+### 22.33.3 `OomAdjuster` `ProcStatsUpdater` Offloading
+
+`OomAdjuster` now delegates process-statistics and association-state accounting through the
+`ProcStatsUpdater` interface
+(`frameworks/base/services/core/java/com/android/server/am/psc/ProcStatsUpdater.java`,
+line 31). `ActivityManagerService` constructs `ProcStatsUpdaterImpl`
+(`frameworks/base/services/core/java/com/android/server/am/ProcStatsUpdaterImpl.java`,
+line 41) and passes it to `ProcessStateController.Builder` at line 2800.
+
+When `com.android.server.am.Flags.offloadAssociationStateTracking()` is enabled,
+`ProcStatsUpdaterImpl` creates a background `ServiceThread` named `"OomAdjuster:procstats"`
+at `Process.THREAD_PRIORITY_BACKGROUND` (lines 64-67). `OomAdjusterImpl` calls
+`mProcStatsUpdater.trackProcState()` (lines 2191, 2335, and 2535), and AMS calls
+`mProcStatsUpdater.completeUpdate()` at line 21514. Those calls post
+`MSG_TRACK_PROC_STATE` and `MSG_OOM_ADJ_UPDATED` to the worker thread, removing
+`ProcessStatsService.mLock` contention from the OOM-adjustment path. The flag defaults to disabled in `flags.aconfig` (lines 472-480). It is not turned on in
+`cp4a`, so calls run synchronously unless overridden.
+
+### 22.33.4 Self-Broadcast Redirection in `BroadcastQueue`
+
+Behind `com.android.server.am.Flags.downgradeSelfBroadcasts()` (enabled in `cp4a`),
+`BroadcastQueueImpl.enqueueBroadcastLocked()`
+(`frameworks/base/services/core/java/com/android/server/am/BroadcastQueueImpl.java`,
+lines 853-858) checks `r.isSelfBroadcast(skipReasons)`. `BroadcastRecord.isSelfBroadcast()` (`BroadcastRecord.java`, lines 703-750) returns `true`
+when `callingUid` equals `realCallingUid` and any explicit target matches `callerPackage`. Every
+non-skipped receiver must also run in the same process as `callerApp`. `BroadcastController`
+(lines 624-632) applies the same process-match rule to tag self-sent sticky broadcasts.
+
+When `isSelfBroadcast()` returns `true`, `redirectSelfBroadcastLocked()`
+(`BroadcastQueueImpl.java`, lines 2817-2853) skips server-side `BroadcastProcessQueue`
+scheduling. Instead, it calls `IApplicationThread.scheduleSelfBroadcast(data)` oneway on
+the sender's process, logs `SELF_BROADCAST_REDIRECTED` and a `"broadcast"` Perfetto event
+(lines 2983-3003), and appends the record to `BroadcastHistory`. On the client side,
+`ActivityThread` (line 1282) hands `SelfBroadcastData` to `SelfBroadcastQueue`
+(`frameworks/base/core/java/android/app/SelfBroadcastQueue.java`, line 48).
+`SelfBroadcastQueue` runs receivers sequentially on the main `Looper`. It delivers unordered
+registered receivers fire-and-forget and pauses on tracked receivers via
+`SelfBroadcastFinishController`. It also emits `"self_broadcast_execution"` trace slices.
+
+### 22.33.5 `WindowManagerNativeService` and `FocusNotificationController`
+
+Native and Rust system daemons (such as `hidservice`) need window focus updates without
+pulling in the full `IWindowManager` interface. To support them, `WindowManagerService`
+creates `FocusNotificationController` (`FocusNotificationController.java`, line 39) and
+`WindowManagerNativeService` (`WindowManagerNativeService.java`, line 32) at lines
+1581-1582. Behind `com.android.hardware.input.Flags.enableHidApiInputReports()`, WMS
+publishes `"window_native"` (`IWindowManagerNative`) via `ServiceManager.addService()` at
+lines 6176-6181. `WindowManagerNativeService` enforces `Manifest.permission.MONITOR_INPUT`
+and forwards `IFocusListener` registration to `FocusNotificationController`, which
+receives updates from `WindowManagerService.reportFocusChanged()` (line 6259),
+`DisplayContent` (line 3993), and `RootWindowContainer` (line 506).
+
+### 22.33.6 WM Shell Desktop, Letterbox, and PiP Updates
+
+Several QPR2 updates in `frameworks/base/libs/WindowManager/Shell` and `services/core/java/com/android/server/wm`
+refine desktop windowing, letterboxing, and Picture-in-Picture (PiP):
+
+- **Desktop tiling preserved across rotation**: Behind
+    `com.android.window.flags.Flags.enableWindowRepositioningOnRotation()` (off by default
+    and not set in `cp4a`), `DesktopTasksController.onDisplayChange()`
+    (`DesktopTasksController.kt`, lines 1429-1539) acts as a
+    `DisplayChangeController.OnDisplayChangingListener`. On 90-degree or 270-degree
+    rotations, `updateTasksOnDisplayLayoutChange()` updates freeform task bounds in the
+    rotation `WindowContainerTransaction` and preserves `LEFT` and `RIGHT` tiled tasks per
+    desk. `DesktopTilingDecorViewModel` (lines 100-102) yields display-change handling to
+    `DesktopTasksController` when that flag is active.
+
+- **Desktop task minimize, close, and status bar input layer**: `DesktopTasksController`
+    implements `minimizeTask()` (lines 2586-2687) and `closeTask()` (lines 2804-2913).
+    `DesktopModeKeyGestureHandler` (lines 256-272) wires both operations to keyboard
+    shortcuts. `minimizeTask()` untiles tasks unless `Flags.restoreTilingOnUnminimize()` is
+    true, routes auto-enter-PiP tasks through `TRANSIT_PIP`, exits immersive mode, and calls
+    `DesksOrganizer.minimizeTask()`. Behind `com.android.window.flags.notify_recents_minimize`
+    (enabled in `trunk_staging`, off in `cp4a`), `DesktopMixedTransitionHandler` and
+    `RecentTasksController` also report minimize events to Recents. Separately,
+    `AppHandleViewHolder` (`AppHandleViewHolder.kt`, lines 120-122) skips adding the
+    status bar input layer when `R.bool.config_removeStatusBarInputLayer` or
+    `Flags.removeStatusBarInputLayerOnDesktop()` is enabled.
+
+- **Letterbox cleanup on task removal**: Behind
+    `com.android.window.flags.Flags.cleanupLetterboxRepositoryOnTaskRemoval()` (enabled in
+    `cp4a`), `LetterboxTaskListenerAdapter` (`LetterboxTaskListenerAdapter.kt`, lines 52-80)
+    registers a `TaskStackListenerCallback`. It deletes `LetterboxTaskInfoRepository` entries
+    on both `onTaskRemoved()` and `onTaskVanished()`. When
+    `Flags.appCompatRefactoringUseActivityLeashForLetterboxing()` is enabled,
+    `MultiSurfaceLetterboxController.destroyLetterboxSurface()`
+    (`MultiSurfaceLetterboxController.kt`, lines 76-97) and its sibling controllers treat
+    `key.activityToken == null` as a task-wide teardown and remove every surface matching
+    `key.taskId`.
+
+- **PiP CTA overlay menu and keyboard focus**: Behind `android.app.Flags.enablePipOverlayActions()`
+    (enabled in `cp4a`), `PipOverlayMenuView` (`PipOverlayMenuView.java`, lines 61-479)
+    renders primary and secondary call-to-action overlay controls. Those controls sit on top of
+    standard or UMO PiP menus and switch the primary button between icon and pill modes at
+    `284dp`. Behind `android.view.flags.Flags.enableGlobalKeyboardWindowNavigation()`,
+    `PhonePipMenuController` (`PhonePipMenuController.java`, lines 892 and 909) registers
+    `WindowManager.SYSTEM_ACTION_PIP`. This lets `FocusCycler`
+    (`frameworks/base/services/core/java/com/android/server/wm/FocusCycler.java`, lines 263-283)
+    open and focus the windowless PiP menu during keyboard focus traversal.
+
+---
+
+## 22.34 Try It: Tracing and Debugging
 
 This section provides hands-on exercises for observing the activity and
 window management system in action.
 
-### 22.33.1 Exercise 1: Inspect Window Hierarchy with dumpsys
+### 22.34.1 Exercise 1: Inspect Window Hierarchy with dumpsys
 
 **Objective**: Examine the live window hierarchy to understand the container
 tree.
@@ -4281,7 +4529,7 @@ This shows:
 adb shell dumpsys activity activities | grep -A 20 "com.android.settings"
 ```
 
-### 22.33.2 Exercise 2: Monitor Activity Lifecycle Events
+### 22.34.2 Exercise 2: Monitor Activity Lifecycle Events
 
 **Objective**: Watch lifecycle transitions in real-time.
 
@@ -4300,7 +4548,7 @@ I ActivityTaskManager: START u0 {cmp=com.android.settings/.Settings} from uid 20
 I ActivityTaskManager: Displayed com.android.settings/.Settings: +412ms
 ```
 
-### 22.33.3 Exercise 3: Inspect Process Priorities
+### 22.34.3 Exercise 3: Inspect Process Priorities
 
 **Objective**: Observe OOM adj values for running processes.
 
@@ -4328,7 +4576,7 @@ The `dumpsys activity oom` output groups processes by their OOM adj bucket:
     proc #5: cch+5 B/-/-  trm: 0 12350:com.example.app/u0a94 (cch-activity)
 ```
 
-### 22.33.4 Exercise 4: Force a Configuration Change
+### 22.34.4 Exercise 4: Force a Configuration Change
 
 **Objective**: Observe how the framework handles configuration changes.
 
@@ -4347,7 +4595,7 @@ You will see:
 2. Activities being destroyed and recreated (unless they handle the change)
 3. Window layout recalculation
 
-### 22.33.5 Exercise 5: Examine Task State with am Commands
+### 22.34.5 Exercise 5: Examine Task State with am Commands
 
 ```bash
 # List all tasks
@@ -4366,7 +4614,7 @@ adb shell am task focus <taskId>
 adb shell am stack remove <taskId>
 ```
 
-### 22.33.6 Exercise 6: Window Inspector with wm Commands
+### 22.34.6 Exercise 6: Window Inspector with wm Commands
 
 ```bash
 # Get display info
@@ -4385,7 +4633,7 @@ adb shell wm density reset
 adb shell dumpsys SurfaceFlinger --list
 ```
 
-### 22.33.7 Debugging Tips for Framework Developers
+### 22.34.7 Debugging Tips for Framework Developers
 
 1. **Enable verbose WM logging**:
    ```bash
@@ -4419,7 +4667,7 @@ adb shell dumpsys SurfaceFlinger --list
    ```
    This shows all surface layers, their Z-order, and buffer state.
 
-### 22.33.8 Exercise 7: Inspect Desktop Windowing and OOM State
+### 22.34.8 Exercise 7: Inspect Desktop Windowing and OOM State
 
 **Objective**: Observe the Android 17 desktop-windowing and process-state
 machinery.
@@ -4440,6 +4688,9 @@ adb shell dumpsys activity oom
 
 # Check connected/external displays
 adb shell dumpsys display | grep -E "Display id|mType|flags"
+
+# Inspect MemoryLimiter status and limits
+adb shell am memory-limiter status
 ```
 
 The `dumpsys activity oom` output still prints the OOM adj buckets
@@ -4471,7 +4722,7 @@ window management:
    10s destroy, 10s idle.
 
 3. **The Container Hierarchy**: The unified tree builds on `WindowContainer`
-   (line 117). It extends from `RootWindowContainer` through
+   (line 124). It extends from `RootWindowContainer` through
    `DisplayContent` (inherits from `RootDisplayArea`), `DisplayArea`,
    `TaskDisplayArea`, `Task` (extends `TaskFragment`), `TaskFragment`
    (extends `WindowContainer`), and `ActivityRecord` (extends `WindowToken`),
@@ -4480,7 +4731,7 @@ window management:
 
 4. **Window Addition Flow**: The path from
    `WindowManager.addView()` through `ViewRootImpl.setView()`,
-   `Session.addToDisplay()` (Binder IPC), to `WMS.addWindow()` (line 1672).
+   `Session.addToDisplay()` (Binder IPC), to `WMS.addWindow()` (line 1717).
    That method does extensive validation (token checks for each window
    type, permission verification, display access control, duplicate
    detection). It also does setup (`WindowState` creation, `InputChannel`
@@ -4494,11 +4745,11 @@ window management:
    diagnostic data at critical/high/normal priorities.
 
 6. **Intent Resolution and Launch Pipeline**: The flow starts at
-   `ATMS.startActivityAsUser()` (line 1302). It continues through the
-   `ActivityStarter` pipeline. First comes `execute()` (line 837, metrics +
-   HeavyWeight check). Then comes `executeRequest()` (line 1087, validation +
+   `ATMS.startActivityAsUser()` (line 1316). It continues through the
+   `ActivityStarter` pipeline. First comes `execute()` (line 872, metrics +
+   HeavyWeight check). Then comes `executeRequest()` (line 1132, validation +
    permissions + interceptors + BAL check + ActivityRecord creation). Last
-   comes `startActivityInner()` (line 2015, `computeLaunchingTaskFlags()` +
+   comes `startActivityInner()` (line 2062, `computeLaunchingTaskFlags()` +
    `computeTargetTask()` + task reuse/creation + resume). Five launch modes, the 300-weight task limit, the interceptor
    chain, and the move-to-front decision logic.
 
@@ -4509,7 +4760,7 @@ window management:
    `psc/Constants.java`. AMS builds a `ProcessStateController` and obtains the
    `OomAdjuster` (now abstract, with `OomAdjusterImpl` implementing a
    graph-based importance model) from it. Process start via
-   `ProcessList.startProcess()` (line 2505) forks from Zygote (regular, app, or
+   `ProcessList.startProcess()` (line 2498) forks from Zygote (regular, app, or
    WebView). Communication with LMKD via 12 binary protocol commands over a
    local socket. The `CachedAppOptimizer` freezer for cached process power
    savings.
@@ -4536,6 +4787,16 @@ window management:
    positioning uses the `DesktopModeLaunchParamsModifier` and
    `DesktopModeBoundsCalculator`. The
    connected-displays and multiple-desktops work is tracked through dedicated flag enums.
+
+10. **Android 17 QPR2 Updates**: `MemoryLimiter` adds UID-level limits,
+    `memory.events.local` watches, `pmgd` exemptions, `ManifestMemoryBudgets` with
+    `WindowMetrics` recalculation, and `REASON_MEMORY_LIMITER` exit records.
+    `ProcessStateDataSource` writes `"android.process_state"` trace-stop dumps
+    alongside named process tracks, while `ProcStatsUpdaterImpl` adds an
+    optional `OomAdjuster:procstats` offload thread. `BroadcastQueueImpl` redirects
+    same-process broadcasts to client-side `SelfBroadcastQueue`. On the WM side,
+    `WindowManagerNativeService` serves native focus listeners. Shell adds desktop rotation
+    tiling, task minimize/close refinements, letterbox cleanup, and the PiP CTA overlay menu.
 
 The next chapter will take a deep dive into the window system mechanics. It
 covers how frames are computed and how surfaces are managed. It also covers

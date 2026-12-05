@@ -1861,6 +1861,12 @@ graph TB
     style H fill:#ff9800,stroke:#333
 ```
 
+Starting in Android 17 QPR2, an optional Mainline module in `packages/modules/Files`
+(`com.android.files` APEX) provides a Compose-based replacement for `DocumentsUI`.
+It remains disabled by default under `RELEASE_FILES_MODULE=false`, while
+`@Hide` helpers from `DocumentsContract` move to `FileSystemProvider` (see
+34.27.1).
+
 ### 34.7.3 Key Intents
 
 | Intent | Purpose |
@@ -2885,7 +2891,7 @@ if (mName == null) {
 mLock = lock;
 ```
 
-The upgrade lifecycle:
+#### SQLiteOpenHelper upgrade lifecycle
 
 ```mermaid
 flowchart TD
@@ -3086,7 +3092,9 @@ source of ANRs.
 
 ### 34.11.4 Atomic File Write Protocol
 
-The write-to-disk process implements an atomic rename protocol:
+The write-to-disk process implements an atomic rename protocol.
+
+#### SharedPreferences atomic write-to-disk protocol
 
 ```mermaid
 flowchart TD
@@ -3311,6 +3319,11 @@ system property, how long the commit-time remount took. When
 userdata mount with its original options plus `,discard,checkpoint=enable`.
 This re-enables normal f2fs checkpointing. The commit also times that
 remount.
+
+In Android 17 QPR2, `fscrypt_mount_metadata_encrypted()` also calls
+`cp_cancelCheckpoint()` when formatting a new filesystem
+(`system/vold/MetadataCrypt.cpp:464`). This prevents a freshly formatted
+`/data` partition from keeping an active checkpoint window.
 
 Two checkpoint mechanisms are supported:
 
@@ -3907,6 +3920,7 @@ the same physical storage medium.
 | 15 | FUSE BPF, further performance improvements |
 | 16 | f2fs uses kernel page size for block size; project-quota tolerance on legacy userdata |
 | 17 | `system/fs` repo split (fs_mgr/liblp/libdm carved out of `system/core`); casefolding migration of `/data/media` via the `casefolding_remover` Rust service; `KeyType` enum unifies raw and hardware-wrapped key handling; `wrappedkey` (v2) metadata-encryption option; `vold` adds `syncStorage()` and `setMaxLockElapsedTime()` |
+| 17 QPR2 | `packages/modules/Files` (`com.android.files` APEX) lands behind `RELEASE_FILES_MODULE=false`; `DocumentsContract` `@Hide` helpers move to `FileSystemProvider`; `DocumentsUI` adds `HomeScreenFileOperationProvider`, Peek handlers, and async sequence queries; `vold` adds F2FS aliasing control, `zram_wb` precreation, `dm-verity` FEC boot telemetry, and PCC audit directories; `DataLeakPreventionService` adds content URI and storage checks |
 
 This timeline shows the steady progression from unrestricted filesystem
 access toward a fully mediated, encrypted, and privacy-preserving storage
@@ -4521,7 +4535,7 @@ vold links the `libcasefoldingremover` C++ stub
 small helper:
 
 ```cpp
-// system/vold/FsCrypt.cpp (lines 578-586)
+// system/vold/FsCrypt.cpp (lines 579-587)
 static void remove_casefolding_from_folder(std::string const& folder, std::string const& leaf) {
     std::string original_folder = android::base::GetProperty("ro.casefolding.original_folder", "");
     if (original_folder.empty()) return;
@@ -4538,13 +4552,13 @@ Otherwise `original_folder` points at `/data/media/(un)casefolded` and `leaf`
 selects the subtree to move.  vold calls the helper at two points:
 
 - For `/data/media/obb` when preparing user 0's special directories, with the
-  leaf `"obb"` (`FsCrypt.cpp` line 636).  `/data/media/obb` is encrypted with
+  leaf `"obb"` (`FsCrypt.cpp` line 637).  `/data/media/obb` is encrypted with
   the device policy, so it can be moved as soon as device-encrypted storage is
   ready.
 - For each user's `/data/media/<user_id>` directory, with the leaf
   `StringPrintf("%u", user_id)`.  The call comes immediately after the CE
   policy is applied during `fscrypt_prepare_user_storage()` (`FsCrypt.cpp`
-  line 1039), that is, once the user's CE key is installed.
+  line 1045), that is, once the user's CE key is installed.
 
 On the service side, `move_folder()` validates that the source lives under
 `ro.casefolding.original_folder` and the destination under `/data/media`.  Then
@@ -4670,7 +4684,230 @@ duration, resolution, and MIME type.
 
 ---
 
-## 34.27 Try It
+## 34.27 Android 17 QPR2 Storage Changes
+
+Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2`) introduces the updatable `Files` Mainline
+module as an off-by-default successor to `DocumentsUI`. It also expands `DocumentsUI` for
+desktop workflows, and adds F2FS device aliasing and encrypted zRAM writeback in `vold`.
+In addition, `DataLeakPreventionService` gains content URI and storage checks.
+
+### 34.27.1 The Files Mainline Module (packages/modules/Files)
+
+Android 17 QPR2 adds `packages/modules/Files` and an empty `prebuilts/module_sdk/Files`
+placeholder repository. The new module packages `FilesApp` (`com.android.filesapp`, Kotlin and
+Jetpack Compose) inside the compressible `com.android.files` APEX
+(`packages/modules/Files/apex/Android.bp:59-70`). `FilesApp` targets SDK `37` with
+`min_sdk_version: "36"` (`packages/modules/Files/Android.bp:72-73, 275-296`).
+
+The module is disabled by default behind `RELEASE_FILES_MODULE` (`bool_value: false` in
+`build/release/flag_declarations/RELEASE_FILES_MODULE.textproto:1-8`). Product rules in
+`build/make/target/product/base_system.mk:415-417`, `handheld_system.mk:96-101`, and
+`build/make/target/product/generic/Android.bp:1023-1030` enforce strict mutual exclusion. A
+build includes either `com.android.files` or `DocumentsUI`, never both. When enabled,
+`preinstalled-packages-com.android.filesapp.xml` installs `FilesApp` for `FULL`, `MANAGED`,
+and `PRIVATE` user types (`packages/modules/Files/apex/preinstalled-packages-com.android.filesapp.xml:16-23`).
+
+`packages/modules/Files/Android.bp:120-273` enforces a strict dependency hierarchy between
+the UI shell, plugins, local service, and local provider.
+
+#### FilesApp layered architecture and plugin isolation
+
+```mermaid
+flowchart TD
+    Core["FilesAppCore<br/>(MainActivity, PickActivity, PluginManager)"]
+    Plugins["9 FilesAppPlugin* Libraries<br/>(Delete, Directory, Preview, Roots, Search, ...)"]
+    ClientShared["FilesAppClientShared<br/>(Shared Composables & Glide)"]
+    ProviderLocal["FilesAppProviderLocal<br/>(LocalDocumentsProvider)"]
+    ServiceLocal["FilesAppServiceLocal<br/>(LocalBoundService, Room3 CacheDatabase, Paging3)"]
+    GlobalShared["FilesAppGlobalShared<br/>(Data models & resources)"]
+
+    Core --> Plugins
+    Core --> ClientShared
+    Core --> ProviderLocal
+    Core --> ServiceLocal
+    Plugins --> ClientShared
+    ClientShared --> GlobalShared
+    ProviderLocal --> GlobalShared
+    ServiceLocal --> GlobalShared
+```
+
+Nine isolated plugin libraries (`Delete`, `Directory`, `PickerSaver`, `Preview`, `Recents`,
+`Roots`, `Search`, `SelectionTitle`, and `UserSwitch`) implement UI features. Each plugin
+depends on `FilesAppClientShared`, and Soong prohibits plugins from depending on `FilesAppCore`
+(`packages/modules/Files/Android.bp:161-241`). `PluginsModule` registers all nine plugins
+via Hilt `@IntoSet` multibindings qualified by `@PluginRegistry`
+(`packages/modules/Files/src/com/android/filesapp/clients/core/PluginsModule.kt:46-145`).
+
+`PluginManager` consumes `@PluginRegistry Set<PluginSpec>` and filters enabled plugins against
+the immutable `Session` configuration (`PluginManager.kt:48-60`). It resolves `@NavParent`
+annotations into a `RouteGraph` and evaluates `AdaptiveVisibility` for desktop or mobile slots
+(`PluginManager.kt:100-313`). A custom lint module, `FilesAppLintChecks`
+(`packages/modules/Files/lint/Android.bp:19-28`), enforces this registry boundary.
+`PluginRegistryUsageDetector` fails the build if `@PluginRegistry` or `@Provides @IntoSet`
+for `PluginSpec` appears outside `PluginsModule.kt` and `PluginManager.kt`
+(`PluginRegistryUsageDetector.kt:52-103`).
+
+In `android-17.0.0_r2`, both the local service and local provider remain partially scaffolded:
+
+- **Local service backend (`FilesAppServiceLocal`)**: `LocalBoundService` exposes
+    `LocalServiceImpl` in-process without AIDL IPC
+    (`packages/modules/Files/src/com/android/filesapp/services/local/LocalBoundService.kt:40-55`).
+    `ServiceModule` provides an in-memory Room 3 `CacheDatabase` with Paging 3 support, with
+    on-disk storage still marked `TODO` (`ServiceModule.kt:65-80`, `CacheDatabase.kt:38-96`).
+    `LocalServiceImpl.query()` returns an empty `PagingSource` stub in r2
+    (`LocalServiceImpl.kt:88-110`).
+
+- **Local documents provider (`FilesAppProviderLocal`)**: `LocalDocumentsProvider` (authority
+    `com.android.filesapp.local.documents`) implements `parseDocumentId()`, `buildDocumentId()`,
+    `getDocumentType()`, `isChildDocument()`, and `revokeDocumentGrants()`
+    (`packages/modules/Files/src/com/android/filesapp/providers/local/LocalDocumentsProvider.kt:111-392`).
+    `queryRoots()` returns an empty `MatrixCursor` so the provider stays hidden from the picker
+    sidebar (`LocalDocumentsProvider.kt:408-411`). `FileSystemDocumentHandler` scaffolds
+    `createUniqueFile()` and `createUniqueDirectory()` (`FileSystemDocumentHandler.kt:64-124`),
+    whereas `MediaDocumentHandler` is an empty stub (`MediaDocumentHandler.kt:35-36`). Core
+    provider methods such as `queryDocument()`, `queryChildDocuments()`, `openDocument()`,
+    `createDocument()`, and `deleteDocument()` still throw `UnsupportedOperationException`
+    (`LocalDocumentsProvider.kt:213-258, 317-350, 394-406`).
+
+For SAF picker routing, `PickActivity` in `packages/modules/Files/AndroidManifest.xml:59-92`
+declares `ACTION_GET_CONTENT` at `android:priority="130"`. It also declares
+`ACTION_OPEN_DOCUMENT`, `ACTION_CREATE_DOCUMENT`, and `ACTION_OPEN_DOCUMENT_TREE` at
+`android:priority="110"`. Those priorities preempt `DocumentsUI`'s `TrampolineActivity`
+(`120`) and `PickActivity` (`100`) (`packages/apps/DocumentsUI/AndroidManifest.xml:78-159`).
+
+To prepare `DocumentsContract` and `DocumentsProvider` for eventual migration into the `Files`
+module, `frameworks/base` moved `@Hide` filesystem helpers into
+`com.android.internal.content.FileSystemProvider`
+(`frameworks/base/core/java/com/android/internal/content/storage/FileSystemProvider.java:17`).
+Those helpers are `matchSearchQueryArguments()`, `getHandledQueryArguments()`, and
+`openImageThumbnail()` (`FileSystemProvider.java:959-1070`). `DownloadStorageProvider` inherits
+them from `FileSystemProvider` (`DownloadStorageProvider.java:60`), and `TestDocumentsProvider`
+in `DocumentsUI` uses a local helper instead (`TestDocumentsProvider.java:55`).
+
+### 34.27.2 DocumentsUI: Launcher3 Bridge, Peek, and Async Queries
+
+While `RELEASE_FILES_MODULE` remains `false`, `DocumentsUI` gains desktop and query-pipeline
+enhancements in Android 17 QPR2:
+
+- **Launcher3 home-screen file operations**: `HomeScreenFileOperationProvider`
+    (`packages/apps/DocumentsUI/src/com/android/documentsui/provider/HomeScreenFileOperationProvider.kt:83-167`)
+    exposes `ContentProvider.call()` methods (`moveToHomeScreen`, `copyToHomeScreen`, and
+    `moveOrCopyToHomeScreen`). `Launcher3`'s `FileOperationServiceProxy`
+    (`packages/apps/Launcher3/src/com/android/launcher3/homescreenfiles/FileOperationServiceProxy.kt:58`)
+    calls this authority to enqueue `FileOperationService` jobs against any `DocumentsProvider`.
+    The provider is gated by `com.android.documentsui.flags.homescreen_file_operations_contentprovider`
+    and guarded by the `com.android.documentsui.HOME_SCREEN_FILE_OPERATIONS` permission
+    (`signature|recents`, `packages/apps/DocumentsUI/AndroidManifest.xml:58-61, 293-299`).
+
+- **Peek file preview handlers**: `FileTypeHandlerFactory`
+    (`packages/apps/DocumentsUI/src/com/android/documentsui/peek/FileTypeHandlerFactory.kt:27-68`)
+    routes selected files behind `use_peek_preview_ro` (off by default in
+    `packages/apps/DocumentsUI/flags.aconfig:61-66`) and `use_material3`. It selects
+    `WebViewTypeHandler`, `ImageTypeHandler`, `AudioAndVideoTypeHandler`, `PdfTypeHandler` (on
+    SDK extension 13+ for Android S and later), or `UnsupportedFileTypeHandler`.
+    `PeekInputHandler` (`PeekInputHandler.kt:50-146`) intercepts `Space`, `Escape`, `Tab`, and
+    D-pad arrow keys for keyboard preview navigation.
+
+- **Async sequence queries and columnar sorting**: Behind
+    `documentsprovider_async_sequence_number`, `BaseFileLoader` (`BaseFileLoader.kt:127-185`)
+    sends `QUERY_ARG_USE_ASYNC` to system providers and preserves `QUERY_ARG_REQUERY_SEQUENCE`
+    while `EXTRA_LOADING` is true. Behind `observe_uri` (`flags.aconfig:29-34`, enabled in
+    `trunk_staging` but off by default in release builds), `ObserverRegistrationManager`
+    (`ObserverRegistrationManager.kt:36-95`) overlaps `inFlight` and `delivered` observers. It
+    registers on `ContentResolver` when `EXTRA_NOTIFICATION_URI` is present to avoid
+    ContentService's 10-second background delay. `SingleProviderSearchLoader`
+    (`SingleProviderSearchLoader.kt:63-95`) re-queries synchronously on updates without tearing
+    down tasks. Behind `in_memory_sorting` (off by default in `flags.aconfig:237-242`),
+    `InMemorySortingCursorWrapper` (`InMemorySortingCursorWrapper.kt:48-340`) uses typed
+    `ColumnStorage` arrays (`ColumnStorage.kt:32-127`) to sort cursors in memory and prevent
+    `CursorWindow` thrashing.
+
+- **SDK 37 trash gate**: `DocumentsUI`'s `FlagUtils.isTrashFlowEnabled()` (`FlagUtils.kt:180-195`)
+    replaces its `enableDocumentsTrashApi` check with `SdkLevel.isAtLeastC()` while still gating
+    on `use_material3` and `enable_trash_flow_ro`. The platform flag
+    `android.provider.Flags.enableDocumentsTrashApi` remains in `frameworks/base`
+    (`frameworks/base/core/java/android/provider/flags.aconfig:74`,
+    `DocumentsProvider.java:1115, 1508`).
+
+### 34.27.3 vold Enhancements: F2FS Aliasing, zram_wb, dm-verity Telemetry, and PCC Directories
+
+`system/vold` adds four storage and telemetry capabilities in Android 17 QPR2:
+
+- **F2FS dynamic device aliasing**: `IVold` exposes `controlAliasingSpace(targetFilePath,
+    allocate)` and `getAliasingState(targetFilePath)`
+    (`system/vold/binder/android/os/IVold.aidl:174-182`, `VoldNativeService.cpp:1015-1025`,
+    `vdc.cpp:226-234`). In `system/vold/fs/F2fs.cpp:205-284`, `ControlAliasingSpace()` uses
+    `F2FS_IOC_RESERVE_DEV_ALIAS` to reserve space or `F2FS_IOC_RELEASE_DEV_ALIAS` to return
+    space to the general `userdata` pool. On legacy kernels returning `ENOTTY` or `EOPNOTSUPP`,
+    release falls back to `unlink()` on the alias file, and `GetAliasingState()` infers
+    state from file existence. The `userdata_alias_remove` init service invokes `vdc volume
+    controlAliasingSpace <target> false` to reclaim factory expansion partitions
+    (`system/fs/fs_mgr/userdata_alias_remove.cpp:31-50`).
+
+- **Pre-created encrypted `zram_wb` device**: `setup_zram_writeback_dm_device()`
+    (`system/vold/MetadataCrypt.cpp:340-384`), called from `fscrypt_init_user0()`
+    (`system/vold/FsCrypt.cpp:683`), reads `mmd.zram.writeback.partition_name` and creates
+    `/dev/block/mapper/zram_wb` (`dm-default-key`) with an ephemeral key and `/data`'s
+    metadata encryption options. `system/memory/mmd/src/mmd_setup.rs:70, 197-220` attaches
+    `/dev/block/mapper/zram_wb` when available and falls back to an `O_TMPFILE` loop device
+    under `/data/per_boot/zram`. `mmd` also raises the daily writeback cap to 24 GiB
+    (`24 << 30`, `system/memory/mmd/src/zram/writeback.rs:182`).
+
+- **Boot-time `dm-verity` FEC telemetry**: After coldboot, `vold` spawns
+    `ReportVerityFecStats()` on a detached thread (`system/vold/main.cpp:162`,
+    `VerityFecReporter.cpp:52-113`). It inspects `verity` device-mapper targets on `system`,
+    `vendor`, `product`, `system_ext`, `system_dlkm`, and `vendor_dlkm`. For each target,
+    it logs `DM_VERITY_FEC_REPORTED` atoms (verity status, `corrected_blocks`, and
+    `fec_enabled`) via `libstatslog_vold` (`StatsBootstrap`, `system/vold/Android.bp:299-308`).
+
+- **Per-user `vold_prepare_subdirs` additions**: `vold_prepare_subdirs` creates
+    `misc_ce/<user>/auditlogs` for Private Compute Core audit mode, `system_ce/<user>/hid`, and
+    `misc_ce/<user>/profcollectd` (`system/vold/vold_prepare_subdirs.cpp:245, 276, 294`).
+
+### 34.27.4 DataLeakPreventionService Content URI and Storage Checks
+
+`SystemServer` starts `DataLeakPreventionService` when
+`android.app.dataleakprevention.flags.Flags.enableDataLeakPrevention()` is enabled
+(`frameworks/base/services/java/com/android/server/SystemServer.java:1720-1724`). The flag
+is declared off by default in
+`frameworks/base/core/java/android/app/dataleakprevention/flags.aconfig:5-10`.
+
+The service publishes `@SystemApi` `DataLeakPreventionManager` under
+`Context.DATA_LEAK_PREVENTION_SERVICE` (`"data_leak_prevention"`, `Context.java:7445`). Clients
+holding `CHECK_DATA_LEAK_PREVENTION` call `checkContentUriAccess()` and
+`checkContentUriOperation()` (`DataLeakPreventionManager.java:155-187`).
+
+#### Content URI and storage destination evaluation in DataLeakPreventionService
+
+```mermaid
+flowchart LR
+    UGMS["UriGrantsManagerService"] -->|"checkContentUriPermissionGrant / Check"| DLP["DataLeakPreventionService"]
+    EXT["CHECK_DATA_LEAK_PREVENTION Caller"] -->|"checkContentUriAccess / Operation"| DLP
+    DLP -->|"1. resolveOwnerPackageName / resolveDestinationType"| CUU["ContentUriUtils<br/>(MediaStore / DocumentsProviders)"]
+    DLP -->|"2. evaluate rules"| RULE["FastRule &<br/>StorageDestinationMatcher<br/>(App / Shared / Portable Storage)"]
+    CUU -.->|"owner & destination type"| RULE
+    RULE -->|"DataLeakPreventionVerdict"| VERDICT["Allow / Block"]
+```
+
+`DataLeakPreventionService` (`DataLeakPreventionService.java:722-917`) and `ContentUriUtils`
+(`ContentUriUtils.java:88-201`) resolve URI owner packages across `MediaStore`,
+`MediaDocumentsProvider`, `ExternalStorageProvider`, and `DownloadStorageProvider`. For copy
+and move operations, `ContentUriUtils.resolveDestinationType()` classifies destinations as app
+providers (`DESTINATION_APP`), primary emulated storage (`DESTINATION_SHARED_STORAGE`), or
+removable volumes (`DESTINATION_PORTABLE_STORAGE`). `StorageDestinationMatcher` rules then
+evaluate those destinations to block leaks to shared or external storage
+(`StorageDestinationMatcher.java:31`).
+
+In the URI grant path, `UriGrantsManagerService` calls
+`DataLeakPreventionManagerInternal.checkContentUriPermissionGrant()` and
+`checkContentUriPermissionCheck()` (`UriGrantsManagerService.java:2036-2078`). Both hooks
+fail open when `DataLeakPreventionService` or user DLP policy is inactive. Storage matchers
+for `checkContentUriAccessInternal()` and system-owned block UI scheduling remain marked `TODO`
+in r2 (`DataLeakPreventionService.java:785-787, 849-851, 903-905`).
+
+---
+
+## 34.28 Try It
 
 This section provides practical exercises for exploring the Android storage
 subsystem hands-on.
@@ -4958,3 +5195,9 @@ The key source files for this chapter are:
 | MediaDocumentsProvider | `packages/providers/MediaProvider/src/com/android/providers/media/MediaDocumentsProvider.java` |
 | MediaScanner interface | `packages/providers/MediaProvider/src/com/android/providers/media/scan/MediaScanner.java` |
 | DatabaseHelper | `packages/providers/MediaProvider/src/com/android/providers/media/DatabaseHelper.java` |
+| Files APEX & app | `packages/modules/Files/Android.bp` |
+| Files local provider | `packages/modules/Files/src/com/android/filesapp/providers/local/LocalDocumentsProvider.kt` |
+| FileSystemProvider helpers | `frameworks/base/core/java/com/android/internal/content/storage/FileSystemProvider.java` |
+| HomeScreenFileOperationProvider | `packages/apps/DocumentsUI/src/com/android/documentsui/provider/HomeScreenFileOperationProvider.kt` |
+| VerityFecReporter | `system/vold/VerityFecReporter.cpp` |
+| DataLeakPreventionService | `frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java` |

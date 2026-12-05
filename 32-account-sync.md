@@ -549,7 +549,7 @@ AccountManagerService enforces a layered permission model:
 | `getAuthToken()` | User consent grant OR same authenticator |
 | `getPassword()` | Same UID as authenticator |
 | `setPassword()` | Same UID as authenticator |
-| Cross-user operations | `INTERACT_ACROSS_USERS_FULL` |
+| Cross-user operations | `INTERACT_ACROSS_USERS_FULL` (or `INTERACT_ACROSS_USERS_SINGLETON` behind `singleton_process_permission_feature` when `allowSingletonFallback` is true; `copyAccountToUser()` disables that fallback at `AccountManagerService.java:1859-1860`) |
 
 The `ACCOUNT_MANAGER` permission (`android.permission.ACCOUNT_MANAGER`) is
 a signature-level permission held only by the system.
@@ -1898,6 +1898,21 @@ do not reach persistent storage or a sync adapter. This is a
 defense-in-depth change: legitimate sync extras (a handful of small booleans and
 strings) are unaffected, while pathological payloads are rejected at the door.
 
+In Android 17 QPR2, `SyncOperation` runs `sanitizeAndCheckSyncExtras()` before
+`toKey()` computes the deduplication key (`SyncOperation.java:181-188`). This
+keeps the key identical across `JobScheduler` persistence and device reboots.
+String truncation calls `TextUtils.trimToSize()` on scalar `String` extras
+(`SyncOperation.java:673`) and `String[]` elements (`SyncOperation.java:686`) so
+UTF-16 surrogate pairs never split.
+
+`SyncOperation.safeExtrasToString()` (`SyncOperation.java:616-645`) is a
+test-only helper that formats keys and type names, with no production callers.
+On sanitization failure, `SyncManager` logs `"Dropping ... invalid extras: "`
+with `e.getMessage()` (`SyncManager.java:1257-1259`, `1281-1283`, `3642-3644`).
+Null values use `putString(key, null)` (`SyncOperation.java:656-658`), and the
+`android.content.flags.syncoperation_enforce_bundle_sanitization` flag is
+enabled as read-only (`ENABLED`) in Android 17.
+
 ### 32.6.4 SyncManager Receivers Off the Main Thread
 
 `SyncManager` registers broadcast receivers for connectivity changes, shutdown,
@@ -1945,6 +1960,90 @@ watchdog kill that traces back into `AccountManagerService`. On 17 the database
 and broadcast paths take their locks in a consistent order. The CE/DE
 decoupling from 32.6.1 also reduces the cross-database locking that those
 deadlocks depended on.
+
+### 32.6.6 Android 17 QPR2 Hardening and Coalescing
+
+Android 17 QPR2 (`android17-qpr2-release`) adds security, StrictMode, and
+concurrency fixes across `AccountManagerService`, `AccountsDb`, `SyncManager`,
+and `ContentService`. None of these changes alter public app APIs, though three
+behavioral changes remain flag-gated.
+
+```
+Source: frameworks/base/services/core/java/com/android/server/accounts/AccountManagerService.java
+        frameworks/base/services/core/java/com/android/server/accounts/AccountsDb.java
+```
+
+- **Session caller verification**: `Session.callerIsAuthenticatorOrSystem()`
+  (`AccountManagerService.java:5203-5215`) rejects `onResult()` and
+  `onRequestContinued()` callbacks unless the caller is `SYSTEM_UID` or
+  `mAuthenticatorUid`. `mAuthenticatorUid` is now `volatile` and recorded before
+  `bindServiceAsUser()` runs.
+
+- **Deferred `removeAccount` lookup**: `removeAccountAsUser()`
+  (`AccountManagerService.java:2537-2538`) moves `AccountsDb.findDeAccountId()`
+  and `logRecord()` into `RemoveAccountSession.run()`
+  (`AccountManagerService.java:2612-2622`). This prevents synchronous
+  `StrictMode` disk-read violations while passing `mCallingUid` for accurate
+  removal attribution.
+
+- **Target-user authentication time**: `updateLastAuthenticatedTime()`
+  (`AccountManagerService.java:1956`) and `isAccountPresent()` now take an
+  explicit `UserAccounts` parameter. Multi-user updates after
+  `clearCallingIdentity()` no longer update User 0 by mistake.
+
+- **Calling identity and notification checks**: `getAuthTokenLabel()`
+  (`AccountManagerService.java:3116-3121`) validates `SYSTEM_UID` before
+  clearing calling identity. `getAuthToken()` with `notifyOnAuthFailure` checks
+  `POST_NOTIFICATIONS` on the authenticator package
+  (`AccountManagerService.java:3387-3403`).
+
+- **Singleton cross-user and MUM device management**:
+  `isUnauthorizedCrossUserCall()` (`AccountManagerService.java:1815-1841`)
+  accepts `INTERACT_ACROSS_USERS_SINGLETON` for singleton callers behind
+  `android.multiuser.Flags.singletonProcessPermissionFeature()` (enabled in
+  `trunk_staging`, `READ_WRITE`). `isManagingApp()`
+  (`AccountManagerService.java:6298-6303`) replaces `isProfileOwner()` so
+  multi-user device management apps (`isActiveDeviceManagementApp()`) share
+  profile-owner account access. Inside that check, `Owners.java:666` gates
+  the device-controller branch behind
+  `android.app.admin.flags.Flags.multiUserManagementDeviceProvisioning()`
+  (enabled in `trunk_staging`, `READ_WRITE`; absent in `cp2a`).
+
+- **Lazy CE recovery and key parsing**: `ensureCeAccountExistsLocked()`
+  (`AccountsDb.java:1365-1395`) recreates missing `accounts` rows in
+  `accounts_ce.db` from `accounts_de.db` during CE writes. This recovers cleanly
+  when CE storage is wiped while DE storage survives. `AccountsDb.close()`
+  (`AccountsDb.java:1498-1503`) closes `mCeDatabase`
+  (`AccountsDb.java:1500-1502`) as well, and `findMetaAuthUid()`
+  (`AccountsDb.java:1104-1105`) strips the `auth_uid_for_type:` prefix by
+  length instead of splitting on `:`.
+
+```
+Source: frameworks/base/services/core/java/com/android/server/content/SyncManager.java
+        frameworks/base/services/core/java/com/android/server/content/SyncStorageEngine.java
+        frameworks/base/services/core/java/com/android/server/content/ContentObserverCollector.java
+```
+
+- **JobScheduler quota resilience**: `SyncManager.scheduleSyncOperationH()`
+  (`SyncManager.java:1900-1927`) catches `IllegalStateException` (such as
+  `LimitExceededException`) from `scheduleAsPackage()` on expedited and regular
+  sync jobs. Rate-limit errors on debuggable target apps no longer crash
+  `system_server`.
+
+- **Lock reduction and Parcel cleanup**: `updateRunningAccountsH()` moves
+  `removeStaleAccounts()` outside `mAccountsLock` (`SyncManager.java:3549`),
+  preventing `notifyChange()` stalls during user switches.
+  `SyncStorageEngine.readStatusParcelLocked()`
+  (`SyncStorageEngine.java:2070-2095`) recycles its `Parcel` in a `finally`
+  block.
+
+- **Background observer coalescing**: `ContentService` extracts
+  `ContentObserverCollector` into a standalone class
+  (`ContentObserverCollector.java:57`). Behind
+  `com.android.server.flags.Flags.coalesceContentObserverNotifs()` (enabled in
+  `trunk_staging`, `READ_WRITE`), `dispatchCoalescedBackground()`
+  (`ContentObserverCollector.java:207-233`) batches URIs per observer target over
+  `DEFAULT_BACKGROUND_OBSERVER_DELAY` (10 seconds) into one `onChangeEtc()` IPC.
 
 ---
 

@@ -87,12 +87,21 @@ a package must declare to be installable. As defined in
 `frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java`:
 
 ```java
-public static final int MIN_INSTALLABLE_TARGET_SDK =
-        Flags.minTargetSdk24() ? Build.VERSION_CODES.N : Build.VERSION_CODES.M;
+public static final int MIN_INSTALLABLE_TARGET_SDK = Build.VERSION_CODES.N;
 ```
 
 This security measure blocks malware that targets old SDK versions to avoid modern
 enforcement of privacy and security APIs.
+
+Manifests can also declare `<memory-budget>` elements at the application or process level
+(`frameworks/base/core/java/com/android/internal/pm/pkg/component/MemoryBudgetParseUtils.java:65`).
+In Android 17 QPR2, `PackageManager.getMemoryBudgets(ApplicationInfo)`
+(`frameworks/base/core/java/android/content/pm/PackageManager.java:6245`) replaces the earlier
+getter on `ApplicationInfo` behind `android.app.memory_budgets_enabled` (enabled in `cp4a`).
+`ApplicationPackageManager.getMemoryBudgets()`
+(`frameworks/base/core/java/android/app/ApplicationPackageManager.java:551-567`) caches the
+returned `MemoryBudgetInfo` list inside `ApplicationInfo.memoryBudgets` to avoid repeated
+Binder calls.
 
 ### 26.1.3 classes.dex
 
@@ -253,6 +262,20 @@ consulted when a newer block is absent. Protection against stripping a newer sig
 comes not from re-verifying every scheme. It comes from the stripping-protection attributes
 `apksigner` inserts into the older signatures, which record that a newer scheme exists.
 
+#### >4 GB ZIP64 APK Support (Android 17 QPR2)
+
+Android 17 QPR2 adds signature-block verification support for APKs larger than 4 GB.
+`ApkSigningBlockUtils.findSignature()`
+(`frameworks/base/core/java/android/util/apk/ApkSigningBlockUtils.java:89-95`) detects a
+ZIP64 End of Central Directory (EOCD) locator and standard EOCD sentinel values.
+`ZipUtils.findZip64EndOfCentralDirectoryRecord()`
+(`frameworks/base/core/java/android/util/apk/ZipUtils.java:220-275`) then reads the ZIP64
+EOCD record to locate the APK Signing Block.
+It enforces a 1 MB ceiling (`ZIP64_EOCD_MAX_SIZE`) to prevent `system_server` memory
+exhaustion on malformed archives.
+`PackageManagerZip64InstallTest` (`cts/tests/tests/content/pm/zip64/`) validates install,
+update, and uninstall across standard, streaming, and incremental loaders.
+
 ### 26.1.7 APK Alignment
 
 APK files should be aligned to 4-byte boundaries for uncompressed entries. The
@@ -269,7 +292,11 @@ public static final int PAGE_SIZE_16KB = 16384;
 Alignment is enforced by build-time tooling (`zipalign`, and Play's publishing
 requirements) rather than by PMS: the install path does not reject misaligned APKs.
 On 16 KB page-size devices, PMS checks native-library alignment during package scan
-(`ScanPackageUtils` calls `checkPackageAlignment()`). PMS records the result as
+(`ScanPackageUtils` calls `checkPackageAlignment()`).
+`NativeLibraryHelper.checkAlignmentForCompatMode()`
+(`frameworks/base/core/java/com/android/internal/content/NativeLibraryHelper.java:462-501`)
+delegates ELF inspection to native `libelfpolicy` and records unaligned `LOAD` and
+`RELRO` segments in `LibraryAlignmentInfo`. PMS records the result as
 page-size app-compat flags on the `PackageSetting`. A misaligned app can then be run
 in compatibility mode. Misaligned resources still carry a cost: the system must
 extract them to a separate file rather than mapping them directly from the APK.
@@ -954,6 +981,8 @@ final class InitAppsHelper {
 
 The scanning proceeds in a specific order:
 
+#### Boot-Time Scan Sequence
+
 ```mermaid
 flowchart TD
     Start["Boot: PMS Constructor"] --> ScanAPEX["1. Scan APEX Packages"]
@@ -1561,7 +1590,17 @@ The verification process involves:
 
 3. **Integrity Verification** -- Checks against integrity rules (blocklists, allowlists).
 
-4. **Rollback Enablement** -- If rollback is configured, prepares rollback data.
+4. **Rollback Enablement** -- If rollback is configured, `VerifyingSession` prepares rollback data.
+   In Android 17 QPR2, `PackageInstallerService.createSessionInternal()`
+   (`frameworks/base/services/core/java/com/android/server/pm/PackageInstallerService.java:828-837`)
+   requires `MANAGE_ROLLBACKS` or `TEST_MANAGE_ROLLBACKS` when `INSTALL_ENABLE_ROLLBACK` is set.
+   This closes a confused-deputy vulnerability where an `INSTALL_PACKAGES` caller could
+   spoof `installerPackageName` to trigger Mainline rollbacks.
+   In `packages/modules/CrashRecovery`, `FLAG_ENABLE_CRASHRECOVERY` guards are removed, and
+   `RollbackPackageHealthObserver.shouldInvokeFallbackRollback()`
+   (`packages/modules/CrashRecovery/service/java/com/android/server/rollback/RollbackPackageHealthObserver.java:323-333`)
+   restricts `rollbackAllLowImpact()` fallbacks to native crashes, persistent system apps,
+   or modules.
 
 The default response when verification times out is configurable:
 
@@ -2259,6 +2298,45 @@ import com.android.permission.persistence.RuntimePermissionsPersistence;
 import com.android.permission.persistence.RuntimePermissionsState;
 ```
 
+### 26.5.18 RoleManager Updates in Android 17 QPR2
+
+`packages/modules/Permission` adds and updates three platform roles in Android 17 QPR2:
+
+- **Search Engine Role (`ROLE_SEARCH_ENGINE`):** Defined at
+  `packages/modules/Permission/framework-s/java/android/app/role/RoleManager.java:163` and
+  backed by `SearchEngineRoleBehavior`
+  (`packages/modules/Permission/PermissionController/role-controller/java/com/android/role/controller/behavior/v37r2/SearchEngineRoleBehavior.java:61`)
+  behind `android.permission.flags.search_engine_role_enabled` (enabled in `cp4a`).
+  `SearchManager` (`frameworks/base/core/java/android/app/SearchManager.java:1026-1142`,
+  with `removeOnSearchEngineRoleAvailabilityChangedListenerAsUser()` at `:1154-1184`)
+  exposes `@SystemApi` regional controls (`setSearchEngineRoleAvailable()`,
+  `isSearchEngineRoleAvailable()`, `getUserSetupSearchEngineRoleHolder()`,
+  `setUserSetupSearchEngineRoleHolder()`, and
+  `addOnSearchEngineRoleAvailabilityChangedListenerAsUser()`). `SearchManagerService`
+  (`frameworks/base/services/core/java/com/android/server/search/SearchManagerService.java:443-770`)
+  backs these controls by reading and writing `Settings.Secure.SEARCH_ENGINE_ROLE_AVAILABLE`,
+  `Settings.Secure.USER_SETUP_SEARCH_ENGINE`, and `Settings.Secure.SEARCH_ENGINE_ROLE_MIGRATED`.
+  Separately, `SearchEngineRoleUiBehavior`
+  (`packages/modules/Permission/PermissionController/src/com/android/permissioncontroller/role/ui/behavior/v37r2/SearchEngineRoleUiBehavior.java:73-74`)
+  in PermissionController reads `Settings.Secure.SEARCH_ENGINE_CHOICE_SCREEN_BLOCK_ENABLED`
+  (`Settings.java:14190`) to gate the choice-screen UI redirect.
+  In `SearchManagerService`, `isSearchEngineRoleAvailable()` and the listener APIs accept
+  `OBSERVE_ROLE_HOLDERS` or `MANAGE_ROLE_HOLDERS`, whereas `SearchManager` client annotations
+  and `getUserSetupSearchEngineRoleHolder()` require `MANAGE_ROLE_HOLDERS`. Updates require
+  `MANAGE_DEFAULT_SEARCH_ENGINE`.
+- **Content Safety Role Rename (`ROLE_CONTENT_SAFETY`):** Renames the content-restriction
+  role to `RoleManager.ROLE_CONTENT_SAFETY` (`RoleManager.java:246`,
+  `packages/modules/Permission/PermissionController/res/xml/roles.xml:2181-2194`) with
+  `ContentSafetyRoleBehavior` (`ContentSafetyRoleBehavior.java:42`), gated by
+  `android.permission.flags.content_restriction_role_enabled` (enabled in `cp4a`).
+  The required service permission and intent action become
+  `android.permission.BIND_CONTENT_SAFETY_SERVICE`
+  (`frameworks/base/core/res/AndroidManifest.xml:10069`) and
+  `android.app.action.CONTENT_SAFETY_SERVICE`.
+- **Registered App Store Role (`ROLE_REGISTERED_APP_STORE`):** Defined at
+  `RoleManager.java:323` with `RegisteredAppStoreRoleBehavior`
+  (`RegisteredAppStoreRoleBehavior.java:33`) and covered in Section 26.11.
+
 ---
 
 ## 26.6 Intent Resolution
@@ -2342,6 +2420,8 @@ The Android intent matching algorithm considers these attributes in order:
 
 4. **Package** -- If the intent specifies a package, only components from that
    package are considered (explicit intent behavior).
+
+#### Intent Matching Flow
 
 ```mermaid
 flowchart TD
@@ -3734,6 +3814,11 @@ These are separate features that share the same policy signal: "this app
 has not been used recently." The `PermissionController` uses
 `UsageStatsManager` to determine app usage and then invokes both permission
 revocation and hibernation APIs.
+In Android 17 QPR2 (`android.permission.flags.registered_app_store`),
+`GetHibernationExemptionsUseCaseImpl`
+(`packages/modules/Permission/PermissionController/src/com/android/permissioncontroller/hibernation/GetHibernationExemptionsUseCaseImpl.kt:234-262`)
+and `HibernationPolicy.kt:728` exempt apps holding
+`Manifest.permission.INSTALL_PACKAGES_AS_REGISTERED_APP_STORE` from hibernation.
 
 ### 26.9.6 Device Config and Feature Gating
 
@@ -3820,14 +3905,23 @@ outside `frameworks/base`, at `packages/modules/WebApp`. Its public surface is a
 new sibling to the install path.
 
 The feature is gated by the `enable_web_app_service_v2` aconfig flag
-(`packages/modules/WebApp/flags/flags.aconfig`). The flag lives in the
+(`packages/modules/WebApp/flags/flags.aconfig:19-24`). The flag lives in the
 `lse_desktop_experience` namespace, which the large-screen desktop windowing work
 also uses. This namespace fits because the primary consumer is a desktop-class
 browser that installs standalone web apps. The APEX itself is compiled in only when
 the `RELEASE_WEBAPP_MODULE` build flag is set
-(`packages/modules/WebApp/apex/Android.bp`). Even on a build that ships the APEX,
-the runtime path is a no-op until the `Settings.Global` value `enable_webapp_minter`
-is set to `1`.
+(`packages/modules/WebApp/apex/Android.bp:32-35`, `false` by default in
+`build/release/flag_declarations/RELEASE_WEBAPP_MODULE.textproto:5`).
+Even when the APEX is included, `WebAppService.isMinterEnabled()`
+(`packages/modules/WebApp/service/java/com/android/webapp/service/WebAppService.kt:230-235`)
+and `WebAppManager.isAvailable()`
+(`packages/modules/WebApp/framework/java/android/content/pm/webapp/WebAppManager.java:391-397`)
+require `Settings.Global` `enable_webapp_minter=1` unless
+`com.android.webapp.flags.enable_web_app_service_by_default` is enabled.
+In Android 17 QPR2, `enable_web_app_service_by_default` (`flags.aconfig:27-32`) is
+enabled in `trunk_staging` (not yet in `cp4a`) and lets Settings hide the
+Developer Options toggle
+(`packages/apps/Settings/src/com/android/settings/development/EnableWebAppMinterPreferenceController.java:50-52`).
 
 ### 26.10.1 Module Layout and the APEX Boundary
 
@@ -3874,7 +3968,8 @@ The pieces map to concrete source as follows:
   service checks eligibility itself rather than relying on a manifest permission.
 - **System service** (`packages/modules/WebApp/service/java/com/android/webapp/service/`):
   `WebAppService` (the bound entry point) and `WebAppInstaller` (the install state
-  machine), written in Kotlin.
+  machine), written in Kotlin with `min_sdk_version: "37"`
+  (`packages/modules/WebApp/service/Android.bp:25,46,92`).
 - **APEX** (`packages/modules/WebApp/apex/`): bundles the `WebAppService` privileged
   app, a copy of the `aapt2` binary, the APK template, and a bootclasspath fragment
   for the `framework-webapp` library.
@@ -4032,14 +4127,15 @@ Once a request is accepted it is handed to `WebAppInstaller`
 This class processes a bounded queue of requests one at a time. It shuts the service
 down when the queue empties. For each request it:
 
-1. **Fetches and parses the web manifest** over HTTP into a `PwaManifest` model.
-   It pulls out the name, start URL, display mode, theme/background colors,
-   orientation, and the icon list.
-2. **Downloads the icons** into a per-package working directory under the service's
-   cache. It sorts them into density buckets (`mdpi` through `xxxhdpi`). It also
-   handles `maskable` and `monochrome` icon purposes for adaptive and notification
-   icons.
-3. **Shows a confirmation dialog** (`InstallConfirmActivity`) and suspends on a Kotlin
+1. **Fetches and parses the web manifest** over HTTP into a `PwaManifest` model
+   (`WebAppInstaller.kt:596-647`). It caps downloads at 1 MB (`MAX_MANIFEST_SIZE_BYTES`)
+   and strips UTF-8 BOM headers. It also parses CSS colors via `ColorParser` and extracts
+   name, start URL, display mode, theme colors, and icons.
+2. **Downloads and processes icons** via `IconProcessor` (`WebAppInstaller.kt:269-291`)
+   into a per-package cache directory. It sorts icons into density buckets
+   (`mdpi` through `xxxhdpi`) and generates monochrome, maskable, and fallback icons.
+3. **Parses screenshots and shows a confirmation dialog** (`ScreenshotParser` and
+   `InstallConfirmActivity`, `WebAppInstaller.kt:302-311`), suspending on a Kotlin
    coroutine continuation until the user approves or cancels.
 4. **Mints a signed APK** via `ApkMinter`
    (`packages/modules/WebApp/service/java/com/android/webapp/service/minter/ApkMinter.kt`).
@@ -4047,9 +4143,15 @@ down when the queue empties. For each request it:
 
 The minting step is what makes this module unusual: it builds a real APK at runtime.
 `ApkMinter` unpacks a template ZIP shipped inside the APEX. It renders the
-`AndroidManifest.xml.mustache` and `colors.xml.mustache` templates with values from
-the manifest. Then it shells out to the `aapt2` binary that the APEX bundles, to
-compile and link resources. Both paths are fixed inside the APEX image:
+`AndroidManifest.xml.mustache` and `colors.xml.mustache` templates with `ApkInfo`
+values (`ApkInfo.kt:26-46`). Under `enable_web_app_service_v2`, `generateApkInfo()`
+(`WebAppInstaller.kt:767-768`) populates `launchingBrowser` and `launchingBrowserName`.
+`AndroidManifest.xml.mustache:62-63` writes those fields into
+`android.support.customtabs.trusted.LAUNCHING_BROWSER` and `LAUNCHING_BROWSER_NAME`
+metadata, binding the minted TWA APK to the installing browser.
+
+Then it shells out to the `aapt2` binary that the APEX bundles, to compile and link
+resources. Both paths are fixed inside the APEX image:
 
 ```kotlin
 private const val TEMPLATE_FILE = "/apex/com.android.webapp/res/webapp-template.zip"
@@ -4073,7 +4175,9 @@ how `WebAppQueryRequest` is answered.
 
 `WebAppService` runs as the privileged app `com.android.webapp.service` and is granted
 exactly three privileged permissions through its APEX allowlist
-(`packages/modules/WebApp/apex/permissions/com.android.webapp.service.xml`):
+(`packages/modules/WebApp/apex/permissions/com.android.webapp.service.xml`).
+Its manifest (`packages/modules/WebApp/service/AndroidManifest.xml:26`) also requests
+`USE_LOOPBACK_INTERFACE` so CTS tests can serve loopback manifests:
 
 | Permission | Why it is needed |
 |------------|------------------|
@@ -4108,12 +4212,156 @@ is identical to any other installed app.
 
 ---
 
-## 26.11 Try It -- Practical Exercises
+## 26.11 Registered App Stores (Android 17 QPR2)
+
+Android 17 QPR2 introduces full platform lifecycle support for **Registered App Stores**
+behind the `android.permission.flags.registered_app_store` flag
+(`frameworks/base/core/java/android/permission/flags.aconfig:513`, enabled read-only in
+`cp4a`). Registered app stores obtain elevated installation, update, and standby-exemption
+privileges through an allowlist-backed role rather than preinstallation.
+
+### 26.11.1 Qualification and Manifest Requirements
+
+During light APK parsing, `ApkLiteParseUtils.isRegisteredAppStoreCandidate()`
+(`frameworks/base/core/java/android/content/pm/parsing/ApkLiteParseUtils.java:1062-1126`)
+checks whether an APK declares the required manifest metadata:
+
+1. Target SDK version at least `SDK_VERSION - 1`.
+2. `INSTALL_PACKAGES_AS_REGISTERED_APP_STORE` permission, plus `POST_NOTIFICATIONS` and
+   either `REQUEST_INSTALL_PACKAGES` or `INSTALL_PACKAGES`.
+3. A launcher activity, an `ACTION_SHOW_APP_INFO` activity, an
+   `ACTION_VIEW_SESSION_DETAILS` activity, and an unarchive package broadcast receiver.
+
+Privileged callers holding `GET_REGISTERED_APP_STORE_INFO` can query
+`@SystemApi PackageManager.isQualifiedRegisteredAppStore(String)`
+(`frameworks/base/core/java/android/content/pm/PackageManager.java:12103`).
+`PackageManagerService.isQualifiedRegisteredAppStore()`
+(`frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java:7489-7514`)
+requires the package to be installed, pass `isRegisteredAppStoreCandidate()`, and match
+the allowlist cache (returning `true` while initial boot sync is still pending).
+
+### 26.11.2 RegisteredAppStoreController and Allowlist Sync
+
+`RegisteredAppStoreController`
+(`frameworks/base/services/core/java/com/android/server/pm/RegisteredAppStoreController.java:73`)
+coordinates allowlist queries, role grants, and transition dialogs. It delegates queries
+to `RegisteredAppStoreAllowlistConnector`
+(`frameworks/base/services/core/java/com/android/server/pm/RegisteredAppStoreAllowlistConnector.java:59`),
+which talks to `AllowlistManager` using `ALLOWLIST_ID_REGISTERED_STORE`
+(`frameworks/base/core/java/android/os/allowlist/AllowlistManager.java:77`).
+
+Key lifecycle behaviors in `RegisteredAppStoreController` and its connector include:
+
+- **Delayed initialization and profile unlock:** `initialize()` schedules
+  `onDelayedInitialize()` after `INITIALIZE_DELAY_MS` (`60_000L`,
+  `RegisteredAppStoreController.java:205`) so `AppBindingService` can bind the allowlist
+  provider. `onUserUnlocked()` (`:268-298`) initializes newly unlocked user profiles, and
+  failed queries retry with exponential backoff up to `MAX_RETRY_DELAY_MS` (`3_600_000L`,
+  `RegisteredAppStoreAllowlistConnector.java:64`).
+- **Certificate lineage matching:** `RegisteredAppStoreAllowlistConnector.matchesSignature()`
+  (`:624-680`) checks the allowlist entry's SHA-256 certificate digests against both active
+  `mSignatures` and rotated `mPastSigningCertificates` lineage history.
+- **Role synchronization:** `syncAllowlistWithRolesForUser()`
+  (`RegisteredAppStoreController.java:365-407`) and `maybeUpdateRegisteredAppStoreRole()`
+  (`:921-1025`) grant or revoke `RoleManager.ROLE_REGISTERED_APP_STORE`
+  (`packages/modules/Permission/framework-s/java/android/app/role/RoleManager.java:323`).
+  `RegisteredAppStoreRoleBehavior`
+  (`packages/modules/Permission/PermissionController/role-controller/java/com/android/role/controller/behavior/v37r2/RegisteredAppStoreRoleBehavior.java:33`)
+  delegates qualification checks back to `PackageManager.isQualifiedRegisteredAppStore()`.
+- **Region support and transition state:** The connector tracks `mIsRegionSupported` from
+  `RESPONSE_KEY_REGISTERED_STORE_REGION_SUPPORTED`
+  (`RegisteredAppStoreAllowlistConnector.java:401-403`). Gain and loss transitions
+  (`REGISTERED_APP_STORE_STATUS_GAIN`, `LOSS`, `LOSS_NO_PERMISSION`, `NO_CHANGE` at
+  `PackageManager.java:12086-12092`) persist across reboots via `Settings.java:2625-2628`.
+  On activity start, `AppWarnings`
+  (`frameworks/base/services/core/java/com/android/server/wm/AppWarnings.java:291-293,542-629`)
+  calls `PackageManagerInternal.getRegisteredAppStoreTransitionState()` (`AppWarnings.java:553`;
+  `PackageManagerInternalBase.java:848-855`), which delegates to
+  `RegisteredAppStoreController.getRegisteredAppStoreTransitionState()` (`:691-721`), and
+  displays `RegisteredAppStoreGainedStatusDialog` or `RegisteredAppStoreLostStatusDialog`
+  when the region is supported.
+  On status loss, `maybeGrantInstallPackagesAppOpOnStatusLoss()`
+  (`RegisteredAppStoreController.java:591-642`) grants `OP_REQUEST_INSTALL_PACKAGES` if the
+  store already has active installed apps on that user.
+
+#### Registered App Store Qualification and Role Sync Flow
+
+```mermaid
+flowchart TD
+    BOOT["System Ready + 60s Delay<br/>or onUserUnlocked()"] -->|"initialize() /<br/>onUserUnlocked()"| CTRL["RegisteredAppStoreController"]
+    PARSE["ApkLiteParseUtils<br/>(isRegisteredAppStoreCandidate)"] -->|"candidate flag"| CTRL
+    CTRL <-->|"onUserUnlocked() /<br/>allowlist callbacks"| CONN["RegisteredAppStoreAllowlistConnector"]
+    CONN <-->|"ALLOWLIST_ID_REGISTERED_STORE<br/>SignedPackage + Region"| AM["AllowlistManager"]
+    CTRL -->|"verify cert lineage"| SIG["matchesSignature<br/>(mSignatures +<br/>mPastSigningCertificates)"]
+    CTRL -->|"grant / revoke"| ROLE["RoleManager<br/>(ROLE_REGISTERED_APP_STORE)"]
+    CTRL -->|"persist GAIN / LOSS"| SET["Settings<br/>(package-restrictions.xml)"]
+    CTRL <-->|"onStartActivity() /<br/>transition state"| WARN["AppWarnings<br/>(Gained / Lost Dialog)"]
+```
+
+### 26.11.3 Install Privileges, Policy, and JobScheduler Exemption
+
+Registered app store status affects session queries, updates, unarchival, restrictions,
+and background update jobs:
+
+- **Session inspection:** `@SystemApi` `PackageInstaller.isInstallingRegisteredAppStore(int)`
+  and `isInstallingRegisteredAppStore(InstallInfo)`
+  (`frameworks/base/core/java/android/content/pm/PackageInstaller.java:1861,1875`) invoke
+  `PackageInstallerService` (`PackageInstallerService.java:2407-2450`) with
+  `GET_REGISTERED_APP_STORE_INFO` and session visibility filtering.
+- **Silent updates and ownership reclamation:** `PackageInstallerSession`
+  (`PackageInstallerSession.java:1289-1310`) skips user action when an installer holds
+  `INSTALL_PACKAGES_AS_REGISTERED_APP_STORE`. This applies to new installs, same-owner
+  updates, and updates reclaimed after the store is reinstalled. `InstallSource.mRegisteredAppStore`
+  persists in `packages.xml` (`Settings.java:3709-3724`), and `InstallPackageHelper`
+  (`InstallPackageHelper.java:615-644`) checks `isSameRegisteredAppStore()` against the
+  store's certificate lineage before reclaiming update ownership.
+- **Unarchival bypass:** `PackageArchiver`
+  (`frameworks/base/services/core/java/com/android/server/pm/PackageArchiver.java:870-876`)
+  lets the originating registered app store unarchive apps without a confirmation prompt.
+- **Unknown-sources policy:** `ComputerEngine.isInstallDisabledByUserRestriction()`
+  (`ComputerEngine.java:4094-4116`) exempts `INSTALL_PACKAGES_AS_REGISTERED_APP_STORE`
+  holders from `DISALLOW_INSTALL_UNKNOWN_SOURCES`, unless an enterprise admin sets
+  `UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_INCLUDING_REGISTERED_APP_STORES`
+  (`UserManager.java:777`).
+- **App standby exemption for updates:** `JobInfo.setCategory(JobInfo.CATEGORY_APP_UPDATES)`
+  (`frameworks/base/apex/jobscheduler/framework/java/android/app/job/JobInfo.java:467`)
+  assigns jobs to `EXEMPTED_INDEX` in `JobStatus`
+  (`frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/JobStatus.java:1570-1587`)
+  when `PackageManagerInternal.isCompliantRegisteredAppStore()` returns `true`.
+
+### 26.11.4 PackageInstaller UI and Three-Button Sideloading Screen
+
+In `frameworks/base/packages/PackageInstaller`, `PackageUtil.isRegisteredAppStoreUIEnabled()`
+(`PackageUtil.java:436-449`) and `PackageUtil.isThreeButtonScreenEnabled()` (`:454-468`)
+both gate their UI flows on
+`Build.VERSION.SDK_INT_FULL > Build.VERSION_CODES_FULL.CINNAMON_BUN_1` (`37.2+`):
+
+- **Registered app store bottom sheet:** When `isInstallingRegisteredAppStore` is `true`,
+  `InstallationFragment` (`InstallationFragment.java:165-237`) shows a bottom-sheet
+  confirmation dialog with `RegisteredAppStoreInfo` metadata instead of an alert dialog.
+- **Three-button sideloading screen:** This flow runs for non-registered installers when
+  `android.content.pm.use_three_button_sideloading_app_screen` is enabled (enabled in `cp4a`).
+  `InstallationFragment.updateUnknownSourceThreeButton()` (`:799-903`) shows **Always allow**,
+  **Only this time**, and **Don't allow**. Tapping **Only this time** calls
+  `PackageInstaller.setSessionAllowedForUnknownSources(int)` (`PackageInstaller.java:1117`,
+  requiring `ALLOW_TEMPORARY_INSTALL_UNKNOWN_SOURCES`), which sets `mAllowedForUnknownSources`
+  on that single `PackageInstallerSession` (`PackageInstallerSession.java:5731-5741`) without
+  granting persistent unknown-source access.
+
+### 26.11.5 Inspecting Registered App Stores with pm
+
+`PackageManagerShellCommand` (`PackageManagerShellCommand.java:813-917`) adds
+`pm list registered-app-stores` to inspect allowlisted stores per user, filter to installed
+packages with `--only-installed`, or trigger a fresh allowlist fetch with `--force-fetch`.
+
+---
+
+## 26.12 Try It -- Practical Exercises
 
 This section provides hands-on exercises to explore PMS functionality using
 common Android development tools.
 
-### 26.11.1 Inspecting an APK
+### 26.12.1 Inspecting an APK
 
 **Exercise 1: Examine APK structure**
 
@@ -4145,7 +4393,7 @@ $ apksigner verify --verbose --min-sdk-version 23 --max-sdk-version 23 \
     /path/to/app.apk
 ```
 
-### 26.11.2 Querying Package Information
+### 26.12.2 Querying Package Information
 
 **Exercise 3: Use pm shell commands**
 
@@ -4158,6 +4406,9 @@ $ adb shell pm list packages -s
 
 # List third-party packages
 $ adb shell pm list packages -3
+
+# List allowlisted registered app stores (optional: --only-installed, --force-fetch)
+$ adb shell pm list registered-app-stores --only-installed
 
 # Get detailed package info
 $ adb shell pm dump com.android.settings | head -100
@@ -4182,7 +4433,7 @@ $ adb shell cat /data/system/users/0/package-restrictions.xml
 $ adb shell cat /data/misc_de/0/apexdata/com.android.permission/runtime-permissions.xml
 ```
 
-### 26.11.3 Installing and Managing Packages
+### 26.12.3 Installing and Managing Packages
 
 **Exercise 5: Install workflows**
 
@@ -4228,7 +4479,7 @@ $ adb shell pm uninstall --user all com.example.app
 $ adb shell pm clear com.example.app
 ```
 
-### 26.11.4 Working with Permissions
+### 26.12.4 Working with Permissions
 
 **Exercise 7: Permission operations**
 
@@ -4252,7 +4503,7 @@ $ adb shell pm list permissions -d -g
 $ adb shell pm reset-permissions
 ```
 
-### 26.11.5 Intent Resolution Inspection
+### 26.12.5 Intent Resolution Inspection
 
 **Exercise 8: Query intent resolution**
 
@@ -4275,7 +4526,7 @@ $ adb shell pm set-home-activity com.example.launcher/.LauncherActivity
 $ adb shell pm clear-package-preferred-activities com.example.app
 ```
 
-### 26.11.6 Working with Overlays
+### 26.12.6 Working with Overlays
 
 **Exercise 9: Overlay management**
 
@@ -4336,7 +4587,7 @@ $ adb install overlay.apk
 $ adb shell cmd overlay enable com.example.theme.overlay
 ```
 
-### 26.11.7 Dumpsys Exploration
+### 26.12.7 Dumpsys Exploration
 
 **Exercise 11: Comprehensive PMS dump**
 
@@ -4363,7 +4614,7 @@ $ adb shell dumpsys package preferred
 $ adb shell dumpsys overlay
 ```
 
-### 26.11.8 Split APK Exercises
+### 26.12.8 Split APK Exercises
 
 **Exercise 13: Create and install split APKs**
 
@@ -4412,7 +4663,7 @@ $ adb shell pm install-commit 1234
 $ adb shell pm path com.example.app
 ```
 
-### 26.11.9 Package Database Exploration
+### 26.12.9 Package Database Exploration
 
 **Exercise 15: Deep dive into packages.xml**
 
@@ -4461,7 +4712,7 @@ $ adb logcat -s PermissionManagerService:D
 $ adb logcat -s PackageManager:V -e "resolve|intent"
 ```
 
-### 26.11.10 Performance Analysis
+### 26.12.10 Performance Analysis
 
 **Exercise 17: Measure boot scanning time**
 
@@ -4497,7 +4748,7 @@ $ adb logcat -s PackageManager:V | grep -i "intent\|resolve\|match"
 $ adb shell setprop log.tag.PackageManager INFO
 ```
 
-### 26.11.11 Advanced: Tracing PMS Behavior
+### 26.12.11 Advanced: Tracing PMS Behavior
 
 **Exercise 12: System trace analysis**
 
@@ -4525,7 +4776,7 @@ Key trace sections to look for:
 - `queryIntentActivities` -- Activity query time
 - `installPackages` -- Full installation time
 
-### 26.11.12 Advanced: Building and Testing PMS Changes
+### 26.12.12 Advanced: Building and Testing PMS Changes
 
 **Exercise 19: Build the PMS module**
 
@@ -4568,7 +4819,7 @@ $ adb forward tcp:8700 jdwp:$(adb shell pidof system_server)
 # Trigger the breakpoint by installing an app or launching an activity
 ```
 
-### 26.11.13 Advanced: Overlay Development Workflow
+### 26.12.13 Advanced: Overlay Development Workflow
 
 **Exercise 21: Full overlay development cycle**
 
@@ -4613,7 +4864,7 @@ $ adb shell cmd overlay disable --user current com.example.my.overlay
 $ adb uninstall com.example.my.overlay
 ```
 
-### 26.11.14 Troubleshooting Common PMS Issues
+### 26.12.14 Troubleshooting Common PMS Issues
 
 **Exercise 22: Diagnose installation failures**
 
@@ -4782,6 +5033,11 @@ This chapter covered its critical subsystems:
   the new `android.content.pm.webapp.WebAppManager` system service. It sits on top of
   the existing `PackageInstaller` pipeline.
 
+- **Registered App Stores** (Section 26.11): Android 17 QPR2 lifecycle support for
+  allowlisted app stores (`ROLE_REGISTERED_APP_STORE`). `RegisteredAppStoreController`
+  syncs allowlist state, certificate lineage, transition dialogs, silent update rules,
+  standby exemptions, and the `37.2+` three-button sideloading UI.
+
 ### Design Philosophy and Evolution
 
 PMS has evolved significantly across Android versions. Understanding this evolution
@@ -4822,6 +5078,14 @@ moved into `InstallPackageHelper`. The privileged permission allowlist handling 
 APEX with a new `android.content.pm.webapp` API. It adds a PWA-to-APK install
 experience on top of the existing `PackageInstaller` pipeline. PMS itself does not
 change.
+
+**Android 17 QPR2:** Registered App Stores (`RegisteredAppStoreController`), the
+`37.2+` three-button sideloading UI, and `JobInfo.CATEGORY_APP_UPDATES` arrive alongside
+ZIP64 >4 GB APK signature verification and `PackageManager.getMemoryBudgets()`.
+`PackageInstallerService` gates `INSTALL_ENABLE_ROLLBACK` on `MANAGE_ROLLBACKS` or
+`TEST_MANAGE_ROLLBACKS`, and `CrashRecovery` restricts fallback rollbacks.
+`RoleManager` adds `ROLE_SEARCH_ENGINE` and `ROLE_CONTENT_SAFETY`, and `WebApp` moves to
+SDK 37 with browser-bound TWA manifests.
 
 This evolution explains several aspects of the current codebase:
 
@@ -4902,6 +5166,10 @@ When investigating PMS issues, these techniques are most useful:
 | `WebAppManager.java` | `packages/modules/WebApp/framework/java/android/content/pm/webapp/` | Web App installer system-service API (Android 17) |
 | `WebAppService.kt` | `packages/modules/WebApp/service/java/com/android/webapp/service/` | Bound service that mints and installs web apps |
 | `ApkMinter.kt` | `packages/modules/WebApp/service/java/com/android/webapp/service/minter/` | On-device APK generation from a PWA manifest |
+| `RegisteredAppStoreController.java` | `frameworks/base/services/core/java/com/android/server/pm/` | Registered app store role sync and transition tracking (17 QPR2) |
+| `RegisteredAppStoreAllowlistConnector.java` | Same directory | `AllowlistManager` connector, cert lineage, and region checks |
+| `ZipUtils.java` | `frameworks/base/core/java/android/util/apk/` | ZIP64 EOCD parsing for >4 GB APK signature verification |
+| `MemoryBudgetInfo.java` | `frameworks/base/core/java/android/content/pm/` | Manifest `<memory-budget>` model queried via `PackageManager` |
 
 ### Further Reading
 

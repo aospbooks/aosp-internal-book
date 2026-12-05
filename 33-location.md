@@ -10,11 +10,13 @@ and goes through `LocationManagerService`, the GNSS HAL AIDL contract, the fused
 and network location providers, geofencing, and geocoding.  It ends with the
 GeoTZ module, which converts a position into a time-zone identifier.
 
-The chapter covers the state of the subsystem in Android 17.  In Android 17, the
-GNSS HAL has reached AIDL version 7.  The structured GNSS assistance interface
-has replaced opaque PSDS blobs for new hardware.  A sweep of feature-flag
+The chapter covers the state of the subsystem in Android 17 QPR2 (`SDK 37.2`,
+`CINNAMON_BUN_2`).  The GNSS HAL surface has frozen versions 1 through 7 and is
+open for V8 development with `DgnssCorrection.aidl`.  A sweep of feature-flag
 removals has turned several once-experimental behaviors (population-density
-coarsening, GNSS assistance injection) into the default code path.
+coarsening, GNSS assistance injection, emergency callback caching) into default
+code paths.  Generic Ranging also adds an off-by-default Fused Location Provider
+(FLP) adapter (`LocationAdapter`) in the UWB Mainline module.
 
 All source paths are relative to the AOSP root unless stated otherwise.
 
@@ -120,7 +122,7 @@ onBootPhase(PHASE_THIRD_PARTY_APPS_CAN_START)
 ```
 
 **Source:** `frameworks/base/services/core/java/com/android/server/location/LocationManagerService.java`,
-`onSystemThirdPartyAppsCanStart()` at lines 495-638.
+`onSystemThirdPartyAppsCanStart()` at lines 498-641.
 
 The network provider is created *before* the GNSS provider because, as the
 comment in the source states:
@@ -241,7 +243,7 @@ frameworks/base/
 
 hardware/interfaces/gnss/
     aidl/android/hardware/gnss/
-        IGnss.aidl                   -- Root GNSS HAL interface (V7)
+        IGnss.aidl                   -- Root GNSS HAL interface (V1-V7 frozen, V8 dev)
         IGnssCallback.aidl           -- Framework callbacks + capability bits
         GnssConstellationType.aidl   -- Constellation enum
         GnssMeasurement.aidl         -- Raw measurement
@@ -761,14 +763,18 @@ abstraction for satellite-based positioning.  Since Android 12 it uses the
 AIDL HAL interface; the legacy HIDL interfaces in `hardware/interfaces/gnss/1.0`
 through `2.1` are deprecated.
 
-The AIDL interface is versioned and frozen per release.  As of Android 17 the
-current frozen version is **V7** (`android.hardware.gnss-V7`).  The framework
-generates its stubs against the latest version through the `gnss_use_latest_hal`
-defaults in `hardware/interfaces/gnss/aidl/Android.bp`.  The Android 17
-compatibility matrix accepts GNSS HAL versions 2 through 7.  V7 adds the
-`CAPABILITY_ENGINE_RESTART_AFTER_POWER_MODE_CHANGE` capability (§33.3.9) and
-additive fields to the structured assistance parcelables.  The structured GNSS
-assistance interface itself (§33.10.5) first appeared in V5.
+The AIDL interface is versioned and frozen per release.  In Android 17 QPR2,
+versions **1 through 7** are frozen and the interface is unfrozen (`frozen: false`)
+for **V8** development (`android.hardware.gnss-V8`).  The framework generates its
+native stubs against the latest version through the `gnss_use_latest_hal_aidl_*`
+defaults in `hardware/interfaces/gnss/aidl/Android.bp` (lines 80-99).  The
+compatibility matrix `compatibility_matrix.202704.xml` (lines 249-250) accepts
+GNSS HAL versions 2 through 8, up from versions 2 through 7 in
+`compatibility_matrix.202604.xml`.  V7 added
+`CAPABILITY_ENGINE_RESTART_AFTER_POWER_MODE_CHANGE` (§33.3.9) and additive fields
+to the structured assistance parcelables.  Unfrozen V8 adds
+`DgnssCorrection.aidl` to `gnss_assistance` (§33.10.5), which first appeared in
+V5.
 
 **Source directory:** `hardware/interfaces/gnss/aidl/android/hardware/gnss/`
 
@@ -1351,11 +1357,12 @@ this in `GnssCapabilities`:
 
 **Source:** `hardware/interfaces/gnss/aidl/android/hardware/gnss/IGnssCallback.aidl`
 
-Bit 16, `CAPABILITY_ENGINE_RESTART_AFTER_POWER_MODE_CHANGE`, is the capability
-added in the Android 17 GNSS HAL (V7).  It tells the framework that the engine
-restarts when its power mode changes, which the framework surfaces through
-`GnssCapabilities.hasGnssEngineRestartAfterPowerModeChange()` (gated by the
-`gnss_capability_restart_engine_after_power_mode_change` flag).
+Bit 16, `CAPABILITY_ENGINE_RESTART_AFTER_POWER_MODE_CHANGE`, was added in GNSS
+HAL V7.  It tells the framework that the engine restarts when its power mode
+changes.  The framework surfaces this capability through
+`GnssCapabilities.hasGnssEngineRestartAfterPowerModeChange()`.  In Android 17
+QPR2, that public API was finalized in `GnssCapabilities.java` (lines 439-441)
+and no longer carries a `@FlaggedApi` guard.
 
 When capabilities change, `GnssManagerService` broadcasts
 `ACTION_GNSS_CAPABILITIES_CHANGED` to all registered receivers.
@@ -1649,7 +1656,7 @@ ProxyLocationProvider networkProvider = ProxyLocationProvider.create(
 ```
 
 **Source:** `frameworks/base/services/core/java/com/android/server/location/LocationManagerService.java`,
-`onSystemThirdPartyAppsCanStart()` at lines 498-510.
+`onSystemThirdPartyAppsCanStart()` at lines 501-513.
 
 ### 33.5.2  NLP vs. FLP
 
@@ -2210,15 +2217,20 @@ The GNSS HAL callback surfaces as `onRequestLocation(independentFromGnss,
 isUserEmergency)` on the framework's `LocationRequestCallbacks`, propagating the
 emergency flag down from the hardware layer.
 
-Android 17 tightened how emergency state interacts with AppOps restrictions.
-It did this through several flags.
-`fix_app_ops_restriction_for_emergency_mode` refreshes AppOps restrictions on
-emergency-state transitions (so the ignore-setting allowlist is excluded only
-while in emergency mode).
-`cache_emergency_callback_mode` caches the emergency-callback-mode broadcast
-value to avoid querying `TelephonyManager` on the hot path.
-`check_bypass_permission_before_emergency_mode` checks the bypass permission
-first to skip an unnecessary IPC.
+Android 17 and QPR2 tightened how emergency state interacts with AppOps
+restrictions.  `fix_app_ops_restriction_for_emergency_mode` refreshes AppOps
+restrictions on emergency-state transitions.  It excludes the ignore-setting
+allowlist only while emergency mode is active.
+
+`SystemEmergencyHelper` also caches `ACTION_EMERGENCY_CALLBACK_MODE_CHANGED`
+unconditionally now (`SystemEmergencyHelper.java:103-119`), and the old
+`cache_emergency_callback_mode` flag was removed.  Likewise,
+`skip_emergency_check_without_bypass` (enabled in `cp3a`/`cp4a`) replaced the
+removed `check_bypass_permission_before_emergency_mode` flag
+(`LocationProviderManager.java:2016, 2069, 2086`).  It checks `LOCATION_BYPASS`
+first to skip unnecessary emergency IPCs.  An off-by-default
+`async_emergency_sms_mode` flag (`SystemEmergencyHelper.java:133-155`) also
+tracks emergency SMS expiration via `OutgoingEmergencySmsListener`.
 
 ### 33.8.8  Permission Enforcement Flow
 
@@ -2263,7 +2275,10 @@ if (managerInternal != null) {
 
 When the listener is unregistered, the corresponding `logFgsApiEnd()` is
 called.  This tracking enables the system to show users which apps are
-actively using location in the background.
+actively using location in the background.  When `asynchronous_fgs_logging_lms`
+is enabled (default in `cp3a` and `cp4a`), `LocationManagerService` captures
+the calling UID and PID first.  It then posts both `logFgsApiBegin()` and
+`logFgsApiEnd()` onto `mHandler` (`LocationManagerService.java:909-915, 1089-1095`).
 
 ### 33.8.10  PendingIntent Security
 
@@ -2735,8 +2750,8 @@ The framework exposes this through `GnssAntennaInfo`:
 The structured GNSS assistance mechanism is exposed through the
 `IGnssAssistanceInterface` HAL (reached via
 `IGnss.getExtensionGnssAssistanceInterface()`).  This HAL first appeared in GNSS
-HAL V5 and is part of the Android 17 (V7) surface.  It supplements the legacy
-opaque-PSDS approach with a richly typed assistance model.
+HAL V5 and continues through the V7 frozen and V8 development surfaces.  It
+supplements the legacy opaque-PSDS approach with a richly typed assistance model.
 
 In Android 17 the registration is **unconditional**.  The
 `gnss_assistance_interface_jni` flag that used to gate the JNI path was removed.
@@ -2775,11 +2790,29 @@ record references its own ephemeris parcelable
 `LeapSecondsModel`, `UtcModel`, `TimeModel`, `RealTimeIntegrityModel`, and
 `AuxiliaryInformation`.  This structured format allows more fine-grained and
 efficient assistance delivery than opaque PSDS binary blobs.  Android 17 also
-adds the `support_ionex_assistance` and `support_toa_in_gnss_satellite_almanac`
-SDK flags for the corresponding `IonexAssistance` and almanac time-of-applicability
-fields.
+added the `support_ionex_assistance` and `support_toa_in_gnss_satellite_almanac`
+SDK flags for `IonexAssistance` and almanac time-of-applicability fields.
 
-**Source:** `hardware/interfaces/gnss/aidl/android/hardware/gnss/gnss_assistance/`.
+In Android 17 QPR2, the unfrozen V8 HAL surface adds `DgnssCorrection.aidl` to
+`android.hardware.gnss.gnss_assistance` (`DgnssCorrection.aidl:28-37`).  Each
+`DgnssCorrection` parcelable pairs a `long carrierFrequencyHz` (for example,
+GPS L1 versus L5) with a `GnssCorrectionComponent`.  That component carries a
+`sourceKey`, a `GnssInterval` (`startMillisSinceGpsEpoch` and
+`endMillisSinceGpsEpoch`), and a `PseudorangeCorrection` (correction,
+uncertainty, and rate in meters).
+
+`GnssAssistance.GnssSatelliteCorrections` adds `DgnssCorrection[] dgnssCorrections = {};`
+alongside `ionosphericCorrections` (`GnssAssistance.aidl:46-65`).  The
+reference default HAL (`hardware/interfaces/gnss/aidl/default/GnssAssistanceInterface.cpp:59-70`)
+iterates over `gpsAssistance->satelliteCorrections` and rejects any entry whose
+validity interval has `startMillisSinceGpsEpoch > endMillisSinceGpsEpoch` with
+`IGnss::ERROR_INVALID_ARGUMENT`.  VTS tests in `gnss_hal_test_cases.cpp`
+(lines 2000-2065) exercise both valid and invalid intervals.  On the framework
+side, `android.location.GnssAssistance.GnssSatelliteCorrections` and
+`GnssAssistance.cpp` JNI do not yet map `dgnssCorrections` in QPR2.
+
+**Source:** `hardware/interfaces/gnss/aidl/android/hardware/gnss/gnss_assistance/`
+(`DgnssCorrection.aidl`, `GnssAssistance.aidl`, `GnssCorrectionComponent.aidl`).
 
 ### 33.10.6  GNSS Batching
 
@@ -2853,9 +2886,8 @@ invaluable for post-hoc debugging of location-related issues.
 The `HardwareActivityRecognitionProxy` (started during
 `onSystemThirdPartyAppsCanStart` unless `Flags.disableHardwareAr()` is set)
 bridges between the location service and the Context Hub for
-hardware-accelerated activity recognition.  Android 17 adds the
-`disable_hardware_ar` flag described in §33.11.1 to turn off this legacy code
-path.
+hardware-accelerated activity recognition.  `disable_hardware_ar` (§33.11.1) is
+now enabled in `cp3a` and `cp4a`, which disables this legacy path by default.
 
 Activity recognition (walking, running, driving, etc.) uses the same
 sensor data that location services consume.  The results can influence
@@ -2869,58 +2901,70 @@ Chapter 17 (Sensors and Context Hub) covers this model.
 
 ---
 
-## 33.11  Android 17 Location Changes
+## 33.11  Android 17 and QPR2 Location Changes
 
-This section consolidates the changes that Android 17 brought to the location
-subsystem.  Each item was verified against the Android 17 source tree; the
-relevant flag and source references are given inline.
+This section consolidates the changes that Android 17 and QPR2 brought to the
+location subsystem.  Each item was verified against the Android 17 QPR2 source
+tree; the relevant flag and source references are given inline.
 
 ### 33.11.1  Feature-Flag Cleanups (Behaviors Now Default)
 
-A large fraction of the 16-to-17 location churn is flag removal.  Behaviors that
-shipped behind `android.location.flags` flags in earlier releases became the
-default code path.  The dead flags were deleted.  The flags below no longer
-gate anything at runtime:
+A large fraction of the 16-to-17 and QPR2 location churn is flag removal.
+Behaviors that shipped behind `android.location.flags` flags in earlier
+releases became default code paths.  The dead flags were deleted, so the flags
+below no longer gate runtime behavior:
 
 | Removed / cleaned-up flag | Effect now that it is gone |
 |---------------------------|----------------------------|
-| `disable_stationary_throttling` | Stationary throttling is governed only by `keep_gnss_stationary_throttling` + the `LOCATION_ENABLE_STATIONARY_THROTTLE` setting, and applies to the GPS provider only (§33.2.3) |
+| `disable_stationary_throttling` | Stationary throttling is governed only by `keep_gnss_stationary_throttling` + `LOCATION_ENABLE_STATIONARY_THROTTLE` on GPS only (§33.2.3) |
 | `density_based_coarse_locations` | Density-based coarse fudging runs whenever a population-density provider is present (§33.2.13, §33.8.3) |
 | `population_density_provider` | `ProxyPopulationDensityProvider` is bound unconditionally (§33.5.8) |
-| `gnss_assistance_interface_jni` | The structured GNSS assistance proxy is registered unconditionally in `GnssManagerService.onSystemReady()` (§33.10.5) |
+| `gnss_assistance_interface_jni` | Structured GNSS assistance proxy is registered unconditionally in `GnssManagerService.onSystemReady()` (§33.10.5) |
 | `enable_location_bypass` | `LOCATION_BYPASS` enforcement is a plain permission check (§33.8.5) |
+| `cache_emergency_callback_mode` | `SystemEmergencyHelper` caches `ACTION_EMERGENCY_CALLBACK_MODE_CHANGED` unconditionally (§33.8.7) |
+| `check_bypass_permission_before_emergency_mode` | Replaced by `skip_emergency_check_without_bypass` in `LocationProviderManager` (§33.8.7) |
+| `gnss_restart_location_request_on_resume` | GNSS request restart behavior on resume is unconditional |
+| `update_min_location_request_interval` | Updated minimum request interval handling is unconditional |
 
-The still-active `disable_hardware_ar` flag works in the opposite direction:
-when set, it turns *off* the legacy hardware activity-recognition proxy
-(§33.10.9).
+The `disable_hardware_ar` flag works in the opposite direction.  It is now
+enabled in `cp3a` and `cp4a`, turning off the legacy hardware
+activity-recognition proxy by default (§33.10.9).
 
-### 33.11.2  New GNSS HAL Surface (AIDL V7)
+### 33.11.2  GNSS HAL Surface (AIDL V7 Frozen, V8 Development)
 
-The GNSS HAL reached **V7** in Android 17 (`android.hardware.gnss-V7`; the
-compatibility matrix accepts versions 2 through 7).  The visible additions:
+The GNSS HAL froze **V7** in Android 17 and opens **V8** development
+(`frozen: false`) in QPR2.  `compatibility_matrix.202704.xml` accepts versions
+2 through 8, and `gnss_use_latest_hal_aidl_*` targets `android.hardware.gnss-V8`.
+The visible additions across V7 and V8:
 
 - **`CAPABILITY_ENGINE_RESTART_AFTER_POWER_MODE_CHANGE` (bit 16)** in
   `IGnssCallback.aidl` (§33.3.9), surfaced through
-  `GnssCapabilities.hasGnssEngineRestartAfterPowerModeChange()` and gated on the
-  SDK side by `gnss_capability_restart_engine_after_power_mode_change`.
-- Additive fields on the structured-assistance parcelables under
+  `GnssCapabilities.hasGnssEngineRestartAfterPowerModeChange()`.  In QPR2, this
+  API was finalized and no longer carries a `@FlaggedApi` guard.
+- **Additive V7 fields** on the structured-assistance parcelables under
   `hardware/interfaces/gnss/aidl/android/hardware/gnss/gnss_assistance/`, with
   matching SDK flags `support_ionex_assistance` and
   `support_toa_in_gnss_satellite_almanac` (§33.10.5).
+- **`DgnssCorrection.aidl` in V8 development** under
+  `android.hardware.gnss.gnss_assistance`, adding `dgnssCorrections` to
+  `GnssAssistance.GnssSatelliteCorrections` (§33.10.5).  The reference default
+  HAL validates `validityInterval` bounds, while framework SDK and JNI mapping
+  remains unimplemented in QPR2.
 
 ### 33.11.3  New GNSS SDK APIs
 
-Android 17 exposes several new GNSS SDK surfaces, each behind a flag in
+Android 17 and QPR2 expose new GNSS SDK surfaces under
 `frameworks/base/location/java/android/location/flags/location.aconfig`:
 
-| Flag | New API |
-|------|---------|
-| `gnss_api_navic_l1` | `GnssNavigationMessage.TYPE_IRN_L1 = 0x0703` (NavIC L1 navigation message), complementing `TYPE_IRN_L5` |
-| `support_codetype_in_gnss_status` | `GnssStatus.hasCodeType()/getCodeType()` and `hasElapsedRealtimeNanos()/getElapsedRealtimeNanos()` |
-| `gnss_qzss_svid_range_extension` | `GnssStatus.getSvid()` QZSS range extended from 183-206 to 183-212 |
-| `gnss_capability_restart_engine_after_power_mode_change` | `GnssCapabilities.hasGnssEngineRestartAfterPowerModeChange()` |
-| `gnss_api_measurement_request_work_source` | `GnssMeasurementRequest.getWorkSource()` |
-| `gnss_assistance_interface` | The `GnssAssistance`, `GnssAlmanac`, and `IonexAssistance` SDK classes |
+| Flag | New API | QPR2 (`cp4a`) Status |
+|------|---------|----------------------|
+| `gnss_api_navic_l1` | `GnssNavigationMessage.TYPE_IRN_L1 = 0x0703` | Enabled in `ap3a`+ |
+| `support_codetype_in_gnss_status` | `GnssStatus.hasCodeType()/getCodeType()` and `hasElapsedRealtimeNanos()/getElapsedRealtimeNanos()` | Enabled in `cp2a`+ |
+| `gnss_qzss_svid_range_extension` | `GnssStatus.getSvid()` QZSS range extended from 183-206 to 183-212 | Enabled in `cp4a` |
+| `gnss_capability_restart_engine_after_power_mode_change` | `GnssCapabilities.hasGnssEngineRestartAfterPowerModeChange()` | Finalized in QPR2 (unflagged API) |
+| `gnss_api_measurement_request_work_source` | `GnssMeasurementRequest.getWorkSource()` | Enabled in `ap3a`+ |
+| `gnss_assistance_interface` | `GnssAssistance`, `GnssAlmanac`, and `IonexAssistance` SDK classes | Enabled in `bp4a`+ |
+| `enable_public_satellite_pvt_api` | Promotes `SatellitePvt` and `GnssMeasurement.hasSatellitePvt()/getSatellitePvt()` from `@SystemApi` to public API | Disabled in `cp4a` (`trunk_staging` only) |
 
 Note that the QZSS SVID range is inconsistent across surfaces.  The legacy
 `GnssSvInfo` HAL doc and `GnssStatus` use 183-212.  The newer
@@ -2929,7 +2973,7 @@ Note that the QZSS SVID range is inconsistent across surfaces.  The legacy
 
 **Source:** `frameworks/base/location/java/android/location/GnssStatus.java`,
 `GnssNavigationMessage.java`, `GnssCapabilities.java`,
-`GnssMeasurementRequest.java`.
+`GnssMeasurementRequest.java`, `SatellitePvt.java`.
 
 ### 33.11.4  Modernized Geocoder Provider Surface
 
@@ -2941,30 +2985,170 @@ The `new_geocoder` flag introduces the structured provider-side geocode API
 `getFromLocationName(..., GeocodeListener)` overloads are now the preferred form,
 with the blocking overloads deprecated (§33.7.1).
 
-### 33.11.5  Emergency-Mode AppOps Refinements
+### 33.11.5  Emergency, Auditing, and Proxy Hardening
 
-Android 17 reworked how emergency state interacts with AppOps restrictions and
-the location bypass path (§33.8.5, §33.8.7):
+Android 17 and QPR2 refined emergency bypass handling, FGS logging, MLS
+auditing, and proxy binding (`location.aconfig`):
 
-- `fix_app_ops_restriction_for_emergency_mode` refreshes AppOps restrictions on
-  emergency-state transitions, so the ignore-setting allowlist is excluded only
-  while in emergency mode.
-- `cache_emergency_callback_mode` caches the emergency-callback-mode broadcast
-  extra instead of querying `TelephonyManager` on the hot path.
-- `check_bypass_permission_before_emergency_mode` checks the bypass permission
-  before the emergency-mode check to skip an unnecessary IPC.
-- A new `READ_LOCATION_BYPASS_ALLOWLIST` permission guards reading the bypass
-  allowlist, alongside the `change_get_adas_allowlist_from_hidden_to_system`
-  flag that promotes `getAdasAllowlist` from hidden to a system API.
+- **`skip_emergency_check_without_bypass`** (`cp3a`/`cp4a` enabled): skips
+  emergency-mode checks on registrations lacking `LOCATION_BYPASS`
+  (`LocationProviderManager.java:2016, 2069, 2086`).
+- **`asynchronous_fgs_logging_lms`** (`cp3a`/`cp4a` enabled): posts
+  `logFgsApiBegin()` and `logFgsApiEnd()` onto `mHandler` in
+  `LocationManagerService` (§33.8.9).
+- **`location_auditing`** (`cp3a` enabled) and **`flush_events_for_location_auditing`**
+  (`cp4a` enabled): watch `OP_FINE_LOCATION`, `OP_COARSE_LOCATION`, and
+  `OP_EMERGENCY_LOCATION` notes in `LocationUsageLogger` using configurable
+  sampling rates across MLS and emergency states.
+- **`fix_agnss_ril_null_interface`** (`cp4a` enabled): guards against a null
+  `IAGnssRil` extension binder in `GnssHal::getAGnssRilInterface()`
+  (`Gnss.cpp:487-495`).
+- **`fix_app_ops_restriction_for_emergency_mode`** (`trunk_staging` only):
+  refreshes AppOps restrictions on emergency-state transitions so the
+  ignore-setting allowlist is excluded only during emergency mode.
+- **`async_emergency_sms_mode`** (`trunk_staging` only): tracks emergency SMS
+  expiration asynchronously via `OutgoingEmergencySmsListener`
+  (`SystemEmergencyHelper.java:133-215`).
+- **`prevent_extra_location_controller_sandbox_escape`** (`trunk_staging` only):
+  blocks Private Compute Core and SDK Sandbox UIDs from calling
+  `setExtraLocationControllerPackage*()` (`LocationManagerService.java:1407-1439`).
+- **`enforce_location_proxy_service_permissions`** (`trunk_staging` only):
+  requires `INSTALL_LOCATION_PROVIDER` on bound proxy provider services across
+  `ProxyLocationProvider`, `ProxyGeocodeProvider`,
+  `ProxyPopulationDensityProvider`, `ProxyGnssAssistanceProvider`,
+  `GeofenceProxy`, and `HardwareActivityRecognitionProxy`.
+- **Bypass allowlist APIs**: `READ_LOCATION_BYPASS_ALLOWLIST` guards reading
+  the bypass allowlist, while `change_get_adas_allowlist_from_hidden_to_system`
+  promotes `getAdasAllowlist` to `@SystemApi`.
 
-**Source:** `frameworks/base/services/core/java/com/android/server/location/LocationManagerService.java`
-and `LocationPermissions.java`.
+**Source:** `frameworks/base/services/core/java/com/android/server/location/LocationManagerService.java`,
+`LocationPermissions.java`, `injector/LocationUsageLogger.java`, and
+`injector/SystemEmergencyHelper.java`.
 
 ---
 
-## 33.12  Try It -- Practical Exercises
+## 33.12  Generic Ranging FLP Integration
 
-### 33.12.1  Exercise 1: Query All Location Providers
+In Android 17 QPR2, `packages/modules/Uwb` adds Fused Location Provider (FLP)
+positioning as `RangingTechnology.LOCATION` (`value = 6`) inside the Generic
+Ranging API (GRAPI) stack.  This lets peer devices exchange geodetic coordinates
+over an out-of-band (OOB) transport.  `LocationAdapter` then turns those
+coordinates into relative distance and bearing observations for ranging fusion.
+
+### 33.12.1  Feature Gating and Activation Status
+
+Generic Ranging FLP integration is **disabled by default** in Android 17 QPR2
+(`cp4a`).  Two independent controls govern whether it can run:
+
+1. **Flag gate (`ranging_location_enabled`)**:
+   `com.android.ranging.flags.ranging_location_enabled`
+   (`packages/modules/Uwb/ranging/flags/ranging_flags.aconfig:61-67`) guards
+   `LocationRangingParams`, `RangingManager.LOCATION`, and
+   `LocationCapabilitiesAdapter`.  In QPR2, it is enabled only in
+   `trunk_staging`, not in `cp4a`.
+2. **OOB preference list (`technology_preference_list`)**: Even when the flag
+   is on, `LOCATION` is omitted from the default `technology_preference_list`
+   array in `packages/modules/Uwb/service/ServiceUwbResources/res/values/config.xml`
+   (lines 303-311).  OOB sessions do not select it unless an OEM overlay or
+   `DeviceConfig` (`technology_preference_list`) adds `LOCATION`.  RAW sessions
+   can still target it explicitly through `LocationRangingParams` once the flag
+   is active.
+
+**Source:** `packages/modules/Uwb/ranging/flags/ranging_flags.aconfig` and
+`packages/modules/Uwb/service/ServiceUwbResources/res/values/config.xml`.
+
+### 33.12.2  Location Ranging Architecture
+
+#### Generic Ranging FLP Pipeline
+
+```mermaid
+flowchart LR
+    APP["App / RawRangingDevice<br/>(LocationRangingParams)"] --> RSI["RangingServiceImpl<br/>(ACCESS_FINE_LOCATION preflight)"]
+    RSI --> LA["LocationAdapter<br/>(user + attribution Context)"]
+    FLP["LocationManager<br/>(FUSED_PROVIDER)"] -->|"Location"| LA
+    OOB["OobConnection<br/>(LocationUpdate PDL packet)"] <-->|"lat / lng / alt / acc"| LA
+    LA -->|"Location.distanceBetween()<br/>WGS84 + dz -> distance & bearing"| RD["RangingData<br/>(LOCATION)"]
+    RD --> FE["FilteringFusionEngine /<br/>OemFusionEngine"]
+```
+
+Five classes under `packages/modules/Uwb/ranging/service/java/com/android/server/ranging/location/`
+implement the service-side integration:
+
+| Class | Role |
+|-------|------|
+| `LocationAdapter` | Subscribes to FLP, exchanges `LocationUpdate` packets, and outputs relative `RangingData` |
+| `LocationCapabilitiesAdapter` | Tracks `FUSED_PROVIDER` presence, per-user location state, and `DISALLOW_SHARE_LOCATION` |
+| `LocationConfig` | Maps `LocationRangingParams` or OOB intervals into a `LocationRequest` |
+| `LocationConfigSelector` | Selects FLP quality and >=1000 ms intervals during OOB negotiation |
+| `LocationAppOpsBlamer` | Runs `OPSTR_FINE_LOCATION` proxy AppOps blame on behalf of the client |
+
+### 33.12.3  Permissions, HSUM Attribution, and AppOps Blaming
+
+Because `RangingServiceImpl` runs inside the UWB APEX system context, FLP access
+uses explicit caller validation and proxy AppOps attribution:
+
+1. **Preflight checks**: `RangingServiceImpl.startRanging()`
+   (`RangingServiceImpl.java:112-125`) and `LocationAdapter.start()`
+   (`LocationAdapter.java:125`) call `RangingInjector.enforceLocationPermissionForPreflight()`.
+   This validates `ACCESS_FINE_LOCATION` and the caller's AppOps mode without
+   requiring `RANGING` when only `LocationRangingParams` is requested.
+2. **Foreground and policy gates**: `LocationAdapter.start()` rejects
+   non-privileged callers that are not in the foreground
+   (`BACKGROUND_RANGING_POLICY`).  It also checks
+   `UserManager.DISALLOW_SHARE_LOCATION` for the calling user and watches
+   `ACTION_USER_RESTRICTIONS_CHANGED` across all users (`LocationAdapter.java:127-170`).
+3. **HSUM / multi-user `LocationManager`**: `getAttributionLocationManager()`
+   (`LocationAdapter.java:237-264`) creates a context for the caller's
+   `UserHandle` via `createContextAsUser()` and chains
+   `createAttributionContext()` (defaulting to `"LocationService"`).
+4. **Proxy AppOps blame**: `LocationConfig.asLocationRequest()` sets
+   `setWorkSource()` from the caller's `AttributionSource` and sets
+   `setHiddenFromAppOps(true)` (`LocationConfig.java:114-126`).  This avoids
+   double-blaming the system UID, while `LocationAppOpsBlamer` executes
+   `startProxyOp`, `noteProxyOpNoThrow`, and `finishProxyOp` for
+   `OPSTR_FINE_LOCATION`.
+
+### 33.12.4  Geodetic-to-Relative Offset Calculation and Lifecycle
+
+Once started, `LocationAdapter` registers a `LocationListener` against
+`LocationManager.FUSED_PROVIDER` and immediately fetches `getLastKnownLocation()`
+with `LastLocationRequest.Builder().setHiddenFromAppOps(true).build()`.  When a
+local fix arrives, `handleLocalLocationUpdate()` (`LocationAdapter.java:306-323`)
+packs `latitude`, `longitude`, `altitude`, and `accuracy` into a PDL
+`LocationUpdate` packet (`oob_packets.pdl:404-409`).  It then forwards that
+packet to each peer over `OobConnection`.
+
+When peer coordinates arrive in `handlePeerLocationUpdate()`
+(`LocationAdapter.java:325-337`), `computeAndDeliverRangingData()`
+(`LocationAdapter.java:342-395`) computes relative ranging output for the
+fusion engine (`FilteringFusionEngine` or `OemFusionEngine`):
+
+1. **WGS84 horizontal distance and bearing**: Calls `Location.distanceBetween()`
+   between `(localLat, localLon)` and `(peerLat, peerLon)` to obtain horizontal
+   distance in meters and bearing in degrees normalized to `[0, 360)`.  (A QPR2
+   refactor replaced earlier flat-Earth ENU math with `Location.distanceBetween()`,
+   while comments still refer to ENU relative offsets.)
+2. **3D slant range**: If both fixes carry altitude, computes
+   `dz = peerAltitude - localAltitude` and
+   `distanceMeters = Math.sqrt(horizontalDistance * horizontalDistance + dz * dz)`.
+3. **Combined error**: Combines horizontal accuracies in quadrature
+   (`Math.sqrt(localAccuracy^2 + peerAccuracy^2)`) and builds a `RangingData`
+   object with `RangingTechnology.LOCATION`, distance, and azimuth.
+
+If a non-privileged client moves to the background, `appMovedToBackground()`
+unregisters the `LocationListener`, `appMovedToForeground()` re-registers it, and
+`appInBackgroundTimeout()` stops the adapter.
+
+**Source:** `packages/modules/Uwb/ranging/service/java/com/android/server/ranging/location/LocationAdapter.java`,
+`LocationAppOpsBlamer.java`, `LocationCapabilitiesAdapter.java`,
+`LocationConfig.java`, `LocationConfigSelector.java`, and
+`packages/modules/Uwb/ranging/service/oob/oob_packets.pdl`.
+
+---
+
+## 33.13  Try It -- Practical Exercises
+
+### 33.13.1  Exercise 1: Query All Location Providers
 
 Write a simple app that lists all available providers and their properties:
 
@@ -2983,7 +3167,7 @@ for (String provider : lm.getAllProviders()) {
 Use `adb shell dumpsys location` to compare your results with the system's
 internal state.
 
-### 33.12.2  Exercise 2: Observe GNSS Satellite Status
+### 33.13.2  Exercise 2: Observe GNSS Satellite Status
 
 Register a `GnssStatus.Callback` and display satellite information:
 
@@ -3007,7 +3191,7 @@ lm.registerGnssStatusCallback(getMainExecutor(), new GnssStatus.Callback() {
 Run this outdoors and observe the diversity of constellations (GPS, GLONASS,
 Galileo, BeiDou) reported by a modern multi-constellation receiver.
 
-### 33.12.3  Exercise 3: Dump GNSS Metrics
+### 33.13.3  Exercise 3: Dump GNSS Metrics
 
 Use the shell command to examine GNSS performance:
 
@@ -3026,7 +3210,7 @@ The output includes:
 - Status/measurement/navigation-message provider states
 - Power statistics
 
-### 33.12.4  Exercise 4: Software Geofence
+### 33.13.4  Exercise 4: Software Geofence
 
 Create a geofence around your current location and observe transitions:
 
@@ -3053,7 +3237,7 @@ boolean entering = intent.getBooleanExtra(
     LocationManager.KEY_PROXIMITY_ENTERING, false);
 ```
 
-### 33.12.5  Exercise 5: Examine GeoTZ Data
+### 33.13.5  Exercise 5: Examine GeoTZ Data
 
 On a device with the GeoTZ module installed:
 
@@ -3065,7 +3249,7 @@ adb shell dumpsys time_zone_detector
 adb shell ls -la /apex/com.android.geotz/etc/
 ```
 
-### 33.12.6  Exercise 6: Mock Location Provider
+### 33.13.6  Exercise 6: Mock Location Provider
 
 Use the shell to inject mock locations:
 
@@ -3086,7 +3270,7 @@ Write a test app that:
 3. Injects locations with `setTestProviderLocation("test", location)`.
 4. Verifies that another component receives the injected location.
 
-### 33.12.7  Exercise 7: Explore GNSS Raw Measurements
+### 33.13.7  Exercise 7: Explore GNSS Raw Measurements
 
 Register a `GnssMeasurementsEvent.Callback` and log pseudorange data:
 
@@ -3115,7 +3299,7 @@ lm.registerGnssMeasurementsCallback(request, getMainExecutor(),
 Open-source GNSS processing software can use this data. It computes a
 position fix independently of the HAL's built-in positioning engine.
 
-### 33.12.8  Exercise 8: Permission Behavior Comparison
+### 33.13.8  Exercise 8: Permission Behavior Comparison
 
 Build two variants of a location app:
 
@@ -3129,7 +3313,7 @@ active.  Log the raw
 coordinates and compute the distance between the positions that the two
 variants report.
 
-### 33.12.9  Exercise 9: Trace the Provider Initialization
+### 33.13.9  Exercise 9: Trace the Provider Initialization
 
 Enable verbose logging and trace the full startup sequence:
 
@@ -3150,7 +3334,7 @@ Identify the exact timestamps for:
 - GNSS HAL initialization
 - GeofenceProxy binding
 
-### 33.12.10  Exercise 10: Monitor Geofence Polling
+### 33.13.10  Exercise 10: Monitor Geofence Polling
 
 Observe how `GeofenceManager` adapts its polling interval:
 
@@ -3168,7 +3352,7 @@ Study the output to identify:
 - The distance to the nearest geofence boundary.
 - The `WorkSource`, which shows the apps whose geofences are being serviced.
 
-### 33.12.11  Exercise 11: Compare GNSS Constellations
+### 33.13.11  Exercise 11: Compare GNSS Constellations
 
 Write an app that categorizes satellites by constellation:
 
@@ -3210,7 +3394,7 @@ lm.registerGnssStatusCallback(getMainExecutor(), new GnssStatus.Callback() {
 });
 ```
 
-### 33.12.12  Exercise 12: Analyze Location Power Usage
+### 33.13.12  Exercise 12: Analyze Location Power Usage
 
 Use Battery Historian to analyze location power impact:
 
@@ -3239,7 +3423,7 @@ Compare the power profiles of different location request configurations:
 | Network only 5-minute | Low: cell-tower only |
 | Passive only | Minimal: no active requests |
 
-### 33.12.13  Exercise 13: Inspect the GNSS Configuration
+### 33.13.13  Exercise 13: Inspect the GNSS Configuration
 
 Examine the GNSS configuration on a device:
 
@@ -3260,7 +3444,7 @@ Identify:
 - LPP profile settings.
 - Emergency extension duration.
 
-### 33.12.14  Exercise 14: Location Shell Commands
+### 33.13.14  Exercise 14: Location Shell Commands
 
 The `LocationManagerService` registers a shell command handler that
 provides useful debugging tools:
@@ -3283,7 +3467,7 @@ adb shell cmd location send-extra-command gps delete_aiding_data
 The `delete_aiding_data` extra command triggers a cold start on the GNSS
 receiver, useful for TTFF benchmarking.
 
-### 33.12.15  Exercise 15: Build a Custom Location Provider
+### 33.13.15  Exercise 15: Build a Custom Location Provider
 
 Create a minimal `LocationProviderBase` implementation:
 
@@ -3313,7 +3497,7 @@ Declare it in the manifest with the appropriate intent filter and install
 it as a system app.  Use `adb shell dumpsys location` to verify it appears
 in the provider list.
 
-### 33.12.16  Exercise 16: Geocoding Availability
+### 33.13.16  Exercise 16: Geocoding Availability
 
 Test geocoding on a device with and without GMS:
 
@@ -3337,7 +3521,7 @@ On AOSP without GMS, `Geocoder.isPresent()` returns `false`.  This
 exercise demonstrates the provider-based architecture: geocoding is
 a pluggable service, not built into the framework.
 
-### 33.12.17  Exercise 17: Location Event Log Analysis
+### 33.13.17  Exercise 17: Location Event Log Analysis
 
 Capture and analyze the location event log:
 
@@ -3408,13 +3592,19 @@ The key architectural insights are:
    behavior adapts to the cellular environment. SUPL server addresses,
    LPP profiles, and emergency PDN settings are all carrier-configurable.
 
-9. **Android 17** advanced the subsystem mainly by turning experiments into
-   defaults. The GNSS HAL reached AIDL V7 (adding the engine-restart
-   capability and structured-assistance fields). The structured GNSS
-   assistance interface and population-density coarse fudging became
-   unconditional as their gating flags were removed. Stationary throttling
-   narrowed to the GPS provider. New GNSS SDK surfaces (NavIC L1, GNSS
-   status code types, the QZSS SVID extension) landed behind flags (§33.11).
+9. **Android 17 and QPR2** advanced the subsystem through flag graduations and
+   new HAL/module hooks.  The GNSS HAL froze V7 and opened V8 development with
+   `DgnssCorrection.aidl` in `gnss_assistance`.  Structured GNSS assistance,
+   population-density coarse fudging, and emergency callback caching became
+   unconditional.  `GnssCapabilities.hasGnssEngineRestartAfterPowerModeChange()`
+   was finalized, and `cp4a` enabled QZSS SVID extension, asynchronous FGS
+   logging, and MLS auditing (§33.11).
+
+10. **Generic Ranging FLP integration** (`LocationAdapter` in `packages/modules/Uwb`)
+    brings Fused Location Provider fixes into multi-technology ranging fusion
+    behind the off-by-default `ranging_location_enabled` flag.  It pairs HSUM
+    user/attribution contexts and manual `OPSTR_FINE_LOCATION` AppOps blaming
+    with `Location.distanceBetween()` WGS84 offset calculations (§33.12).
 
 The source files explored in this chapter are:
 
@@ -3436,8 +3626,11 @@ The source files explored in this chapter are:
 | `hardware/interfaces/gnss/aidl/android/hardware/gnss/GnssMeasurement.aidl` | Raw measurement structure |
 | `hardware/interfaces/gnss/aidl/android/hardware/gnss/IGnssGeofence.aidl` | Hardware geofence HAL |
 | `hardware/interfaces/gnss/aidl/android/hardware/gnss/gnss_assistance/IGnssAssistanceInterface.aidl` | Structured GNSS assistance HAL (V5+) |
+| `hardware/interfaces/gnss/aidl/android/hardware/gnss/gnss_assistance/DgnssCorrection.aidl` | DGNSS assistance correction parcelable (V8 dev) |
 | `frameworks/base/services/core/java/com/android/server/location/fudger/LocationFudger.java` | Coarse-location fudging |
 | `frameworks/base/services/core/java/com/android/server/location/altitude/AltitudeService.java` | MSL altitude conversion service |
 | `frameworks/base/location/java/android/location/flags/location.aconfig` | Location feature flags |
 | `packages/modules/GeoTZ/locationtzprovider/` | GeoTZ provider service |
 | `packages/modules/GeoTZ/geotz_lookup/` | Time-zone lookup library |
+| `packages/modules/Uwb/ranging/service/java/com/android/server/ranging/location/LocationAdapter.java` | Generic Ranging FLP adapter |
+| `packages/modules/Uwb/ranging/flags/ranging_flags.aconfig` | Generic Ranging feature flags |
