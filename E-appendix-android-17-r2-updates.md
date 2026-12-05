@@ -6,11 +6,11 @@ Every claim is cross-checked against the local pinned snapshot diff in `manifest
 
 ## E.1 How to read this appendix
 
-Like Appendix D, this appendix is organized by book Part (subsystem) in chapter order (`E.2` through `E.15`). Within each Part, changes are grouped by category.
+Like Appendix D, this appendix is organized by subsystem (`E.2` through `E.15`). Within each subsystem, changes are grouped by category.
 
 **New projects** are new top-level repositories in the r2 manifest. **New modules** are new code modules, APEXes, system services, or HAL packages inside existing repositories. **Architecture changes** are structural reworks. **Notable integrations** cover external dependencies, toolchain flags, and cross-module wiring. **Removed projects** are repositories dropped from the manifest.
 
-Every claim cites verified AOSP paths at `android-17.0.0_r2`. **E.16 Key Source Files Reference** collects the standout files per Part.
+Every claim cites verified AOSP paths at `android-17.0.0_r2`. **E.16 Key Source Files Reference** collects the standout files per subsystem.
 
 | Metric / Milestone | `android-17.0.0_r1` | `android-17.0.0_r2` |
 | --- | --- | --- |
@@ -933,7 +933,7 @@ flowchart TB
 
 ## E.16 Key Source Files Reference
 
-| Part | Key files |
+| Subsystem | Key files |
 | --- | --- |
 | Kernel & Boot | `bootable/prebuilts/Android.bp`; `system/usb/aoa/daemon/{Android.bp, main.rs, ffi.rs, aoad.rc}`; `system/core/init/{Android.bp, init.cpp, first_stage_init.cpp, property_service.cpp, ota_utils.cpp, init.aconfig}`; `system/core/storaged/{Android.bp, rust/src/lib.rs}`; `system/core/modprobe/Android.bp`; `system/core/rootdir/{ueventd.rc, init.zapts.rc, init.zygote64.rc}`; `system/core/libcutils/ashmem-dev.cpp`; `system/fs/fs_mgr/libsnapshot/{capabilities.cpp, libsnapshot_cow/PULL_OTA_DESIGN.md, libsnapshot_cow/reconstruct_target_image.cpp}`; `system/fs/fs_mgr/liblp/super_layout_builder.cpp`; `system/update_engine/Android.bp`; `system/bpf/loader/bpfloader.rs`; `system/bpfprogs/{Android.bp, progs.aconfig, wattson.c, include/bpf_telemetry.h}`; `system/memory/lmkd/lmkd.cpp`; `system/memory/libdmabufheap/include/BufferAllocator/BufferAllocator.h`; `build/make/core/Makefile`; `kernel/configs/kernel-lifetimes.xml` |
 | Native Foundation | `hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml`; `hardware/interfaces/drm/aidl/android/hardware/drm/{IDecrypt.aidl, IDecryptFactory.aidl}`; `hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/MlKemVariant.aidl`; `hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/DisplayCommand.aidl`; `hardware/interfaces/bluetooth/{bluetooth_hal/rust/src/lib.rs, bluetooth_hal/flags/bluetooth_hal.aconfig, ranging/aidl/algorithm/Android.bp}`; `hardware/interfaces/nfc/aidl/default/{Android.bp, src/main.rs}`; `hardware/interfaces/wifi/supplicant/aidl/android/hardware/wifi/supplicant/ISupplicantNanIface.aidl`; `hardware/interfaces/audio/aidl/Android.bp`; `hardware/interfaces/vibrator/aidl/android/hardware/vibrator/IVibratorManager.aidl`; `hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DisplayPipelineFeature.aidl`; `frameworks/hardware/interfaces/{debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl, stats/aidl/android/frameworks/stats/{IStats.aidl, IVendorPullAtomCallback.aidl}}`; `system/hardware/interfaces/{keystore2/aidl/Android.bp, suspend/aidl/default/WakeLockEntryList.cpp, media/Android.bp}`; `frameworks/native/libs/binder/ndk/{include_ndk/android/binder_ibinder.h, ibinder.cpp, libbinder_ndk.map.txt}`; `bionic/linker/{Android.bp, linker_soinfo.h}`; `bionic/libc/{include/sys/membarrier.h, include/unistd.h, bionic/libc_init_static.cpp, bionic/libc_init_mte.cpp}`; `libcore/{JavaLibrary.bp, ojluni/src/main/java/java/lang/Process.java, ojluni/annotations/flagged_api/javax/crypto/KDF.annotated.java}`; `frameworks/libs/binary_translation/{cpu_emulation/backend/x86_64/ssa.cc, kernel_api/include/berberis/kernel_api/scoped_enter_translation_runtime.h, runtime_primitives/include/berberis/runtime_primitives/host_stack.h}`; `frameworks/libs/native_bridge_support/native_bridge_support.mk`; `system/tools/aidl/build/aidl_gen_rule.go`; `system/libvintf/include/vintf/VintfObject.h`; `system/memory/libmeminfo/{include/meminfo/kernel_page_size.h, tools/cachestat.rs}`; `system/memory/libion/ion.c`; `system/memory/libdmabufheap/BufferAllocator.cpp`; `system/librustutils/rustutils/src/bump/mod.rs` |
