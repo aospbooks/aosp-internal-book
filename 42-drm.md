@@ -19,9 +19,9 @@ walk through the ClearKey reference plugin line by line (Section 42.5).
 We then cover the secure codec path. It protects decrypted frames from capture in the
 clear (Section 42.6). Next we cover the metrics and logging infrastructure, which enables
 diagnostics without leaking protected material (Section 42.7). After that we cover the
-Android 17 DRM HAL changes. They freeze the AIDL interface at version 2 and add the
-key-handle decrypt-decode fast path (Section 42.8). We finish with hands-on exercises
-(Section 42.9).
+Android 17 DRM HAL V2 key-handle fast path (Section 42.8). Next we examine Android 17 QPR2
+updates for direct data-plane decryption, Trusty VM Widevine support, and provisioning fixes
+(Section 42.9). We finish with hands-on exercises (Section 42.10).
 
 ---
 
@@ -568,6 +568,14 @@ The `IDrmPlugin` interface provides a complete secure stop lifecycle:
 | `removeSecureStop(SecureStopId)` | Remove without server confirmation |
 | `removeAllSecureStops()` | Remove all without confirmation |
 
+In Android 17 QPR2 (`frameworks/base/media/java/android/media/MediaDrm.java:1942-2066`),
+the platform deprecates the Java `MediaDrm` secure stop APIs. When
+`com.android.media.mediadrm.flags.deprecate_platform_mediadrm_securestop_apis` is enabled
+(set `ENABLED` in `cp2a`), those methods return empty lists, an empty byte array
+(`getSecureStop()`), or act as no-ops. Applications
+are expected to use periodic license renewals via `getKeyRequest()` instead, while
+`IDrmPlugin` retains the HAL methods for older clients.
+
 ### 42.2.11 Offline License Management
 
 Offline licenses allow content to be played without a network connection. The framework
@@ -681,13 +689,14 @@ The DRM HAL has gone through significant evolution:
 | 1.3 | HIDL | hwbinder | Added `IDrmFactory::getSupportedCryptoSchemes()` |
 | 1.4 | HIDL | hwbinder | Added `requiresSecureDecoder` with security level, `setPlaybackId`, and `getLogMessages` |
 | AIDL V1 | AIDL | binder | Unified interface, stable AIDL (frozen) |
-| AIDL V2 (current in 17) | AIDL | binder | Frozen; adds `ICryptoPlugin::getKeyHandle()` and the `KeyHandleResult` parcelable |
+| AIDL V2 | AIDL | binder | Frozen; adds `ICryptoPlugin::getKeyHandle()` and `KeyHandleResult` |
+| AIDL V3 (unfrozen in 17 QPR2) | AIDL | binder | Unfrozen; adds `IDecrypt`, `IDecryptFactory`, and `OpenDecryptChannelArgs` |
 
-The `versions_with_info` block in
-`hardware/interfaces/drm/aidl/Android.bp` declares both V1 and V2. The interface is
-marked `frozen: true`, so Android 17 ships V2 as the highest frozen AIDL DRM HAL version.
-Section 42.8 covers exactly what V2 adds over V1 and how the framework version-gates the new
-method.
+The `versions_with_info` block in `hardware/interfaces/drm/aidl/Android.bp:54-70` declares
+frozen V1 and V2 snapshots. Android 17 QPR2 sets `frozen: false` (`Android.bp:30`) to
+unfreeze the bundle for V3 direct data-plane decryption interfaces, while V2 remains the
+highest frozen snapshot in `aidl_api/android.hardware.drm/`. Section 42.8 covers the V2
+`getKeyHandle()` addition, and Section 42.9 covers the unfrozen V3 interfaces.
 
 The directory structure reflects this evolution:
 
@@ -1068,15 +1077,21 @@ implementations against the interface contracts:
 
 ```
 hardware/interfaces/drm/aidl/vts/
-    drm_hal_common.cpp      Common test infrastructure (22 KB)
-    drm_hal_test.cpp         Test cases (19 KB)
-    drm_hal_test_main.cpp    Test entry point
+    drm_hal_common.cpp                      Common test infrastructure (22 KB)
+    drm_hal_test.cpp                        Test cases (19 KB)
+    drm_hal_test_main.cpp                   Test entry point
+    VtsAidlDrmDecryptChannelTargetTest.cpp  Direct decrypt channel VTS tests (V3)
+    VtsAidlDrmDecryptChannelTargetTest.xml  Tradefed config for decrypt channel VTS
     include/
-        drm_hal_common.h    Test helper class definitions
+        drm_hal_common.h                    Test helper class definitions
+    performance/
+        microbenchmark.cpp                  Tier 1 warm-path HAL benchmarks
+        local_benchmark.cpp                 Tier 2 cold-start and streaming benchmarks
+        run_benchmark.sh                    Device runner with CPU affinity support
 ```
 
-The VTS tests exercise every method on both `IDrmPlugin` and `ICryptoPlugin`, verifying
-correct behavior for both success and error paths.
+The VTS tests exercise `IDrmPlugin`, `ICryptoPlugin`, and the V3 `IDecryptFactory` and
+`IDecrypt` contracts, verifying correct behavior for both success and error paths.
 
 ---
 
@@ -1186,7 +1201,9 @@ Widevine devices are provisioned in two ways:
 
 2. **Online Provisioning**: If the device certificate is not present (or for L3 devices),
    the device can request provisioning at runtime. The `getProvisionRequest()` /
-   `provideProvisionResponse()` HAL methods handle this flow.
+   `provideProvisionResponse()` HAL methods handle this flow. For Provisioning 4.0 and
+   Sigma devices, the Remote Key Provisioning daemon (`WidevineProvisioner`, covered in
+   Section 42.9.4) automates background certificate provisioning at boot.
 
 ### 42.4.5 License Request Structure
 
@@ -1267,14 +1284,21 @@ const std::array<uint8_t, 16> kClearKeyUUID{
 frameworks/av/drm/mediadrm/plugins/clearkey/
     aidl/                      AIDL HAL implementation (current)
         Service.cpp            Binder service entry point
+        ServiceLazy.cpp        Lazy on-demand binder service entry point
         DrmFactory.cpp         IDrmFactory implementation
         DrmPlugin.cpp          IDrmPlugin implementation (41 KB)
         CryptoPlugin.cpp       ICryptoPlugin implementation (10 KB)
+        DecryptFactory.cpp     IDecryptFactory reference implementation
+        Decrypt.cpp            IDecrypt channel implementation
         CreatePluginFactories.cpp
+        decrypt_fuzzer.cpp     LibFuzzer target for IDecryptFactory
         include/
             DrmFactory.h
             DrmPlugin.h
             CryptoPlugin.h
+            DecryptFactory.h
+            Decrypt.h
+            CreatePluginFactories.h
             AidlUtils.h
             AidlClearKeryProperties.h
     common/                    Shared code between AIDL and legacy impls
@@ -1317,13 +1341,23 @@ int main(int /*argc*/, char* argv[]) {
             drmFactory->asBinder().get(), drmInstance.c_str());
     CHECK(status == STATUS_OK);
 
+    const std::string decryptInstance =
+            std::string() + DecryptFactory::descriptor + "/clearkey";
+    if (AServiceManager_isDeclared(decryptInstance.c_str())) {
+        std::shared_ptr<DecryptFactory> decryptFactory = createDecryptFactory();
+        binder_status_t decryptStatus = AServiceManager_addService(
+                decryptFactory->asBinder().get(), decryptInstance.c_str());
+        CHECK(decryptStatus == STATUS_OK);
+    }
+
     ABinderProcess_joinThreadPool();
     return EXIT_FAILURE;  // should not be reached
 }
 ```
 
-The service registers itself as `android.hardware.drm.IDrmFactory/clearkey` in the
-binder service manager.
+The service registers `android.hardware.drm.IDrmFactory/clearkey` unconditionally. It also
+registers `android.hardware.drm.IDecryptFactory/clearkey` if `AServiceManager_isDeclared()`
+reports that interface in the device VINTF manifest.
 
 ### 42.5.4 DrmFactory -- Plugin Creation
 
@@ -1620,14 +1654,16 @@ The VINTF manifest declaration:
 <manifest version="1.0" type="device">
     <hal format="aidl">
         <name>android.hardware.drm</name>
-        <version>2</version>
+        <version>3</version>
         <fqname>IDrmFactory/clearkey</fqname>
     </hal>
 </manifest>
 ```
 
-The `<version>2</version>` element declares ClearKey as a V2 AIDL DRM HAL -- the
-version that adds `getKeyHandle()`, covered in Section 42.8.
+The `<version>3</version>` element declares ClearKey against the V3 HAL (while ClearKey's
+`Android.bp` links `android.hardware.drm-V3-ndk`). By default the manifest lists only
+`IDrmFactory/clearkey`, so `Service.cpp` skips registering `IDecryptFactory/clearkey` unless
+a device manifest declares it.
 
 ### 42.5.11 ClearKey vs. Production DRM
 
@@ -2208,25 +2244,28 @@ public int getErrorContext();   // Additional error context
 
 ## 42.8 DRM HAL Changes in Android 17
 
-Android 17 does not change the shape of the DRM stack described above. The Java API,
+Android 17 keeps the overall shape of the DRM stack described above. The Java API,
 `libmediadrm`, the dual AIDL+HIDL routing, ClearKey, and the secure codec path all carry
-forward. What changed is the AIDL DRM HAL contract. The `android.hardware.drm` interface is
-now frozen at version 2. The V2 delta over V1 is wired all the way through the framework.
+forward. What changed in Android 17 is the AIDL DRM HAL contract. Android 17 first froze
+`android.hardware.drm` at version 2 (`getKeyHandle()`). Android 17 QPR2 then unfroze the
+interface to add version 3 (`IDecrypt` and `IDecryptFactory`, covered in Section 42.9).
 
-This section shows exactly what is in V2. It also shows how the framework discovers V2 at
-runtime and why V2 matters for the secure decode path.
+This section shows what is in the frozen V2 contract. It also shows how the framework
+discovers V2 at runtime and why V2 matters for the secure decode path.
 
-### 42.8.1 The AIDL DRM HAL Is Frozen at V2
+### 42.8.1 AIDL DRM HAL Versioning (Frozen V2, Unfrozen V3)
 
-The DRM HAL interface bundle declares its versions in its build file. In Android 17 the
-interface is frozen and the highest declared version is 2:
+The DRM HAL interface bundle declares its versions in `hardware/interfaces/drm/aidl/Android.bp`.
+Android 17 froze V2 in `aidl_api/android.hardware.drm/2/`. In Android 17 QPR2, the build
+file sets `frozen: false` (`Android.bp:30`) to permit V3 development while preserving V1 and
+V2 as frozen snapshots:
 
 ```
 // Source: hardware/interfaces/drm/aidl/Android.bp
 aidl_interface {
     name: "android.hardware.drm",
     stability: "vintf",
-    frozen: true,
+    frozen: false,
     versions_with_info: [
         { version: "1", /* ... */ },
         { version: "2", /* ... */ },
@@ -2234,16 +2273,21 @@ aidl_interface {
 }
 ```
 
-A matching `aidl_api/android.hardware.drm/2/` snapshot directory holds the frozen V2 ABI.
-`frozen: true` means the AIDL toolchain rejects any unversioned change to the interface. A
-new method or field would have to land as a future V3. The convenience default in the same
-build file pins the NDK link target to V2:
+The `aidl_api/android.hardware.drm/2/` snapshot directory holds the frozen V2 ABI, while
+`aidl_api/android.hardware.drm/current/` tracks the unfrozen V3 additions. The framework
+`libmediadrm` default still pins the NDK link target to V2, while new V3 targets opt into
+the unfrozen V3 NDK library:
 
 ```
 // Source: hardware/interfaces/drm/aidl/Android.bp
 cc_defaults {
     name: "android.hardware.drm-media_drm-ndk-shared",
     shared_libs: ["android.hardware.drm-V2-ndk"],
+}
+
+cc_defaults {
+    name: "android.hardware.drm-media_drm-ndk-v3-shared",
+    shared_libs: ["android.hardware.drm-V3-ndk"],
 }
 ```
 
@@ -2321,13 +2365,14 @@ if (mPlugin->getInterfaceVersion(&version).isOk() && version < 2) {
 Before it reaches the plugin, `CryptoHalAidl::getKeyHandle()` runs the same subsample and
 buffer-bounds validation as `decrypt()` does. It uses `__builtin_add_overflow` to reject
 integer-overflowing subsample sizes and to confirm that the sample fits inside the source
-buffer. It then forwards a 16-byte key ID and the cipher mode to the plugin and copies out the
+buffer. It takes a local `std::shared_ptr` copy (`plugin = mPlugin`) under `mLock` before
+releasing the lock. It then forwards the 16-byte key ID and cipher mode and copies out the
 opaque handle:
 
 ```cpp
 // Source: frameworks/av/drm/libmediadrm/CryptoHalAidl.cpp
 KeyHandleResult result;
-::ndk::ScopedAStatus statusAidl = mPlugin->getKeyHandle(keyIdAidl, aMode, &result);
+::ndk::ScopedAStatus statusAidl = plugin->getKeyHandle(keyIdAidl, aMode, &result);
 status_t err = statusAidlToDrmStatus(statusAidl);
 if (err != OK) { /* log and return */ }
 keyHandle = toVector(result.keyHandle);
@@ -2404,9 +2449,174 @@ stacks (Widevine L1 class hardware). It is not a new requirement for every plugi
 
 ---
 
-## 42.9 Try It: DRM Experimentation Exercises
+## 42.9 Android 17 QPR2 DRM Updates
 
-### 42.9.1 Exercise 1: Query Supported DRM Schemes
+Android 17 QPR2 (`android17-qpr2-release`, SDK `37.2`) extends the DRM stack in three areas.
+First, it adds an unfrozen V3 direct data-plane decryption HAL (`IDecrypt` and
+`IDecryptFactory`) with a ClearKey reference service and VTS suite. Second, it refines
+Trusty TEE and virtual-machine Widevine integration around `HwBccService`, `IDice`, and
+`widevine-vm` build controls. Third, it fixes a `MediaDrm` leak in Remote Key Provisioning
+and hardens `CryptoHalAidl`.
+
+### 42.9.1 Direct Data-Plane Decryption HAL (`IDecrypt` and `IDecryptFactory`)
+
+In the classic DRM path (Section 42.3.4), `MediaCodec` sends every encrypted sample through
+`CryptoHal` to `ICryptoPlugin::decrypt()` in the CDM HAL process. To bypass the CDM
+process for high-frequency media frames, QPR2 adds a direct data-plane decryption contract
+under `hardware/interfaces/drm/aidl/`.
+
+Three new AIDL definitions form the V3 data-plane bypass:
+
+- **`IDecryptFactory`** (`hardware/interfaces/drm/aidl/android/hardware/drm/IDecryptFactory.aidl:32-75`):
+  Vendor data-plane services implement this factory. Its `getDecryptChannel()` method
+  (`line 44`) validates a session and mints an `IDecrypt` binder token bound to one key ID.
+
+- **`OpenDecryptChannelArgs`** (`hardware/interfaces/drm/aidl/android/hardware/drm/OpenDecryptChannelArgs.aidl:26-43`):
+  Carries `sessionId` and `keyId`. The AIDL Javadoc cites `ICryptoPlugin::openSession` or
+  `IDecryptFactory::openSession`, though `IDrmPlugin::openSession()` opens DRM sessions and
+  `ICryptoPlugin` receives them via `setMediaDrmSession()`. It also holds optional `secure` and
+  `defaultMode` hints for accelerator warmup, while `DecryptArgs` stays authoritative per
+  frame.
+
+- **`IDecrypt`** (`hardware/interfaces/drm/aidl/android/hardware/drm/IDecrypt.aidl:34-53`):
+  Exposes `setSharedBufferBase(SharedBuffer)` (`line 41`) and `decrypt(DecryptArgs)`
+  (`line 52`). Each `IDecrypt` instance is permanently bound to one `keyId` for its entire
+  lifetime.
+
+```
+// Source: hardware/interfaces/drm/aidl/android/hardware/drm/IDecryptFactory.aidl
+@VintfStability
+interface IDecryptFactory {
+    IDecrypt getDecryptChannel(in OpenDecryptChannelArgs args);
+    void initialize();
+    void terminate();
+    byte[] openSession();
+    void closeSession(in byte[] sessionId);
+}
+```
+
+#### Direct Data-Plane Decryption Channel Architecture
+
+```mermaid
+flowchart LR
+    CP["ICryptoPlugin / CDM Process"] -->|"OpenDecryptChannelArgs<br/>(sessionId, keyId)"| IDF["IDecryptFactory"]
+    IDF -->|"mints key-bound token"| ID["IDecrypt Channel"]
+    DATA["Media Data Plane"] -->|"setSharedBufferBase(SharedBuffer)"| ID
+    DATA -->|"decrypt(DecryptArgs)"| ID
+    ID -->|"rejects mismatched keyId or<br/>unregistered bufferId"| ERR["Status::ERROR_DRM_CANNOT_HANDLE<br/>or Status::BAD_VALUE"]
+```
+
+The `202704` compatibility matrix (`hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml:221-232`)
+declares `android.hardware.drm` versions `1-3` with `updatable-via-apex="true"`. It lists
+both `IDrmFactory` and `IDecryptFactory` using wildcard `<regex-instance>.*</regex-instance>`
+matching.
+
+Two boundary details reflect the interface's unfrozen status in QPR2. First,
+`frameworks/av/drm/libmediadrm/Android.bp:55` still uses the `V2-ndk` default, so
+`CryptoHalAidl` does not yet invoke `IDecryptFactory` directly. Second,
+`IDecryptFactory.aidl:38,62` mentions `ERROR_DRM_DECRYPT_UNIT_NOT_INITIALIZED` in Javadoc,
+while `Status.aidl` has not added that enum value yet.
+
+### 42.9.2 ClearKey `IDecryptFactory` Reference, VTS, and Performance Benchmarks
+
+AOSP includes a reference implementation of `IDecryptFactory` and `IDecrypt` in the
+ClearKey AIDL plugin (`frameworks/av/drm/mediadrm/plugins/clearkey/aidl/`):
+
+- **`DecryptFactory`** (`DecryptFactory.cpp:29-82`): Implements `initialize()`,
+  `terminate()`, `openSession()`, `closeSession()`, and `getDecryptChannel()`. It accepts
+  an empty `keyId` or a 16-byte `keyId`, looks up the session in `SessionLibrary`, and
+  returns a `Decrypt` binder backed by `CryptoPlugin`.
+
+- **`Decrypt`** (`Decrypt.cpp:25-45`): Stores `mBoundKeyId` at construction. It forwards
+  `setSharedBufferBase()` to `CryptoPlugin`, rejects any `in_args.keyId != mBoundKeyId`
+  with `Status::ERROR_DRM_CANNOT_HANDLE`, and rejects empty `subSamples` with
+  `Status::CANNOT_DECRYPT_ZERO_SUBSAMPLES`.
+
+- **Conditional registration and SELinux** (`Service.cpp:45-54`, `ServiceLazy.cpp:45-54`):
+  ClearKey registers `android.hardware.drm.IDecryptFactory/clearkey` only when
+  `AServiceManager_isDeclared()` returns true. Because
+  `android.hardware.drm-service.clearkey.xml:1-7` currently declares only
+  `IDrmFactory/clearkey`, `IDecryptFactory/clearkey` stays inactive unless declared in a
+  device manifest.
+
+- **Policy and fuzzing**: `system/sepolicy/private/service_contexts:60` labels
+  `android.hardware.drm.IDecryptFactory/clearkey` as `hal_drm_service`. A dedicated fuzzer
+  target (`decrypt_fuzzer.cpp:30-35`, `android.hardware.drm-service.clearkey.decrypt_fuzzer`)
+  exercises `DecryptFactory` via `fuzzService()`.
+
+The VTS suite adds `VtsAidlDrmDecryptChannelTargetTest`
+(`hardware/interfaces/drm/aidl/vts/Android.bp:86-111`,
+`VtsAidlDrmDecryptChannelTargetTest.cpp:400-731`). It links
+`android.hardware.drm-media_drm-ndk-v3-defaults`. To avoid linking `libandroid`, which would
+pull in `V2-ndk` transitively, the test creates shared memory inline with `memfd_create()`
+(`lines 41-52`). The tests verify lifetime key-ID binding, unregistered buffer rejection,
+out-of-bounds offset rejection, zero-subsample rejection, and channel survival after
+session close.
+
+For Widevine HAL tuning, `hardware/interfaces/drm/aidl/vts/performance/` (`README.md:5-67`)
+splits benchmarking into two tiers. Tier 1 (`drm_wv_hal_microbenchmark`) measures warm-path
+HAL calls with pinned CPU frequency and affinity. Tier 2 (`drm_wv_hal_local_benchmark`)
+measures cold start and streaming latency percentiles (`P50_us` through `P99_us`).
+
+### 42.9.3 Trusty TEE and Protected-VM Widevine Support
+
+Android 17 QPR2 keeps legacy Trusty attestation intact for Widevine OEMCrypto while moving
+KeyMint virtual-machine clients onto a new Binder interface:
+
+- **`HwBccService` retained alongside `IDice`**: Trusty adds `IDice`
+  (`trusty/user/base/interface/dice/aidl/android/trusty/dice/IDice.aidl:23-42`) with
+  `getDiceChain()` and `sign(data, aad)` over RPC Binder. `authmgr-fe` hosts `DiceService`
+  (`trusty/user/app/authmgr/authmgr-fe/src/dice_service.rs:28-64`) on port
+  `com.android.trusty.dice`, while keeping `HwBccService` on legacy TIPC port
+  `com.android.trusty.hwbcc` (`lib.rs:58-59, 178-198`).
+
+- **Widevine client identity**: `authmgr-fe` (`lib.rs:70-80`) includes `WV_UUID` in
+  `PVMDICE_ALLOWED_UUIDS`. That UUID matches `widevine_vm_uuid` in
+  `trusty/user/base/lib/hwbcc/srv/srv.c:79-84`, whereas `hwbcc` also allows `widevine_uuid`
+  (`srv.c:71-76, 89-92`). In `trusty/user/base/lib/pvmdice/src/lib.rs:60-61, 294-297`,
+  `WIDEVINE_UUID` maps to `component_name: "widevine"` with `rkp_vm_marker: true`.
+
+- **`widevine-vm` decrypt build support**: In `device/generic/trusty/qemu_trusty_base.mk:208-210`,
+  setting `ENABLE_WV_VM_DECRYPTION=false` sets the Soong config bool `trusty_system_vm` /
+  `enable_wv_vm_decryption` to `false` to turn off VM decryption.
+  `device/generic/trusty/sepolicy/system_ext/private/trusty_security_vm_launcher.te:12`
+  allows `trusty_security_vm_launcher` to register `accessor_trusty_widevine_comm_service`.
+  This matches the `trusty_widevine_vm` auth-token configuration in
+  `trusty/device/arm/generic-arm64/project/avf/qemu_pvmfw_rmem_token_test_generator.rs:38`.
+
+### 42.9.4 Provisioning and Framework Hardening
+
+Three targeted fixes in QPR2 harden Widevine provisioning and native crypto thread safety:
+
+- **RKPD `WidevineProvisioner` `MediaDrm` leak fix**
+  (`packages/modules/RemoteKeyProvisioning/app/src/com/android/rkpdapp/provisioner/WidevineProvisioner.java:134-188`):
+  Previously, `provisionWidevine()` created a `MediaDrm(WIDEVINE_UUID)` instance without
+  closing it, leaking native HAL resources across retries. QPR2 wraps `MediaDrm` in a
+  `try (MediaDrm drm = new MediaDrm(WIDEVINE_UUID))` block (`line 155`), matching
+  `isWidevineProvisioningNeeded()` (`line 135`).
+
+    `WidevineProvisioner` also sends the signed request inside a JSON POST body
+    (`{"signedRequest": "..."}` via `packageSignedRequestJson()`, `lines 202-237`) using
+    fixed-length streaming. It supports both `BootCertificateChain` and `Sigma`
+    (`Flags.enableWidevineMultipleRoundTrips()`).
+
+- **`CryptoHalAidl` plugin reference locking**
+  (`frameworks/av/drm/libmediadrm/CryptoHalAidl.cpp:297-385, 387-463`):
+  Both `decrypt()` and `getKeyHandle()` now take a local `std::shared_ptr` copy
+  (`plugin = mPlugin`) inside a scoped `Mutex::Autolock` block before releasing `mLock`.
+  This prevents `destroyPlugin()` from resetting `mPlugin` while a Binder call is in
+  flight.
+
+- **`MediaDrm` flags** (`frameworks/base/media/java/android/media/flags/mediadrm.aconfig:4-16`):
+  `deprecate_platform_mediadrm_securestop_apis` is enabled in `cp2a` (Section 42.2.10),
+  while `enable_multiple_binder_threads_for_drm_hal` is declared for future DRM HAL
+  threading work.
+
+---
+
+## 42.10 Try It: DRM Experimentation Exercises
+
+### 42.10.1 Exercise 1: Query Supported DRM Schemes
 
 Write a simple Android application that queries which DRM schemes are available on the
 device:
@@ -2457,7 +2667,7 @@ public class DrmSchemeQuery {
 - The security level check reveals whether the device has L1 (hardware TEE) support.
 - `getSupportedCryptoSchemes()` returns all registered HAL factory UUIDs.
 
-### 42.9.2 Exercise 2: ClearKey Playback with ExoPlayer
+### 42.10.2 Exercise 2: ClearKey Playback with ExoPlayer
 
 Use ExoPlayer (now part of AndroidX Media3) to play ClearKey-encrypted DASH content:
 
@@ -2509,7 +2719,7 @@ public class ClearKeyPlayback {
 }
 ```
 
-### 42.9.3 Exercise 3: Inspect DRM Properties
+### 42.10.3 Exercise 3: Inspect DRM Properties
 
 Open a DRM session and query plugin properties:
 
@@ -2563,7 +2773,7 @@ public class DrmPropertyInspector {
 }
 ```
 
-### 42.9.4 Exercise 4: Examine HAL Interfaces with dumpsys
+### 42.10.4 Exercise 4: Examine HAL Interfaces with dumpsys
 
 Use `adb shell` to inspect the running DRM HAL:
 
@@ -2584,7 +2794,7 @@ adb shell lshal | grep drm
 adb shell dumpsys drm.drmManager
 ```
 
-### 42.9.5 Exercise 5: Trace DRM Operations
+### 42.10.5 Exercise 5: Trace DRM Operations
 
 Use `atrace` and `systrace` to observe DRM operations during playback:
 
@@ -2602,7 +2812,7 @@ adb logcat -s DrmHal:V DrmHalAidl:V CryptoHalAidl:V \
     DrmSessionManager:V DrmMetricsLogger:V
 ```
 
-### 42.9.6 Exercise 6: Build ClearKey from Source
+### 42.10.6 Exercise 6: Build ClearKey from Source
 
 Build the ClearKey HAL plugin from the AOSP source:
 
@@ -2627,7 +2837,7 @@ adb push $ANDROID_PRODUCT_OUT/data/nativetest64/VtsAidlHalDrmTargetTest/VtsAidlH
 adb shell /data/local/tmp/VtsAidlHalDrmTargetTest --gtest_filter='*clearkey*'
 ```
 
-### 42.9.7 Exercise 7: Monitor DRM Session Lifecycle
+### 42.10.7 Exercise 7: Monitor DRM Session Lifecycle
 
 Write a listener-based monitor that tracks all DRM events:
 
@@ -2691,7 +2901,7 @@ public class DrmSessionMonitor {
 }
 ```
 
-### 42.9.8 Exercise 8: Inspect ClearKey Source Code
+### 42.10.8 Exercise 8: Inspect ClearKey Source Code
 
 Trace the complete ClearKey key-request/response flow through the source:
 
@@ -2756,6 +2966,11 @@ demands of content protection, device diversity, and application simplicity.
    plugin metrics, log messages) provides diagnostic visibility without compromising
    content security.
 
+6. **Direct data-plane decryption and VM isolation**: Android 17 QPR2 adds the unfrozen V3
+   `IDecryptFactory` and `IDecrypt` interfaces. These channels bypass the CDM process for
+   media frames. It also retains Trusty `HwBccService` for Widevine OEMCrypto compatibility
+   alongside `IDice` and adds `widevine-vm` decryption build controls.
+
 **Key source files for further exploration:**
 
 | Component | Path |
@@ -2771,11 +2986,20 @@ demands of content protection, device diversity, and application simplicity.
 | IDrmFactory AIDL | `hardware/interfaces/drm/aidl/android/hardware/drm/IDrmFactory.aidl` |
 | IDrmPlugin AIDL | `hardware/interfaces/drm/aidl/android/hardware/drm/IDrmPlugin.aidl` |
 | ICryptoPlugin AIDL | `hardware/interfaces/drm/aidl/android/hardware/drm/ICryptoPlugin.aidl` |
+| IDecryptFactory AIDL | `hardware/interfaces/drm/aidl/android/hardware/drm/IDecryptFactory.aidl` |
+| IDecrypt AIDL | `hardware/interfaces/drm/aidl/android/hardware/drm/IDecrypt.aidl` |
+| OpenDecryptChannelArgs AIDL | `hardware/interfaces/drm/aidl/android/hardware/drm/OpenDecryptChannelArgs.aidl` |
 | SecurityLevel AIDL | `hardware/interfaces/drm/aidl/android/hardware/drm/SecurityLevel.aidl` |
 | Status AIDL | `hardware/interfaces/drm/aidl/android/hardware/drm/Status.aidl` |
 | ClearKey Factory | `frameworks/av/drm/mediadrm/plugins/clearkey/aidl/DrmFactory.cpp` |
 | ClearKey DrmPlugin | `frameworks/av/drm/mediadrm/plugins/clearkey/aidl/DrmPlugin.cpp` |
 | ClearKey CryptoPlugin | `frameworks/av/drm/mediadrm/plugins/clearkey/aidl/CryptoPlugin.cpp` |
+| ClearKey DecryptFactory | `frameworks/av/drm/mediadrm/plugins/clearkey/aidl/DecryptFactory.cpp` |
+| ClearKey Decrypt | `frameworks/av/drm/mediadrm/plugins/clearkey/aidl/Decrypt.cpp` |
 | ClearKey AES-CTR | `frameworks/av/drm/mediadrm/plugins/clearkey/common/AesCtrDecryptor.cpp` |
 | ClearKey UUID | `frameworks/av/drm/mediadrm/plugins/clearkey/common/ClearKeyUUID.cpp` |
 | VTS Tests | `hardware/interfaces/drm/aidl/vts/drm_hal_test.cpp` |
+| VTS Decrypt Channel Tests | `hardware/interfaces/drm/aidl/vts/VtsAidlDrmDecryptChannelTargetTest.cpp` |
+| Trusty AuthMgr-FE (HwBcc + IDice) | `trusty/user/app/authmgr/authmgr-fe/src/lib.rs` |
+| Trusty IDice AIDL | `trusty/user/base/interface/dice/aidl/android/trusty/dice/IDice.aidl` |
+| RKPD WidevineProvisioner | `packages/modules/RemoteKeyProvisioning/app/src/com/android/rkpdapp/provisioner/WidevineProvisioner.java` |

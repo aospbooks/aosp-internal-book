@@ -451,6 +451,8 @@ packages/modules/Telephony/
     apex/          -- Telephony APEX definition
     framework/     -- Module framework code
     libs/          -- Shared libraries
+    ons/           -- Opportunistic Network Service (ONS) library and framework APIs
+    telecom/       -- Mainline Telecom framework and service artifacts
     flags/         -- Feature flags
     tests/         -- Module tests
 ```
@@ -459,7 +461,11 @@ This allows Google to deliver telephony updates via the Play Store without a
 full OS upgrade.  The APEX module itself is named `com.android.telephonycore`
 (its bootclasspath and systemserverclasspath fragments carry
 `com.android.telephony-*` names), packaging framework components and
-optionally the telephony service.
+optionally the telephony service.  In Android 17 QPR2, `com.android.telephonycore`
+also packages `ons-lib.jar` (`packages/modules/Telephony/ons/`).  In addition,
+`framework-telecom` bumps `min_sdk_version` from `36` to `37` when
+`RELEASE_TELECOM_MAINLINE_MODULE` is enabled
+(`packages/modules/Telephony/telecom/framework/Android.bp:198-201`).
 
 ### 36.1.11 Security Considerations
 
@@ -482,9 +488,10 @@ New in recent Android versions, the telephony stack adds cellular security
 transparency features:
 
 ```java
-// frameworks/opt/telephony/src/java/com/android/internal/telephony/Phone.java
+// frameworks/opt/telephony/src/java/com/android/internal/telephony/Phone.java:270-274
 protected static final int EVENT_CELL_IDENTIFIER_DISCLOSURE  = 72;
 protected static final int EVENT_SECURITY_ALGORITHM_UPDATE   = 74;
+protected static final int EVENT_NETWORK_SECURITY_EVENTS     = 76;
 ```
 
 These notify users when null ciphers are used or when IMSI catchers are
@@ -495,6 +502,38 @@ frameworks/opt/telephony/src/java/com/android/internal/telephony/security/Cellul
 frameworks/opt/telephony/src/java/com/android/internal/telephony/security/NullCipherNotifier.java
 frameworks/opt/telephony/src/java/com/android/internal/telephony/security/CellularNetworkSecuritySafetySource.java
 ```
+
+Android 17 QPR2 extends Mobile Radio Ciphering Transparency across modem
+startup and telemetry callbacks.  When the radio becomes available,
+`GsmCdmaPhone.handleRadioAvailable()` invokes `handleNullCipherEnabledChange()`,
+`handleIdentifierDisclosureNotificationPreferenceChange()`, and
+`handleNullCipherNotificationPreferenceChanged()`
+(`GsmCdmaPhone.java:2803-2813`).
+
+Under `com.android.internal.telephony.flags.key_enable_cellular_security_api`
+(enabled in `android17-qpr2-release`), `GsmCdmaPhone` forces modem reporting on.
+It sends `setCellularIdentifierTransparencyEnabled(true, ...)` and
+`setSecurityAlgorithmsUpdatedEnabled(true, ...)` even when user notifications
+are disabled (`GsmCdmaPhone.java:4557-4580`).  This keeps `SecurityAlgorithmUpdate`
+(`SECURITY_LEVEL_SECURE`, `SECURITY_LEVEL_INSECURE`, `SECURITY_LEVEL_LEGACY`) and
+`CellularIdentifierDisclosure` timestamps flowing to `TelephonyCallback` listeners.
+
+Separately, `NetworkSecurityEvent`
+(`frameworks/base/telephony/java/android/telephony/NetworkSecurityEvent.java:40-41`)
+and `TelephonyCallback.NetworkSecurityEventsListener`
+(`frameworks/base/core/java/android/telephony/TelephonyCallback.java:1856-1864`)
+surface modem security alerts behind `network_security_event_indications`.  For SMS, `sms_network_security_events` (enabled in `android17-qpr2-release`)
+controls `EXTRA_NETWORK_SECURITY_EVENT` (`TelephonyManager.java:16027-16036`)
+and `ACTION_SMS_NETWORK_SECURITY_EVENT_RECEIVED`
+(`frameworks/base/core/java/android/provider/Telephony.java:1540-1541`,
+`Telephony.Sms.Intents`), which `InboundSmsHandler` dispatches in
+`frameworks/opt/telephony/src/java/com/android/internal/telephony/InboundSmsHandler.java:1998-2006`.
+`InboundSmsHandler` also grants that extra to a default SMS app holding
+`RECEIVE_RADIO_NETWORK_SECURITY_EVENT` (`InboundSmsHandler.java:2008-2025`).
+It strips that extra before `SMS_RECEIVED_ACTION`, leaving `EXTRA_NETWORK_SECURITY_EVENT_ALERT_CATEGORY` on
+both `SMS_DELIVER_ACTION` and `SMS_RECEIVED_ACTION`
+(`InboundSmsHandler.java:2026-2028`, `2287-2288`;
+`TelephonyManager.java:16038-16046`).
 
 ---
 
@@ -1801,6 +1840,22 @@ The `sentIntent` receives one of these result codes:
 | `RESULT_ERROR_SHORT_CODE_NOT_ALLOWED` | Premium SMS blocked |
 | `RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED` | Premium SMS permanently blocked |
 
+### 36.4.12 mmssms.db Storage and SQLite WAL
+
+Incoming and outgoing SMS/MMS records persist in `mmssms.db`, managed by
+`MmsSmsDatabaseHelper` in `TelephonyProvider`
+(`packages/providers/TelephonyProvider/src/com/android/providers/telephony/MmsSmsDatabaseHelper.java:415-424`).
+To reduce `SQLITE_BUSY` lock contention when reads overlap with write transactions,
+Android 17 QPR2 adds SQLite Write-Ahead Logging (WAL) support.
+
+`MmsSmsDatabaseHelper` calls `setWriteAheadLoggingEnabled(enableWalForMmsSmsDb())`
+inside its constructor (`MmsSmsDatabaseHelper.java:423`).  It also sets
+`setIdleConnectionTimeout(IDLE_CONNECTION_TIMEOUT_MS)` to close idle connections
+after 30 seconds.  The WAL behavior is gated by
+`com.android.providers.telephony.flags.enable_wal_for_mms_sms_db`
+(`packages/providers/TelephonyProvider/telephonyprovider_flags.aconfig:4-12`), which
+is off by default in `android17-qpr2-release` and enabled in `trunk_staging`.
+
 ---
 
 ## 36.5 IMS (IP Multimedia Subsystem)
@@ -2392,6 +2447,26 @@ public static final int CARRIER_PRIVILEGE_STATUS_RULES_NOT_LOADED = -1;
 public static final int CARRIER_PRIVILEGE_STATUS_ERROR_LOADING_RULES = -2;
 ```
 
+Android 17 QPR2 also introduces segmented carrier privileges behind the exported
+`com.android.internal.telephony.flags.carrier_privilege_segmentation` flag
+(`frameworks/opt/telephony/flags/carrier.aconfig:38-44`).  Instead of granting
+all-or-nothing access, `CarrierPrivilegeAccessRule` pairs a `UiccAccessRule`
+with allowed privilege segments
+(`frameworks/base/telephony/java/android/telephony/CarrierPrivilegeAccessRule.java:430-450`).
+
+`CarrierPrivilegesProvider`
+(`packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierPrivilegesProvider.java:52-361`)
+loads `carrier_privileges.pb` into the `carrierPrivileges.db` SQLite database and
+serves rows at `content://carrier_privileges/all`.  When segmentation is enabled,
+`CarrierPrivilegesTracker` queries that provider (`CarrierPrivilegesTracker.java:684-784`)
+and backs `@SystemApi` methods `hasCarrierPrivilegesForSegment(int)` and
+`checkCarrierPrivilegesForPackage(String, int)` (`TelephonyManager.java:10302-10305`,
+`10582-10584`).  `CarrierPrivilegesInstallReceiver`
+(`frameworks/base/services/core/java/com/android/server/updates/CarrierPrivilegesInstallReceiver.java:26-38`)
+stages OTA protobuf installation, though `carrier_privilege_segmentation`
+remains disabled by default in both `android17-qpr2-release` and
+`trunk_staging`.
+
 ### 36.6.10 CarrierService Dynamic Configuration
 
 A carrier-privileged app can implement `CarrierService` to dynamically provide
@@ -2702,6 +2777,22 @@ sends `sendUssd()` through RIL -> IRadioVoice.sendUssd() -> modem sends to
 network. The response arrives as an unsolicited indication and is displayed to
 the user.
 
+To block silent call-forwarding fraud, Android 17 QPR2 restricts call-forwarding
+requests sent via `TelephonyManager.sendUssdRequest()`.  Under
+`com.android.internal.telephony.flags.restrict_send_ussd_request`
+(`frameworks/opt/telephony/flags/calling.aconfig:210-219`, enabled in
+`android17-qpr2-release`), `PhoneInterfaceManager.handleUssdRequest()` calls
+`shouldRestrictCallForwardingUssd()` before dispatching to the modem
+(`packages/services/Telephony/src/com/android/phone/PhoneInterfaceManager.java:3408-3463`).
+
+Deactivation, interrogation, and erasure actions remain allowed for any caller.
+Activation or registration requests fail with `TelephonyManager.USSD_ERROR_NOT_ALLOWED`
+(`-3`, `TelephonyManager.java:1399-1400`) for unprivileged callers.  Only carrier-privileged
+apps, system apps, `ROLE_CALL_SCREENING` or `ROLE_DEVICE_POLICY_MANAGEMENT` holders,
+and apps on fully managed devices may send them.  Default dialers are intentionally
+excluded because dialers should place USSD codes via `TelecomManager.placeCall()`
+instead (`PhoneInterfaceManager.java:3405-3407`).
+
 ### 36.7.10 DTMF Tones
 
 During an active call, DTMF (Dual-Tone Multi-Frequency) tones are sent through:
@@ -2794,6 +2885,49 @@ Telecom broadcasts `ACTION_VOIP_CALL_LOG_PREFERENCE` to the affected app with th
 new state in `EXTRA_VOIP_CALL_LOG_PREFERENCE_STATUS`. The app re-reads the
 preference and stops or resumes contributing entries accordingly. All three are
 gated by `FLAG_INTEGRATED_CALL_LOGS_STAGE2`.
+
+### 36.7.13 Telecom Updates in Android 17 QPR2
+
+Android 17 QPR2 (`android17-qpr2-release`) refines Telecom audio routing,
+call screening, telemetry, and Mainline packaging:
+
+- **`CallAudioRouteController` lifecycle and per-call sessions:** `CallAudioManager`
+  links `AudioModeSession` setup and teardown in `CallAudioRouteController` to
+  `ON_CALL_ADDED`, `ON_CALL_REMOVED`, and `onExternalCallChanged()`
+  (`packages/services/Telecomm/src/com/android/server/telecom/CallAudioManager.java:153-161`,
+  `323-335`; `CallAudioRouteController.java:664-685`, `876-897`).  Both
+  `call_audio_route_rf` and `session_per_call` are enabled in
+  `android17-qpr2-release`.
+- **External tethered calling:** `Connection.PROPERTY_IS_TETHERED_CALL` and
+  `Call.Details.PROPERTY_IS_TETHERED_CALL`
+  (`frameworks/base/telecomm/framework/java/android/telecom/Call.java:813`,
+  `packages/modules/Telephony/telecom/framework/api/current.txt:178`) ship behind
+  `android.telecom.flags.support_tethered_call_property`
+  (`packages/modules/Telephony/telecom/flags/module_flags.aconfig:162-171`,
+  enabled in `android17-qpr2-release`).  When `Call.isExternalTetheredCall()`
+  returns true
+  (`packages/services/Telecomm/src/com/android/server/telecom/Call.java:2357-2359`),
+  `CallAudioManager` skips `ON_CALL_ADDED` physical routing.  `CallAudioModeStateMachine` bypasses `MODE_IN_CALL` and
+  `MODE_IN_COMMUNICATION` and instead calls `setMode(AudioManager.MODE_NORMAL)`
+  to clear any prior `MODE_RINGTONE` (`CallAudioModeStateMachine.java:642-649`,
+  `748-754`).  When `call_audio_route_rf` is active (`630-632`, `738-740`), it
+  skips `AudioManager.requestAudioFocus(CALL)` and sets
+  `CallAudioRouteController.ACTIVE_FOCUS` (`650`, `755`).
+- **OEM call screening hook:** `OemCallScreeningSettings`
+  (`packages/services/Telecomm/src/com/android/server/telecom/OemCallScreeningSettings.java:31-100`)
+  stores the user preference for OEM call screening and notifies callbacks via
+  `TelecomServiceImpl` (`TelecomServiceImpl.java:3591-3674`).  `CallsManager`
+  checks `isOemCallScreeningServiceEnabled()` during incoming call filtering
+  (`CallsManager.java:1156-1165`) when `android.telecom.flags.oem_call_screening_hook`
+  is enabled (disabled by default in `android17-qpr2-release`).
+- **`CallSessionMetrics` and SDK floor bump:** `CallSessionMetrics`
+  (`packages/services/Telecomm/src/com/android/server/telecom/metrics/CallSessionMetrics.java:24-100`)
+  and `CallSessionStats` (`CallSessionStats.java:46-179`) instrument the
+  `CALL_SESSION` pulled atom.  They record setup failure causes, filtering
+  results, missed reasons, and initial or final audio routes.  In the Mainline
+  module, `framework-telecom` bumps `min_sdk_version` to `37` when
+  `RELEASE_TELECOM_MAINLINE_MODULE` is `true`
+  (`packages/modules/Telephony/telecom/framework/Android.bp:198-201`).
 
 ---
 
@@ -4278,8 +4412,8 @@ graph TD
 
 ### 36.11.2 SatelliteController -- the Central Coordinator
 
-`SatelliteController` is the brain of the stack and, at roughly twelve thousand
-lines, the largest single class in the telephony module
+`SatelliteController` is the brain of the stack and the largest single class in
+the telephony module
 (`frameworks/opt/telephony/src/java/com/android/internal/telephony/satellite/SatelliteController.java`).
 It is a singleton `Handler` that owns the other satellite objects and arbitrates
 every enable/disable request:
@@ -4445,6 +4579,45 @@ adds a richer metrics surface (`ControllerMetricsStats`,
 `CarrierRoamingSatelliteSessionStats`, separate Rx/Tx data-usage metrics) under
 `frameworks/opt/telephony/src/java/com/android/internal/telephony/satellite/metrics/`.
 
+### 36.11.8 Android 17 QPR2 Satellite Additions: Auto-Mode, PurchaseCapable, and Data Saver
+
+Android 17 QPR2 extends carrier-roaming satellite orchestration and entitlement:
+
+- **`AutoModeConnectionController` (flag-gated):** Added behind
+  `com.android.internal.telephony.flags.satellite_upsell_26q4`
+  (`frameworks/opt/telephony/flags/satellite.aconfig:263-272`, off by default in
+  `android17-qpr2-release` and enabled in `trunk_staging`), this singleton `Handler`
+  is created by `SatelliteController` (`SatelliteController.java:1143-1144`).
+  Its constructor pre-populates per-subscription attach state from the modem
+  (`AutoModeConnectionController.java:91-98`), and `setupSatelliteConnection()`
+  configures satellite PLMNs and `SatelliteNetworkInfo` (`489-609`) before
+  scheduling prioritized network scans (`EVENT_SET_PRIORITIZED_NETWORK_SCAN_DONE`).
+  If carrier enablement returns `SATELLITE_RESULT_REQUEST_NOT_SUPPORTED` and
+  `SatelliteController.isSatelliteNetworkAttachControlledWithFplmn(subId)` is
+  true (`279-282`), it falls back to SIM `EF_FPLMN` updates
+  (`addOrRemoveSatellitePlmnFromSimFplmn`).
+- **TS.43 `PurchaseCapable` tracking:** `SatelliteEntitlementResponse`
+  (`packages/services/Telephony/src/com/android/phone/satellite/entitlement/SatelliteEntitlementResponse.java:64`,
+  `140-141`) parses `"PurchaseCapable"` per PLMN into `SatelliteNetworkInfo.mPurchaseCapable`
+  (`SatelliteNetworkInfo.java:41-50`).  `SatelliteController` populates
+  `mEntitlementPlmnPurchaseCapableMapPerCarrier` (`SatelliteController.java:846`,
+  `5620`).  However, `SatelliteController.getPurchaseCapablePlmns()` (`2954-2957`)
+  is still an unimplemented stub returning an empty list.  As a result, the upsell
+  scan lookup in `SatelliteNetworkScanHelper.buildNetworkRequestForUpsellScan()`
+  (`SatelliteNetworkScanHelper.java:54-60`) and `UpsellNotificationController`
+  is still scaffolded and non-functional in `android17-qpr2-release`.
+- **`getAllSatellitePlmns()` and Satellite Data Saver:** `SatelliteManager.getAllSatellitePlmns()`
+  (`SatelliteManager.java:3622-3638`, gated by `satellite_26q4_apis`, enabled in
+  `android17-qpr2-release`) returns all known satellite PLMNs through
+  `PhoneInterfaceManager.getAllSatellitePlmns()` (`PhoneInterfaceManager.java:12936-12945`).
+  For data usage control, `CarrierConfigManager` adds
+  `KEY_ENABLE_DATA_SAVER_ON_SATELLITE_BOOL`, `KEY_OVERRIDE_SATELLITE_AS_UNCONSTRAINED_BOOL`,
+  and `KEY_ALLOW_USER_DATASAVER_TOGGLE_ON_SATELLITE_BOOL` under
+  `satellite_data_saver_mode` (`CarrierConfigManager.java:10815-10855`, off in
+  `android17-qpr2-release`), while `satellite_data_saver_mode_apis`
+  (`frameworks/opt/telephony/flags/satellite.aconfig:321-329`) reserves future
+  Data Saver APIs.
+
 ---
 
 ## 36.12 The ImsStack Module -- AOSP's Reference IMS Implementation
@@ -4592,6 +4765,43 @@ a proprietary blob. A carrier override can still point `ImsResolver` at a vendor
 implementation. The separate `ImsMedia` service, covered in §36.9, still handles
 the IMS *media* plane (RTP/RTCP). `ImsStack` requests it through the
 `USE_IMSMEDIA` permission and the enabler's media package.
+
+### 36.12.6 IMS Diagnostics Framework and PII Masking
+
+Android 17 QPR2 adds a hidden diagnostics subsystem inside `packages/modules/ImsStack`.
+Privileged system tools can inspect SIP, call-state, and registration events
+without exposing raw subscriber PII.  The client entry point is
+`ImsStackDiagnosticsManager`
+(`packages/modules/ImsStack/framework/src/android/telephony/ims/diagnostics/ImsStackDiagnosticsManager.java:48-53`),
+which binds `ImsDiagnosticService` (`com.android.imsstack.diagnostics.ImsDiagnosticService`,
+`packages/modules/ImsStack/java/src/com/android/imsstack/diagnostics/ImsDiagnosticService.java:33`)
+over `IImsDiagnosticService`.  `packages/modules/ImsStack/java/AndroidManifest.xml:142-151`
+guards the service with the `signatureOrSystem` permission
+`com.android.imsstack.permission.IMS`.
+
+Inside `com.android.imsstack`, `ImsMetricsLogger`
+(`packages/modules/ImsStack/java/src/com/android/imsstack/metrics/ImsMetricsLogger.java:46-117`)
+forwards `ImsCallDiagnosticsInfo`, `ImsRegistrationDiagnosticsInfo`, and
+`ImsSipDiagnosticsInfo` events to `ImsDiagnosticService`.  Before calling
+`notifySipEvent()`, `ImsMetricsLogger.logSipMessage()` invokes
+`SipMessageProcessor.processSipMessage()`
+(`packages/modules/ImsStack/java/src/com/android/imsstack/diagnostics/util/SipMessageProcessor.java:103-141`).
+That helper runs a **Parse-Then-Mask** pipeline backed by `SipPiiMasker`
+(`SipPiiMasker.java:28-117`) and returns `ImsSipDiagnosticsInfo`.  It splits the
+SIP start line, headers, and SDP or non-SDP body first.  Then it masks URIs,
+IPv4/IPv6/MAC addresses, Call-IDs, IMSI/IMEI/location headers, and SDP
+`c=`/`o=`/`e=`/`p=` lines.
+
+#### Parse-Then-Mask IMS diagnostics pipeline
+
+```mermaid
+flowchart LR
+    IML["ImsMetricsLogger"] -->|"raw SIP"| SMP["SipMessageProcessor<br/>(parse start line, headers, body)"]
+    SMP -->|"header & SDP rules"| SPM["SipPiiMasker<br/>(redact URIs, IPs, Call-ID, IMSI/IMEI)"]
+    SMP -->|"ImsSipDiagnosticsInfo"| IML
+    IML -->|"notifySipEvent()"| IDS["ImsDiagnosticService<br/>(IImsDiagnosticService)"]
+    IDS -->|"com.android.imsstack.permission.IMS"| MGR["ImsStackDiagnosticsManager<br/>(privileged client)"]
+```
 
 ---
 
@@ -4802,30 +5012,38 @@ A Wi-Fi-calling activation path under
 connectivity check. That check has to succeed before IWLAN can be offered as a
 voice transport.
 
-### 36.14.3 AlternativeNetworkAccess -- the Opportunistic Network Service (ONS)
+### 36.14.3 Opportunistic Network Service (ONS) -- Mainline Migration
 
-`packages/services/AlternativeNetworkAccess` is the Opportunistic Network
-Service (ONS), package `com.android.ons`. Its job is the eSIM/multi-SIM
-"opportunistic data" feature. The feature scans for, selects, and activates a
-secondary (opportunistic) subscription. This subscription carries data in areas
-served by a partner network, for example a CBRS profile. The feature does not
-disturb the user's primary SIM for voice.
+The Opportunistic Network Service (ONS) manages eSIM and multi-SIM opportunistic
+data, such as CBRS partner profiles, without disturbing the primary voice SIM.
+In Android 17 QPR2, ONS moves out of the standalone platform app
+(`packages/services/AlternativeNetworkAccess`) into the `com.android.telephonycore`
+Mainline APEX under `packages/modules/Telephony/ons/`.
 
-`OpportunisticNetworkService` is the bound service. Its javadoc states it "scans
-network and matches the results with opportunistic subscriptions … to provide
-user opportunistic data in areas with corresponding networks"
-(`packages/services/AlternativeNetworkAccess/src/com/android/ons/OpportunisticNetworkService.java`).
+The Mainline module packages `ons-lib` (`packages/modules/Telephony/ons/Android.bp:34-63`),
+which hosts `com.android.internal.telephony.ons.OpportunisticNetworkService`,
+`ONSNetworkScanCtlr`, `ONSProfileSelector`, `ONSConfigInput`, and `OnsMetricsStats`.
+(`ONSAutoBoot.java` in that directory is an empty stub file.)  Unlike the legacy
+`packages/services/AlternativeNetworkAccess` service started by `ONSAutoBoot`,
+Mainline ONS starts through `TelephonyServicesInitializer.initialize(Context)`
+during phone process startup
+(`packages/modules/Telephony/framework/java/android/telephony/TelephonyServicesInitializer.java:77-117`,
+`142-148`).  It checks `Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2`
+and `com.android.internal.telephony.flags.use_ons_mainline` (enabled in
+`android17-qpr2-release`).  When active, it loads
+`/apex/com.android.telephonycore/javalib/ons-lib.jar` via `PathClassLoader` and
+invokes `OpportunisticNetworkService.initialize(Context)`.
 
-The work splits across three helpers. `ONSNetworkScanCtlr` runs the network
-scans and reports availability. `ONSProfileSelector` matches scan results to
-candidate opportunistic profiles and picks one. `ONSProfileActivator` makes sure
-the chosen CBRS/eSIM profile is downloaded, activated, and grouped when an
-opportunistic-data pSIM is inserted
-(`packages/services/AlternativeNetworkAccess/src/com/android/ons/ONSNetworkScanCtlr.java`,
-`ONSProfileSelector.java`, `ONSProfileActivator.java`). Opportunistic
-subscription selection ties back into the data switching covered in §36.8.15.
-Once ONS activates a profile, `PhoneSwitcher` / `AutoDataSwitchController` can
-route data over it.
+When `com.android.telephony.flags.enable_ons_mainline_api` (also enabled in
+`android17-qpr2-release`) is set, `TelephonyServicesInitializer.registerServiceWrappers()`
+registers `Context.TELEPHONY_ONS_SERVICE` backed by `OpportunisticNetworkManager`
+(`packages/modules/Telephony/ons/framework/java/android/telephony/OpportunisticNetworkManager.java:46-49`).
+In the legacy `packages/services/AlternativeNetworkAccess` tree, `ONSAutoBoot`
+(`ONSAutoBoot.java:38-41`), `ONSProfileResultReceiver`
+(`ONSProfileResultReceiver.java:43-46`), and `OpportunisticNetworkService`
+(`OpportunisticNetworkService.java:561-589`) exit early whenever
+`Flags.useOnsMainline()` is true.  `ONSProfileDownloader` and
+`ONSProfileActivator` are removed from the ONS codebases.
 
 ### 36.14.4 CellBroadcastReceiver -- the Emergency-Alert App
 
@@ -4856,6 +5074,28 @@ The alert categories it renders are the regulated emergency standards. These are
 CMAS (Commercial Mobile Alert System: presidential, imminent-threat, and AMBER
 alerts) and ETWS (Earthquake and Tsunami Warning System). The type constants and
 strings are resolved in `CellBroadcastResources.java`.
+
+Android 17 QPR2 adds two capabilities to `CellBroadcastReceiver`:
+
+- **Dynamic regional configuration (`DynamicConfigManager`):** This feature sits
+  behind `com.android.cellbroadcastreceiver.flags.enable_dynamic_config_update`
+  (`packages/apps/CellBroadcastReceiver/flags/cellbroadcastreceiver_flags.aconfig:24-29`).
+  The flag is off by default in `android17-qpr2-release` and enabled in
+  `trunk_staging`.  `DynamicConfigManager.getConfigProviderPackage()`
+  (`packages/apps/CellBroadcastReceiver/src/com/android/cellbroadcastreceiver/DynamicConfigManager.java:613-660`)
+  queries `PackageManager.MATCH_SYSTEM_ONLY` for `ACTION_CB_DYNAMIC_CONFIG_REQUEST`
+  to resolve a single system `BroadcastReceiver` package for config updates.
+  `DynamicConfigManager` caches regional protobuf overrides
+  (`cellbroadcast_dynamic_config.pb`) in `DynamicConfigCache` and validates live
+  updates delivered to `CellBroadcastConfigReceiver` via
+  `ACTION_UPDATE_CELLBROADCAST_CONFIG` (`DynamicConfigManager.java:67-172`,
+  `570-611`).
+- **Server-based WEA alert translation:** `CellBroadcastTranslateManager`
+  (`CellBroadcastTranslateManager.java:68-123`, `835-848`, `957-980`) adds
+  intent-based server translation alongside on-device `TranslationManager` and
+  `TextClassifier` support.  It dispatches `ACTION_CB_TRANSLATION_REQUEST` with
+  `EXTRA_TRANSLATION_AUTH_TOKEN` to a system receiver resolved via
+  `PackageManager.MATCH_SYSTEM_ONLY` and receives `ACTION_CB_TRANSLATION_RESULT`.
 
 ### 36.14.5 ImsServiceEntitlement -- TS.43 Entitlement and WFC Activation
 
@@ -5618,11 +5858,21 @@ The telephony stack embodies several design principles worth noting:
 | `CallsManager.java` | `packages/services/Telecomm/src/com/android/server/telecom/CallsManager.java` |
 | `SatelliteController.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/satellite/SatelliteController.java` |
 | `SatelliteSessionController.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/satellite/SatelliteSessionController.java` |
+| `AutoModeConnectionController.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/satellite/AutoModeConnectionController.java` |
 | `SatelliteManager.java` | `frameworks/base/telephony/java/android/telephony/satellite/SatelliteManager.java` |
 | `ImsService.java` (ImsStack) | `packages/modules/ImsStack/java/src/com/android/imsstack/imsservice/ImsService.java` |
+| `ImsStackDiagnosticsManager.java` | `packages/modules/ImsStack/framework/src/android/telephony/ims/diagnostics/ImsStackDiagnosticsManager.java` |
+| `ImsDiagnosticService.java` | `packages/modules/ImsStack/java/src/com/android/imsstack/diagnostics/ImsDiagnosticService.java` |
+| `SipMessageProcessor.java` | `packages/modules/ImsStack/java/src/com/android/imsstack/diagnostics/util/SipMessageProcessor.java` |
 | `libimsstack.cpp` | `packages/modules/ImsStack/native/libimsstack/libimsstack.cpp` |
 | `DefaultGbaService.java` | `packages/modules/GenericBootstrappingArchitecture/src/com/android/gbaservice/DefaultGbaService.java` |
 | `GbaManager.java` | `frameworks/opt/telephony/src/java/com/android/internal/telephony/GbaManager.java` |
+| `TelephonyServicesInitializer.java` | `packages/modules/Telephony/framework/java/android/telephony/TelephonyServicesInitializer.java` |
+| `OpportunisticNetworkManager.java` | `packages/modules/Telephony/ons/framework/java/android/telephony/OpportunisticNetworkManager.java` |
+| `CarrierPrivilegesProvider.java` | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierPrivilegesProvider.java` |
+| `DynamicConfigManager.java` | `packages/apps/CellBroadcastReceiver/src/com/android/cellbroadcastreceiver/DynamicConfigManager.java` |
+| `OemCallScreeningSettings.java` | `packages/services/Telecomm/src/com/android/server/telecom/OemCallScreeningSettings.java` |
+| `CallSessionMetrics.java` | `packages/services/Telecomm/src/com/android/server/telecom/metrics/CallSessionMetrics.java` |
 
 ### Directory Structure Reference
 
@@ -5691,6 +5941,8 @@ packages/
     CallsManager.java              -- Call routing and management
   modules/Telephony/
     apex/                          -- Mainline module packaging
+    ons/                           -- Opportunistic Network Service (ONS) in Mainline
+    telecom/                       -- Mainline Telecom framework and service artifacts
 hardware/
   interfaces/radio/aidl/android/hardware/radio/
     modem/IRadioModem.aidl         -- Modem HAL

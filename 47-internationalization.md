@@ -1388,13 +1388,47 @@ can interpolate between different weights, widths, and other axes.
 
 ### 47.6.1 System Fonts Configuration
 
-The system font configuration is defined in XML. Historically, `fonts.xml` was
-the primary configuration file:
+Android defines system font families and fallback order in JSON and compiles them
+into XML at build time. Historically, a hand-edited `fonts.xml` file served as
+the primary configuration. In Android 17 QPR2, `fonts.xml` is no longer checked
+into the source tree.
 
-**Source path**: `frameworks/base/data/fonts/fonts.xml`
+Instead, `frameworks/base/data/fonts/Android.bp:56-64` defines two `prebuilt_etc`
+modules (`fonts.xml` and `font_fallback.xml`) backed by genrules. Both outputs
+come from `frameworks/base/data/fonts/script/` (`:generate_fonts_xml`), which
+reads checked-in JSON inputs and font-family `filegroup` targets:
+
+```
+frameworks/base/data/fonts/
+    Android.bp             # Genrules generate_font_fallback and generate_fonts_xml_output
+    font_config.json       # Base font family definitions
+    fallback_order.json    # Fallback chain ordering by script/language
+    alias.json             # Standard font family aliases
+    alias_desktop.json     # Desktop metric-compatible web-font aliases
+    fonts.mk               # Installs fonts.xml, font_fallback.xml, and AndroidClock.ttf
+    script/                # Python generator for XML emission and validation
+```
+
+The `generate_font_fallback` genrule (`Android.bp:102-135`) emits
+`font_fallback.xml`, which is the modern vendor-facing configuration format. The
+`generate_fonts_xml_output` genrule (`Android.bp:137-168`) passes
+`--output-legacy-xml` to produce `fonts.xml` for compatibility. On desktop
+builds where `RELEASE_ENABLE_SUPPLEMENTAL_FONT_FOR_DESKTOP` and `has_desktop` are
+both enabled, both genrules also include `alias_desktop.json` and pull
+supplemental fonts from `external/gf-fonts`.
+
+On the build host, `write_fonts_xml()`
+(`frameworks/base/data/fonts/script/xml_builder.py:285-365`) runs inside the
+`generate_fonts_xml_output` `:generate_fonts_xml` genrule (`Android.bp:137-168`).
+It generates the output installed to `/system/etc/fonts.xml` on the device, with
+`<familyset version="23">` and expanded `<axis>` tags. By contrast,
+`write_xml()` (`xml_builder.py:235-282`) runs inside the `generate_font_fallback`
+`:generate_fonts_xml` genrule (`Android.bp:102-135`). That function generates the
+output installed to `/system/etc/font_fallback.xml` with `<familyset>` (no
+`version` attribute) and keeps `supportedAxes` unexpanded on `<font>`:
 
 ```xml
-<!-- frameworks/base/data/fonts/fonts.xml (excerpt) -->
+<!-- Generated /system/etc/fonts.xml (excerpt) -->
 <familyset version="23">
     <!-- Default sans-serif font (Roboto) -->
     <family name="sans-serif">
@@ -1416,29 +1450,6 @@ the primary configuration file:
         <!-- ... more weights and italic variants ... -->
     </family>
 </familyset>
-```
-
-However, the `fonts.xml` comment in the current AOSP source makes the
-evolution clear:
-
-> DEPRECATED: This XML file is no longer a source of the font files installed
-> in the system. For the device vendors: please add your font configurations to
-> the `platform/frameworks/base/data/font_fallback.xml`.
-
-Note that the `font_fallback.xml` the comment points vendors toward is not
-checked in as a source file. The build generates it from `alias.json` and
-`fallback_order.json` (the `generate_font_fallback` genrule in
-`frameworks/base/data/fonts/Android.bp`). The build then installs the result as
-a `prebuilt_etc` module listed in `fonts.mk`. The hand-edited configuration is
-the trio of JSON files that sit alongside the legacy `fonts.xml`:
-
-```
-frameworks/base/data/fonts/
-    fonts.xml              # Legacy (deprecated but maintained for compat)
-    font_config.json       # Modern configuration
-    fallback_order.json    # Fallback chain ordering
-    alias.json             # Font family aliases
-    fonts.mk               # Build rules for font installation
 ```
 
 ### 47.6.2 Font Family Architecture
@@ -1514,7 +1525,8 @@ can be interpolated along one or more **axes**:
 | `slnt` | Slant | -90-90 | Oblique angle in degrees |
 | `opsz` | Optical Size | varies | Adjusts design for text size |
 
-In `fonts.xml`, variable font axes are specified per entry:
+In the generated font XML (`fonts.xml` / `font_fallback.xml`), variable font axes
+are specified per entry:
 
 ```xml
 <font weight="400" style="normal">Roboto-Regular.ttf
@@ -1724,9 +1736,9 @@ points a font covers:
 
 Android 17 does not redesign the i18n stack; the architecture in the preceding
 sections is intact. What changes is the *data and version layer* underneath it,
-plus a handful of locale-aware APIs that graduated or expanded. This section
-collects the differences that matter when porting prose or code from an earlier
-release.
+plus locale-aware APIs, Zygote ICU caching, and font fallback updates. In
+Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2` / `CINNAMON_BUN_2`), Minikin
+scoring and build-time font configuration also evolve.
 
 ### 47.7.1 ICU 78 / Unicode 17.0 / CLDR 48.2
 
@@ -1754,37 +1766,58 @@ The practical effects ripple through every section above:
 | Formatting (47.1.8) | New/changed date, number, and currency patterns from CLDR 48.2 |
 | Plurals (47.3.4) | Plural-rule refinements for locales whose CLDR data changed |
 
-Because ICU rides in the `com.android.i18n` APEX, this entire data set can be
-shipped to devices through Mainline rather than a full OS image.
+In Android 17 QPR2, `external/icu` also optimizes Zygote memory sharing and
+concurrent bundle lookups. `ICUResourceBundleReader.ResourceCache`
+(`external/icu/android_icu4j/src/main/java/android/icu/impl/ICUResourceBundleReader.java:1143-1286`)
+replaces its synchronized trie with `ConcurrentHashMap`. Before Zygote forks,
+`ZygoteHooks.onEndPreload()`
+(`external/icu/android_icu4j/libcore_bridge/src/java/com/android/i18n/system/ZygoteHooks.java:99`)
+calls `ICUResourceBundleReader.deduplicateTableArrays()`. That pass deduplicates
+cached table arrays and freezes strongly referenced entries into
+`frozenStrongResources`.
+
+Because ICU rides in the `com.android.i18n` APEX, this entire data set and its
+runtime improvements reach devices through Mainline rather than a full OS image.
 
 ### 47.7.2 Time Zone Data
 
-The time-zone database that ICU and `libcore` consult is updated independently
-of the ICU code, in the `system/timezone` module. Android 17's tree carries the
-IANA **2025c** release at distro format version `010`
-(`system/timezone/output_data/version/tz_version`). The 16-to-17 changeset shows
-the data rolling forward (`Update Android TZDB from 2025a to 2025b`, then to
-2025c), with the distro format incremented to version `010`. Like ICU, tzdata is
-APEX-delivered, so DST and
-zone-offset corrections reach devices without an OS update.
+The time-zone database that ICU and `libcore` consult updates independently
+of the ICU code, in the `system/timezone` module. Android 17 QPR2 carries the
+IANA **2026c** release at distro format version `010.001`
+(`system/timezone/output_data/version/tz_version:1`, which reads
+`010.001|2026c|001`). That release advances from `2025c` in Android 17 r1 through
+`2026b` and `2026b rev 2` to `2026c`.
+
+Android 17 QPR2 also fixes permanent-DST handling in `ZoneInfoData`
+(`external/icu/android_icu4j/libcore_bridge/src/java/com/android/i18n/timezone/ZoneInfoData.java:695-698`).
+When a zone's final transition enters DST (`lastDstTransitionIndex ==
+mTransitions.length - 1`), `ZoneInfoData` keeps daylight-saving status active
+rather than treating the transition as expired. Like ICU, tzdata is
+APEX-delivered, so DST and zone-offset corrections reach devices without an OS
+update.
 
 ### 47.7.3 Modern ICU APIs: MessageFormat 2.0 and Segmentation
 
-ICU 78 brings two newer API surfaces into `android_icu4j`:
+ICU 78 brings two newer API surfaces into `android_icu4j`, and QPR2 migrates
+their Android visibility tags from `@hide` Javadoc comments to
+`@android.annotation.Hide`:
 
 - **MessageFormat 2.0** lives in `external/icu/android_icu4j/src/main/java/android/icu/message2/`
   (`MessageFormatter`, `MFParser`, `MFDataModel`, function factories for numbers,
   dates, and text). It is a redesign of the classic `MessageFormat` that handles
   grammatical agreement, gendered selection, and nested formatters in a single
-  declarative message string. On Android it is still marked a *technology
-  preview*. Every public entry point in `MessageFormatter.java` is annotated
-  `@Deprecated` with "This API is for technology preview only". So it is
-  exposed for experimentation rather than as a stable app API.
+  declarative message string. On Android it remains hidden and marked a
+  *technology preview*. `MessageFormatter` (`MessageFormatter.java:140`) carries
+  `@android.annotation.Hide`, while `MFParser` (`MFParser.java:19,39`) and
+  `getDataModel()` (`MessageFormatter.java:247`) carry `@Deprecated` with
+  "This API is for technology preview only.". By contrast, `FormattedMessage`
+  (`FormattedMessage.java:20,29,42`) carries `@Deprecated` with "This API is for
+  ICU internal use only.".
 - A **modern segmentation API** lives in
   `external/icu/android_icu4j/src/main/java/android/icu/segmenter/` (`Segmenter`,
   `Segments`, `LocalizedSegmenter`, `RuleBasedSegmenter`). It is a Streams-style
-  alternative to `BreakIterator`, but on Android it is `@hide` ("draft /
-  provisional / internal are hidden on Android"). So apps continue to use
+  alternative to `BreakIterator`, but on Android `Segmenter` carries
+  `@android.annotation.Hide` (`Segmenter.java:29`). Apps continue to use
   `BreakIterator` (47.1.7) for word, line, and sentence boundaries.
 
 The takeaway: prefer the established `BreakIterator`, `NumberFormatter`, and
@@ -1828,7 +1861,13 @@ uses to record the user's choice. The server side lives in its own package,
 (`GrammaticalInflectionService`, plus backup, package-monitor, and shell-command
 helpers that mirror the `LocaleManagerService` layout in 47.2.3). A per-app
 gender still flows through `setRequestedApplicationGrammaticalGender()`; the
-system value is the fallback when an app has not set its own.
+system value is the fallback when an app has not set its own. In QPR2,
+`SystemGrammaticalGenderBackupHelper`
+(`frameworks/base/services/core/java/com/android/server/backup/SystemGrammaticalGenderBackupHelper.java:47-50`)
+enables device-to-device backup and restore (`FLAG_DEVICE_TO_DEVICE_TRANSFER`)
+for system grammatical gender. `GrammaticalInflectionBackupHelper`
+(`frameworks/base/services/core/java/com/android/server/grammaticalinflection/GrammaticalInflectionBackupHelper.java:128-162`)
+logs those backup and restore events via `BackupRestoreEventLogger`.
 
 ### 47.7.5 CJK Line-Break Word Style
 
@@ -1841,6 +1880,78 @@ short phrases together; `LINE_BREAK_STYLE_STRICT`/`NORMAL`/`LOOSE` tune CJK
 break permissiveness. With the CLDR 48.2 refresh these styles draw on updated
 segmentation data. Existing code does not change, but the resulting line breaks
 track current CLDR conventions.
+
+### 47.7.6 Minikin Font Fallback Scoring and Deduplication (QPR2)
+
+Android 17 QPR2 refines font fallback selection in `frameworks/minikin` and
+`frameworks/base` through three default-on flags in `cp4a`
+(`frameworks/base/core/java/android/text/flags/flags.aconfig:188-225`):
+
+- **Region-matching locale scoring (`use_region_for_font_fallback`)**:
+  Enabled read-only in `cp3a` and `cp4a`. In
+  `FontCollection::calcLocaleMatchingScore()`
+  (`frameworks/minikin/libs/minikin/FontCollection.cpp:483-512`), Minikin shifts
+  the primary locale score (`score * 2`). It adds a `1`-point `region_score`
+  tiebreaker when a user locale matches a font family region via
+  `isEqualRegion()`.
+- **Default emoji presentation scoring (`emoji_presentation_font_fallback`)**:
+  Enabled read-only in `cp4a`. When neither a variation selector (`U+FE0F` /
+  `U+FE0E`) nor a locale emoji style is present,
+  `FontCollection::calcCoverageScore()` (`FontCollection.cpp:446-457`) checks
+  `isEmojiPresentation(ch)`. Default-emoji code points then prefer color emoji
+  families, while text-default symbols prefer text fonts.
+- **Duplicate fallback cleanup (`cleanup_duplicate_font_fallbacks`)**:
+  Enabled read-only in `cp4a`. `SystemFonts.appendNamedFamilyList()`
+  (`frameworks/base/graphics/java/android/graphics/fonts/SystemFonts.java:341-349`)
+  marks the primary XML family as seen when it shares a font with the named
+  family. This skips redundant fallback scans during variation resolution.
+
+### 47.7.7 Supplemental Fonts, Default Font Customization, and Desktop Fonts (QPR2)
+
+QPR2 expands font update and customization infrastructure across `frameworks/base`
+and `external/gf-fonts`. Two API features remain flag-gated off by default in
+`cp4a` (enabled read-write in `trunk_staging`), while the desktop font
+consolidation is active on desktop builds:
+
+- **Supplemental font updates (`com.android.text.flags.add_supplemental_font`)**:
+  Flag-gated in `flags.aconfig:204-209` (`trunk_staging` only). `@SystemApi`
+  classes `FontFileUpdateRequest` (`TYPE_SUPPLEMENTAL = 1` at
+  `FontFileUpdateRequest.java:41`) and `FontFamilyUpdateRequest.FontFamily`
+  (`TYPE_FALLBACK_SUPPLEMENTAL = 2` at `FontFamilyUpdateRequest.java:127`)
+  support supplemental fallback updates. Privileged updaters can append
+  supplemental fonts (such as updated symbols or glyphs) to the bottom of the
+  fallback list. `UpdatableFontDir.java:734-761` requires a matching base
+  PostScript name (`RESULT_ERROR_BASE_FONT_NOT_FOUND`) and a strictly higher
+  revision (`RESULT_ERROR_OLD_SUPPLEMENTAL_FONT`). It persists those entries in
+  `PersistentSystemFontConfig.java:59-62`. `FontManagerShellCommand`
+  (`FontManagerShellCommand.java:107-110`) exposes `update --supplemental`.
+- **Configurable default font and preload strategy
+  (`com.android.text.flags.default_font_customization`)**:
+  Flag-gated in `flags.aconfig:212-216` (`trunk_staging` only).
+  `FontManagerService` (`FontManagerService.java:284-288`) loads
+  `R.array.config_defaultGenericFamilies` to select the OEM default `sans-serif`
+  family (`Typeface.java:1686-1702`) and exposes
+  `cmd font generic-family [get|set] sans-serif`
+  (`FontManagerShellCommand.java:647-717`). `ActivityThread`
+  (`ActivityThread.java:8677-8683`) reads `"android.graphics.text.default_font"`
+  manifest metadata to call `Typeface.overrideDefaultFontForApp()`
+  (`Typeface.java:203-230`). `FontConfig.FontFamily` (`FontConfig.java:718-735`)
+  and `FontListParser` (`FontListParser.java:292-301`) also add the `preload`
+  attribute (`PRELOAD_STRATEGY_ALWAYS`), which `Typeface` warms during Zygote
+  startup (`Typeface.java:1841-1845`). Alongside this work,
+  `frameworks/base/core/java/android/text/internal/` adds internal AIDL
+  parcelables (`SystemFontConfig.aidl`, `SystemFontFamily.aidl`, and
+  `SystemFont.aidl`) for structured system font configuration.
+- **Unified `external/gf-fonts` and desktop font aliases**:
+  `external/gf-fonts` consolidates 15 removed standalone
+  `external/google-fonts/*` repositories into one repository. When
+  `RELEASE_ENABLE_SUPPLEMENTAL_FONT_FOR_DESKTOP` and `has_desktop` are both
+  true, `external/gf-fonts/Android.bp:31-65` and
+  `external/gf-fonts/supplemental_desktop_fonts.mk:17-60` package 42
+  metric-compatible desktop TTF files. On those builds,
+  `frameworks/base/data/fonts/Android.bp:121-127` merges
+  `frameworks/base/data/fonts/alias_desktop.json` so web-font names such as
+  `arial` and `times-new-roman` map to desktop equivalents (`arimo`, `tisane`).
 
 ---
 
@@ -2204,12 +2315,12 @@ Key takeaways from this chapter:
    fallback chains, and downloadable fonts all help text display correctly and
    efficiently across languages.
 
-7. **Android 17 advances the data layer, not the architecture**: the stack moves
-   to ICU 78.3 (Unicode 17.0, CLDR 48.2) and IANA 2025c time-zone data.
-   Both are APEX-delivered. MessageFormat 2.0 and the modern segmentation API arrive as
-   previews. Grammatical inflection gains a system-wide "terms of address"
-   path. Existing i18n code keeps working while formatting, collation, and
-   segmentation track current CLDR conventions.
+7. **Android 17 QPR2 updates data, Zygote sharing, and font fallback**: the
+   stack adopts ICU 78.3 and IANA 2026c tzdata. Both ship via APEX alongside
+   Unicode 17.0 and CLDR 48.2 data. Zygote adds ICU `ResourceCache`
+   deduplication. `fonts.xml` is generated at build time alongside
+   `font_fallback.xml`. Minikin adds region and emoji-presentation fallback
+   scoring, and `external/gf-fonts` unifies supplemental desktop fonts.
 
 ---
 
@@ -2220,6 +2331,9 @@ Key takeaways from this chapter:
 | ICU4C | `external/icu/icu4c/source/` |
 | ICU4J (Android) | `external/icu/android_icu4j/` |
 | ICU NDK library | `external/icu/libandroidicu/` |
+| ICU ResourceCache | `external/icu/android_icu4j/src/main/java/android/icu/impl/ICUResourceBundleReader.java` |
+| ICU ZygoteHooks | `external/icu/android_icu4j/libcore_bridge/src/java/com/android/i18n/system/ZygoteHooks.java` |
+| ZoneInfoData | `external/icu/android_icu4j/libcore_bridge/src/java/com/android/i18n/timezone/ZoneInfoData.java` |
 | HarfBuzz | `external/harfbuzz_ng/src/` |
 | FreeType | `external/freetype/` |
 | Minikin | `frameworks/minikin/` |
@@ -2230,8 +2344,13 @@ Key takeaways from this chapter:
 | TextUtils | `frameworks/base/core/java/android/text/TextUtils.java` |
 | Typeface | `frameworks/base/graphics/java/android/graphics/Typeface.java` |
 | ResourcesImpl | `frameworks/base/core/java/android/content/res/ResourcesImpl.java` |
-| fonts.xml | `frameworks/base/data/fonts/fonts.xml` |
+| Font build rules (`fonts.xml` / `font_fallback.xml`) | `frameworks/base/data/fonts/Android.bp` |
 | Font data directory | `frameworks/base/data/fonts/` |
+| Desktop Google Fonts | `external/gf-fonts/` |
+| SystemFontConfig AIDL | `frameworks/base/core/java/android/text/internal/SystemFontConfig.aidl` |
+| FontManager | `frameworks/base/core/java/android/graphics/fonts/FontManager.java` |
+| UpdatableFontDir | `frameworks/base/services/core/java/com/android/server/graphics/fonts/UpdatableFontDir.java` |
+| Text feature flags | `frameworks/base/core/java/android/text/flags/flags.aconfig` |
 | ICU version constants | `external/icu/icu4c/source/common/unicode/uvernum.h` |
 | Unicode version | `external/icu/icu4c/source/common/unicode/uchar.h` |
 | MessageFormat 2.0 | `external/icu/android_icu4j/src/main/java/android/icu/message2/` |

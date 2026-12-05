@@ -117,9 +117,9 @@ inside the modules themselves, not only on the read-only system and vendor
 partitions. This chapter documents two examples later. The first is the
 *mainline supplicant* (`/apex/com.android.wifi/bin/wpa_supplicant_mainline`, a
 wpa_supplicant build shipped inside the Wi-Fi APEX, Section 35.27). The second is
-the multi-proxy PAC handler services that the Connectivity APEX binds to as
-APEX-resident apps (Section 35.26). Both let Google update security-sensitive
-networking code through Play System Updates without an OEM build.
+`MultiPacService`, an APEX-resident PAC evaluation service inside the Connectivity
+APEX (Section 35.26). Both let Google update security-sensitive networking code
+through Play System Updates without an OEM build.
 
 ### 35.1.4 Network IDs and Routing
 
@@ -428,6 +428,7 @@ Key capability constants include:
 | `NET_CAPABILITY_MMS` | MMS capable |
 | `NET_CAPABILITY_ENTERPRISE` | Enterprise network |
 | `NET_CAPABILITY_LOCAL_NETWORK` | Local network (e.g., Thread) |
+| `NET_CAPABILITY_SATELLITE_MESSAGING` | Satellite access for default messaging apps (value `39`, `net_capability_satellite_messaging` flag) |
 
 Transport types include:
 
@@ -610,6 +611,34 @@ many of the traditional iptables-based mechanisms:
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/BpfNetMaps.java
 ```
+
+Android 17 QPR2 extends this eBPF and APEX consolidation in three ways:
+
+- **BPF TCP connect telemetry:** `TcpMetricsLogger`
+  (`packages/modules/Connectivity/service/src/com/android/server/connectivity/TcpMetricsLogger.java:43-56`)
+  consumes `TcpConnectEvent` records over `BpfRingbuf` from `sockops_prog`
+  (`packages/modules/Connectivity/bpf/progs/netd.c:319-342`) on 5.15+ kernels.
+  A companion flag `move_connect_hooks_to_bpf`
+  (`frameworks/base/core/java/android/net/flags.aconfig:103-108`) tracks moving
+  `netd` socket connect hooks into eBPF.
+- **L4S AccECN automatic mode:** When `com.android.tethering.flags.l4s_automatic_mode`
+  is enabled (`ConnectivityService.java:1682, 10986-10997`), `ConnectivityService`
+  attaches `egress_accecn_auto_eth` or `egress_accecn_auto_rawip`
+  (`packages/modules/Connectivity/bpf/progs/tcpAccECN.h:322-337`) for cellular
+  Internet networks. `do_sockops_accecn`
+  (`packages/modules/Connectivity/bpf/progs/netd.c:327-334, 1095`) uses `KVER_RANGE`
+  6.1 to 7.3 (including Linux 6.18), while 7.0+ kernels add native AccECN
+  (`bpf_existence_test.cpp:259-262`).
+- **Tethering JNI and APEX cleanup:** Tethering native libraries moved out of the
+  Tethering APK into the `com.android.tethering` APEX
+  (`packages/modules/Connectivity/Tethering/apex/Android.bp:40, 62-70`).
+  `multilib.first.jni_libs` ships
+  `libandroid_net_connectivity_com_android_net_module_util_jni`, and
+  `multilib.both.jni_libs` ships `libframework-connectivity-jni` and
+  `libframework-connectivity-tiramisu-jni`. BPF and socket setup JNI methods
+  consolidated into bootclasspath `com.android.net.module.util.BpfUtils`
+  (`packages/modules/Connectivity/staticlibs/native/bpfutiljni/com_android_net_module_util_BpfUtils.cpp`),
+  removing the duplicate Tethering JNI library.
 
 ### 35.2.10 Frozen App Handling
 
@@ -825,6 +854,12 @@ graph LR
     SIFACE --> WPA
 ```
 
+In Android 17 QPR2, `WifiInjector` (`WifiInjector.java:399-414`) wires `Nl80211Native`
+and `Nl80211Proxy` to replace `wificond` when `config_wificondMigrationEnabled`
+is set or `init.svc.wificond` is empty. Behind `com.android.wifi.flags.wificond_replacement_apis`
+(enabled in `cp4a`), `DeviceWiphyCapabilities` and `WifiSignalPollResults` become
+`@SystemApi` classes in `packages/modules/Wifi/framework/java/android/net/wifi/`.
+
 ### 35.3.5 wpa_supplicant Integration
 
 Android uses the industry-standard `wpa_supplicant` for 802.11 authentication.
@@ -863,6 +898,19 @@ best network to connect to. It considers:
 5. **Network suggestions**: App-suggested networks
 6. **Enterprise policies**: Device admin restrictions
 7. **Blocked networks**: Temporarily disabled due to failures
+
+`WifiInjector` (`WifiInjector.java:376-380`) instantiates `WifiDevicePolicyChangeManager`
+(`packages/modules/Wifi/service/java/com/android/server/wifi/WifiDevicePolicyChangeManager.java:41-89`)
+when `Flags.policyStreamliningSubscriptions()` is enabled. Behind
+`com.android.wifi.flags.managed_wifi_for_mum`, `Flags.policyStreamlining()`, and
+`Flags.policyStreamliningWifiNetworkSelection()`
+(`WifiDevicePolicyChangeManager.java:83, 106-108, 170-172`), it tracks
+`DevicePolicyManager` `WIFI_NETWORK_SELECTION_*` policies (while
+`policyStreamliningSubscriptions()` at line 135 gates `WIFI_LOCAL_ONLY_HOTSPOT`). `WifiNetworkSelector`
+(`WifiNetworkSelector.java:463-495, 1336-1343`) enforces `NO_RESTRICTION`,
+`MANAGED_WHEN_AVAILABLE`, and `MANAGED_ONLY` against `WifiConfiguration.isManaged()`,
+matching `WifiTrackerLib`'s `WifiEntry.isManaged()` and `isForceManagedWifiOnly()`
+(`frameworks/opt/net/wifi/libs/WifiTrackerLib/src/com/android/wifitrackerlib/WifiEntry.java:339-343`).
 
 ### 35.3.7 SoftAP (Mobile Hotspot)
 
@@ -925,6 +973,14 @@ sequenceDiagram
     P2PB->>DevB: onConnectionInfoAvailable()
 ```
 
+Behind `com.android.wifi.flags.p2p_gc_network_agent` (enabled in `cp4a`) on
+Android 17+, `WifiP2pServiceImpl`
+(`packages/modules/Wifi/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java:497-499, 5776-5796`)
+registers a `NetworkAgent` for Group Client (GC) connections. It also adds
+default routes for configured external gateways (`mExternalGatewayAddress`). When
+the flag is off or `mNetworkAgent` is null (`WifiP2pServiceImpl.java:5797`), it
+falls back to `mNetdWrapper.addInterfaceToLocalNetwork()`.
+
 ### 35.3.9 Multi-Link Operation (MLO) and Wi-Fi 7
 
 Modern AOSP includes support for Wi-Fi 7 (802.11be) features, including
@@ -951,6 +1007,10 @@ process and is the primary pathway for routing table manipulation, firewall
 rule management, bandwidth control, and interface configuration.
 
 **Source directory:** `system/netd/`
+
+Android 17 QPR2 removes `external/mdnsresponder` and `system/netd/server/MDnsService.cpp`/`.h`,
+ending `netd` management of `mdnsd`. Platform mDNS discovery and advertisement now
+run entirely inside `NsdService` (Section 35.22).
 
 ```mermaid
 graph TD
@@ -1353,33 +1413,24 @@ function:
 **Source file:** `packages/modules/DnsResolver/DnsResolver.cpp`
 
 ```cpp
-// Source: packages/modules/DnsResolver/DnsResolver.cpp
+// Source: packages/modules/DnsResolver/DnsResolver.cpp:38-46
 bool resolv_init(const ResolverNetdCallbacks* callbacks) {
     android::base::InitLogging(/*argv=*/nullptr);
+    android::base::SetMinimumLogSeverity(isDebuggable() ? android::base::INFO
+                                                        : android::base::WARNING);
     LOG(INFO) << __func__ << ": Initializing resolver";
-    const bool isDebug = isDebuggable();
-    resolv_set_log_severity(isDebug
-        ? android::base::INFO
-        : android::base::WARNING);
-    doh_init_logger(isDebug
-        ? DOH_LOG_LEVEL_INFO
-        : DOH_LOG_LEVEL_WARN);
-
-    using android::net::gResNetdCallbacks;
-    // all current fields are guaranteed present on R
-    // and we only support S+
-    gResNetdCallbacks.check_calling_permission =
-        callbacks->check_calling_permission;
-    gResNetdCallbacks.get_network_context =
-        callbacks->get_network_context;
-    gResNetdCallbacks.log = callbacks->log;
-    gResNetdCallbacks.tagSocket = callbacks->tagSocket;
-    gResNetdCallbacks.evaluate_domain_name =
-        callbacks->evaluate_domain_name;
+    android::net::gResNetdCallbacks = *callbacks;
     android::net::gDnsResolv = android::net::DnsResolver::getInstance();
     return android::net::gDnsResolv->start();
 }
 ```
+
+In Android 17 QPR2, `resolv_init()` no longer calls `doh_init_logger()` directly.
+Instead, `DnsResolverUnstableService::initialize()` loads the DoH shared library
+and initializes DoH logging (`DnsResolverUnstableService.cpp:116-118`). Also,
+`DnsResolver` no longer invokes `netd`'s legacy `check_calling_permission`
+callback (`system/netd/server/main.cpp:110-111`), using
+`IDnsResolverUnstableCallback.checkPermission()` instead.
 
 The `DnsResolver::start()` method launches two key components:
 
@@ -1495,7 +1546,12 @@ Key classes in the DoT stack:
 
 DoH support was added in Android 13 and provides DNS encryption over HTTPS
 (RFC 8484). The DoH engine is implemented in Rust for memory safety and
-performance.
+performance. In Android 17 QPR2, `packages/modules/DnsResolver/doh/doh.cpp:42-71`
+splits DoH into a shared library loaded at runtime with `dlopen()` and `dlsym()`.
+`ConnectivityService.Dependencies.isQuiche024Enabled()`
+(`ConnectivityService.java:2247-2261`) toggles between `libresolvrs_doh_ffi.so`
+(quiche 0.17) and `libresolvrs_doh_ffi_q24.so` (quiche 0.24) using `use_quiche_0_24`
+and the read-only `force_use_quiche_0_24` and `force_use_quiche_0_17` flags.
 
 **Source file:** `packages/modules/DnsResolver/PrivateDnsConfiguration.cpp`
 
@@ -1605,6 +1661,49 @@ The `DnsQueryLog` class provides diagnostic logging for DNS queries:
 
 This enables debugging via `dumpsys dnsresolver` and metrics collection for
 DNS performance monitoring.
+
+### 35.5.10 Unstable Mainline AIDL, Rust DNS Proxy (`resolvrs`), and `DnsConfigService`
+
+Android 17 QPR2 introduces an unversioned Mainline-only binder contract,
+`IDnsResolverUnstable`
+(`packages/modules/DnsResolver/binder/android/net/resolv/unstable/IDnsResolverUnstable.aidl:41-106`),
+served by `DnsResolverUnstableService`
+(`packages/modules/DnsResolver/DnsResolverUnstableService.cpp:97-194`). It also
+removes the unused `socketbroker` binary from `packages/modules/DnsResolver`.
+
+Its `initialize(callback, dohLibName, useNewDnsProxy)` entrypoint performs three
+setup steps:
+
+1. Registers `IDnsResolverUnstableCallback` (`BaseDnsConfigService.java:57-74`)
+   to handle permission checks in `system_server`.
+2. Calls `loadDohLib()` (`doh/doh.cpp:42-71`) to load the selected quiche DoH
+   shared library (`libresolvrs_doh_ffi.so` or `libresolvrs_doh_ffi_q24.so`).
+3. Starts the in-process Rust DNS proxy (`resolvrs` in
+   `packages/modules/DnsResolver/rust/src/dns_proxy/server/mod.rs`) when
+   `com.android.tethering.flags.use_new_dns_proxy` is enabled. `Tethering.useNewDnsProxy()`
+   (`Tethering.java:3232-3239`) queries `isProxyEnabled()` and falls back to
+   `dnsmasq` when false.
+
+In `Connectivity`, `DnsConfigService`
+(`packages/modules/Connectivity/service/src/com/android/server/connectivity/dns/DnsConfigService.java:79-143`),
+gated by `com.android.tethering.flags.multi_private_dns_config`, replaces `DnsManager`
+when enabled to support multi-user Private DNS configurations. It sends per-config
+rules through `setQueryParamsListForNetwork()` (currently a native stub in
+`DnsResolverUnstableService.cpp:179-186`) and maps UID ranges to `configId`
+values via `setQueryParamsAssignmentsForNetwork()`.
+
+#### Android 17 QPR2 DnsResolver Unstable and Multi-Config Flow
+
+```mermaid
+flowchart LR
+    CS["ConnectivityService<br/>(DnsConfigService / BaseDnsConfigService)"] -->|"initialize(cb, dohLib, useProxy)"| UNST["IDnsResolverUnstable<br/>(DnsResolverUnstableService)"]
+    TETH["Tethering<br/>(isProxyEnabled / setDnsForwarding)"] --> UNST
+    UNST -->|"dlopen()"| DOH["libresolvrs_doh_ffi[_q24].so<br/>(quiche 0.17 / 0.24)"]
+    UNST -->|"useNewDnsProxy=true"| PROXY["resolvrs DNS proxy<br/>(port 53 forwarding)"]
+    TETH -.->|"isProxyEnabled() == false"| DNSMASQ["Legacy dnsmasq"]
+    CS -->|"setQueryParamsAssignmentsForNetwork()"| UNST
+    UNST -->|"ResolverController / PrivateDnsConfiguration"| CACHE["DnsResolver configId cache"]
+```
 
 ---
 
@@ -1821,6 +1920,26 @@ Recovery strategy:
    the session to a different path
 2. Subsequent attempts: Full session restart with exponential backoff
 3. If all recovery attempts are exhausted, repeat the last interval
+
+### 35.6.8 IPsec and IKEv2 EAP-TTLS Hardening
+
+Android 17 QPR2 tightens validation in `packages/modules/IPsec` across EAP-TTLS
+and 3GPP IKEv2 exchanges:
+
+- **Pinned leaf certificates for EAP-only mode:**
+  `EapSessionConfig.EapTtlsConfig.isEapOnlySafeMethod()`
+  (`packages/modules/IPsec/src/java/android/net/eap/EapSessionConfig.java:951-953`)
+  tightens validation for EAP-only authentication (RFC 5998). EAP-TTLS requires
+  a pinned end-entity leaf certificate (`getServerCaCert().getBasicConstraints() == -1`),
+  rather than trusting a CA or the system trust store.
+- **72 KB EAP-TTLS message cap:** `EapTtlsTypeData.MAX_LEN_BYTES`
+  (`packages/modules/IPsec/src/java/com/android/internal/net/eap/message/ttls/EapTtlsTypeData.java:77`)
+  caps EAP-TTLS TLS messages at `72 * 1024` bytes (four 16 KB TLS records plus
+  worst-case RFC 5246 protection overhead).
+- **Authenticated 3GPP `BACKOFF_TIMER` handling:** `Ike3gppIkeAuth.handleAuthResp()`
+  (`packages/modules/IPsec/src/java/com/android/internal/net/ipsec/ike/ike3gpp/Ike3gppIkeAuth.java:122-174`)
+  defers processing `NOTIFY_TYPE_BACKOFF_TIMER` and other 3GPP data payloads
+  until `isAuthenticated` is true.
 
 ---
 
@@ -3727,6 +3846,17 @@ graph TD
     SELECT --> CONNECT
 ```
 
+In Android 17 QPR2, `MlConnectedScorer2`
+(`packages/modules/Wifi/service/java/com/android/server/wifi/ml_connected_scorer2/MlConnectedScorer2.java:43-55`),
+gated by `com.android.wifi.flags.new_ml_scorer` (enabled in `cp4a`), runs in
+shadow evaluation mode alongside `MlConnectedScorer` in `WifiScoreReport`
+(`WifiScoreReport.java:700-706`). `WifiVoipDetector`
+(`packages/modules/Wifi/service/java/com/android/server/wifi/WifiVoipDetector.java:48-86`),
+gated by `com.android.wifi.flags.enable_wifi_voip_detection_by_default` (enabled
+in `cp4a`), runs by default on SDK 37+. It tracks VoIP calls and logs metrics,
+while hardware optimization remains gated on `config_wifiVoipDetectionEnabled`
+(`WifiVoipDetector.java:200-202`).
+
 ---
 
 ## 35.14 Deep Dive: netd Internals
@@ -3813,6 +3943,11 @@ Monitored metrics include:
 - Round-trip time (RTT)
 - Send congestion window size
 - Packet loss rate
+
+Android 17 QPR2 introduces `TcpMetricsLogger` (`ConnectivityService.java:2420-2424`,
+`TcpMetricsLogger.java:43-56`) to stream `TcpConnectEvent` timings over
+`BpfRingbuf` from `sockops_prog`. A companion flag `move_connect_hooks_to_bpf`
+tracks migrating `netd` connect hooks to eBPF.
 
 ---
 
@@ -3901,6 +4036,12 @@ The validation process:
 4. Verify the response is valid
 5. If successful, mark private DNS as validated
 6. If failed, mark as broken and optionally fall back to plaintext
+
+In Android 17 QPR2, `NetworkMonitor`
+(`packages/modules/NetworkStack/src/com/android/server/connectivity/NetworkMonitor.java:683-692, 3857-3858`)
+re-enables Discovery of Designated Resolvers (DDR) behind
+`com.android.networkstack.flags.network_monitor_dns_ddr` (enabled in `cp4a`),
+when Connectivity and DnsResolver both report DDR support.
 
 ### 35.15.4 Captive Portal User Flow
 
@@ -4109,6 +4250,11 @@ public static final String USE_SATELLITE_REPORTED_SUSPENDED_AND_ROAMING =
         "use_satellite_reported_suspended_and_roaming";
 ```
 
+Android 17 QPR2 adds `NetworkCapabilities.NET_CAPABILITY_SATELLITE_MESSAGING`
+(value `39`, `NetworkCapabilities.java:804-806`), gated by
+`com.android.tethering.flags.net_capability_satellite_messaging`, to grant default
+messaging apps access to restricted satellite networks.
+
 Satellite networks are treated as a distinct transport type with special
 characteristics:
 
@@ -4251,9 +4397,10 @@ implementation has moved into the Connectivity module. `NsdService`
 drives a pure-Java mDNS stack under
 `packages/modules/Connectivity/service-t/src/com/android/server/connectivity/mdns/`
 (`MdnsDiscoveryManager`, `MdnsAdvertiser`, `MdnsSocketProvider`, and the packet
-reader/writer classes). So discovery and advertisement no longer depend on a
-native daemon. A legacy `MDnsService` still ships in `system/netd/server/MDnsService.cpp`
-as the compatibility backend, but new devices use the in-module Java backend.
+reader/writer classes). Discovery and advertisement no longer depend on a
+native daemon. Android 17 QPR2 removes `external/mdnsresponder` and
+`system/netd/server/MDnsService.cpp`/`.h`, leaving `NsdService` as the sole
+in-process platform mDNS stack.
 
 mDNS enables:
 
@@ -4439,100 +4586,92 @@ selected by context (network, user, or application UID). The AIDL header for the
 new PAC processor states the goal directly. It supports "running multiple
 PacProcessors to allow using different PAC scripts to be used based on context,
 such as network, user, or application UID"
-(`packages/modules/Connectivity/commercial/pac/multipacprocessor/src/com/android/multipacprocessor/IMultiPacService.aidl`).
+(`packages/modules/Connectivity/framework/src/android/net/commercial/IMultiPacService.aidl`).
 
-This is a scaffolded feature in the 17 tree. The wiring, service contracts, and
-coordinator are in place behind a flag. Several leaf operations are still
-stubbed (`UnsupportedOperationException`). It is documented here because the
-architecture is the durable part and is what an integrator needs to understand.
+Parts of the stack remain in progress behind `com.android.tethering.flags.enable_multi_proxy_system`.
+In Android 17 QPR2, `MultiProxyHandler` (`com.android.multiproxyhandler`) is removed,
+`IMultiPacService` gains concrete PAC lifecycle RPCs, and multi-profile routing
+policies land via `ProfileProxyConfig`. Meanwhile, several network-tracking
+methods in `MultiProxyTracker` still carry `TODO` stubs.
 
-### 35.26.2 Two Cooperating Services: PacProcessor and ProxyServer
+### 35.26.2 MultiPacService and IMultiPacService
 
-The new stack splits the job of the legacy single PAC service into two
-cooperating, APEX-resident services. Each service runs its own pool of paired
-`{ProxyServer; PacProcessor}` instances:
+Instead of the deleted `MultiProxyHandler` proxy-server app, Android 17 QPR2
+consolidates APEX-resident PAC evaluation into `MultiPacService`
+(`packages/modules/Connectivity/service/MultiPacProcessor/src/com/android/multipacprocessor/MultiPacService.java`).
+`MultiPacService` lives inside the Connectivity (`com.android.tethering`) APEX
+and manages a concurrent map of WebView `PacProcessor` instances keyed by
+`PacKey`.
 
-- **MultiPacService** — runs the `PacProcessor` instances that actually evaluate
-  PAC JavaScript. Package `com.android.multiproxyhandler` ships the proxy side;
-  package `com.android.multipacprocessor` ships the PAC side
-  (`packages/modules/Connectivity/commercial/pac/multipacprocessor/src/com/android/multipacprocessor/MultiPacService.java`).
-- **MultiProxyService** — runs local HTTP proxy servers. Its purpose, per its
-  AIDL doc, is "running local HTTP servers \[...] to provide PAC support for apps
-  that can't directly access PacProcessors"
-  (`packages/modules/Connectivity/commercial/pac/multiproxyhandler/src/com/android/multiproxyhandler/MultiProxyService.java`).
+Its AIDL contract lives at
+`packages/modules/Connectivity/framework/src/android/net/commercial/IMultiPacService.aidl`:
 
-Both are exposed via AIDL stubs —
-`packages/modules/Connectivity/commercial/pac/multipacprocessor/src/com/android/multipacprocessor/IMultiPacService.aidl`
-and
-`packages/modules/Connectivity/commercial/pac/multiproxyhandler/src/com/android/multiproxyhandler/IMultiProxyService.aidl`.
-In the 17 tree both interface bodies are intentionally empty placeholders. The
-binding, lifecycle, and intent contracts are settled. The RPC methods are
-filled in as the implementation lands. Both apps live inside the Connectivity
-(`com.android.tethering`) APEX, which is why the coordinator restricts its
-service lookup to packages under `/apex/com.android.tethering/`.
+```java
+// Source: packages/modules/Connectivity/framework/src/android/net/commercial/IMultiPacService.aidl:35-60
+@Descriptor(value="com.android.multipacprocessor.descriptor.IMultiPacService")
+interface IMultiPacService {
+    void startPacProcessor(
+            in PacKey pacKey, String pacScript, IPacProcessorStartedCallback callback) = 1;
+    void stopPacProcessor(in PacKey pacKey) = 3;
+    String resolvePacFile(in PacKey pacKey, String url) = 2;
+}
+```
+
+`MultiPacService`
+(`packages/modules/Connectivity/service/MultiPacProcessor/src/com/android/multipacprocessor/MultiPacService.java:99-108, 149, 168-171`)
+implements `IMultiPacService`. It enforces `MAINLINE_NETWORK_STACK` on
+`startPacProcessor()` and `stopPacProcessor()`, and skips permission checks on
+`resolvePacFile()` so app processes can call it. On the client side,
+`MultiPacServiceWrapper`
+(`packages/modules/Connectivity/framework/src/android/net/commercial/MultiPacServiceWrapper.java:31-82`)
+retrieves the binder via `IConnectivityManager.getMultiPacServiceBinder()`.
 
 ### 35.26.3 PacCoordinator
 
 The orchestrator is `PacCoordinator`
 (`packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/PacCoordinator.java`).
-Its own class comment describes the role: it coordinates "the PAC script download
-and \[manages] the MultiPacService and MultiProxyService services \[...] keeps
-track of the PAC scripts that are currently in use and ensures that the
-corresponding PAC components serving these scripts are running."
+It coordinates PAC script downloads, binds to `MultiPacService` inside
+`/apex/com.android.tethering/`, and tracks active `PacProcessor` instances.
 
 It runs entirely on the ConnectivityService handler thread. Every public method
-opens with `ensureRunningOnHandlerThread()`, and the service-binding callbacks
-are posted back onto that handler via `mConnectivityServiceHandler::post`, so all
+opens with `ensureRunningOnHandlerThread()`, and service-binding callbacks
+post back onto that handler via `mConnectivityServiceHandler::post`, so all
 state mutation is single-threaded. The two key entry points are:
 
 ```java
-// PacCoordinator.java
-public void startServingPacScript(ProxyInfo proxy, Optional<Integer> netId) {
+// Source: packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/PacCoordinator.java:116-147
+public void startServingPacScript(ProxyInfo proxy, Network network) {
     ensureRunningOnHandlerThread();
-    bindToPacComponentsIfNeeded();
-    mPacDownloader.downloadPacScript(
-            new PacKey(proxy.getPacFileUrl(), netId), this::onPacScriptDownloaded);
+    bindToMultiPacServiceIfNeeded();
+
+    PacKey pacKey = new PacKey(proxy.getPacFileUrl(), network);
+    // ... downloads script and calls startPacProcessor()
 }
 
-public void stopServingPacScript(ProxyInfo proxy, Optional<Integer> netId) { ... }
+public void stopServingPacScript(ProxyInfo proxy, Network network) { ... }
 ```
 
-`startServingPacScript()` binds to both services if needed. Then it schedules a
-download of the PAC script. When the download completes, it asks the two services
-to stand up a `{ProxyServer; PacProcessor}` pair for that script. If a pair is
-already running for the key, the call is a no-op.
+`startServingPacScript()` binds to `MultiPacService` if needed, using
+`BIND_AUTO_CREATE | BIND_NOT_FOREGROUND` so blocking PAC evaluation cannot pull
+the service into foreground priority. Then `PacDownloader`
+(`packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/PacDownloader.java`)
+fetches the script over the target `Network`. When the download finishes,
+`PacCoordinator` calls `mMultiPacService.startPacProcessor()`.
 
-The key is a `PacKey`
-(`packages/modules/Connectivity/commercial/pac/common/src/com/android/commercial/PacKey.java`).
-It is a parcelable pair of the PAC `Uri` and an `Optional<Integer>` network id.
-`Optional.empty()` (serialized as `-1`) means the default network.
+The key is `PacKey`
+(`packages/modules/Connectivity/framework/src/android/net/commercial/PacKey.java:34-41`).
+It pairs a non-null PAC `Uri` (`pacUrl`) with the target `Network`.
 
-The download
-itself is delegated to `PacDownloader`
-(`packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/PacDownloader.java`),
-which fetches the script over the requested network so a per-network PAC is
-retrieved through that network.
-
-Binding uses `BIND_AUTO_CREATE | BIND_NOT_FOREGROUND`. The `NOT_FOREGROUND` flag
-is deliberate. The proxy server makes blocking calls into the PAC processor
-while it resolves a URL. This is because a long-running or blocking PAC evaluation must not
-drag the system process into a foreground-priority state.
-
-Description of how a PAC request flows through the coordinator:
+#### Multi-PAC Coordinator Request Flow
 
 ```mermaid
 graph TD
-    PT["MultiProxyTracker<br/>(IProxyTracker)"] -->|"network proxy changed"| PC["PacCoordinator<br/>(CS handler thread)"]
-    PC -->|"bindToPacComponentsIfNeeded()"| BIND["bindService<br/>(BIND_AUTO_CREATE | BIND_NOT_FOREGROUND)"]
-    BIND --> MPS["MultiPacService<br/>(com.android.multipacprocessor)"]
-    BIND --> MXS["MultiProxyService<br/>(com.android.multiproxyhandler)"]
-    PC -->|"new PacKey(url, netId)"| DL["PacDownloader.downloadPacScript()"]
-    DL -->|"onPacScriptDownloaded()"| PC
-    PC -->|"start pair"| MPS
-    PC -->|"start pair"| MXS
-    MXS -->|"local HTTP proxy for apps"| APP["App HTTP traffic"]
-    MXS -->|"blocking FindProxyForURL()"| MPS
-    PC -->|"setup complete"| PT
+    PT["MultiProxyTracker<br/>(IProxyTracker)"] -->|"startServingPacScript()"| PC["PacCoordinator<br/>(CS handler thread)"]
+    PC -->|"bindToMultiPacServiceIfNeeded()"| BIND["bindService<br/>(BIND_AUTO_CREATE | BIND_NOT_FOREGROUND)"]
+    BIND --> MPS["MultiPacService<br/>(IMultiPacService in Connectivity APEX)"]
+    PC <-->|"request: new PacKey(url, network)<br/>callback: onPacScriptDownloaded()"| DL["PacDownloader.downloadPacScript()"]
+    PC -->|"startPacProcessor()"| MPS
+    PC -->|"onPacProxyInstalled()"| PT
 ```
 
 ### 35.26.4 MultiProxyTracker and ConnectivityService Wiring
@@ -4544,13 +4683,13 @@ both implement that interface, so the rest of ConnectivityService is agnostic to
 which one is in use. The selection happens at construction, gated by a flag:
 
 ```java
-// ConnectivityService.java
-final boolean multiProxyEnabled =
+// Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java:2372-2377
+mMultiProxyEnabled =
         mDeps.isMultiProxyEnabled()
                 && mResources.get().getBoolean(R.bool.config_enable_multi_proxy_system);
-mProxyTracker = multiProxyEnabled
+mProxyTracker = mMultiProxyEnabled
         ? mDeps.makeMultiProxyTracker(mContext, mHandler)
-        : /* legacy ProxyTracker */ ...;
+        : mDeps.makeProxyTracker(mContext, mHandler);
 ```
 
 `isMultiProxyEnabled()` returns `com.android.tethering.flags.Flags.enableMultiProxySystem()`.
@@ -4558,15 +4697,42 @@ So both an aconfig flag and a resource overlay (`config_enable_multi_proxy_syste
 must be set before the multi-proxy path is used. Otherwise ConnectivityService
 falls back to the classic single `ProxyTracker`.
 
-`MultiProxyTracker` declares
-the `updateNetworkProxy(network, newProxy, oldProxy)` and
-`updateDefaultNetworkState(...)` callbacks that are intended to drive
-`PacCoordinator.startServingPacScript()` per network. `PacCoordinator` also
-takes a `MultiPacProxyInstalledListener` in its constructor. The listener is
-notified once a proxy server is running and its PAC script is loaded. But in the
-Android 17 tree `MultiProxyTracker` does not yet implement that listener. Its
-`updateNetworkProxy`/`updateDefaultNetworkState` overrides are still empty
-`// TODO: Implement` stubs.
+`MultiProxyTracker` now stores per-profile configurations (`mProfileProxyConfigs`)
+and resolves UID proxy overrides (`getProxyForUid()`). However, in Android 17 QPR2
+its `onPacProxyInstalled()`, `setGlobalProxy()`, `updateDefaultNetworkState()`,
+and `updateNetworkProxy()` overrides (`MultiProxyTracker.java:91-135`) remain
+`// TODO` stubs.
+
+### 35.26.5 Multi-Profile Proxy Routing and Five-Tier Precedence
+
+Android 17 QPR2 adds `ConnectivityManager.setProfileProxyConfig()`
+(`packages/modules/Connectivity/framework/src/android/net/ConnectivityManager.java:6457-6484`,
+gated by `enable_multi_proxy_system` and requiring `NETWORK_STACK`) along with
+`ProfileProxyConfig`
+(`packages/modules/Connectivity/framework/src/android/net/ProfileProxyConfig.java:35-62`).
+Device policy controllers use this API to assign a default proxy, per-UID proxy
+overrides, and excluded UIDs to a specific user profile.
+
+`ProfileProxyConfig` and `ConnectivityService` enforce a strict five-tier
+precedence order from highest to lowest:
+
+1. **Device-wide global proxy:** Legacy `ConnectivityManager.setGlobalProxy()`,
+   which is mutually exclusive with profile policies.
+2. **Per-app proxy override:** `ProfileProxyConfig.getAppProxies()`, targeting
+   specific application UIDs inside the profile.
+3. **Excluded UIDs:** `ProfileProxyConfig.getExcludedUids()`, which bypass
+   profile proxies and fall back to the per-network proxy.
+4. **Profile default proxy:** `ProfileProxyConfig.getDefaultProxy()`, applying
+   to non-excluded app UIDs in the profile.
+5. **Per-network proxy:** `LinkProperties.getHttpProxy()`, provided by the
+   active network itself.
+
+`ConnectivityService` applies `mProxyTracker.getProxyForUid(asUid)` when
+building `LinkProperties` for apps (`ConnectivityService.java:3653-3658`) and in
+`getProxyForNetwork()` (`ConnectivityService.java:8194-8199`). When a network's
+proxy changes while `mMultiProxyEnabled` is true, `ConnectivityService.updateProxy()`
+(`ConnectivityService.java:8301-8303`) dispatches `CALLBACK_PROXY_CHANGED` to
+invoke `NetworkCallback.onProxyChanged(network, proxyInfo)`.
 
 ---
 
@@ -4616,6 +4782,11 @@ Key points:
 - It runs as user `wifi` with `NET_RAW`/`NET_ADMIN` capabilities.
 - It is `disabled oneshot`, so init does not start it at boot. The framework
   starts it on demand.
+- `packages/modules/Wifi/apex/Android.bp:154-197` defines the `wpa_supplicant_mainline`
+  prebuilt under `RELEASE_WIFI_MAINLINE_SUPPLICANT_VERSION` (mapping `"202605-0"`
+  to `prebuilts/version_202605-0/arm64/wpa_supplicant_mainline`, with `enabled`
+  unconditionally `false` at lines 178 and 187-190). `cp4a` and `trunk_staging`
+  set the flag to `"202610-0"`, leaving `srcs` empty via `default: []`.
 
 A matching SELinux domain is defined in
 `system/sepolicy/private/wifi_mainline_supplicant.te`. The C++ side of the
@@ -4633,7 +4804,7 @@ small:
 ```java
 interface IMainlineSupplicant {
     @PropagateAllowBlocking ISupplicant getVendorSupplicant();
-    @PropagateAllowBlocking ISupplicantNanIface addNanInterface(in String ifaceName);
+    @PropagateAllowBlocking ISupplicantNanIface addNanInterface(in String ifaceName, in byte[6] macAddr);
     void removeNanInterface(in String ifaceName);
     void setCurrentUserIdentity(in int userId);
 }
@@ -4642,7 +4813,7 @@ interface IMainlineSupplicant {
 - `getVendorSupplicant()` returns the standard vendor `ISupplicant` root —
   this is how STA and P2P operations get routed back to the vendor supplicant.
 - `addNanInterface()` / `removeNanInterface()` register and tear down a Wi-Fi
-  Aware (NAN) interface (e.g. `aware0`). They return a mainline
+  Aware (NAN) interface (e.g. `aware0`) with a framework-supplied MAC address. They return a mainline
   `android.system.wifi.mainline_supplicant.ISupplicantNanIface`. This is the NAN
   surface owned by the mainline supplicant itself, not the vendor NAN iface.
 - `setCurrentUserIdentity()` tells the supplicant which user is in the
@@ -4668,8 +4839,9 @@ protected IMainlineSupplicant getNewServiceBinderMockable() {
 `startDaemon()` fetches the binder, caches the vendor `ISupplicant` returned by
 `getVendorSupplicant()`, and links a death recipient. `terminate()` asks the
 supplicant to exit. Then it waits on a latch for the binder-death confirmation. NAN
-interface acquisition (`getWifiNanIface()`) wraps `addNanInterface()` and hands
-the result to the Aware stack as an `AwareIfaceAidlSupplicantImpl`. Death
+interface acquisition (`getWifiNanIface()`) generates a random unicast MAC address,
+passes it to `addNanInterface()` (`MainlineSupplicantAidlManager.java:306-308`),
+and wraps the result as an `AwareIfaceAidlSupplicantImpl`. Death
 callbacks are posted onto the `WifiThreadRunner`. This keeps the manager's state
 single-threaded.
 
@@ -4677,12 +4849,12 @@ Whether the mainline supplicant is used at all is decided by
 `isServiceAvailable()`, which requires several conditions to all hold:
 
 ```java
-// MainlineSupplicantAidlManager.java
+// Source: MainlineSupplicantAidlManager.java:264-273
 public static boolean isServiceAvailable(WifiContext context) {
     boolean isEnabledInOverlay = context.getResourceCache().getBoolean(
             com.android.wifi.resources.R.bool.config_wifiMainlineSupplicantEnabled);
-    return isEnabledInOverlay && (Environment.isSdkAtLeastC() || hasPcFeature(context))
-            && Flags.mainlineSupplicant()
+    return isEnabledInOverlay && (Environment.isSdkAtLeastC()
+            || hasPcFeature(context))
             && Environment.isMainlineSupplicantBinaryInWifiApex()
             && !isUnsupportedDevice(context);
 }
@@ -4692,8 +4864,8 @@ That is:
 
 - A resource overlay (`config_wifiMainlineSupplicantEnabled`) enables it.
 - The platform is Android 17+ (or a PC form factor).
-- The `mainlineSupplicant` aconfig flag is on.
-- The binary actually exists inside the Wi-Fi APEX.
+- The binary actually exists inside the Wi-Fi APEX (in Android 17 QPR2, the
+  prior `Flags.mainlineSupplicant()` check is removed).
 - The device is not one of the resource-constrained form factors (watch,
   embedded, leanback/TV, automotive) that `isUnsupportedDevice()` excludes.
 
@@ -4728,6 +4900,35 @@ identity) is reached directly through `IMainlineSupplicant`. So on a device wher
 the mainline supplicant is enabled, the framework gets an updatable supplicant
 process. Its Aware/identity logic ships in the module. Its STA/P2P
 mechanics still run through the vendor supplicant.
+
+### 35.27.6 Host-Centric Wi-Fi Aware NAN and Auto-Pairing
+
+Android 17 QPR2 expands host-centric Wi-Fi Aware (NAN) across the Supplicant
+HAL, RTT ranging, and discovery auto-pairing:
+
+- **Supplicant NAN HAL contract:** `hardware/interfaces/wifi/supplicant/aidl/android/hardware/wifi/supplicant/ISupplicantNanIface.aidl:41`
+  (with `android.hardware.wifi.supplicant` bumped to versions `5-6` in
+  `compatibility_matrix.202704.xml:744-745`) defines host-centric NAN discovery,
+  datapath, pairing, and ranging primitives. The default Wi-Fi HAL
+  (`hardware/interfaces/wifi/aidl/default/wifi_chip.cpp:1005`) gates this mode on
+  `wifi.aware.use_supplicant` (`false` by default). On the framework side,
+  `WifiAwareNativeManager` (`WifiAwareNativeManager.java:198-203`) selects
+  `IMainlineSupplicant` when `MainlineSupplicantAidlManager` is available and
+  either `config_wifiAwareUseSupplicant` (`false` by default) or `FEATURE_PC` is
+  set.
+- **Aware ranging over supplicant HAL:** `RttServiceImpl.isAwareRttViaSupplicantSupported()`
+  (`RttServiceImpl.java:719-731`) routes Wi-Fi Aware ranging through
+  `SupplicantWifiRttController` when `isAwareViaSupplicantSupported()`
+  (`IMainlineSupplicant` or vendor `ISupplicant` AIDL v6+) and
+  `isAwareRangingSupported()` return true. `AwareIfaceCallbackSupplicantImpl`
+  handles `notifyRangingResults` callbacks for both single-shot and continuous
+  periodic ranging.
+- **Offloaded Aware auto-pairing:** `WifiAwareAutoPairingManager`
+  (`packages/modules/Wifi/service/java/com/android/server/wifi/aware/WifiAwareAutoPairingManager.java:47-145`),
+  wired behind `com.android.wifi.flags.aware_auto_pairing` (enabled in `cp4a`),
+  automates NAN bootstrapping and pairing setup during discovery. Each
+  `AutoPairingSession` caches the subscriber's pending datapath request (`sessionEndMsg`)
+  and dispatches it once pairing completes.
 
 ---
 
@@ -5055,9 +5256,10 @@ handed to `ApfFilter.maybeCreate()`.
 
 The interpreter lives in firmware and the generator lives in an updatable
 mainline module. For that reason, the two must never disagree about what a given opcode means.
-On the firmware side, the contract is the version number that `apf_version()`
-returns in `apf_interpreter.c` (currently the date-stamped value `20250228`).
-The framework side matches it against version constants in
+On the firmware side, `apf_version()` in `v6` and `v6.1` `apf_interpreter.c`
+returns `6000` or `6100`. In `hardware/google/apf/next/apf_interpreter.c:727, 804`,
+`apf_get_info()` returns `APF_VERSION` (`20260420`) instead.
+The framework side matches these versions against constants in
 `BaseApfGenerator.java`:
 
 ```java
@@ -5122,6 +5324,34 @@ tailored program. The firmware, with the AP asleep, does nothing but run a few
 hundred bytes of branchless bytecode per frame and decide PASS or DROP. That is
 how an idle Android device stays on the network without paying the wakeup tax for
 traffic it never wanted.
+
+### 35.30.6 APFv7+ (`next/`), `net_apf` Netlink Fast Path, and New Filters
+
+Android 17 QPR2 introduces the next-generation APF interpreter (`APFv7+`) in
+`hardware/google/apf/next/`, alongside a kernel-compatible netlink path and new
+packet filters in `NetworkStack`:
+
+- **APFv7+ interpreter and kernel path:** `hardware/google/apf/next/apf_interpreter.h:20-25, 149, 346-469`
+  defines `struct apf_fw_ctx`, `struct apf_info`, `apf_get_info()`,
+  `apf_run_packet()`, `apf_suspend()`, `apf_resume()`, and timer callbacks, with a
+  `__KERNEL__`-compatible build path. `hardware/google/apf/tools/apf_tool.c`
+  provides a CLI debugging utility for inspecting and controlling `net_apf`
+  devices.
+- **`net_apf` generic netlink and `setFastPath`:** When non-HAL APF is supported,
+  `IpClient` routes APF operations through `ApfController`
+  (`packages/modules/NetworkStack/src/android/net/apf/ApfController.java:40-100`)
+  over the `net_apf` generic netlink family
+  (`packages/modules/NetworkStack/jni/net_apf.h:22-60`). On provisioning updates,
+  `IpClient.maybeUpdateFastPath()` (`IpClient.java:2176-2195`) checks
+  `mFastPathEnabled` and calls `setFastPath()` (`APF_CMD_SET_FAST_PATH`) with
+  the unicast MAC, IPv4 address, and IPv6 enable flag.
+- **mDNS reply, NBNS, and GARP filters:** `IpClient` (`IpClient.java:1221-1226`)
+  always enables the mDNS reply filter on 26Q4+ releases (`SdkUtil.isAtLeast26Q4()`).
+  In the `!enableHandleLowPowerStandbyPortsFilter()` branch, `ApfFilter` drops
+  NetBIOS Name Service (NBNS) packets on UDP port 137
+  (`ApfFilter.java:3785-3803`, `DROPPED_IPV4_UDP_NBNS`). It also consumes neighbor
+  events via `ApfFilter.onNeighborEvent()` (`ApfFilter.java:4571-4575`) to drop
+  tracked gratuitous ARP (GARP) replies when `apfHandleGarpFilter()` is enabled.
 
 ---
 
@@ -5651,13 +5881,19 @@ DoH for encrypted DNS.
 
 Android 17 pushes modularization into native code with
 the *mainline supplicant* (an updatable `wpa_supplicant` shipped inside the
-Wi-Fi APEX). It also redesigns the proxy stack. The new stack supports multiple
-concurrent PAC scripts per network/user/UID via `PacCoordinator` and the
-APEX-resident MultiPacService/MultiProxyService. In addition, Android 17 adds a
-per-app, user-driven NSD service-access picker behind the new
-`ACCESS_LOCAL_NETWORK` permission. The modular architecture makes sure that
-these features can be delivered to users without waiting for full platform
-upgrades.
+Wi-Fi APEX). It also redesigns the proxy stack via `PacCoordinator`,
+`MultiPacService`, and `ProfileProxyConfig` five-tier precedence. In addition,
+Android 17 adds a per-app, user-driven NSD service-access picker behind the new
+`ACCESS_LOCAL_NETWORK` permission.
+
+Android 17 QPR2 extends these updates across every layer. Removing
+`external/mdnsresponder` leaves `NsdService` as the sole in-process mDNS stack.
+`DnsResolver` adds `IDnsResolverUnstable` with the `resolvrs` DNS proxy and
+`dlopen()` DoH libraries. `DnsConfigService` adds multi-user Private DNS routing.
+On the data plane, `APFv7+`, the `net_apf` fast path, `TcpMetricsLogger`, and
+L4S AccECN land in Connectivity and NetworkStack. Wi-Fi adds `MlConnectedScorer2`
+and host-centric Aware NAN (`ISupplicantNanIface`), while IPsec adds EAP-TTLS
+leaf pinning.
 
 ### Key Source Files Reference
 
@@ -5668,28 +5904,38 @@ upgrades.
 | NetworkFactory | `packages/modules/Connectivity/staticlibs/device/android/net/NetworkFactory.java` |
 | NetworkCapabilities | `packages/modules/Connectivity/framework/src/android/net/NetworkCapabilities.java` |
 | NetworkRequest | `packages/modules/Connectivity/framework/src/android/net/NetworkRequest.java` |
+| TcpMetricsLogger | `packages/modules/Connectivity/service/src/com/android/server/connectivity/TcpMetricsLogger.java` |
+| DnsConfigService | `packages/modules/Connectivity/service/src/com/android/server/connectivity/dns/DnsConfigService.java` |
 | ClientModeImpl | `packages/modules/Wifi/service/java/com/android/server/wifi/ClientModeImpl.java` |
 | WifiServiceImpl | `packages/modules/Wifi/service/java/com/android/server/wifi/WifiServiceImpl.java` |
 | WifiNative | `packages/modules/Wifi/service/java/com/android/server/wifi/WifiNative.java` |
 | SoftApManager | `packages/modules/Wifi/service/java/com/android/server/wifi/SoftApManager.java` |
+| MlConnectedScorer2 | `packages/modules/Wifi/service/java/com/android/server/wifi/ml_connected_scorer2/MlConnectedScorer2.java` |
+| WifiDevicePolicyChangeManager | `packages/modules/Wifi/service/java/com/android/server/wifi/WifiDevicePolicyChangeManager.java` |
+| WifiAwareAutoPairingManager | `packages/modules/Wifi/service/java/com/android/server/wifi/aware/WifiAwareAutoPairingManager.java` |
 | NetdNativeService | `system/netd/server/NetdNativeService.h` |
 | Controllers | `system/netd/server/Controllers.cpp` |
 | BandwidthController | `system/netd/server/BandwidthController.cpp` |
 | FirewallController | `system/netd/server/FirewallController.cpp` |
 | NetworkController | `system/netd/server/NetworkController.cpp` |
 | DnsResolver | `packages/modules/DnsResolver/DnsResolver.cpp` |
+| IDnsResolverUnstable | `packages/modules/DnsResolver/binder/android/net/resolv/unstable/IDnsResolverUnstable.aidl` |
+| DnsResolverUnstableService | `packages/modules/DnsResolver/DnsResolverUnstableService.cpp` |
 | DnsTlsTransport | `packages/modules/DnsResolver/DnsTlsTransport.cpp` |
 | PrivateDnsConfiguration | `packages/modules/DnsResolver/PrivateDnsConfiguration.cpp` |
 | Vpn | `frameworks/base/services/core/java/com/android/server/connectivity/Vpn.java` |
+| EapSessionConfig | `packages/modules/IPsec/src/java/android/net/eap/EapSessionConfig.java` |
 | Tethering | `packages/modules/Connectivity/Tethering/src/com/android/networkstack/tethering/Tethering.java` |
 | BpfCoordinator | `packages/modules/Connectivity/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java` |
 | IpServer | `packages/modules/Connectivity/Tethering/src/android/net/ip/IpServer.java` |
 | NetworkMonitor | `packages/modules/NetworkStack/src/com/android/server/connectivity/NetworkMonitor.java` |
+| ApfController | `packages/modules/NetworkStack/src/android/net/apf/ApfController.java` |
 | NetworkSecurityConfig | `frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/NetworkSecurityConfig.java` |
 | XmlConfigSource | `frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/XmlConfigSource.java` |
 | PacCoordinator | `packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/PacCoordinator.java` |
 | MultiProxyTracker | `packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/MultiProxyTracker.java` |
-| IMultiProxyService | `packages/modules/Connectivity/commercial/pac/multiproxyhandler/src/com/android/multiproxyhandler/IMultiProxyService.aidl` |
+| ProfileProxyConfig | `packages/modules/Connectivity/framework/src/android/net/ProfileProxyConfig.java` |
+| IMultiPacService | `packages/modules/Connectivity/framework/src/android/net/commercial/IMultiPacService.aidl` |
 | IMainlineSupplicant | `packages/modules/Wifi/aidl/mainline_supplicant/android/system/wifi/mainline_supplicant/IMainlineSupplicant.aidl` |
 | MainlineSupplicantAidlManager | `packages/modules/Wifi/service/java/com/android/server/wifi/MainlineSupplicantAidlManager.java` |
 | NsdService | `packages/modules/Connectivity/service-t/src/com/android/server/NsdService.java` |

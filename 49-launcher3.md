@@ -32,7 +32,7 @@ packages/apps/Launcher3/
   res/                     # Resources (layouts, XML configs)
   protos/                  # Protocol buffer definitions
   protos_overrides/        # Per-build proto overrides
-  modules/                 # Compose modules (e.g. modules/widgetpicker)
+  modules/                 # Modular features (widgetpicker, appfunctions, composelib, concurrent)
   aconfig/                 # aconfig feature-flag definitions
   dagger/                  # Dagger dependency injection modules
   go/                      # Android Go variant overrides
@@ -43,8 +43,9 @@ packages/apps/Launcher3/
   Android.bp               # Soong build file
 ```
 
-There is no longer a separate `compose/` directory; the Compose-based code now
-lives under `modules/` (notably `modules/widgetpicker/`).
+There is no longer a separate `compose/` directory; Compose UI and AppFunctions
+modules now live under `modules/` (notably `modules/widgetpicker/` and
+`modules/appfunctions/`).
 
 The primary source tree at `src/com/android/launcher3/` contains the following
 key subdirectories:
@@ -153,7 +154,7 @@ Note that `Launcher` registers its `modelCallbacks` field -- not itself -- as th
 model callback (or, on the new repository-binding path, simply activates the
 model).
 
-The flow can be visualized:
+#### Launcher Initialization Sequence
 
 ```mermaid
 sequenceDiagram
@@ -391,8 +392,6 @@ public class ItemInfo {
     public int cellY = -1;
     public int spanX = 1;
     public int spanY = 1;
-    public int minSpanX = 1;
-    public int minSpanY = 1;
     public int rank = 0;
     public CharSequence title;
 ```
@@ -409,6 +408,7 @@ The `itemType` field determines the concrete type:
 | `ITEM_TYPE_QSB` | 8 | Quick search bar slot |
 | `ITEM_TYPE_APP_GROUP` | 10 | App pair for split screen (its `toString` label is still `"APP_PAIR"`) |
 | `ITEM_TYPE_FILE_SYSTEM_FILE` | 12 | Home screen file |
+| `ITEM_TYPE_FILE_SYSTEM_FOLDER` | 13 | Home screen folder |
 
 The inheritance tree:
 
@@ -621,19 +621,23 @@ options that specify icon sizes, text sizes, and border spacing for different
 screen dimensions.
 
 **DeviceProfile** is the runtime profile computed for the current display
-configuration. It incorporates responsive specifications:
+configuration. It is a Kotlin data class (`src/com/android/launcher3/DeviceProfile.kt:48`)
+that incorporates responsive specifications:
 
-```java
-// src/com/android/launcher3/DeviceProfile.java
-public class DeviceProfile {
-    public final InvariantDeviceProfile inv;
-    private final boolean mIsScalableGrid;
-    private final boolean mIsResponsiveGrid;
+```kotlin
+// src/com/android/launcher3/DeviceProfile.kt
+data class DeviceProfile(
+    @JvmField val inv: InvariantDeviceProfile,
+    val displayInfo: LauncherDisplayInfo,
+    val deviceProperties: DeviceProperties,
+    val viewScaleProvider: ViewScaleProvider,
+    val displayOptionSpec: DisplayOptionSpec,
+    val isScalableGrid: Boolean,
 ```
 
 Flags that used to be plain fields, such as the inline-QSB and left/right-split
-booleans, are now read from sub-profiles via accessors
-(`mHotseatProfile.isQsbInline()`, `mSysuiProfile.isLeftRightSplit()`).
+booleans, are now read from sub-profiles (`hotseatProfile.isQsbInline`,
+`sysuiProfile.isLeftRightSplit`).
 
 The device profile delegates layout calculations to sub-profiles:
 
@@ -665,7 +669,7 @@ The `IconCache` is responsible for loading and caching app icons. Icons are load
 asynchronously on a background thread and cached in a SQLite database
 (`app_icons.db` by default).
 
-The icon loading pipeline:
+#### Icon Loading Pipeline
 
 ```mermaid
 sequenceDiagram
@@ -712,6 +716,36 @@ Responsive specs are defined in XML resource files (e.g., `spec_col_count_3_row.
 `spec_handheld_all_apps_3_row.xml`) and the system selects the appropriate spec
 based on available dimensions at runtime.
 
+### 49.2.9 Compose Page Indicator
+
+Android 17 QPR2 adds a Jetpack Compose page indicator behind
+`com.android.launcher3.enable_compose_page_indicator` (`aconfig/launcher.aconfig:19-23`).
+Both `PagedView` (`PagedView.java:212`) and `Folder` (`Folder.java:381`) call
+`HorizontalPagerDotsView.replaceWithComposeIfNeeded(...)` during view setup.
+
+When the flag is enabled, `replaceWithComposeIfNeeded(...)`
+(`src/com/android/launcher3/pageindicators/HorizontalPagerDotsView.kt:348-405`)
+replaces the legacy view-based `PageIndicator`. It swaps in `HorizontalPagerDotsView`
+or `HorizontalPagerDotsWithArrowsView`
+(`src/com/android/launcher3/pageindicators/HorizontalPagerDotsWithArrowsView.kt:44-47`),
+both subclasses of `AbstractComposeView`.
+
+### 49.2.10 Per-Widget Hardware Layers on Swipe
+
+Normally, `CellLayout.enableHardwareLayer(boolean)` (`CellLayout.java:376-386`)
+places the entire `ShortcutAndWidgetContainer` onto a single hardware layer during
+workspace swipes. Android 17 QPR2 adds a performance experiment behind
+`com.android.launcher3.enable_individual_hw_layers_on_swipe`
+(`aconfig/launcher.aconfig:896-900`).
+
+When the flag is enabled, `CellLayout` calls
+`ShortcutAndWidgetContainer.setWidgetLayersEnabled(hasLayer)`
+(`ShortcutAndWidgetContainer.java:320-322`). `ShortcutAndWidgetContainer` returns
+`false` from `hasOverlappingRendering()` (`ShortcutAndWidgetContainer.java:285-287`)
+and caches only `LauncherAppWidgetHostView` children on `LAYER_TYPE_HARDWARE`. It
+also toggles those per-widget layers in `onSetAlpha(int)` when parent alpha drops
+below `0xFF` (`ShortcutAndWidgetContainer.java:290-315`).
+
 ---
 
 ## 49.3 Widget System
@@ -723,84 +757,88 @@ launcher's own view hierarchy. The key classes form a layered architecture:
 
 ```mermaid
 graph TD
-    subgraph "Android Framework"
-        AWM[AppWidgetManager]
+    subgraph AF["Android Framework"]
         AWH_FW[AppWidgetHost]
         AWHV_FW[AppWidgetHostView]
+        AWM[AppWidgetManager]
     end
 
-    subgraph "Launcher3 Widget Layer"
-        LWH[LauncherWidgetHolder]
-        LAWH[LauncherAppWidgetHost]
-        LAWHV[LauncherAppWidgetHostView]
-        LAWI[LauncherAppWidgetInfo]
+    subgraph LWL["Launcher3 Widget Layer"]
+        LWH[LauncherWidgetHolder] --> WHP[WidgetHostProvider]
+        WHP --> LAWH[ListenableAppWidgetHost]
+        LAWI[LauncherAppWidgetInfo] -->|data| LAWHV[LauncherAppWidgetHostView]
         WMH[WidgetManagerHelper]
     end
 
-    subgraph "Widget Picker (Compose)"
-        WPA[WidgetPickerActivity]
-        WPCW[WidgetPickerComposeWrapper]
-        VM["Catalog ViewModels<br/>(modules/widgetpicker)"]
-        WPDP[WidgetPickerDataProvider]
-        WPD[WidgetPickerData]
+    subgraph WPC["Widget Picker (Compose)"]
+        WPA[WidgetPickerActivity] --> WPCW[WidgetPickerComposeWrapper]
+        WPCW --> VM["Catalog ViewModels<br/>(modules/widgetpicker)"]
+        VM --> WPDP[WidgetPickerDataProvider]
+        WPDP --> WPD[WidgetPickerData]
     end
 
-    AWM --> WMH
+    AWH_FW ~~~ LWH
+    AWHV_FW ~~~ LAWI
+    AWM ~~~ WMH
     AWH_FW --> LAWH
     AWHV_FW --> LAWHV
-    LWH --> LAWH
-    WPA --> WPCW
-    WPCW --> VM
-    VM --> WPDP
-    WPDP --> WPD
-    LAWI -->|data| LAWHV
+    AWM --> WMH
+    LAWH ~~~ WPA
 ```
 
 ### 49.3.2 LauncherWidgetHolder
 
-`LauncherWidgetHolder` wraps `AppWidgetHost` to allow widget operations from
-background threads:
+`LauncherWidgetHolder` (`src/com/android/launcher3/widget/LauncherWidgetHolder.kt`)
+wraps `ListenableAppWidgetHost` to allow widget operations from background threads:
 
-```java
-// src/com/android/launcher3/widget/LauncherWidgetHolder.java
-public class LauncherWidgetHolder {
-    public static final int APPWIDGET_HOST_ID = 1024;
-
-    protected static final int FLAG_LISTENING = 1;
-    protected static final int FLAG_STATE_IS_NORMAL = 1 << 1;
-    protected static final int FLAG_ACTIVITY_STARTED = 1 << 2;
-    protected static final int FLAG_ACTIVITY_RESUMED = 1 << 3;
-
-    @NonNull protected final Context mContext;
-    @NonNull protected final ListenableAppWidgetHost mWidgetHost;
-    @NonNull protected final SparseArray<LauncherAppWidgetHostView> mViews;
+```kotlin
+// src/com/android/launcher3/widget/LauncherWidgetHolder.kt
+class LauncherWidgetHolder
+@AssistedInject
+constructor(
+    @Assisted("UI_CONTEXT") private val context: Context,
+    hostProvider: WidgetHostProvider,
+    private val viewFactory: LauncherAppWidgetHostView.Factory,
+) {
+    private val widgetHost: ListenableAppWidgetHost = hostProvider.host
+    val views = SparseArray<LauncherAppWidgetHostView>()
 ```
 
-The holder tracks activity lifecycle flags to determine when to listen for updates.
-Widget views only receive remote view updates when all `FLAGS_SHOULD_LISTEN` are set
-(the activity is in NORMAL state, started, and resumed).
+The holder tracks activity lifecycle flags (`FLAG_LISTENING`,
+`FLAG_STATE_IS_NORMAL`, `FLAG_ACTIVITY_STARTED`) to decide when to listen for
+updates. Widget views only receive remote view updates when `FLAGS_SHOULD_LISTEN`
+is satisfied (the activity is in `NORMAL` state and started).
 
-### 49.3.3 LauncherAppWidgetHost
+### 49.3.3 ListenableAppWidgetHost and WidgetHostProvider
 
-`LauncherAppWidgetHost` extends `ListenableAppWidgetHost` and creates
-`LauncherAppWidgetHostView` instances:
+Android 17 QPR2 removes the legacy `LauncherAppWidgetHost` class and consolidates
+host handling into `ListenableAppWidgetHost`
+(`src/com/android/launcher3/widget/ListenableAppWidgetHost.kt:45`) and
+`WidgetHostProvider` (`src/com/android/launcher3/widget/WidgetHostProvider.kt:29-51`).
+`WidgetHostProvider` lazily allocates a process-wide `staticWidgetHost` backed by
+a dedicated `widgetHolderExecutor` `LooperContext`.
 
-```java
-// src/com/android/launcher3/widget/LauncherAppWidgetHost.java
-class LauncherAppWidgetHost extends ListenableAppWidgetHost {
-    @Override
-    @NonNull
-    public LauncherAppWidgetHostView onCreateView(Context context, int appWidgetId,
-            AppWidgetProviderInfo appWidget) {
-        ListenableHostView result =
-                mViewToRecycle != null ? mViewToRecycle : new ListenableHostView(context);
-        mViewToRecycle = null;
-        return result;
-    }
+`LauncherWidgetHolder.createView(...)` (`LauncherWidgetHolder.kt:340-397`)
+inflates views via `LauncherAppWidgetHostView.Factory`:
+
+```kotlin
+// src/com/android/launcher3/widget/LauncherWidgetHolder.kt
+protected open fun createViewInternal(
+    appWidgetId: Int,
+    appWidget: LauncherAppWidgetProviderInfo,
+): LauncherAppWidgetHostView {
+    val widgetView = viewFactory.createView(context)
+    widgetView.setAppWidget(appWidgetId, appWidget)
+    widgetView.updateAppWidget(
+        widgetHost.getListenerDelegate(appWidgetId).addUpdateHandler(updateHandler)
+    )
+    return widgetView
+}
 ```
 
-Note the view recycling mechanism: when a widget is reconfigured, the existing view
-is passed to `recycleViewForNextCreation()` to avoid recreating the host view.
+When an already inflated view is attached to a holder,
+`attachViewToHostAndGetAttachedView(...)` calls `recycleExistingView(...)` to
+re-attach update handlers and refresh `RemoteViews` without recreating the view.
 
 ### 49.3.4 Widget Data: LauncherAppWidgetInfo
 
@@ -824,7 +862,9 @@ The `restoreStatus` field tracks the restore lifecycle:
 
 ### 49.3.5 Widget Pinning Flow
 
-When a user adds a widget from the widget picker, this flow executes:
+When a user adds a widget from the widget picker, the following pinning sequence runs.
+
+#### Widget Pinning Sequence
 
 ```mermaid
 sequenceDiagram
@@ -905,13 +945,17 @@ a ViewModel:
 The full catalog further splits into a `LandingScreen` (featured widgets, with
 single- and two-pane variants for large screens) and a `SearchScreen`. Each has
 its own ViewModel under
-`modules/widgetpicker/src/com/android/launcher3/widgetpicker/ui/fullcatalog/screens/`.
+`modules/widgetpicker/ui/src/com/android/launcher3/widgetpicker/ui/fullcatalog/screens/`.
+`modules/widgetpicker/Android.bp` splits the picker into modular targets
+(`annotations`, `shared`, `data`, `domain`, `ui_data_types`, `ui_components`,
+`event_listeners`, `ui`, and `component`) so pure-Kotlin layers avoid Android
+resource packaging.
 
 ### 49.3.7 Widget Preview Rendering and Drag-Out
 
 There is no `WidgetCell` view in the picker UI anymore. A widget tile is now the
 `WidgetPreview` composable
-(`modules/widgetpicker/src/com/android/launcher3/widgetpicker/ui/components/WidgetPreview.kt`),
+(`modules/widgetpicker/ui_components/src/com/android/launcher3/widgetpicker/ui/components/WidgetPreview.kt`),
 laid out by `WidgetsGrid.kt`. `DatabaseWidgetPreviewLoader`
 (`src/com/android/launcher3/widget/DatabaseWidgetPreviewLoader.java`) still
 exists, though: it is injected into `WidgetsRepositoryImpl`
@@ -928,7 +972,7 @@ Drag-out still ends in the same model-side machinery as before. In the composabl
 a long-press is detected by `detectDragGesturesAfterLongPress`, whose `onDragStart`
 reports a `WidgetInteractionInfo.WidgetDragInfo` through the
 `WidgetPickerEventListeners` interface
-(`modules/widgetpicker/src/com/android/launcher3/widgetpicker/ui/WidgetPickerEventListeners.kt`).
+(`modules/widgetpicker/event_listeners/src/com/android/launcher3/widgetpicker/event_listeners/WidgetPickerEventListeners.kt`).
 `WidgetPickerComposeWrapperImpl` turns that into a `WidgetPickerDragItemListener`
 (`src/com/android/launcher3/widgetpicker/listeners/WidgetPickerDragItemListener.kt`),
 a `BaseItemDragListener`. It converts the picked widget into a
@@ -1354,8 +1398,8 @@ public abstract class RecentsView<
 
 The container type parameter is a `Context` that implements
 `RecentsViewContainer` and `StatefulContainer`. It is not necessarily an
-`Activity`. This is exactly what lets the window-hosted
-`RecentsWindowManager` of section 49.5.8 reuse `RecentsView`.
+`Activity`. This is exactly what lets the surface-hosted
+`RecentsSurfaceManager` of section 49.5.8 reuse `RecentsView`.
 
 Key features of `RecentsView`:
 
@@ -1399,6 +1443,19 @@ Each `TaskView` contains:
 
 `GroupedTaskView` extends `TaskView` for split-screen task pairs, showing
 two thumbnails side by side.
+
+Inside each task card, `TaskContentView`
+(`quickstep/src/com/android/quickstep/task/thumbnail/TaskContentView.kt:63-73`)
+wraps `TaskThumbnailView` and the task header. The header renders app icon,
+title, and close button via `TaskHeaderUiState`
+(`quickstep/src/com/android/quickstep/task/thumbnail/TaskHeaderUiState.kt:21-29`).
+By default it inflates the `ConstraintLayout`-based `TaskHeaderView`
+(`quickstep/src/com/android/quickstep/views/TaskHeaderView.kt:32-38`). When
+`com.android.launcher3.enable_refactor_task_header_view`
+(`aconfig/launcher_overview.aconfig:22-26`) is enabled, `TaskContentView` mounts
+the Jetpack Compose `TaskHeader` composable
+(`quickstep/src/com/android/quickstep/views/composable/TaskHeader.kt:68-86`) in a
+`ComposeView` instead.
 
 ### 49.5.6 Launcher State Transitions for Recents
 
@@ -1451,23 +1508,24 @@ sequenceDiagram
     end
 ```
 
-### 49.5.8 Windowed Recents: RecentsWindowManager
+### 49.5.8 Surface-Hosted Recents: RecentsSurfaceManager
 
 Historically overview was hosted by an `Activity` (`RecentsActivity` in the
-fallback case, or the `QuickstepLauncher` itself in the launcher case). With
-desktop windowing and connected displays, Android 17 introduces a way to host
-overview in a standalone *window* rather than an activity. So recents can live
-on a secondary display or float over a desktop without owning a task. The host
-is `RecentsWindowManager`:
+fallback case, or `QuickstepLauncher` in the launcher case). For desktop
+windowing and connected displays, Android 17 hosts overview in a standalone
+surface rather than an activity. In Android 17 QPR2 the `RecentsWindow*` classes
+were renamed to `RecentsSurface*` (`RecentsSurfaceManager` and siblings). The
+host is `RecentsSurfaceManager`:
 
 ```kotlin
-// quickstep/src/com/android/quickstep/window/RecentsWindowManager.kt
-class RecentsWindowManager
+// quickstep/src/com/android/quickstep/window/RecentsSurfaceManager.kt
+@PerDisplaySingleton
+class RecentsSurfaceManager
 @Inject
 constructor(
     @WindowContext private val windowContext: Context,
-    private val fallbackWindowInterface: FallbackWindowInterface,
-    private val recentsWindowTracker: RecentsWindowTracker,
+    private val recentsSurfaceInterface: RecentsSurfaceInterface,
+    private val recentsSurfaceTracker: RecentsSurfaceTracker,
     wallpaperColorHints: WallpaperColorHints,
     private val systemUiProxy: SystemUiProxy,
     recentsModel: RecentsModel,
@@ -1477,56 +1535,58 @@ constructor(
     @Ui private val uiExecutor: LooperExecutor,
     invariantDeviceProfile: InvariantDeviceProfile,
     lifeCycle: PerDisplayCleanupTask,
-    @Named(WINDOW_BLUR_STATE) private val blurState: ListenableRef<Boolean>,
+    @Named(WindowBlurStateConstants.WINDOW_BLUR_STATE)
+    private val blurState: ListenableRef<Boolean>,
+    // ...
 ) :
-    RecentsWindowContext(windowContext, wallpaperColorHints.hints, invariantDeviceProfile),
+    RecentsSurfaceContext(windowContext, wallpaperColorHints.hints, invariantDeviceProfile),
     RecentsViewContainer,
     StatefulContainer<RecentsState>,
     ComponentCallbacks {
 ```
 
-`RecentsWindowManager` does not use an `Activity`. It builds its own view tree
+`RecentsSurfaceManager` does not use an `Activity`. It builds its own view tree
 with a `SurfaceControlViewHost` driven by a `WindowlessWindowManager`. It owns a
-`StateManager<RecentsState, RecentsWindowManager>` (its own `HIDDEN`/visible
-state machine independent of `LauncherState`). It also implements
-`RecentsViewContainer`, so the very same `RecentsView`/`TaskView` machinery from
-section 49.5.4 renders inside it. Because it is a `ComponentCallbacks`, it reacts
-to its own configuration changes (orientation, screen size) per display.
+`StateManager<RecentsState, RecentsSurfaceManager>` independent of
+`LauncherState`. It also implements `RecentsViewContainer`, so the `RecentsView`
+and `TaskView` machinery from section 49.5.4 renders inside it. Because it
+implements `ComponentCallbacks`, it reacts to configuration changes per display.
+
+#### Overview Host Variants
 
 ```mermaid
 graph TD
     subgraph "Activity-hosted overview"
         QL2[QuickstepLauncher / RecentsActivity]
     end
-    subgraph "Window-hosted overview (17)"
-        RWM[RecentsWindowManager]
+    subgraph "Surface-hosted overview (17)"
+        RSM[RecentsSurfaceManager]
         SCVH["SurfaceControlViewHost (WindowlessWindowManager)"]
-        RWRV[FallbackWindowRecentsView]
+        SRV[SurfaceRecentsView]
     end
     RVC[RecentsViewContainer interface]
     RV3[RecentsView / TaskView]
 
     QL2 -.implements.-> RVC
-    RWM -.implements.-> RVC
-    RWM --> SCVH
-    SCVH --> RWRV
-    RWRV --> RV3
+    RSM -.implements.-> RVC
+    RSM --> SCVH
+    SCVH --> SRV
+    SRV --> RV3
     RVC --> RV3
 ```
 
-Which host is used is gated by `RecentsWindowFlags`
-(`quickstep/src/com/android/quickstep/window/RecentsWindowFlags.kt`), whose
-`enableLauncherOverviewInWindow` and `enableFallbackOverviewInWindow`
-`DesktopExperienceFlag`s wrap the `enable_launcher_overview_in_window` and
+Host selection is gated by `RecentsSurfaceFlags`
+(`quickstep/src/com/android/quickstep/window/RecentsSurfaceFlags.kt:23-39`),
+whose `enableLauncherOverviewInWindow` and `enableFallbackOverviewInWindow`
+`DesktopExperienceFlag` fields wrap the `enable_launcher_overview_in_window` and
 `enable_fallback_overview_in_window` aconfig flags. A per-display
-`RecentsWindowManager` is created and torn down by `RecentsWindowTracker`
-(`quickstep/src/com/android/quickstep/window/RecentsWindowTracker.kt`, a
-`ContextTracker`). It works with the `DisplayModel`/`PerDisplayComponent`
-machinery described in section 49.6. So each display with system decorations can
-get its own overview window. The matching gesture handler is
-`RecentsWindowSwipeHandler`
-(`quickstep/src/com/android/quickstep/window/RecentsWindowSwipeHandler.java`),
-the window-hosted counterpart to `AbsSwipeUpHandler`.
+`RecentsSurfaceManager` is tracked by `RecentsSurfaceTracker`
+(`quickstep/src/com/android/quickstep/window/RecentsSurfaceTracker.kt:27`, a
+`ContextTracker`). It works with the `DisplayModel` and `PerDisplayComponent`
+machinery described in section 49.6. The matching gesture handler is
+`RecentsSurfaceSwipeHandler`
+(`quickstep/src/com/android/quickstep/window/RecentsSurfaceSwipeHandler.java`),
+the surface-hosted counterpart to `AbsSwipeUpHandler`.
 
 ### 49.5.9 Desktop App-Launch Transitions
 
@@ -1598,15 +1658,25 @@ by a dedicated controller:
 ```mermaid
 graph TD
     TAC[TaskbarActivityContext] --> TC[TaskbarControllers]
-    TC --> TSC[TaskbarStashController]
-    TC --> SHVC[StashedHandleViewController]
-    TC --> TDC[TaskbarDragController]
-    TC --> TDLC[TaskbarDragLayerController]
-    TC --> NBVC[NavbarButtonsViewController]
-    TC --> TIC[TaskbarInsetsController]
-    TC --> TASC[TaskbarAutohideSuspendController]
-    TC --> LTUC[LauncherTaskbarUIController]
-    TC --> TDMC[TaskbarDesktopModeController]
+
+    subgraph StashAndUI["Visibility & Stashing"]
+        direction TB
+        TSC[TaskbarStashController] ~~~ SHVC[StashedHandleViewController] ~~~ TASC[TaskbarAutohideSuspendController] ~~~ LTUC[LauncherTaskbarUIController]
+    end
+
+    subgraph InputAndLayout["Input, Buttons & Insets"]
+        direction TB
+        TDC[TaskbarDragController] ~~~ TDLC[TaskbarDragLayerController] ~~~ NBVC[NavbarButtonsViewController] ~~~ TIC[TaskbarInsetsController]
+    end
+
+    subgraph ModesAndOverlays["Modes, Policy & Overlays"]
+        direction TB
+        TDMC[TaskbarDesktopModeController] ~~~ TIPC[TaskbarInteractionPolicyController] ~~~ TRAC[TaskbarRemoteAppsController] ~~~ CBC[CueBarController]
+    end
+
+    TC --> StashAndUI
+    TC --> InputAndLayout
+    TC --> ModesAndOverlays
 ```
 
 Key controllers:
@@ -1616,6 +1686,9 @@ Key controllers:
 - **`NavbarButtonsViewController`** -- manages the back/home/recents buttons
 - **`TaskbarDragController`** -- handles drag from taskbar to workspace
 - **`TaskbarInsetsController`** -- reports insets to the system
+- **`TaskbarInteractionPolicyController`** -- centralizes drag, long-press, right-click, and split-select gating
+- **`TaskbarRemoteAppsController`** -- drives the optional taskbar remote-apps button
+- **`CueBarController`** -- hosts the Proactive Assistance Cue Bar overlay
 
 ### 49.6.3 StashedHandleViewController
 
@@ -1629,12 +1702,11 @@ public class StashedHandleViewController
 
     public static final int ALPHA_INDEX_STASHED = 0;
     public static final int ALPHA_INDEX_HOME_DISABLED = 1;
-    public static final int ALPHA_INDEX_ASSISTANT_INVOKED = 2;
-    public static final int ALPHA_INDEX_HIDDEN_WHILE_DREAMING = 3;
-    public static final int ALPHA_INDEX_NUDGED = 4;
-    public static final int ALPHA_INDEX_ALL_SET_TRANSITION = 5;
-    public static final int ALPHA_INDEX_CUEBAR_HIDDEN = 6;
-    private static final int NUM_ALPHA_CHANNELS = 7;
+    public static final int ALPHA_INDEX_HIDDEN_WHILE_DREAMING = 2;
+    public static final int ALPHA_INDEX_NUDGED = 3;
+    public static final int ALPHA_INDEX_ALL_SET_TRANSITION = 4;
+    public static final int ALPHA_INDEX_CUEBAR_HIDDEN = 5;
+    private static final int NUM_ALPHA_CHANNELS = 6;
 ```
 
 The stashed handle has multiple alpha channels that control its visibility
@@ -1765,7 +1837,7 @@ constructor(/* ... */) : DisplayDecorationListener, SafeCloseable {
 
 This per-display model is shared infrastructure. The taskbar uses it for its
 `PerDisplayTaskbarResource`s, and as shown in section 49.5.8 the same kind of
-display tracking governs the per-display `RecentsWindowManager`. Dagger backs it
+display tracking governs the per-display `RecentsSurfaceManager`. Dagger backs it
 with a `PerDisplayComponent`/`PerDisplaySingleton` scope
 (`quickstep/src/com/android/launcher3/dagger/PerDisplayComponent.kt`). So each
 display's controllers are injected into a subgraph scoped to that display. They
@@ -1801,6 +1873,65 @@ with its `KeyboardQuickSwitchView` and `KeyboardQuickSwitchViewController`), the
 Alt+Tab switcher that cycles through recent tasks. Its
 `enable_alt_tab_kqs_flatenning` flag (read through `TaskbarDesktopExperienceFlags`)
 flattens the switcher so the apps are shown in a single non-grouped list.
+
+### 49.6.8 Interaction Policy, Recent Apps Cache, and Remote Apps
+
+Android 17 QPR2 adds three targeted additions to the taskbar controller layer:
+
+- **`TaskbarInteractionPolicyController`**
+  (`quickstep/src/com/android/launcher3/taskbar/TaskbarInteractionPolicyController.kt:33-166`):
+  Gated by `com.android.window.flags.disable_taskbar_icon_menu_in_split_select`,
+  it combines `LauncherState`, `RecentsState`, and `SplitSelectionListener`
+  signals. It publishes `disallowGlobalDrag`, `disallowLongClick`,
+  `allowInitialSplitSelection`, and `disallowRightClick` from one source of
+  truth.
+- **`TaskbarRecentAppsIconCache`**
+  (`quickstep/src/com/android/launcher3/taskbar/TaskbarRecentAppsIconCache.kt:34-116`):
+  Extracted from `TaskbarRecentAppsController`, it delegates per-task icon
+  loading to `TaskIconCache` on `getTaskbarUiThread()`. It also caches a badged
+  desktop icon for `DesktopTask` items via `fetchDesktopIcon(...)`. Alongside
+  this cache, `TaskbarRecentAppsController`
+  (`quickstep/src/com/android/launcher3/taskbar/TaskbarRecentAppsController.kt:537-544,708-717`)
+  deduplicates `SplitTask` groups against `AppPairInfo` hotseat entries and
+  fetches desktop icons when `shouldShowDesktopTasksInTaskbar()` is false.
+- **Remote Apps button**
+  (`quickstep/src/com/android/launcher3/taskbar/remoteapps/`): Gated by
+  `com.android.launcher3.enable_taskbar_remote_apps`
+  (`aconfig/launcher.aconfig:678-682`). When enabled,
+  `TaskbarActivityContext.java:460-463` instantiates
+  `TaskbarRemoteAppsController` (`TaskbarRemoteAppsController.kt:26-42`), which
+  observes `RemoteAppsPackageProvider` (`RemoteAppsPackageProvider.kt:48-85`).
+  The provider tracks `R.string.remote_apps_package_name` across package and
+  task-stack updates and drives `TaskbarRemoteAppsButtonContainer`
+  (`TaskbarRemoteAppsButtonContainer.kt:34-95`) inside `TaskbarView`.
+
+### 49.6.9 Ambient Cue Bar and `cuebarlib` Extraction
+
+In Android 17 QPR2, Launcher3 extracts its reusable Cue Bar (Proactive
+Assistance) UI, ViewModel, domain interactor, and loggers into a shared
+library at `frameworks/libs/systemui/cuebarlib/`. `Launcher3` links this target
+as `"cuebarlib"` in `Android.bp:232`.
+
+The extracted `com.android.cuebar` package supplies:
+
+- **`ActionModel`**
+  (`frameworks/libs/systemui/cuebarlib/src/com/android/cuebar/data/ActionModel.kt:24-48`):
+  the `@ProvidesInterface` action data model
+- **`AmbientCueInteractor`**
+  (`frameworks/libs/systemui/cuebarlib/src/com/android/cuebar/domain/interactor/AmbientCueInteractor.kt:33`)
+  and **`AmbientCueViewModel`** (`ui/viewmodel/AmbientCueViewModel.kt:55-96`):
+  state management for pill visibility, expansion, and education states
+- **`AmbientCueContainer`** (`ui/AmbientCueContainer.kt:64`) and
+  **`EnergyEffectsModifier`** (`ui/compose/modifier/EnergyEffectsModifier.kt`):
+  the Jetpack Compose pill container and shader/background modifier
+- **`AmbientCueLogger`** and **`AmbientCueAceLogger`**: telemetry adapters
+
+On the Quickstep side, `CueBarController`
+(`quickstep/src/com/android/launcher3/taskbar/CueBarController.kt:65-190`),
+gated by `cueBarAceMigration` (with `enableCueBarDesktopFormFactor` for desktop
+sizing), mounts `AmbientCueContainer` in a `ComposeView` and binds
+`AmbientCueRepositoryImpl`
+(`quickstep/src/com/android/quickstep/cuebar/data/repository/AmbientCueRepositoryImpl.kt:114`).
 
 ---
 
@@ -2229,7 +2360,9 @@ handles callbacks for animation lifecycle events.
 
 ### 49.8.9 Folder Creation via Drag
 
-When the user drags one icon over another on the workspace, a folder is created:
+When the user drags one icon over another on the workspace, a folder is created.
+
+#### Folder Creation Sequence
 
 ```mermaid
 sequenceDiagram
@@ -2412,13 +2545,205 @@ The `Themes` utility class provides helpers for reading themed attributes:
 
 ---
 
-## 49.10 Try It: Customize the Launcher Grid
+## 49.10 Home Organizer and Workspace AppFunctions
+
+### 49.10.1 Home Organizer ("Condo Planner")
+
+Android 17 QPR2 introduces the Home Organizer subsystem ("Condo Planner") under
+`src/com/android/launcher3/organizer/`. It lets users reorder or remove home
+screen pages in an overview grid and generate themed workspace layouts.
+
+`OrganizerActivity`
+(`src/com/android/launcher3/organizer/ui/view/OrganizerActivity.kt:54-258`) hosts
+a Jetpack Compose `NavHost` with Material Shared Axis X transitions
+(`rememberSharedAxisXTransitions` in
+`src/com/android/launcher3/organizer/ui/composable/SharedAxisTransitions.kt:70-80`).
+It routes between five destinations:
+
+- `MODE_WORKSPACE`: displays `WorkspaceOrganizer`
+- `MODE_LOADING_CLASSIFICATION`: classifies apps for topic generation
+- `MODE_SPACE`: displays `CreateScreen` for picking a space topic
+- `MODE_LOADING_GENERATION`: generates candidate screen layouts
+- `MODE_SPACE_CHOOSER`: displays `ChooseLayout` to preview and add a page
+
+`WorkspaceOrganizer`
+(`src/com/android/launcher3/organizer/ui/composable/WorkspaceOrganizer.kt:120-292`)
+fades Launcher's `dragLayer` and `workspace` during entry and exit animations.
+`WorkspacePreviewLoader`
+(`src/com/android/launcher3/organizer/ui/view/WorkspacePreviewLoader.kt:30-59`)
+captures each `CellLayout` page into a hardware `RenderNode` on the UI
+coroutine context.
+
+#### Home Organizer Flow and Signal Pipeline
+
+```mermaid
+flowchart LR
+    WLP["WorkspaceLongPressOptions<br/>(condo_planner / just_overview)"] -->|starts| OA[OrganizerActivity]
+    OA -->|"Shared Axis X NavHost"| WO[WorkspaceOrganizer]
+    WO -->|"Flags.condoPlanner()"| CS[CreateScreen / ChooseLayout]
+    WO -->|loadPagePreview| WPL["WorkspacePreviewLoader<br/>(RenderNode per CellLayout)"]
+    WSP["WorkspaceSignalProvider<br/>(HomeScreenRepository)"] -->|"@IntoSet (GeneratorModule)"| USA["UserSignalAggregator<br/>(no production callers)"]
+```
+
+A separate signal-collection scaffold exists alongside the active
+`SpaceCreatorViewModel` and `ScreenCreationSession` flow.
+`WorkspaceSignalProvider`
+(`src/com/android/launcher3/organizer/data/WorkspaceSignalProvider.kt:29-68`)
+implements `UserSignalProvider`. On a background context, it reads
+`HomeScreenRepository.workspaceState` and serializes grid size, screens, apps,
+folders, and widget spans into a `UserSignal`. `GeneratorModule.kt:73`
+multibinds `WorkspaceSignalProvider` via `@IntoSet` for `UserSignalAggregator`
+(`src/com/android/launcher3/organizer/domain/interactor/UserSignalAggregator.kt:28-40`).
+However, `UserSignalAggregator` has no production callers yet;
+`SpaceCreatorViewModel`, `CreateScreen`, and `ChooseLayout` do not inject or
+call it.
+
+Two aconfig flags control the organizer's visibility in `aconfig/launcher.aconfig`:
+
+- **`condo_planner`** (`aconfig/launcher.aconfig:558-563`): enables the full
+  workspace overview and space-creation flows.
+- **`condo_planner_just_overview`** (`aconfig/launcher.aconfig:946-951`):
+  replaces the earlier `isolate_workspace_organizer` flag. It keeps the
+  organizer entry in `WorkspaceLongPressOptions.kt:212`, while hiding the
+  add-screen and space-creation controls in `WorkspaceOrganizer.kt:271,419`.
+
+Both flags are enabled in `trunk_staging` and remain off by default in release
+(`cp4a`) builds.
+
+### 49.10.2 Workspace AppFunctions
+
+Launcher3 exposes workspace query and mutation endpoints to AI agents through
+`WorkspaceAppFunctions`
+(`modules/appfunctions/src/com/android/launcher3/appfunctions/workspace/WorkspaceAppFunctions.kt:35-381`).
+`LauncherApplication.getAppFunctionConfiguration()`
+(`src/com/android/launcher3/LauncherApplication.java:76-84`) registers
+`WorkspaceAppFunctions` only when `com.android.launcher3.condo_planner_functions`
+(`aconfig/launcher.aconfig:565-570`) is enabled, which is off by default in
+release builds.
+
+Callers first invoke read-only queries (`getCurrentWorkspace`,
+`getInstalledApps`, or `getInstalledWidgets`) to receive a `Proof` token. The
+five mutation endpoints verify that token before altering state:
+
+- `removeItem(params, workspaceProof)`
+- `moveItem(params, workspaceProof)`
+- `addItem(params, workspaceProof, installedAppsProof, installedWidgetsProof)`
+- `createFolder(params, proofs)`
+- `removeScreen(screenIndex, workspaceProof)`
+
+Mutations route through `WorkspaceMutationManager`
+(`WorkspaceMutationManager.kt:30-163`), which runs the matching validator
+(`RemoveItemValidator`, `MoveItemValidator`, `AddItemValidator`,
+`CreateFolderValidator`, or `RemoveScreenValidator`). It then executes a
+`WorkspaceTransaction` from `WorkspaceTransactionFactory`
+(`WorkspaceTransactionFactoryImpl`) and reloads the UI via `WorkspaceReloader`.
+`executeMutation` (`WorkspaceMutationManager.kt:122-155`) returns a
+`WorkspaceUpdateResult` (`WorkspaceFlatTypes.kt:246-254`) carrying the
+`changes` string formatted by `WorkspaceDiff.diff(before, after)`
+(`WorkspaceDiff.kt:19-26`). `ErrorCode.toAppFunctionException(...)`
+(`WorkspaceFlatTypes.kt:280-290`) maps `ITEM_NOT_FOUND`, `SCREEN_NOT_FOUND`,
+`LOCATION_OCCUPIED`, `INVALID_PARAMETERS`, and `PROVIDER_ERROR` directly to
+`androidx.appfunctions.AppFunctionException` subclasses.
+
+---
+
+## 49.11 Home Screen Files and `OverlayHost`
+
+### 49.11.1 Home Screen Files and `FileOperationServiceProxy`
+
+On desktop builds, Launcher3 displays files from the home screen directory on
+the workspace. Because public FileManager APIs are not yet available,
+`FileOperationServiceProxy`
+(`src/com/android/launcher3/homescreenfiles/FileOperationServiceProxy.kt:58-414`),
+gated by `com.android.launcher3.enable_home_screen_files_file_operation_service_proxy`
+(`aconfig/launcher.aconfig:810-815`), bridges copy and move requests to
+`DocumentsUI`.
+
+Before issuing `ContentProvider.call()` to
+`com.android.documentsui.home_screen_file_operations`,
+`FileOperationServiceProxy.isEnabled` (`FileOperationServiceProxy.kt:75-93`)
+verifies that the resolved provider package holds
+`Manifest.permission.MANAGE_DOCUMENTS`. It invokes `copyToHomeScreen` or
+`moveOrCopyToHomeScreen` and tracks job completion through a `Messenger`
+callback.
+
+On the `DocumentsUI` side, `HomeScreenFileOperationProvider`
+(`packages/apps/DocumentsUI/src/com/android/documentsui/provider/HomeScreenFileOperationProvider.kt:83-167`)
+is gated by
+`com.android.documentsui.flags.homescreen_file_operations_contentprovider` and
+protected by the `signature|recents` permission
+`com.android.documentsui.HOME_SCREEN_FILE_OPERATIONS`
+(`packages/apps/DocumentsUI/AndroidManifest.xml:58-61,293-299`). It checks
+`finalDestination` so directories cannot move or copy into themselves, then
+enqueues `FileOperationService` jobs.
+
+#### Home Screen Files Copy and Move Bridge
+
+```mermaid
+sequenceDiagram
+    participant L3 as FileOperationServiceProxy
+    participant PM as PackageManager
+    participant HSF as HomeScreenFile<br/>OperationProvider
+    participant FOS as FileOperationService
+
+    L3->>PM: checkPermission(MANAGE_DOCUMENTS)
+    PM-->>L3: PERMISSION_GRANTED
+    L3->>HSF: call("moveOrCopyToHomeScreen", uris, finalDestination, callback)
+    HSF->>HSF: hasInvalidOperation(uris, finalDestination)
+    HSF->>FOS: enqueue file operation job
+    FOS-->>HSF: ACTION_PROGRESS broadcast
+    HSF-->>L3: Messenger CB_MSG_FINISH (createdUris / failedUris)
+```
+
+Android 17 QPR2 adds two companion enhancements in `homescreenfiles/`:
+
+- **Custom file and folder icon shapes**: `HomeScreenFilesIconProviderImpl`
+  (`src/com/android/launcher3/homescreenfiles/HomeScreenFilesIconProvider.kt:74-225`)
+  parses `R.string.home_screen_files_folder_icon_path_data` into a custom
+  `IconShape` for folders and wraps MIME-type icons in themed
+  `AdaptiveIconDrawable` delegates.
+- **Trashed-file cell restoration**: `ItemDeleteHandler.onDeleteCompleteForHomeScreenFile()`
+  (`src/com/android/launcher3/dragndrop/ItemDeleteHandler.kt:180-225`) moves
+  deleted files to trash and builds
+  `HomeScreenFilesUpdate.Extras.builder().findSpaceStartingFrom(item)`. Selecting
+  Undo invokes `restoreFromTrash(trashPath, extras)` to restore the file near
+  its prior cell, while `HomeScreenFilesUpdateTask.kt:192-195` skips
+  mid-session back-filling to preserve that cell.
+
+### 49.11.2 The `OverlayHost` Contract
+
+To decouple minus-one overlay management from `QuickstepLauncher`, Android 17
+QPR2 introduces `OverlayHost`
+(`quickstep/src/com/android/launcher3/overlay/OverlayHost.kt:30-110`).
+`OverlayHost` extends `ActivityContext` and defines the view and transition
+contract expected by the overlay library:
+
+- `getLauncherRootViewGroup()` and `getOverlayTransitionView()` supply the
+  parent `ViewGroup` for `StartingWindowView` and the sliding host view.
+- `onOverlayScrollChanged(progress)` forwards swipe progress to the host
+  workspace.
+- `setLauncherOverlay(...)`, `recreateOverlay()`, and `isOverlayAllowed()`
+  manage attachment and availability.
+
+`LauncherOverlayHost`
+(`quickstep/src/com/android/launcher3/overlay/LauncherOverlayHost.kt:29-57`)
+implements `OverlayHost` for `QuickstepLauncher` using Kotlin interface
+delegation (`ActivityContext by activity`). `BaseFragmentOverlayManager`
+(`BaseFragmentOverlayManager.kt:33-144`) and `TaskFragmentOverlayManager`
+(`TaskFragmentOverlayManager.kt:61-102`) consume `OverlayHost` to host the
+minus-one activity inside a `TaskFragment`. They also monitor input via
+`InputMonitorManager` and watch `OSEManager` and `AllAppsStore` for package or
+suspension changes.
+
+---
+
+## 49.12 Try It: Customize the Launcher Grid
 
 This section walks through modifying the Launcher3 grid configuration to create
 a custom layout. We will change the default phone grid from 4x5 to 6x5 and adjust
 icon sizes accordingly.
 
-### 49.10.1 Understanding the Grid System
+### 49.12.1 Understanding the Grid System
 
 The grid is defined in two files:
 
@@ -2451,7 +2776,7 @@ The XML defines grid options like this:
         launcher:canBeDefault="true" />
 ```
 
-### 49.10.2 Step 1: Add a New Grid Option
+### 49.12.2 Step 1: Add a New Grid Option
 
 Add a new `grid-option` entry in `res/xml/device_profiles.xml`:
 
@@ -2487,7 +2812,7 @@ Key parameters:
 - `numHotseatIcons="6"` -- matches the column count
 - `allAppsCellHeight="88"` -- compact cells for the all-apps drawer
 
-### 49.10.3 Step 2: Create a Default Layout
+### 49.12.3 Step 2: Create a Default Layout
 
 Create `res/xml/default_workspace_6x5.xml` with the initial home screen content:
 
@@ -2525,7 +2850,7 @@ Create `res/xml/default_workspace_6x5.xml` with the initial home screen content:
 </favorites>
 ```
 
-### 49.10.4 Step 3: Update Grid Selection Logic
+### 49.12.4 Step 3: Update Grid Selection Logic
 
 In `InvariantDeviceProfile.java`, the grid selection uses the `GRID_NAME` preference.
 To force your custom grid during development, temporarily modify the initialization:
@@ -2554,7 +2879,7 @@ LauncherPrefs.getPrefs(context)
     .apply();
 ```
 
-### 49.10.5 Step 4: Adjust Responsive Specs
+### 49.12.5 Step 4: Adjust Responsive Specs
 
 For the denser grid, create or modify responsive spec XML files. The workspace
 cell spec controls how much space each cell gets:
@@ -2588,7 +2913,7 @@ has `<cellSpec>` entries whose children set the individual dimensions:
 </cellSpecs>
 ```
 
-### 49.10.6 Step 5: Build and Test
+### 49.12.6 Step 5: Build and Test
 
 Build the modified launcher:
 
@@ -2606,7 +2931,7 @@ adb install -r out/target/product/<device>/system/priv-app/Launcher3/Launcher3.a
 adb shell am force-stop com.android.launcher3
 ```
 
-### 49.10.7 Step 6: Verify Grid Metrics
+### 49.12.7 Step 6: Verify Grid Metrics
 
 Launch the Settings app on the device, navigate to the Launcher settings, and
 select the custom grid. Alternatively, use the customization surface:
@@ -2617,7 +2942,7 @@ select the custom grid. Alternatively, use the customization surface:
 4. Check that the hotseat shows 6 slots
 5. Open a folder and verify the 4x3 folder grid
 
-### 49.10.8 Understanding the Grid Calculation
+### 49.12.8 Understanding the Grid Calculation
 
 When a grid option is selected, `InvariantDeviceProfile` computes the device
 profile through interpolation between defined display options:
@@ -2637,7 +2962,7 @@ The algorithm:
 
 This ensures smooth scaling across different screen sizes within a grid option.
 
-### 49.10.9 Advanced: Adding a Two-Panel Grid
+### 49.12.9 Advanced: Adding a Two-Panel Grid
 
 For foldable devices, you can define a two-panel grid option with separate
 portrait and landscape configurations. There are four size indices, defined in
@@ -2655,7 +2980,7 @@ Border spaces, cell heights, and other dimensions can be specified independently
 for each index. This gives fine-grained control over the layout in each
 configuration.
 
-### 49.10.10 Key Files Reference
+### 49.12.10 Key Files Reference
 
 For the grid customization exercise, these are the essential files:
 
@@ -2663,7 +2988,7 @@ For the grid customization exercise, these are the essential files:
 |---|---|
 | `res/xml/device_profiles.xml` | Grid option definitions |
 | `src/.../InvariantDeviceProfile.java` | Grid selection and interpolation |
-| `src/.../DeviceProfile.java` | Runtime layout computation |
+| `src/.../DeviceProfile.kt` | Runtime layout computation |
 | `src/.../CellLayout.java` | Grid cell rendering |
 | `src/.../Workspace.java` | Page-level grid management |
 | `src/.../Hotseat.java` | Bottom row grid |
@@ -2684,17 +3009,16 @@ This chapter has explored the Launcher3 codebase in AOSP, covering:
 
 - **App Icons and Grid** (Section 49.2): The `ItemInfo` hierarchy represents all
   launcher items. `CellLayout` provides the grid container, and `BubbleTextView`
-  renders icons. The `DeviceProfile`/`InvariantDeviceProfile` system adapts
-  the layout to different screen sizes via XML-defined grid options and responsive
-  specifications.
+  renders icons. `DeviceProfile` and `InvariantDeviceProfile` adapt layouts via
+  XML grids and responsive specs, alongside `HorizontalPagerDotsView` and
+  per-widget swipe hardware layers.
 
-- **Widget System** (Section 49.3): `LauncherWidgetHolder` wraps `AppWidgetHost`
-  for lifecycle-aware widget management. The widget picker is now a standalone
-  Jetpack Compose activity (`WidgetPickerActivity` + the `modules/widgetpicker/`
-  catalogs), backed by `WidgetPickerDataProvider`/`WidgetPickerData`. It
-  replaced the old `WidgetsFullSheet`/`WidgetsListAdapter`/`WidgetCell` views.
-  The pinning flow still runs the picked widget through `PendingItemDragHelper`,
-  binding, configuration, and resize.
+- **Widget System** (Section 49.3): `LauncherWidgetHolder` and
+  `WidgetHostProvider` wrap `ListenableAppWidgetHost` for lifecycle-aware widget
+  management. The widget picker is a standalone Jetpack Compose activity
+  (`WidgetPickerActivity` and modular `modules/widgetpicker/` targets), backed by
+  `WidgetPickerDataProvider` and `WidgetPickerData`. The pinning flow runs picked
+  widgets through `PendingItemDragHelper`, binding, configuration, and resize.
 
 - **Drag and Drop** (Section 49.4): `DragController` manages the drag lifecycle
   with `DragView` as the visual feedback and `DragLayer` as the intercept layer.
@@ -2702,14 +3026,17 @@ This chapter has explored the Launcher3 codebase in AOSP, covering:
   include `Workspace`, `Folder`, `Hotseat`, and `DeleteDropTarget`.
 
 - **Recents Integration** (Section 49.5): `QuickstepLauncher` extends `Launcher`
-  to serve as the recents provider. `OverviewCommandHelper` processes commands,
-  `RecentsView` displays task cards, and `TaskView` renders individual tasks.
-  Gesture navigation flows through `TouchInteractionService`.
+  to serve as the recents provider, with `RecentsSurfaceManager` supporting
+  surface-hosted overview. `OverviewCommandHelper` processes commands,
+  `RecentsView` displays task cards, and `TaskView` pairs `TaskContentView` with
+  `TaskHeaderView` or Compose `TaskHeader`. Gesture navigation flows through
+  `TouchInteractionService`.
 
-- **Taskbar** (Section 49.6): `TaskbarActivityContext` manages a separate window
-  for the taskbar on large screens. Multiple controllers handle stashing,
-  drag-and-drop, desktop mode, and appearance. `StashedHandleViewController`
-  shows the handle when the taskbar is hidden.
+- **Taskbar** (Section 49.6): `TaskbarActivityContext` manages a per-display
+  taskbar via `TaskbarManager` and `DisplayModel`. Controllers cover stashing,
+  drag-and-drop, desktop mode, `TaskbarInteractionPolicyController`,
+  `TaskbarRecentAppsIconCache`, the Remote Apps button, and `CueBarController`
+  backed by `cuebarlib`.
 
 - **Search Integration** (Section 49.7): `AllAppsSearchBarController` dispatches
   queries to `SearchAlgorithm` implementations. `DefaultAppSearchAlgorithm`
@@ -2727,13 +3054,24 @@ This chapter has explored the Launcher3 codebase in AOSP, covering:
   theming. Themed icons use monochrome layers tinted with the palette.
   `LocalColorExtractor` adapts widget backgrounds to the wallpaper.
 
-- **Grid Customization** (Section 49.10): A hands-on exercise for adding a custom
+- **Home Organizer and Workspace AppFunctions** (Section 49.10): `OrganizerActivity`
+  and `WorkspaceOrganizer` manage page previews (`WorkspacePreviewLoader`) and
+  space creation (`WorkspaceSignalProvider`). `WorkspaceAppFunctions` exposes
+  validated query and mutation endpoints to agents.
+
+- **Home Screen Files and `OverlayHost`** (Section 49.11):
+  `FileOperationServiceProxy` bridges desktop file copy and move requests to
+  `DocumentsUI`'s `HomeScreenFileOperationProvider`. `OverlayHost` and
+  `LauncherOverlayHost` decouple minus-one `TaskFragment` overlay managers from
+  `QuickstepLauncher`.
+
+- **Grid Customization** (Section 49.12): A hands-on exercise for adding a custom
   6x5 grid by modifying `device_profiles.xml`, creating default layouts, and
   adjusting responsive specs.
 
 ### Key Source Paths
 
-All paths relative to `packages/apps/Launcher3/`:
+All paths relative to `packages/apps/Launcher3/` unless prefixed otherwise:
 
 | Component | Path |
 |---|---|
@@ -2745,7 +3083,8 @@ All paths relative to `packages/apps/Launcher3/`:
 | LauncherModel | `src/com/android/launcher3/LauncherModel.kt` |
 | LauncherAppState | `src/com/android/launcher3/LauncherAppState.kt` |
 | InvariantDeviceProfile | `src/com/android/launcher3/InvariantDeviceProfile.java` |
-| DeviceProfile | `src/com/android/launcher3/DeviceProfile.java` |
+| DeviceProfile | `src/com/android/launcher3/DeviceProfile.kt` |
+| HorizontalPagerDotsView | `src/com/android/launcher3/pageindicators/HorizontalPagerDotsView.kt` |
 | LauncherState | `src/com/android/launcher3/LauncherState.java` |
 | StateManager | `src/com/android/launcher3/statemanager/StateManager.java` |
 | DragController | `src/com/android/launcher3/dragndrop/DragController.java` |
@@ -2757,12 +3096,15 @@ All paths relative to `packages/apps/Launcher3/`:
 | FolderPagedView | `src/com/android/launcher3/folder/FolderPagedView.java` |
 | FolderGridOrganizer | `src/com/android/launcher3/folder/FolderGridOrganizer.java` |
 | FolderNameProvider | `src/com/android/launcher3/folder/FolderNameProvider.java` |
-| LauncherWidgetHolder | `src/com/android/launcher3/widget/LauncherWidgetHolder.java` |
-| LauncherAppWidgetHost | `src/com/android/launcher3/widget/LauncherAppWidgetHost.java` |
+| LauncherWidgetHolder | `src/com/android/launcher3/widget/LauncherWidgetHolder.kt` |
+| ListenableAppWidgetHost | `src/com/android/launcher3/widget/ListenableAppWidgetHost.kt` |
+| WidgetHostProvider | `src/com/android/launcher3/widget/WidgetHostProvider.kt` |
 | WidgetPickerActivity | `src/com/android/launcher3/widgetpicker/WidgetPickerActivity.kt` |
 | WidgetPickerComposeWrapper | `src/com/android/launcher3/widgetpicker/WidgetPickerComposeWrapper.kt` |
 | QuickstepWidgetPickerActivity | `quickstep/src/com/android/launcher3/QuickstepWidgetPickerActivity.kt` |
-| Widget catalogs (Compose) | `modules/widgetpicker/src/com/android/launcher3/widgetpicker/ui/` |
+| Widget catalogs (Compose) | `modules/widgetpicker/ui/src/com/android/launcher3/widgetpicker/ui/` |
+| WidgetPreview (Compose) | `modules/widgetpicker/ui_components/src/com/android/launcher3/widgetpicker/ui/components/WidgetPreview.kt` |
+| WidgetPickerEventListeners | `modules/widgetpicker/event_listeners/src/com/android/launcher3/widgetpicker/event_listeners/WidgetPickerEventListeners.kt` |
 | WidgetPickerDataProvider | `src/com/android/launcher3/widget/picker/model/WidgetPickerDataProvider.kt` |
 | ThemeManager | `src/com/android/launcher3/graphics/ThemeManager.kt` |
 | AllAppsContainer | `src/com/android/launcher3/allapps/ActivityAllAppsContainerView.java` |
@@ -2772,9 +3114,19 @@ All paths relative to `packages/apps/Launcher3/`:
 | ItemInfo | `src/com/android/launcher3/model/data/ItemInfo.java` |
 | WorkspaceItemInfo | `src/com/android/launcher3/model/data/WorkspaceItemInfo.java` |
 | Grid profiles | `res/xml/device_profiles.xml` |
+| OrganizerActivity | `src/com/android/launcher3/organizer/ui/view/OrganizerActivity.kt` |
+| WorkspacePreviewLoader | `src/com/android/launcher3/organizer/ui/view/WorkspacePreviewLoader.kt` |
+| WorkspaceSignalProvider | `src/com/android/launcher3/organizer/data/WorkspaceSignalProvider.kt` |
+| WorkspaceAppFunctions | `modules/appfunctions/src/com/android/launcher3/appfunctions/workspace/WorkspaceAppFunctions.kt` |
+| FileOperationServiceProxy | `src/com/android/launcher3/homescreenfiles/FileOperationServiceProxy.kt` |
+| HomeScreenFileOperationProvider | `packages/apps/DocumentsUI/src/com/android/documentsui/provider/HomeScreenFileOperationProvider.kt` |
+| OverlayHost | `quickstep/src/com/android/launcher3/overlay/OverlayHost.kt` |
+| LauncherOverlayHost | `quickstep/src/com/android/launcher3/overlay/LauncherOverlayHost.kt` |
 | QuickstepLauncher | `quickstep/src/com/android/launcher3/uioverrides/QuickstepLauncher.java` |
 | RecentsView | `quickstep/src/com/android/quickstep/views/RecentsView.java` |
 | TaskView | `quickstep/src/com/android/quickstep/views/TaskView.kt` |
+| TaskHeaderView | `quickstep/src/com/android/quickstep/views/TaskHeaderView.kt` |
+| TaskHeader (Compose) | `quickstep/src/com/android/quickstep/views/composable/TaskHeader.kt` |
 | OverviewCommandHelper | `quickstep/src/com/android/quickstep/OverviewCommandHelper.kt` |
 | TaskbarActivityContext | `quickstep/src/com/android/launcher3/taskbar/TaskbarActivityContext.java` |
 | StashedHandleVC | `quickstep/src/com/android/launcher3/taskbar/StashedHandleViewController.java` |
@@ -2782,8 +3134,13 @@ All paths relative to `packages/apps/Launcher3/`:
 | TaskbarManagerImpl | `quickstep/src/com/android/launcher3/taskbar/TaskbarManagerImpl.java` |
 | PerDisplayTaskbarResource | `quickstep/src/com/android/launcher3/taskbar/PerDisplayTaskbarResource.kt` |
 | TaskbarDesktopModeController | `quickstep/src/com/android/launcher3/taskbar/TaskbarDesktopModeController.kt` |
+| TaskbarInteractionPolicyController | `quickstep/src/com/android/launcher3/taskbar/TaskbarInteractionPolicyController.kt` |
+| TaskbarRecentAppsIconCache | `quickstep/src/com/android/launcher3/taskbar/TaskbarRecentAppsIconCache.kt` |
+| TaskbarRemoteAppsController | `quickstep/src/com/android/launcher3/taskbar/remoteapps/TaskbarRemoteAppsController.kt` |
+| CueBarController | `quickstep/src/com/android/launcher3/taskbar/CueBarController.kt` |
+| Cue Bar shared library | `frameworks/libs/systemui/cuebarlib/` |
 | DisplayModel | `quickstep/src/com/android/quickstep/DisplayModel.kt` |
-| RecentsWindowManager | `quickstep/src/com/android/quickstep/window/RecentsWindowManager.kt` |
-| RecentsWindowFlags | `quickstep/src/com/android/quickstep/window/RecentsWindowFlags.kt` |
+| RecentsSurfaceManager | `quickstep/src/com/android/quickstep/window/RecentsSurfaceManager.kt` |
+| RecentsSurfaceFlags | `quickstep/src/com/android/quickstep/window/RecentsSurfaceFlags.kt` |
 | DesktopAppLaunchTransitionManager | `quickstep/src/com/android/launcher3/desktop/DesktopAppLaunchTransitionManager.kt` |
 | DesktopRecentsTransitionController | `quickstep/src/com/android/launcher3/desktop/DesktopRecentsTransitionController.kt` |

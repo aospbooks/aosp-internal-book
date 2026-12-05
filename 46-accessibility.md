@@ -24,6 +24,8 @@ participants:
 The following diagram illustrates the core data flow from a View's state
 change through to an accessibility service's response:
 
+#### Core Accessibility Event and Action Flow
+
 ```mermaid
 sequenceDiagram
     participant View as View (App Process)
@@ -65,9 +67,9 @@ It runs inside `system_server` and implements the `IAccessibilityManager`
 AIDL interface. The class declaration reveals its many roles:
 
 ```java
-// AccessibilityManagerService.java, line 256
+// AccessibilityManagerService.java, line 264
 public class AccessibilityManagerService extends IAccessibilityManager.Stub
-        implements AbstractAccessibilityServiceConnection.SystemSupport,
+        implements AccessibilitySystemSupport,
         AccessibilityUserState.ServiceInfoChangeListener,
         AccessibilityWindowManager.AccessibilityEventSender,
         AccessibilitySecurityPolicy.AccessibilityUserManager,
@@ -343,7 +345,7 @@ calls through the client-side `AccessibilityManager` to the server-side AMS
 over Binder:
 
 ```java
-// AccessibilityManagerService.java, line 1617
+// AccessibilityManagerService.java, line 1717
 public void sendAccessibilityEvent(AccessibilityEvent event, int userId) {
 ```
 
@@ -351,7 +353,7 @@ public void sendAccessibilityEvent(AccessibilityEvent event, int userId) {
 reported package name, and checks dispatch permission:
 
 ```java
-// AccessibilityManagerService.java, lines 1647-1653
+// AccessibilityManagerService.java, lines 1753-1758
 resolvedUserId = mSecurityPolicy
     .resolveCallingUserIdEnforcingPermissionsLocked(userId);
 event.setPackageName(mSecurityPolicy.resolveValidReportedPackageLocked(
@@ -364,7 +366,7 @@ event.setPackageName(mSecurityPolicy.resolveValidReportedPackageLocked(
 windows for accessibility:
 
 ```java
-// AccessibilityManagerService.java, line 1698
+// AccessibilityManagerService.java, line 1821
 wm.computeWindowsForAccessibility(displayId);
 ```
 
@@ -375,15 +377,16 @@ second call notifies default services (those declaring `flagDefault` in their
 `AccessibilityServiceInfo`):
 
 ```java
-// AccessibilityManagerService.java, line 1716
-private void dispatchAccessibilityEventLocked(AccessibilityEvent event) {
+// AccessibilityManagerService.java, line 2015
+private void dispatchAccessibilityEventLocked(
+        AccessibilityEvent event, @UserIdInt int userId) {
     if (mProxyManager.isProxyedDisplay(event.getDisplayId())) {
         mProxyManager.sendAccessibilityEventLocked(event);
     } else {
-        notifyAccessibilityServicesDelayedLocked(event, false);
-        notifyAccessibilityServicesDelayedLocked(event, true);
+        notifyAccessibilityServicesDelayedLocked(event, false, userId);
+        notifyAccessibilityServicesDelayedLocked(event, true, userId);
     }
-    mUiAutomationManager.sendAccessibilityEventLocked(event);
+    getUiAutomationManagerLocked(userId).sendAccessibilityEventLocked(event);
 }
 ```
 
@@ -391,13 +394,17 @@ private void dispatchAccessibilityEventLocked(AccessibilityEvent event) {
 touch exploration or magnification), the event is also forwarded to it:
 
 ```java
-// AccessibilityManagerService.java, line 1663
+// AccessibilityManagerService.java, lines 1785-1789
 if (mHasInputFilter && mInputFilter != null) {
     mMainHandler.sendMessage(obtainMessage(
         AccessibilityManagerService::sendAccessibilityEventToInputFilter,
         this, AccessibilityEvent.obtain(event)));
 }
 ```
+
+When the off-by-default `batch_accessibility_events` flag is enabled, AMS routes
+both single and batched events through `sendAccessibilityEventsInternal()`
+(section 46.2.18).
 
 The following diagram captures this pipeline:
 
@@ -437,7 +444,7 @@ The constructor of `AccessibilityManagerService` reveals the complete set of
 collaborators it creates:
 
 ```java
-// AccessibilityManagerService.java, line 642
+// AccessibilityManagerService.java, line 665
 public AccessibilityManagerService(Context context) {
     super(PermissionEnforcer.fromContext(context));
     mContext = context;
@@ -457,6 +464,7 @@ public AccessibilityManagerService(Context context) {
     mA11yWindowManager = new AccessibilityWindowManager(
         mLock, mMainHandler, mWindowManagerService,
         this, mSecurityPolicy, this, mTraceManager);
+    mUmi = LocalServices.getService(UserManagerInternal.class);
     mA11yDisplayListener = new AccessibilityDisplayListener(...);
     // Magnification
     mMagnificationController = new MagnificationController(
@@ -469,16 +477,18 @@ public AccessibilityManagerService(Context context) {
     // Additional collaborators
     mCaptioningManagerImpl = new CaptioningManagerImpl(mContext);
     mProxyManager = new ProxyManager(mLock, mA11yWindowManager,
-        mContext, mMainHandler, mUiAutomationManager, this);
+        mContext, mMainHandler, this);
     mFlashNotificationsController = new FlashNotificationsController(mContext);
-    mUmi = LocalServices.getService(UserManagerInternal.class);
     mInputManager = context.getSystemService(InputManager.class);
 
-    if (UserManager.isVisibleBackgroundUsersEnabled()) {
+    if (UserManager.isVisibleBackgroundFullUsersEnabled()) {
         mVisibleBgUserIds = new SparseBooleanArray();
-        mUmi.addUserVisibilityListener((u, v) -> onUserVisibilityChanged(u, v));
     } else {
         mVisibleBgUserIds = null;
+    }
+    if (UserManager.isVisibleBackgroundFullUsersEnabled()
+            || enableConcurrentUiAutomation()) {
+        mUmi.addUserVisibilityListener((u, v) -> onUserVisibilityChanged(u, v));
     }
     // Hearing-device call routing notification controller (flag-gated)
     if (com.android.settingslib.flags.Flags
@@ -495,9 +505,9 @@ public AccessibilityManagerService(Context context) {
 In Android 17 the constructor wires up two collaborators that older releases
 did not have at this point. The first is `ProxyManager` (for accessibility on
 proxy-owned virtual displays, section 46.2.16). The second is a
-`UserManagerInternal` (`mUmi`) handle. This handle is used both for the
-visible-background-user listener and, later, for checking the Advanced Protection
-Mode user restriction (section 46.12).
+`UserManagerInternal` (`mUmi`) handle. This handle is used for the
+visible-background-user listener, concurrent UI automation visibility tracking,
+and checking the Advanced Protection Mode user restriction (section 46.12).
 Note that the `FullScreenMagnificationController` is no longer created here --
 it is owned and lazily constructed by `MagnificationController`.
 
@@ -506,7 +516,7 @@ for accessibility-related settings changes, and registers the set of keyboard
 key gestures it can handle:
 
 ```java
-// AccessibilityManagerService.java, line 693
+// AccessibilityManagerService.java, line 719
 private void init() {
     mSecurityPolicy.setAccessibilityWindowManager(mA11yWindowManager);
     registerBroadcastReceivers();
@@ -515,43 +525,45 @@ private void init() {
     mAccessibilityContentObserver.register(mContext.getContentResolver());
 
     List<Integer> supportedGestures = new ArrayList<>();
-    if (enableColorInversionKeyGestures()) {
-        supportedGestures.add(
-            KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_DISPLAY_COLOR_INVERSION);
-    }
+    supportedGestures.add(
+        KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_DISPLAY_COLOR_INVERSION);
     if (enableSelectToSpeakKeyGestures()) {
         supportedGestures.add(
             KeyGestureEvent.KEY_GESTURE_TYPE_ACTIVATE_SELECT_TO_SPEAK);
     }
     supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_MAGNIFICATION);
-    if (enableTalkbackKeyGestures()) {
-        supportedGestures.add(
-            KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_SCREEN_READER);
-    }
+    supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_SCREEN_READER);
     supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_VOICE_ACCESS);
-    if (enableA11yTopRowShortcut()) {
-        supportedGestures.add(
-            KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY);
+    supportedGestures.add(
+        KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY);
+    if (enableKeyboardA11yConfirmationDialogs()) {
+        supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_BOUNCE_KEYS);
+        supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_MOUSE_KEYS);
+        supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_STICKY_KEYS);
+        supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_SLOW_KEYS);
     }
     if (!supportedGestures.isEmpty()) {
         mInputManager.registerKeyGestureEventHandler(
             supportedGestures, mKeyGestureEventHandler);
+    }
+    if (com.android.settingslib.flags.Flags.hearingDevicesInputRoutingControl()) {
+        if (mHearingDeviceNotificationController != null) {
+            mHearingDeviceNotificationController.startListenForCallState();
+        }
     }
     disableAccessibilityMenuToMigrateIfNeeded();
 }
 ```
 
 This initialization sequence demonstrates how AMS connects to the input
-system, settings database, and window manager at startup. Compared with
-Android 16, two of the key gestures are now registered unconditionally rather
-than behind feature flags. These gestures toggle magnification and toggle Voice
-Access. This reflects that the keyboard-shortcut work for those features has
-shipped. The flags `enableTalkbackAndMagnifierKeyGestures` and
-`enableVoiceAccessKeyGestures` that gated them in earlier drafts have been
-removed. The remaining flags (`enableColorInversionKeyGestures`,
-`enableSelectToSpeakKeyGestures`, `enableTalkbackKeyGestures`, and
-`enableA11yTopRowShortcut`) continue to gate newer additions, including the
-top-row accessibility key described in section 46.10.
+system, settings database, and window manager at startup. Five core gestures
+now register unconditionally without feature flags: color inversion, magnification,
+screen reader (TalkBack), Voice Access, and the top-row accessibility key.
+The flags that previously gated color inversion, TalkBack, and the top-row key
+(`enableColorInversionKeyGestures`, `enableTalkbackKeyGestures`, and
+`enableA11yTopRowShortcut`) have been removed. Only `enableSelectToSpeakKeyGestures()`
+still gates Select to Speak, while `enableKeyboardA11yConfirmationDialogs()` gates
+four keyboard accessibility toggles (Bounce, Mouse, Sticky, and Slow Keys).
 
 ### 46.2.5 The LocalService Interface
 
@@ -559,7 +571,7 @@ AMS exposes an internal interface for use by other system services within
 `system_server` through `AccessibilityManagerInternal`:
 
 ```java
-// AccessibilityManagerService.java, line 479
+// AccessibilityManagerService.java, line 502
 private static final class LocalServiceImpl
     extends AccessibilityManagerInternal {
 
@@ -601,7 +613,7 @@ race condition between the app process and WindowManagerService. In this case
 AMS postpones the event for up to 500ms:
 
 ```java
-// AccessibilityManagerService.java, line 281
+// AccessibilityManagerService.java, line 292
 private static final int
     POSTPONE_WINDOW_STATE_CHANGED_EVENT_TIMEOUT_MILLIS = 500;
 ```
@@ -610,13 +622,19 @@ When a `WINDOWS_CHANGE_ADDED` event arrives, AMS checks for pending postponed
 events that match the new window and dispatches them:
 
 ```java
-// AccessibilityManagerService.java, line 5249
-public void sendAccessibilityEventForCurrentUserLocked(AccessibilityEvent event) {
+// AccessibilityManagerService.java, line 5783
+@Override
+public void sendAccessibilityEventLocked(
+        AccessibilityEvent event, @UserIdInt int userId) {
     if (event.getWindowChanges() == AccessibilityEvent.WINDOWS_CHANGE_ADDED) {
         sendPendingWindowStateChangedEventsForAvailableWindowLocked(
             event.getRealWindowId());
     }
-    sendAccessibilityEventLocked(event, mCurrentUserId);
+    // Resync to avoid calling out with the lock held
+    event.setEventTime(SystemClock.uptimeMillis());
+    mMainHandler.sendMessage(obtainMessage(
+        AccessibilityManagerService::sendAccessibilityEvent,
+        this, event, userId));
 }
 ```
 
@@ -652,7 +670,7 @@ classDiagram
     class AbstractAccessibilityServiceConnection {
         <<abstract>>
         +Context mContext
-        +SystemSupport mSystemSupport
+        +AccessibilitySystemSupport mSystemSupport
         +WindowManagerInternal mWindowManagerService
         +AccessibilityWindowManager mA11yWindowManager
         +findAccessibilityNodeInfoByViewId()
@@ -686,9 +704,13 @@ The connection holds a weak reference to `AccessibilityUserState` to avoid
 reference cycles, since user state maintains lists of bound services:
 
 ```java
-// AccessibilityServiceConnection.java, line 98
+// AccessibilityServiceConnection.java, line 99
 final WeakReference<AccessibilityUserState> mUserStateWeakReference;
 ```
+
+When `new_shortcut_lifecycle` is enabled, `bindLocked()` and
+`onServiceConnected()` also record `LatencyTracker` spans
+(`AccessibilityServiceConnection.java`, lines 199-206 and 376-385).
 
 ### 46.2.8 Security Model
 
@@ -730,7 +752,7 @@ content, observe user input, and inject actions. The security controls are:
 7. **Enhanced Confirmation Mode (ECM)**: The `EnhancedConfirmationManager`
    provides an additional layer of verification for accessibility service
    activation, particularly for side-loaded apps. AMS consults it before
-   enabling a service (`AccessibilityManagerService.java`, line 5634).
+   enabling a service (`AccessibilityManagerService.java`, lines 6163-6167).
 
 8. **Per-user isolation**: Each user has independent accessibility state,
    managed through `AccessibilityUserState`. Profile parents share
@@ -751,8 +773,10 @@ release it, and then make the outbound call.
 AMS processes events on the main handler to ensure serialization:
 
 ```java
-// AccessibilityManagerService.java, line 5258
-private void sendAccessibilityEventLocked(AccessibilityEvent event, int userId) {
+// AccessibilityManagerService.java, line 5783
+@Override
+public void sendAccessibilityEventLocked(AccessibilityEvent event, int userId) {
+    ...
     // Resync to avoid calling out with the lock held
     event.setEventTime(SystemClock.uptimeMillis());
     mMainHandler.sendMessage(obtainMessage(
@@ -950,7 +974,9 @@ frameworks/base/services/accessibility/java/com/android/server/accessibility/
 Proxy displays have their own accessibility service connections
 (`ProxyAccessibilityServiceConnection`) that operate independently from the
 main display's services. Events from proxy displays are dispatched through
-the proxy manager rather than the normal event pipeline.
+the proxy manager rather than the normal event pipeline. In Android 17 QPR2,
+Computer Control sessions register their proxy directly from `system_server`
+(section 46.15).
 
 ### 46.2.17 Input Method Integration
 
@@ -977,6 +1003,61 @@ public void startInput(
     EditorInfo editorInfo, boolean restarting) { ... }
 ```
 
+### 46.2.18 Client Event Filtering and Choreographer Batching
+
+Android 17 QPR2 optimizes the app-to-server event path in two stages. First,
+`AccessibilityManager.isEventTypeRelevant()` checks `(eventType & mRelevantEventTypes) != 0`
+in the app process (`AccessibilityManager.java`, lines 815-825). `View.java`
+(line 9359) and `ViewRootImpl.java` (lines 5801 and 14042) query it to skip
+constructing events that no active service observes. The
+`filter_accessibility_events` flag that gates this filter is enabled read-only
+in `cp4a`.
+
+Second, `android.view.accessibility.Flags.batchAccessibilityEvents()` adds
+frame-aligned event batching in the client process (`accessibility_flags.aconfig`,
+lines 141-145). This flag remains off by default in `cp4a` and `trunk_staging`.
+When enabled, `AccessibilityManager.sendAccessibilityEvent()` queues copies into
+`mBatchedEvents` and schedules a frame callback on `Choreographer`
+(`AccessibilityManager.java`, lines 886-900). On the frame boundary,
+`flushBatchedEvents()` sends the accumulated list in one `ParceledListSlice`
+Binder call to `IAccessibilityManager.sendAccessibilityEvents()` (lines 930-961).
+
+Inside `system_server`, `AccessibilityManagerService.sendAccessibilityEventsInternal()`
+processes the slice in three phases (`AccessibilityManagerService.java`, lines
+1877-2011):
+
+1. **Phase 1 (Locked)**: Resolves calling user and package names, runs
+   `AccessibilitySecurityPolicy` checks, updates active windows, and forwards
+   copies to `mInputFilter` under a single `mLock` acquisition.
+
+2. **Phase 2 (Unlocked)**: Resolves display IDs, calls
+   `WindowManagerInternal.computeWindowsForAccessibility()` outside `mLock`,
+   and postpones unready `TYPE_WINDOW_STATE_CHANGED` events.
+
+3. **Phase 3 (Locked)**: Re-acquires `mLock` and calls
+   `dispatchAccessibilityEventLocked()` for every surviving event in the batch.
+
+#### Choreographer Event Batching and Three-Phase Dispatch
+
+```mermaid
+sequenceDiagram
+    participant App as View / ViewRootImpl
+    participant AM as AccessibilityManager
+    participant Chor as Choreographer
+    participant AMS as AMS (system_server)
+
+    App->>AM: isEventTypeRelevant(type)
+    AM-->>App: true (matches mRelevantEventTypes)
+    App->>AM: sendAccessibilityEvent(event)
+    Note over AM: Buffer into mBatchedEvents
+    AM->>Chor: postFrameCallback(flushBatchedEvents)
+    Chor-->>AM: Frame callback fires
+    AM->>AMS: sendAccessibilityEvents(ParceledListSlice)
+    Note over AMS: Phase 1 (Locked):<br/>security + window state
+    Note over AMS: Phase 2 (Unlocked):<br/>computeWindowsForAccessibility
+    Note over AMS: Phase 3 (Locked):<br/>dispatchAccessibilityEventLocked
+```
+
 ---
 
 ## 46.3 TalkBack and Screen Readers
@@ -990,6 +1071,8 @@ capabilities and constraints of the `AccessibilityService` API.
 ### 46.3.1 How a Screen Reader Works on Android
 
 A screen reader on Android operates through the following cycle:
+
+#### Screen Reader Event and Action Cycle
 
 ```mermaid
 stateDiagram-v2
@@ -1164,6 +1247,8 @@ and is invalidated when events indicate that cached data may be stale. Cache
 invalidation events include `TYPE_WINDOW_CONTENT_CHANGED`,
 `TYPE_WINDOW_STATE_CHANGED`, and `TYPE_WINDOWS_CHANGED`.
 
+#### AccessibilityCache Lookup and Invalidation Flow
+
 ```mermaid
 flowchart LR
     A[Service requests node] --> B{In cache?}
@@ -1213,6 +1298,8 @@ The scanning modes are:
 | **Auto-scan** | Elements highlight automatically at a configurable interval |
 | **Step scanning** | One switch advances to the next element, another selects |
 | **Group selection** | Elements are divided into groups; user narrows down by selecting groups |
+
+#### Switch Access Scanning State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -1272,6 +1359,8 @@ private static final long ON_KEY_EVENT_TIMEOUT_MILLIS = 500;
 If a service reports the event as handled, it is consumed and not passed to
 the rest of the input pipeline. If the service does not respond within the
 timeout, the event is passed through.
+
+#### KeyEvent Filtering Across Services
 
 ```mermaid
 sequenceDiagram
@@ -1363,26 +1452,27 @@ frameworks/base/services/accessibility/java/com/android/server/accessibility/
     MouseKeysInterceptor.java
 ```
 
-It is a `BaseEventStreamTransformation` that also listens for input-device
-changes:
+It extends `VirtualMouseInterceptor` (which extends
+`BaseEventStreamTransformation` and handles `VirtualMouse` lifecycle and input
+device listening):
 
 ```java
-// MouseKeysInterceptor.java, line 73
-public class MouseKeysInterceptor extends BaseEventStreamTransformation
-        implements Handler.Callback, InputManager.InputDeviceListener {
+// MouseKeysInterceptor.java, line 69
+public class MouseKeysInterceptor extends VirtualMouseInterceptor {
 ```
 
 In Android 17 the interceptor does not synthesize pointer motion directly into
-the input pipeline. Instead it owns a `VirtualMouse` -- the same virtual-input
+the input pipeline. Instead it inherits `VirtualMouse` management from
+`VirtualMouseInterceptor` (section 46.11.3) -- the same virtual-input
 abstraction used by virtual displays -- and drives the cursor through it:
 
 ```java
-// MouseKeysInterceptor.java
+// VirtualMouseInterceptor.java
 import android.hardware.input.VirtualMouse;
 import android.hardware.input.VirtualMouseButtonEvent;
 import android.hardware.input.VirtualMouseRelativeEvent;
 import android.hardware.input.VirtualMouseScrollEvent;
-// A new VirtualMouse is created whenever mouse keys is turned on in Settings.
+// A new VirtualMouse is created on a helper thread when the interceptor starts.
 private VirtualMouse mVirtualMouse = null;
 ```
 
@@ -1395,7 +1485,7 @@ interceptor supports both a primary key layout and the numeric keypad, but the
 numpad mapping only takes effect when Num Lock is on:
 
 ```java
-// MouseKeysInterceptor.java, lines 716-718
+// MouseKeysInterceptor.java, lines 619-620
 // If we are using numpad keys, they only work if Num Lock is on.
 boolean isNumLockOn = (event.getMetaState() & KeyEvent.META_NUM_LOCK_ON) != 0;
 if (keyCode == mouseKeyEvent.getNumpadKeyCode(inputDevice) && !isNumLockOn) {
@@ -1409,7 +1499,7 @@ degrades gracefully on keyboards without a numeric keypad. Mouse keys is
 registered as a shortcut target through:
 
 ```java
-// AccessibilityShortcutController.java, line 98
+// AccessibilityShortcutController.java, line 105
 public static final ComponentName MOUSE_KEYS_COMPONENT_NAME =
     new ComponentName("com.android.server.accessibility", "MouseKeys");
 ```
@@ -1525,6 +1615,8 @@ machine to detect magnification gestures. The primary interaction model:
 3. **Two-finger pinch** while magnified adjusts the zoom level.
 4. **Two-finger scroll** while magnified pans the viewport.
 
+#### Full-Screen Magnification Gesture States
+
 ```mermaid
 stateDiagram-v2
     [*] --> IDLE: Not magnified
@@ -1592,7 +1684,7 @@ The top-level `MagnificationController` coordinates between full-screen and
 window magnification modes and manages the magnification switch UI:
 
 ```java
-// MagnificationController.java, line 93 (Android 17)
+// MagnificationController.java, line 97 (Android 17)
 public class MagnificationController implements
     MagnificationConnectionManager.Callback,
     MagnificationGestureHandler.Callback,
@@ -1657,21 +1749,15 @@ Alt+Meta+arrow keys pan while magnified. The handler implements repeat key
 behavior with a configurable initial delay and a repeat interval of 60ms:
 
 ```java
-// MagnificationController.java, line 140
+// MagnificationController.java, line 150
 public static final int KEYBOARD_REPEAT_INTERVAL_MS = 60;
 ```
 
-Android 17's desktop and connected-display work touches magnification only at
-the flag level so far. The `desktop_magnification_settings_polish` flag
-(`packages/apps/Settings/aconfig/accessibility/accessibility_flags.aconfig`,
-namespace `accessibility`, marked `PURPOSE_BUGFIX`) polishes the magnification
-settings UI for touch and keyboard input form factors. It does not add a new
-magnification mode. The `enable_autoclick_for_connected_displays` flag
-(`frameworks/base/services/accessibility/accessibility.aconfig`, also a bugfix
-flag) fixes autoclick on external displays. There is no separate desktop
-magnification engine; the same `FullScreenMagnificationController`, which already
-tracks per-display state in its `mDisplays` array, drives magnification on
-connected displays.
+In Android 17 QPR2, the earlier `desktop_magnification_settings_polish` and
+`enable_autoclick_for_connected_displays` bugfix flags were cleaned up. There is
+no separate desktop magnification engine; `FullScreenMagnificationController`
+tracks per-display state in its `mDisplays` array and drives magnification on
+connected displays as well.
 
 ### 46.5.8 Always-On Magnification
 
@@ -1699,6 +1785,8 @@ understanding how the visual effect is achieved.
 `MagnificationSpec` transformation to the entire display. This transformation
 is applied at the SurfaceFlinger composition level, meaning it affects all
 windows on the display uniformly. The flow is:
+
+#### Full-Screen Magnification Transform Pipeline
 
 ```mermaid
 sequenceDiagram
@@ -1739,19 +1827,19 @@ The magnification system can follow text cursor movement and keyboard focus
 changes. Two feature settings control this:
 
 ```java
-// FullScreenMagnificationController.java, lines 120-122
+// FullScreenMagnificationController.java, lines 121-123
 private boolean mMagnificationFollowTypingEnabled = true;
-private boolean mMagnificationFollowKeyboardEnabled = false;
+private boolean mMagnificationFollowKeyboardEnabled = true;
 ```
 
 When `mMagnificationFollowTypingEnabled` is true and the user is typing in a
 text field, the magnification viewport automatically pans to keep the cursor
 visible. The companion `mMagnificationFollowKeyboardEnabled` flag controls
-whether the viewport also follows keyboard focus changes. Its settings
-default is conditional. Follow-keyboard defaults on only when the
-`enable_magnification_viewport_prioritization` aconfig flag is enabled (to
-avoid viewport jitter), and off otherwise. The cursor
-following mode is configured through:
+whether the viewport also follows keyboard focus changes. By Android 17 QPR2,
+`enable_magnification_viewport_prioritization` has been retired, and
+`ACCESSIBILITY_MAGNIFICATION_FOLLOW_KEYBOARD_ENABLED` defaults unconditionally
+to enabled (`1` in `AccessibilityManagerService.java`, lines 7255-7258). The
+cursor following mode is configured through:
 
 ```java
 Settings.Secure.ACCESSIBILITY_MAGNIFICATION_CURSOR_FOLLOWING_MODE
@@ -2449,6 +2537,8 @@ public static final int STATE_DELEGATING = 4;
 public static final int STATE_GESTURE_DETECTING = 5;
 ```
 
+#### TouchExplorer State Transitions
+
 ```mermaid
 stateDiagram-v2
     [*] --> STATE_CLEAR: No touch
@@ -2495,6 +2585,8 @@ moves **accessibility focus** (distinct from input focus) and produces
 is highlighted with a green rectangle (by default) and its content is spoken
 by the screen reader.
 
+#### Touch Exploration Hover and Focus Sequence
+
 ```mermaid
 sequenceDiagram
     participant User as User's Finger
@@ -2519,6 +2611,8 @@ sequenceDiagram
 
 `TouchExplorer` is part of a chain of `EventStreamTransformation` objects
 installed in `AccessibilityInputFilter`:
+
+#### AccessibilityInputFilter Event Transformation Chain
 
 ```mermaid
 flowchart LR
@@ -2679,6 +2773,8 @@ sent and touch exploration begins.
 ### 46.8.10 Accessibility Events During Touch Exploration
 
 Touch exploration generates a specific sequence of accessibility events:
+
+#### Touch Exploration Event Sequence
 
 ```mermaid
 sequenceDiagram
@@ -2850,6 +2946,8 @@ public static final ComponentName COLOR_INVERSION_COMPONENT_NAME =
     new ComponentName("com.android.server.accessibility", "ColorInversion");
 public static final ComponentName DALTONIZER_COMPONENT_NAME =
     new ComponentName("com.android.server.accessibility", "Daltonizer");
+public static final ComponentName COLOR_FILTER_COMPONENT_NAME =
+    new ComponentName("com.android.server.accessibility", "ColorFilter");
 public static final ComponentName MAGNIFICATION_COMPONENT_NAME =
     new ComponentName("com.android.server.accessibility", "Magnification");
 public static final ComponentName ONE_HANDED_COMPONENT_NAME =
@@ -2860,8 +2958,14 @@ public static final ComponentName FONT_SIZE_COMPONENT_NAME =
     new ComponentName("com.android.server.accessibility", "FontSize");
 public static final ComponentName AUTOCLICK_COMPONENT_NAME =
     new ComponentName("com.android.server.accessibility", "Autoclick");
+public static final ComponentName BOUNCE_KEYS_COMPONENT_NAME =
+    new ComponentName("com.android.server.accessibility", "BounceKeys");
 public static final ComponentName MOUSE_KEYS_COMPONENT_NAME =
     new ComponentName("com.android.server.accessibility", "MouseKeys");
+public static final ComponentName STICKY_KEYS_COMPONENT_NAME =
+    new ComponentName("com.android.server.accessibility", "StickyKeys");
+public static final ComponentName SLOW_KEYS_COMPONENT_NAME =
+    new ComponentName("com.android.server.accessibility", "SlowKeys");
 ```
 
 These are pseudo-component-names that AMS recognizes and handles internally
@@ -2876,6 +2980,8 @@ parallel naming convention:
 ```java
 public static final ComponentName COLOR_INVERSION_TILE_COMPONENT_NAME =
     new ComponentName("com.android.server.accessibility", "ColorInversionTile");
+public static final ComponentName COLOR_FILTER_TILE_COMPONENT_NAME =
+    new ComponentName("com.android.server.accessibility", "ColorFilterTile");
 public static final ComponentName DALTONIZER_TILE_COMPONENT_NAME =
     new ComponentName("com.android.server.accessibility", "ColorCorrectionTile");
 public static final ComponentName ACCESSIBILITY_HEARING_AIDS_TILE_COMPONENT_NAME =
@@ -2886,23 +2992,22 @@ public static final ComponentName ACCESSIBILITY_HEARING_AIDS_TILE_COMPONENT_NAME
 
 Modern Android supports keyboard-based accessibility activation through
 key gesture events, registered with `InputManager` in AMS `init()`
-(section 46.2.4). By Android 17 several of these have shipped and are no
-longer flag-gated. The remaining flags gate newer additions:
+(section 46.2.4). In Android 17 QPR2, color inversion, magnification, screen
+reader (TalkBack), Voice Access, and the top-row accessibility key are all
+registered unconditionally. Only Select to Speak and the four keyboard
+accessibility confirmation toggles remain flag-gated:
 
 ```java
 // AccessibilityManagerService.java imports
+import static com.android.hardware.input.Flags.enableKeyboardA11yConfirmationDialogs;
 import static com.android.hardware.input.Flags.enableSelectToSpeakKeyGestures;
-import static com.android.hardware.input.Flags.enableTalkbackKeyGestures;
-// enableColorInversionKeyGestures() and enableA11yTopRowShortcut()
-// gate the color-inversion key gesture and the top-row accessibility key.
 ```
 
-The `enableTalkbackAndMagnifierKeyGestures` and `enableVoiceAccessKeyGestures`
-flags used in earlier releases were removed once toggling magnification and
-Voice Access by keyboard became unconditional. These gestures let users with
-physical keyboards toggle TalkBack, magnification, Select to Speak, Voice
-Access, and color inversion without touching the screen. External keyboards
-connected to tablets are included.
+The `enableColorInversionKeyGestures`, `enableTalkbackKeyGestures`, and
+`enableA11yTopRowShortcut` flags were removed as those gestures graduated.
+These gestures let users with physical keyboards toggle TalkBack,
+magnification, Select to Speak, Voice Access, and color inversion without
+touching the screen. External keyboards connected to tablets are included.
 
 ### 46.9.7 Shortcut Configuration and Persistence
 
@@ -3043,17 +3148,21 @@ physical accessibility key on the function row.
 ### 46.10.1 Key Gestures Registered by AMS
 
 As shown in section 46.2.4, AMS builds a list of `KeyGestureEvent` types in
-`init()` and registers them with `InputManager`. In Android 17 the registered
-set is:
+`init()` and registers them with `InputManager`. In Android 17 QPR2 the
+registered set is:
 
 | Key gesture | Gated by |
 |-------------|----------|
-| `KEY_GESTURE_TYPE_TOGGLE_DISPLAY_COLOR_INVERSION` | `enableColorInversionKeyGestures()` |
+| `KEY_GESTURE_TYPE_TOGGLE_DISPLAY_COLOR_INVERSION` | always registered |
 | `KEY_GESTURE_TYPE_ACTIVATE_SELECT_TO_SPEAK` | `enableSelectToSpeakKeyGestures()` |
 | `KEY_GESTURE_TYPE_TOGGLE_MAGNIFICATION` | always registered |
-| `KEY_GESTURE_TYPE_TOGGLE_SCREEN_READER` | `enableTalkbackKeyGestures()` |
+| `KEY_GESTURE_TYPE_TOGGLE_SCREEN_READER` | always registered |
 | `KEY_GESTURE_TYPE_TOGGLE_VOICE_ACCESS` | always registered |
-| `KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY` | `enableA11yTopRowShortcut()` |
+| `KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY` | always registered |
+| `KEY_GESTURE_TYPE_TOGGLE_BOUNCE_KEYS` | `enableKeyboardA11yConfirmationDialogs()` |
+| `KEY_GESTURE_TYPE_TOGGLE_MOUSE_KEYS` | `enableKeyboardA11yConfirmationDialogs()` |
+| `KEY_GESTURE_TYPE_TOGGLE_STICKY_KEYS` | `enableKeyboardA11yConfirmationDialogs()` |
+| `KEY_GESTURE_TYPE_TOGGLE_SLOW_KEYS` | `enableKeyboardA11yConfirmationDialogs()` |
 
 The constants live in:
 
@@ -3061,7 +3170,8 @@ The constants live in:
 frameworks/base/core/java/android/hardware/input/KeyGestureEvent.java
 ```
 
-where `KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY` is value 88. When the
+where `KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY` is value 88 (and the
+four keyboard accessibility toggles occupy values 64 through 67). When the
 input subsystem detects one of these gestures, it calls back into AMS's
 `mKeyGestureEventHandler`, which dispatches to the matching feature.
 
@@ -3075,20 +3185,22 @@ the input pipeline raises `KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY`,
 and AMS routes it to the generic shortcut activation path:
 
 ```java
-// AccessibilityManagerService.java, line 822
+// AccessibilityManagerService.java, line 897
 if (gestureType
         == KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY) {
     performAccessibilityShortcutInternal(displayId, TOP_ROW_KEY,
             /* targetName= */ null);
-    ...
+    return;
 }
 ```
 
-The whole feature is gated by `android.view.accessibility.Flags`
-`enableA11yTopRowShortcut()`. When that flag is off, AMS skips the gesture
-registration. It also skips the per-user reads and writes of the top-row target
-list (`AccessibilityManagerService.java`, lines 711, 3786, and 4065). So a
-device that does not ship the key sees no behavioral change.
+In Android 17 QPR2, `android.view.accessibility.Flags.enableA11yTopRowShortcut()`
+was removed after graduation. AMS now registers the gesture unconditionally in
+`init()` and observes and persists `ACCESSIBILITY_TOP_ROW_KEY_TARGETS` alongside
+the other shortcut types (`AccessibilityManagerService.java`, lines 4345 and
+6883).
+
+#### Top-Row Accessibility Key Dispatch Flow
 
 ```mermaid
 flowchart TD
@@ -3105,11 +3217,11 @@ flowchart TD
 
 Alongside the top-row key, Android 17 adds `UserShortcutType.QUICK_ACCESS`
 (value `1 << 8`), persisted in
-`Settings.Secure.ACCESSIBILITY_QUICK_ACCESS_TARGETS`. AMS reads and writes its
-targets through the same `readAccessibilityShortcutTargetsLocked` /
-`updateAccessibilityShortcutTargetsLocked` machinery that every other
-shortcut type uses (`AccessibilityManagerService.java`, lines 3790 and 3923).
-This keeps the shortcut model uniform when new entry points are added.
+`Settings.Secure.ACCESSIBILITY_QUICK_ACCESS_TARGETS`. AMS observes and updates
+its targets through the same `updateAccessibilityShortcutTargetsLocked()`
+machinery that every other shortcut type uses (`AccessibilityManagerService.java`,
+lines 4346 and 6886). This keeps the shortcut model uniform when new entry
+points are added.
 
 ## 46.11 Mouse Keys and Virtual Pointer Control
 
@@ -3121,19 +3233,19 @@ integrates with the rest of the platform.
 
 In earlier releases, mouse-keys motion was produced by a bespoke handler. In
 Android 17 that handler (`MouseEventHandler`) was deleted, and the interceptor
-instead owns an `android.hardware.input.VirtualMouse` -- the same virtual-input
-device abstraction used for virtual displays:
+instead delegates `android.hardware.input.VirtualMouse` ownership to its new
+abstract base class, `VirtualMouseInterceptor`:
 
 ```java
-// MouseKeysInterceptor.java
+// VirtualMouseInterceptor.java
 import android.hardware.input.VirtualMouse;
 import android.hardware.input.VirtualMouseButtonEvent;
 import android.hardware.input.VirtualMouseRelativeEvent;
 import android.hardware.input.VirtualMouseScrollEvent;
 ```
 
-A fresh `VirtualMouse` is created whenever the mouse-keys feature is turned on
-in Settings and is given a unique device name. Relative-motion, button, and
+A fresh `VirtualMouse` is created on a worker thread whenever the interceptor is
+constructed and is given a unique device name. Relative-motion, button, and
 scroll events are sent through it. So the synthesized
 pointer flows through the standard input path. Downstream, it is
 indistinguishable from a real mouse. This fixes a class of bugs where the
@@ -3146,7 +3258,7 @@ numpad mapping is conditional on Num Lock being engaged, so that numpad keys
 keep their normal digit-entry behavior when Num Lock is off:
 
 ```java
-// MouseKeysInterceptor.java, lines 716-718
+// MouseKeysInterceptor.java, lines 619-620
 // If we are using numpad keys, they only work if Num Lock is on.
 boolean isNumLockOn = (event.getMetaState() & KeyEvent.META_NUM_LOCK_ON) != 0;
 if (keyCode == mouseKeyEvent.getNumpadKeyCode(inputDevice) && !isNumLockOn) {
@@ -3157,6 +3269,36 @@ if (keyCode == mouseKeyEvent.getNumpadKeyCode(inputDevice) && !isNumLockOn) {
 A per-device capability cache (`mDeviceNumpadCapabilityCache`) records whether
 each connected keyboard has the full set of numpad keys. So the numpad mapping
 is only offered on keyboards that actually have a numeric keypad.
+
+### 46.11.3 The VirtualMouseInterceptor Base Class and Gamepad Mouse
+
+Android 17 QPR2 extracts `VirtualMouse` lifecycle and event injection out of
+`MouseKeysInterceptor` into a shared abstract base class:
+
+```
+frameworks/base/services/accessibility/java/com/android/server/accessibility/
+    VirtualMouseInterceptor.java
+```
+
+`VirtualMouseInterceptor` (`VirtualMouseInterceptor.java`, line 44) extends
+`BaseEventStreamTransformation` and implements `Handler.Callback` and
+`InputManager.InputDeviceListener`. Its constructor spawns
+`mCreateVirtualMouseThread` so `InputManager.createVirtualMouse()` never blocks
+the main looper (`VirtualMouseInterceptor.java`, lines 85-88). Subclasses call
+`sendVirtualMouseRelativeEvent()`, `sendVirtualMouseButtonEvent()`, and
+`sendVirtualMouseScrollEvent()`, each of which joins `mCreateVirtualMouseThread`
+before dispatching (`VirtualMouseInterceptor.java`, lines 115-156). `onDestroy()`
+clears handler messages and closes `mVirtualMouse` (lines 160-167).
+
+Two interceptors extend `VirtualMouseInterceptor` in QPR2:
+
+- `MouseKeysInterceptor` (`MouseKeysInterceptor.java`, line 69) maps keyboard
+  and numpad keys to virtual mouse movement, clicks, and scrolling.
+- `GamepadMouseInterceptor` (`GamepadMouseInterceptor.java`, line 33) scaffolds
+  a `"Gamepad Mouse Virtual Device"` interceptor for physical gamepads.
+  `AccessibilityInputFilter` wires it when both `FLAG_FEATURE_GAMEPAD_MOUSE`
+  and `com.android.input.flags.Flags.enableGamepadMouse()` are enabled
+  (`AccessibilityInputFilter.java`, lines 965-976).
 
 ## 46.12 Advanced Protection Mode for Accessibility Services
 
@@ -3202,24 +3344,28 @@ public class AccessibilityServiceAdvancedProtectionProvider
 
 ### 46.12.3 How AMS Wires Itself In
 
-AMS registers for APM state changes at boot. It does this only after
+AMS registers for APM state changes at boot. It does this after
 `PHASE_BOOT_COMPLETED`, so that the Device Policy and Advanced Protection
-services are available. It also does this only when the
-`extendAapmToA11yServices()` flag is set:
+services are available. In Android 17 QPR2, `extendAapmToA11yServices()` was
+graduated and removed, so registration happens unconditionally whenever
+`AdvancedProtectionManager` is present:
 
 ```java
-// AccessibilityManagerService.java, line 1021
+// AccessibilityManagerService.java, line 1106
 if (phase == SystemService.PHASE_BOOT_COMPLETED) {
     mDevicePolicyManager = mContext.getSystemService(DevicePolicyManager.class);
-    if (android.security.Flags.extendAapmToA11yServices()) {
-        mAdvancedProtectionManager =
-            mContext.getSystemService(AdvancedProtectionManager.class);
-        if (mAdvancedProtectionManager != null) {
-            mAdvancedProtectionManager.registerAdvancedProtectionFeatureCallback(
-                new int[]{FEATURE_ID_RESTRICT_NON_TOOL_A11Y_SERVICES},
-                new HandlerExecutor(BackgroundThread.getHandler()),
-                this::handleAdvancedProtectionModeStateChanged);
-        }
+    boolean callbackRegistered = false;
+    mAdvancedProtectionManager =
+        mContext.getSystemService(AdvancedProtectionManager.class);
+    if (mAdvancedProtectionManager != null) {
+        mAdvancedProtectionManager.registerAdvancedProtectionFeatureCallback(
+            new int[]{FEATURE_ID_RESTRICT_NON_TOOL_A11Y_SERVICES},
+            new HandlerExecutor(BackgroundThread.getHandler()),
+            this::handleAdvancedProtectionModeStateChanged);
+        callbackRegistered = true;
+    }
+    if (!callbackRegistered) {
+        scheduleUpdatePermittedServices(currentUserId);
     }
 }
 ```
@@ -3232,7 +3378,7 @@ feature state into a global Device Policy user restriction,
 `"no_non_tool_accessibility_service"`):
 
 ```java
-// AccessibilityManagerService.java, line 1415
+// AccessibilityManagerService.java, line 1513
 void handleAdvancedProtectionModeStateChanged(
         List<AdvancedProtectionFeature> features) {
     ...
@@ -3260,12 +3406,9 @@ The actual decision about which services may run lives in
 `getPermittedAccessibilityServicePackages()`. Its precedence rules are precise:
 
 ```java
-// AccessibilityManagerService.java, line 7486
+// AccessibilityManagerService.java, line 8170
 Set<String> getPermittedAccessibilityServicePackages(
         @Nullable List<String> adminPermittedServices, int userId) {
-    if (!android.security.Flags.extendAapmToA11yServices()) {
-        return getPermittedServicesLegacy(adminPermittedServices, userId);
-    }
     // If an Enterprise Admin explicitly set an allowlist, Admin intent overrides AAPM.
     if (adminPermittedServices != null) {
         return getPermittedServicesLegacy(adminPermittedServices, userId);
@@ -3279,12 +3422,12 @@ Set<String> getPermittedAccessibilityServicePackages(
 }
 ```
 
+#### Precedence of Enterprise Allowlist Over Advanced Protection Mode
+
 ```mermaid
 flowchart TD
-    A["getPermittedAccessibilityServicePackages"] --> B{"extendAapmToA11yServices flag on?"}
-    B -->|No| L["Legacy: admin allowlist + system services"]
-    B -->|Yes| C{"Enterprise admin allowlist set?"}
-    C -->|Yes| L
+    A["getPermittedAccessibilityServicePackages"] --> C{"Enterprise admin allowlist set?"}
+    C -->|Yes| L["Legacy: admin allowlist + system services"]
     C -->|No| D{"APM user restriction active?"}
     D -->|No| L
     D -->|Yes| S["Strict APM: only packages with a tool service"]
@@ -3303,7 +3446,7 @@ disabled before APM actually flips on, so the platform can understand the
 impact. AMS exposes the counts through:
 
 ```java
-// AccessibilityManagerService.java, line 1365
+// AccessibilityManagerService.java, line 1464
 AccessibilityManagerInternal.AccessibilityFeatureRestrictedCounts
         getA11yFeatureRestrictedCounts(int userId) { ... }
 ```
@@ -3357,12 +3500,18 @@ overlays whatever is on screen.
 `MainActivity` does not draw the picker itself. On first window focus it
 captures a screenshot of every connected display. It then binds to
 `EyeDropperControllerService` and hands it the per-display screenshots through a
-local binder (`EyeDropperServiceConnection`). The capture goes through
+local binder (`EyeDropperServiceConnection`).
+
+The capture goes through
 `IWindowManager.screenCapture`. Both the secure-content and protected-content
 policies are set to `REDACT`, so protected surfaces come back blacked out
-rather than readable (`util/ScreenCaptureHelper.kt`). The captured
-hardware bitmap is copied to a software `ARGB_8888` bitmap so individual pixels
-can be read with `getPixel()`.
+rather than readable (`util/ScreenCaptureHelper.kt`, lines 54-58). In Android 17
+QPR2, `getScreenCaptureParams()` checks `display?.isWideColorGamut == true` and
+requests `HardwareBuffer.RGBA_FP16` (16-bit half-float) instead of `RGBA_8888`
+on wide-color-gamut displays (lines 45-50). `convertHardwareBitmapToSrgb()` then
+converts wide-gamut hardware bitmaps to an sRGB software bitmap before
+`getPixel()` reads the pixel, preventing color quantization shifts (lines 86 and
+112-120).
 
 The service renders a transparent overlay per display. It runs one of two input
 modes. One is a pointer/reticle mode for desktop windowing (cursor driven). The
@@ -3373,6 +3522,8 @@ reads the color from that display's screenshot and removes every overlay. Then
 the activity returns the color to the caller. Input-device or display changes,
 a configuration change, or the escape key route through the same abort path.
 So the request always ends in a result or a cancel.
+
+#### EyeDropper Color Selection Sequence
 
 ```mermaid
 sequenceDiagram
@@ -3396,12 +3547,259 @@ The app holds three privileged permissions for this work. It uses
 capture, and `INJECT_EVENTS` to read the cursor position
 (`AndroidManifest.xml`).
 
-## 46.14 Try It
+## 46.14 Shortcut-Driven Service Lifecycle
+
+In earlier releases, assigning a shortcut to an accessibility service that
+declared `FLAG_REQUEST_ACCESSIBILITY_BUTTON` turned the service on and bound
+its process immediately. In Android 17 QPR2, `android.view.accessibility.Flags.newShortcutLifecycle()`
+introduces `FLAG_REQUIRE_SHORTCUT` (`AccessibilityServiceInfo.java`, line 430)
+for on-demand binding. The flag is enabled in `trunk_staging`, while `cp4a`
+leaves it off by default.
+
+### 46.14.1 Delayed Binding via FLAG_REQUIRE_SHORTCUT
+
+`FLAG_REQUIRE_SHORTCUT` (`1 << 17`, `@Hide`) requests that AMS bind the
+service only when the user activates an assigned shortcut. When
+`new_shortcut_lifecycle` is disabled, `AccessibilityServiceInfo` strips
+`FLAG_REQUIRE_SHORTCUT` during attribute parsing and falls back to
+`FLAG_REQUEST_ACCESSIBILITY_BUTTON` (`AccessibilityServiceInfo.java`, lines
+771-775).
+
+```java
+// AccessibilityServiceInfo.java, lines 429-430 and 771-775
+@Hide
+public static final int FLAG_REQUIRE_SHORTCUT = 1 << 17;
+
+if (!android.view.accessibility.Flags.newShortcutLifecycle()
+        && (flags & FLAG_REQUIRE_SHORTCUT) != 0) {
+    flags |= FLAG_REQUEST_ACCESSIBILITY_BUTTON;
+    flags &= ~FLAG_REQUIRE_SHORTCUT;
+}
+```
+
+### 46.14.2 Persistence, Cleanup, and Trigger Models
+
+Several components enforce delayed binding and keep shortcut targets intact
+after the service calls `disableSelf()`:
+
+1. **Boot cleanup**: During user initialization, AMS calls
+   `cleanUpRequireShortcutServicesFromSettingsLocked()` to strip
+   `FLAG_REQUIRE_SHORTCUT` services from `ENABLED_ACCESSIBILITY_SERVICES`
+   (`AccessibilityManagerService.java`, lines 2928-2929 and 3520-3546).
+
+2. **Shortcut assignment**: `ShortcutUtils.updateInvisibleToggleAccessibilityServiceEnableState()`
+   ignores `FLAG_REQUIRE_SHORTCUT` services so adding a shortcut does not
+   pre-enable or bind them (`ShortcutUtils.java`, lines 289-338).
+   `AccessibilityUtils.getAccessibilityServiceFragmentType()` still classifies
+   them under `INVISIBLE_TOGGLE` (`AccessibilityUtils.java`, lines 252-261).
+
+3. **Unbind preservation**: When an unbound service only requested the button,
+   `removeShortcutTargetForUnboundServiceLocked()` clears its shortcuts. For
+   services with `mRequireShortcut`, it preserves assigned shortcuts so the
+   user can trigger them again (`AccessibilityManagerService.java`, lines
+   5061-5073).
+
+4. **Shortcut activation**: `performAccessibilityShortcutTargetService()`
+   supports two behaviors (`AccessibilityManagerService.java`, lines 5295-5362).
+   Without `FLAG_REQUEST_ACCESSIBILITY_BUTTON`, each shortcut tap toggles the
+   service on or off. With both flags set, the first tap binds the service,
+   and later taps notify the button callback.
+
+#### Delayed Binding Lifecycle for FLAG_REQUIRE_SHORTCUT Services
+
+```mermaid
+stateDiagram-v2
+    [*] --> ShortcutAssigned: User assigns shortcut
+    ShortcutAssigned --> IdleUnbound: Skipped by ShortcutUtils and boot cleanup
+    IdleUnbound --> Binding: First shortcut tap enables service
+    Binding --> Active: onServiceConnected
+    Active --> Active: Later tap sends onAccessibilityButtonClicked<br/>when button flag is set
+    Active --> IdleUnbound: Service calls disableSelf<br/>or toggle-only tap disables
+```
+
+### 46.14.3 Startup Latency Tracking
+
+Under `new_shortcut_lifecycle`, AMS and `AccessibilityService` instrument
+cold-start latency using `LatencyTracker`. `AccessibilityServiceConnection`
+starts `ACTION_A11Y_SERVICE_STARTUP_FRAMEWORK` in `bindLocked()` and ends it in
+`onServiceConnected()`, where it starts `CLIENT_INIT` and `CLIENT_UI` tracking
+(`AccessibilityServiceConnection.java`, lines 199-206 and 376-385).
+`AccessibilityService.dispatchServiceConnected()` calls
+`AccessibilityInteractionClient.reportServiceReady()` (`AccessibilityService.java`,
+lines 914-917), and `AbstractAccessibilityServiceConnection` handles both
+`reportServiceReady()` and `reportUiDrawn()` (`AbstractAccessibilityServiceConnection.java`,
+lines 2921-2943).
+
+## 46.15 System-Owned Computer Control Accessibility Proxy
+
+Computer Control sessions previously relied on Virtual Device Manager client
+processes owning the `VirtualDevice` and registering an
+`AccessibilityDisplayProxy`. In Android 17 QPR2,
+`android.companion.virtualdevice.flags.computer_control_system_owned_a11y_proxy`
+shipped enabled read-only in `cp4a`, and its flag guards were cleaned up. Both
+`ComputerControlAccessibilityProxy` and the underlying `VirtualDevice` now live
+inside `system_server`.
+
+### 46.15.1 Proxy Ownership in system_server
+
+`ComputerControlSessionImpl` creates its `VirtualDevice` using
+`AttributionSource.myAttributionSource()` so the virtual device and trusted
+display belong to `system_server` (`ComputerControlSessionImpl.java`, lines
+737-763). It then constructs `ComputerControlAccessibilityProxy` on the
+foreground looper (`ComputerControlSessionImpl.java`, lines 809-810):
+
+```
+frameworks/base/services/companion/java/com/android/server/companion/virtual/
+    computercontrol/ComputerControlAccessibilityProxy.java
+```
+
+`ComputerControlAccessibilityProxy` extends `AccessibilityDisplayProxy` and
+implements `AutoCloseable` (`ComputerControlAccessibilityProxy.java`, lines
+40-41). Its configuration requests `FLAG_RETRIEVE_INTERACTIVE_WINDOWS`,
+`FLAG_INCLUDE_NOT_IMPORTANT_VIEWS`, `FLAG_REPORT_VIEW_IDS`, and
+`AccessibilityEvent.TYPES_ALL_MASK` (lines 197-204). Because the proxy stays in
+`system_server`, clients never receive raw `AccessibilityDisplayProxy` or
+`VirtualDevice` tokens.
+
+### 46.15.2 Lifecycle Binding and UI Snapshots
+
+`ComputerControlSessionImpl` ties proxy registration directly to the session
+state machine (`ComputerControlSessionImpl.java`, lines 403-423 and 2020-2025):
+
+1. When the session enters `onActive()`, it registers `mA11yProxy` via
+   `mAccessibilityManager.registerDisplayProxy(mA11yProxy)`.
+
+2. When the session enters `onBlocked()` or `releaseResources()`, it calls
+   `mAccessibilityManager.unregisterDisplayProxy(mA11yProxy)`.
+
+3. Inside `requestUiSnapshot()`, `ComputerControlSessionImpl` reads windows
+   via `mA11yProxy.getWindows()` under `Binder.withCleanCallingIdentity()` and
+   evaluates `mRemotePolicy.checkUiSnapshot()` before returning a
+   `ComputerControlUiSnapshot` (`ComputerControlSessionImpl.java`, lines
+   1944-1962).
+
+### 46.15.3 Stability Tracking and IStabilityListener
+
+`ComputerControlAccessibilityProxy` encapsulates session stability inference via
+`StabilitySignalTracker` and `EventIdleTracker`
+(`ComputerControlAccessibilityProxy.java`, lines 211-373). A session reports
+stable only when four conditions hold together:
+
+1. At least one display frame has arrived (`onFirstFrameReceived()`).
+
+2. No `UnstablePeriod` tokens remain open (`mActiveUnstablePeriods == 0`).
+
+3. An unstable reason is active (`mUnstableReason != null`). `checkStability()`
+   returns early when `mUnstableReason == null`, and clears `mUnstableReason` to
+   `null` as it fires `onSessionStable()` (lines 299-306).
+
+4. No `AccessibilityEvent` arrived within the caller's `timeoutMillis` idle
+   window (`EventIdleTracker.onEvent()` resets the timer on each event).
+
+When stability flips, `ComputerControlSessionImpl` forwards `onSessionStable()`
+or `onSessionUnstable(reason)` across the `oneway` `IStabilityListener` Binder
+interface (`IStabilityListener.aidl`, lines 23-30; `ComputerControlSessionImpl.java`,
+lines 1862-1927). On the app side, `ComputerControlSession` wraps the caller's
+`StabilityListener` executor in `IStabilityListener.Stub`
+(`ComputerControlSession.java`, lines 1096-1172).
+
+#### System-Owned Computer Control Proxy and Stability Flow
+
+```mermaid
+flowchart LR
+    APP["App Process<br/>(ComputerControlSession)"] -->|"addStabilityListener<br/>(IStabilityListener)"| CCS["system_server<br/>(ComputerControlSessionImpl)"]
+    CCS -->|"registerDisplayProxy /<br/>unregisterDisplayProxy"| AMS["AccessibilityManager / AMS<br/>(ProxyManager)"]
+    CCS -->|"getWindows()"| CCPROXY["ComputerControlAccessibilityProxy<br/>(AccessibilityDisplayProxy)"]
+    AMS -->|"onAccessibilityEvent()"| CCPROXY
+    CCPROXY -->|"StabilitySignalTracker +<br/>EventIdleTracker"| CCS
+    CCS -.->|"onSessionStable /<br/>onSessionUnstable"| APP
+```
+
+## 46.16 Accessibility Color Filter
+
+Android 17 QPR2 introduces an experimental full-screen display color filter
+gated by `android.view.accessibility.Flags.enableColorFilter()`
+(`accessibility_flags.aconfig`, lines 227-231). The flag is off by default in
+both `cp4a` and `trunk_staging`.
+
+### 46.16.1 Display Transform Integration
+
+The rendering side lives in `ColorFilterTintController` and `ColorDisplayService`:
+
+```
+frameworks/base/services/core/java/com/android/server/display/color/
+    ColorFilterTintController.java
+```
+
+`ColorFilterTintController` extends `TintController` and attaches at
+`DisplayTransformManager.LEVEL_COLOR_MATRIX_COLOR_FILTER` (`225`,
+`DisplayTransformManager.java`, line 65). `ColorDisplayService` registers a
+`ContentObserver` on `Settings.Secure.ACCESSIBILITY_COLOR_FILTER_ENABLED` and
+`Settings.Secure.ACCESSIBILITY_COLOR_FILTER` (`ColorDisplayService.java`, lines
+538-540). When either setting changes, `ColorDisplayService` updates activation
+or recomputes the matrix and posts `MSG_APPLY_COLOR_FILTER` (lines 909-925 and
+2057-2058).
+
+`ColorFilterTintController.setUp()` caches
+`ColorDisplayManager.getDefaultColorFilterColor()` and
+`getDefaultColorFilterIntensity()` in `mDefaultColor` and `mDefaultIntensity`
+(`ColorFilterTintController.java`, lines 74-76). Then `setMatrix(int color)`
+unpacks the 32-bit ARGB integer (lines 83-110):
+
+1. `isPureHueColor()` checks HSV saturation and brightness against `0.95f` and
+   falls back to the cached `mDefaultColor` and `mDefaultIntensity` fields when
+   invalid (lines 85-87 and 125-136).
+
+2. The alpha byte encodes intensity (`20%` to `100%`), clamped between
+   `MIN_TINT_COEFFICIENT` (`0.2f`) and `MAX_TINT_COEFFICIENT` (`1.0f`).
+
+3. Diagonal matrix entries attenuate each RGB channel using
+   `1.0f - totalSuppression * (1.0f - channel)`, while `getLuminance()` computes
+   relative luminance from BT.709 sRGB coefficients (lines 107-109 and 142-150).
+
+### 46.16.2 Settings UI and Shortcut Integration
+
+The Settings UI lives in:
+
+```
+packages/apps/Settings/src/com/android/settings/accessibility/colorfilter/
+```
+
+`ColorFilterDataStore.kt` implements `KeyValueStore` over `SettingsSecureStore`
+(`ColorFilterDataStore.kt`, lines 44-142). It packs intensity (`20` to `100`)
+into bits `24..31` and the 24-bit RGB base color into bits `0..23` of
+`ACCESSIBILITY_COLOR_FILTER` (lines 116-123). `PREF_KEY_HUE`
+(`"prf_color_filter_hue"`) has no separate persisted `Settings.Secure` key
+(lines 356-358). Instead, `ColorFilterDataStore` derives hue on read from the
+RGB base color and converts writes back to RGB (lines 200-207 and 244-251).
+
+`ColorFilterFragment.kt` inflates `color_filter_settings.xml`, which renders a
+`MainSwitchPreference`, `ColorFilterHueSliderPreference` (`ColorSpectrumSlider.kt`,
+`0` to `359` degrees), `ColorFilterIntensitySliderPreference`,
+`ShortcutPreference`, and `AccessibilityFooterPreference`
+(`color_filter_settings.xml`, lines 18-58). `ColorFilterFragment.kt` also adds
+an interactive preview and handles peek comparison in `setPeeking()` (lines
+129-151). `ColorFilterApiScreen.kt` exposes the Catalyst `PreferencesApiScreen`
+surface guarded by `Flags.enableColorFilter()` and `WRITE_SECURE_SETTINGS`
+(`ColorFilterApiScreen.kt`, lines 34-127).
+
+In the shortcut framework, `AccessibilityShortcutController` defines
+`COLOR_FILTER_COMPONENT_NAME` and `COLOR_FILTER_TILE_COMPONENT_NAME` and
+registers `COLOR_FILTER_COMPONENT_NAME` in `getFrameworkShortcutFeaturesMap()`
+(`AccessibilityShortcutController.java`, lines 88-89, 124-125, and 213-217).
+In `ShortcutConstants`, `A11Y_FEATURE_TO_FRAMEWORK_TILE` maps
+`COLOR_FILTER_COMPONENT_NAME` to `COLOR_FILTER_TILE_COMPONENT_NAME`
+(`ShortcutConstants.java`, line 208). `ShortcutConstants` also defines
+`TILE_SPEC_COLOR_FILTER` (`"color_filter"`, line 218), although
+`A11Y_FEATURE_TO_SYSTEMUI_TILE` (lines 228-235) does not yet include
+`COLOR_FILTER_COMPONENT_NAME`.
+
+## 46.17 Try It
 
 This section provides hands-on exercises for exploring the accessibility
 framework.
 
-### 46.14.1 Exercise: Inspect the Accessibility Tree
+### 46.17.1 Exercise: Inspect the Accessibility Tree
 
 Use `uiautomator` to dump the accessibility tree and compare it with the
 View hierarchy:
@@ -3421,7 +3819,7 @@ Open `a11y-tree.xml` and identify:
 2. Which views are marked `clickable="true"` but have no `content-desc`?
 3. Do any `ImageView` elements lack content descriptions?
 
-### 46.14.2 Exercise: Write a Minimal AccessibilityService
+### 46.17.2 Exercise: Write a Minimal AccessibilityService
 
 Create a minimal accessibility service that logs all events to logcat:
 
@@ -3499,7 +3897,7 @@ adb logcat -s A11yDemo
 Navigate through any app and observe the event stream. Note the frequency
 of events and the information each carries.
 
-### 46.14.3 Exercise: Explore Touch Exploration State Transitions
+### 46.17.3 Exercise: Explore Touch Exploration State Transitions
 
 Enable TalkBack, then observe the touch exploration states by enabling debug
 logging:
@@ -3525,7 +3923,7 @@ Perform these interactions and observe the state transitions in logcat:
 
 5. **Two-finger triple-tap**: Observe the shortcut activation.
 
-### 46.14.4 Exercise: Test Magnification Gestures
+### 46.17.4 Exercise: Test Magnification Gestures
 
 Enable magnification through Settings > Accessibility > Magnification.
 
@@ -3545,7 +3943,7 @@ Enable magnification through Settings > Accessibility > Magnification.
    adb shell dumpsys accessibility | grep -A 20 "Magnification"
    ```
 
-### 46.14.5 Exercise: Audit Content Descriptions
+### 46.17.5 Exercise: Audit Content Descriptions
 
 Use the Accessibility Scanner app (available from Google Play) or write a
 script to audit missing content descriptions:
@@ -3575,7 +3973,7 @@ for node in root.iter('node'):
         print(f"MISSING: {class_name} at {bounds}")
 ```
 
-### 46.14.6 Exercise: Monitor AccessibilityManagerService Event Dispatch
+### 46.17.6 Exercise: Monitor AccessibilityManagerService Event Dispatch
 
 Use the accessibility tracing facility to observe event dispatch in detail:
 
@@ -3597,7 +3995,7 @@ The dump output includes:
 - Magnification state
 - Input filter configuration
 
-### 46.14.7 Exercise: Implement a Switch Access-like Scanner
+### 46.17.7 Exercise: Implement a Switch Access-like Scanner
 
 Build a simplified version of Switch Access that highlights elements one at
 a time:
@@ -3693,7 +4091,7 @@ This exercise demonstrates the core principles of Switch Access:
 tree traversal, node filtering, accessibility focus management, and action
 execution.
 
-### 46.14.8 Exercise: Trace an AccessibilityEvent End-to-End
+### 46.17.8 Exercise: Trace an AccessibilityEvent End-to-End
 
 Set a breakpoint or add logging at each stage of the event pipeline and
 click a button in any app. Trace the event through:
@@ -3710,7 +4108,7 @@ click a button in any app. Trace the event through:
 Document the timing at each stage. On a typical device, the end-to-end
 latency from View event to service callback is 5-15ms.
 
-### 46.14.9 Exercise: Examine Magnification Internals
+### 46.17.9 Exercise: Examine Magnification Internals
 
 Explore the magnification implementation by examining the display
 magnification state through WindowManager:
@@ -3738,7 +4136,7 @@ adb shell dumpsys accessibility | grep -i magnif
 
 Note how the `MagnificationSpec` values change as you pan and zoom.
 
-### 46.14.10 Exercise: Build an Accessibility Audit Tool
+### 46.17.10 Exercise: Build an Accessibility Audit Tool
 
 Combine the knowledge from this chapter to build a comprehensive accessibility
 auditing tool:
@@ -3839,7 +4237,7 @@ include:
 - Lists that do not provide `CollectionInfo` / `CollectionItemInfo`
 - Decorative images that should be marked as not important for accessibility
 
-### 46.14.11 Exercise: Explore the Accessibility Settings Database
+### 46.17.11 Exercise: Explore the Accessibility Settings Database
 
 The accessibility framework stores its configuration in `Settings.Secure`.
 Explore these settings to understand how the system persists state:
@@ -3883,7 +4281,7 @@ adb shell settings get secure accessibility_captioning_enabled
 Modify these settings directly to toggle accessibility features without
 using the Settings UI. This is particularly useful for automated testing.
 
-### 46.14.12 Exercise: UiAutomation for Testing
+### 46.17.12 Exercise: UiAutomation for Testing
 
 The `UiAutomation` framework provides programmatic accessibility service
 access for testing. It uses the same infrastructure as regular accessibility
@@ -3921,7 +4319,7 @@ AccessibilityEvent event = uiAutomation.executeAndWaitForEvent(
 sure that test events are always dispatched regardless of normal filtering
 rules.
 
-### 46.14.13 Exercise: Observe the EventStreamTransformation Pipeline
+### 46.17.13 Exercise: Observe the EventStreamTransformation Pipeline
 
 Construct a mental model of the input transformation pipeline by observing
 its behavior with different features enabled:
@@ -3949,7 +4347,7 @@ The order of transformations matters. Magnification gesture detection runs
 before touch exploration. So it intercepts a triple-tap for magnification
 before TouchExplorer can interpret it as double-tap-plus-single-tap.
 
-### 46.14.14 Exercise: Performance Profiling
+### 46.17.14 Exercise: Performance Profiling
 
 Measure the performance impact of accessibility services on your application:
 
@@ -4055,11 +4453,17 @@ the accessibility subsystem.
 | `frameworks/base/services/accessibility/.../SystemActionPerformer.java` | System action execution |
 | `frameworks/base/services/accessibility/.../BrailleDisplayConnection.java` | Braille display support |
 | `frameworks/base/services/accessibility/.../MouseKeysInterceptor.java` | Keyboard-driven mouse pointer (VirtualMouse, Num Lock) |
+| `frameworks/base/services/accessibility/.../VirtualMouseInterceptor.java` | Shared VirtualMouse base class for accessibility interceptors |
+| `frameworks/base/services/accessibility/.../GamepadMouseInterceptor.java` | Gamepad mouse interceptor scaffold |
 | `frameworks/base/services/accessibility/.../HearingDevicePhoneCallNotificationController.java` | Hearing-device call routing notification |
 | `frameworks/base/services/accessibility/.../magnification/FullScreenMagnificationPointerMotionEventFilter.java` | Cursor-following pointer transform |
 | `frameworks/base/services/core/.../accessibility/AccessibilityServiceAdvancedProtectionProvider.java` | Advanced Protection Mode feature provider |
 | `frameworks/base/core/.../security/advancedprotection/AdvancedProtectionManager.java` | APM feature IDs and entity |
 | `frameworks/base/core/.../internal/accessibility/common/ShortcutConstants.java` | Shortcut type bitmask (UserShortcutType) |
+| `frameworks/base/services/companion/.../computercontrol/ComputerControlAccessibilityProxy.java` | System-owned Computer Control display proxy and stability tracker |
+| `frameworks/base/core/.../companion/virtual/computercontrol/IStabilityListener.aidl` | Computer Control session stability callback AIDL |
+| `frameworks/base/services/core/.../display/color/ColorFilterTintController.java` | Accessibility color filter display matrix controller |
+| `packages/apps/Settings/.../accessibility/colorfilter/data/ColorFilterDataStore.kt` | Color filter Settings store and bit-packing |
 
 ---
 

@@ -707,7 +707,10 @@ early boot.  The build process:
 3. **Context compilation** -- `sefcontext_compile` compiles `file_contexts`
    into binary format.
 4. **CIL compilation** -- since Android 8.0, policy is compiled to CIL
-   (Common Intermediate Language) for the platform/vendor split.
+   (Common Intermediate Language) for the platform/vendor split. In Android 17
+   QPR2, `se_policy_cil` targets compile directly from sources without
+   intermediate `se_policy_conf` targets for platform policy, and CTS uses
+   `cts_sepolicy.cil` (section 40.16.2).
 5. **Policy validation** -- `sepolicy_tests` and neverallow checks run as
    build-time assertions.
 6. **Loading** -- `init` loads the compiled policy from `/system/etc/selinux/`
@@ -1344,6 +1347,9 @@ and operations.  The implementation has evolved through several generations:
 | **KeyMint 1.0** | **AIDL** | **Android 12** |
 | KeyMint 2.0 | AIDL | Android 13 |
 | KeyMint 3.0 | AIDL | Android 14 |
+| KeyMint 4.0 | AIDL | Android 15 / 16 |
+| KeyMint 5.0 | AIDL | Android 17 |
+| KeyMint 6.0 | AIDL | Android 17 QPR2 |
 
 The Keymaster-to-KeyMint transition moved from HIDL to AIDL and introduced
 improvements in attestation, key upgrade, and remote provisioning.
@@ -1795,16 +1801,18 @@ The KeyMint HAL is defined in AIDL at
 | `IKeyMintDevice.aidl` | Main device interface (generateKey, importKey, begin) |
 | `IKeyMintOperation.aidl` | Per-operation interface (update, finish, abort) |
 | `SecurityLevel.aidl` | TEE, StrongBox, Software levels |
-| `Algorithm.aidl` | RSA, EC, ML_DSA, AES, HMAC, 3DES |
+| `Algorithm.aidl` | RSA, EC, ML_DSA, ML_KEM, AES, HMAC, 3DES |
 | `MlDsaVariant.aidl` | Post-quantum ML-DSA-65 / ML-DSA-87 selector (Android 17) |
+| `MlKemVariant.aidl` | Post-quantum ML-KEM-768 / ML-KEM-1024 selector (Android 17 QPR2) |
+| `KeyPurpose.aidl` | Key purposes including `DECAPSULATE` for ML-KEM |
 | `KeyCharacteristics.aidl` | Key properties returned from generateKey |
 | `KeyCreationResult.aidl` | Key blob + characteristics + certificates |
 | `HardwareAuthToken.aidl` | Authentication token structure |
-| `Tag.aidl` | Key parameter tags (PURPOSE, ALGORITHM, KEY_SIZE, ML_DSA_VARIANT, etc.) |
-| `ErrorCode.aidl` | Detailed error codes (including UNSUPPORTED_ML_DSA_VARIANT) |
+| `Tag.aidl` | Key parameter tags (`PURPOSE`, `ALGORITHM`, `KEY_SIZE`, `ML_DSA_VARIANT`, `ML_KEM_VARIANT`, etc.) |
+| `ErrorCode.aidl` | Detailed error codes (including `UNSUPPORTED_ML_DSA_VARIANT` and `UNSUPPORTED_ML_KEM_VARIANT`) |
 
-`Algorithm.aidl` gained an `ML_DSA = 4` value in Android 17, introducing the
-first post-quantum key type into the HAL; the full story is in section 40.10.
+`Algorithm.aidl` gained `ML_DSA = 4` in Android 17 and `ML_KEM = 5` in
+Android 17 QPR2. Section 40.10 covers ML-DSA, and section 40.16.1 covers ML-KEM.
 
 The `IKeyMintDevice` interface defines these core operations:
 
@@ -2269,13 +2277,23 @@ The set is the security stack a desktop device needs:
 - `gsc_svc` is the service for the Google Security Chip (a Titan-class security
   chip).
 - `pinweaver` does knowledge-factor throttling.
-- `finger_guard` guards fingerprint enrollment and matching.
-- `keymint_provisioning` and `keymint_strongbox` provide KeyMint and its
-  StrongBox security level.
+- `finger_guard` guards fingerprint enrollment and matching. In Android 17 QPR2,
+  `finger_guard` v2 adds `cancelSession()` and `enableDevOptions()` in
+  `IClientSession.aidl` and pins the firmware hash in `SdcpParams`.
+- `keymint_provisioning`, `keymint_strongbox`, and the desktop KeyMint TA
+  (`trusty/user/app/keymint/desktop/src/main.rs`) provide KeyMint and
+  StrongBox support.
 - `secretkeeper` and `weaver` provide the secret storage primitives covered in
-  sections 40.5.7 and 40.14.
+  sections 40.5.7 and 40.14. Desktop Weaver adds `getTimeout` and a 16-entry
+  delay schedule aligned with `SoftwareRateLimiter`.
 - `hwbcc`, `hwkey`, and `vm_rkp` supply boot-certificate, hardware-key, and
   remote key provisioning support for the VM.
+
+In Android 17 QPR2, `HatSeedProvisioningService`
+(`trusty/user/desktop/lib/keymint_ta/hat_seed_provisioning_service.rs`) acts as
+an AuthGraph Sink. It authenticates the FaceAuth Microdroid VM using DICE chains
+and provisions an encrypted `auth_token_key_seed`. Section 40.16.4 details
+these desktop Trusty updates.
 
 The `gsc_svc` app serves the `IGsc` AIDL interface
 (`android.system.desktop.security.gsc.IGsc`, in
@@ -2556,6 +2574,8 @@ authentication.  It handles:
 - Falling back to PIN/pattern/password when biometrics fail.
 - Managing lockout states across modalities.
 - Returning a `CryptoObject` for hardware-bound authentication.
+- Letting apps hint the UI intent via `BiometricPrompt.Builder.setAuthenticationPurpose()`
+  (gated by `android.hardware.biometrics.prompt_auth_purpose` in Android 17 QPR2).
 
 The BiometricPrompt flow:
 
@@ -3476,6 +3496,8 @@ This is a textbook HKDF construction; the only Android-specific bits
 are the `"SECUREBOX" || 0x02 0x00` salt and the API-37-stable info
 strings.
 
+#### SecureBox v2 Encryption Flow
+
 ```mermaid
 flowchart LR
     subgraph Encrypt["encrypt(theirPub, sharedSecret, header, payload)"]
@@ -3954,6 +3976,7 @@ enum Algorithm {
     // 2 removed, do not reuse.
     EC = 3,
     ML_DSA = 4,
+    ML_KEM = 5, // Added in Android 17 QPR2 (KeyMint V6)
     AES = 32,
     TRIPLE_DES = 33,
     HMAC = 128,
@@ -4069,12 +4092,11 @@ pub fn generate_timestamp(&self, challenge: i64) -> Result<TimeStampToken, Error
 
 KeyMint and the secure clock now share the same `device_hmac` shared
 secret. So a single trusted application can both issue and verify the timestamp
-token. This removes the need for a standalone `hal_timestamp_service`.  The SELinux
-policy was updated to match.
-`system/sepolicy/private/hal_keymint.te` no longer
-attaches a separate timestamp service attribute.
-The documented model is
-that "the keymint HAL serves the timestamp interface also."
+token. `system/sepolicy/private/hal_keymint.te` no longer attaches the old
+secure-clock timestamp attribute. Instead, the documented model is that
+"the keymint HAL serves the timestamp interface also." (Separately, the RFC 3161
+`ITimeStamper` HAL introduced later has its own `hal_timestamp` attribute in
+`system/sepolicy/private/hal_timestamp.te`.)
 
 This change also explains the deprecation noted in section 40.4.12.  The
 `deviceLocked` method in `IKeyMintDevice.aidl` still takes a `TimeStampToken`
@@ -4119,14 +4141,16 @@ android.os.IAccessor/IProvisioning/security_vm_keymint            u:object_r:acc
 
 The system-side KeyMint HAL is granted `find` on its accessor in
 `system/sepolicy/private/hal_keymint_system.te`.  Per-interface accessor
-permissions were also added across the keymint-in-vm policy ("keymint-in-vm: Add
-permissions for IRemotelyProvisionedComponent accessor," and the equivalents for
-`ISecureClock`, `IProvisioning`, `ISharedSecret`, and `IGatekeeper").  As a
-result, the entire root-of-trust HAL surface can be isolated inside a
-protected VM.  The framework still talks to it through ordinary binder
-names.
+permissions were also added across the keymint-in-vm policy. In Android 17 QPR2,
+`system/sepolicy/private/service.te` adds `accessor_trusty_keymint_device_service`,
+and `keymint-in-vm` (`trusty/user/app/keymint/security_vm/`) implements
+`IKeyMintDevice`, `IKeyMintOperation`, and `IRemotelyProvisionedComponent`
+directly over Binder via `kmr_hal_conversions`. VM attestation also moves to the
+`IDice` Binder interface (section 40.16.4). As a result, the entire
+root-of-trust HAL surface can be isolated inside a protected VM. The framework
+still talks to it through ordinary binder names.
 
-The accessor indirection that makes this work is shown below.
+#### Protected-VM Accessor Indirection
 
 ```mermaid
 flowchart LR
@@ -4152,10 +4176,15 @@ provisioning daemon (RKPD):
   `ResponseCode::OUT_OF_KEYS_PERMANENT_ERROR`. It does not fall back silently.
   This shows a misconfiguration early and does not give out unattested keys.
 
-- **ML-DSA counts as an asymmetric algorithm for RKP.**
-  `is_asymmetric_key` matches `Algorithm::RSA`, `Algorithm::EC`, and now
-  `Algorithm::ML_DSA`, so post-quantum keys flow through the same remote
-  attestation path as classical asymmetric keys.
+- **Post-quantum algorithms count as asymmetric for RKP.**
+  `is_asymmetric_key` matches `Algorithm::RSA`, `Algorithm::EC`,
+  `Algorithm::ML_DSA`, and (in QPR2) `Algorithm::ML_KEM`
+  (`system/security/keystore2/src/remote_provisioning.rs:95-100`), so
+  post-quantum keys flow through the same remote attestation path as classical
+  asymmetric keys. Also in QPR2, if `get_rkpd_attestation_key` fails on an
+  RKP-only device, `get_rkpd_attestation_key_and_certs` propagates the mapped
+  `ResponseCode` error via `wrapped_rkpd_error_to_ks_error` instead of falling
+  back to unattested keys.
 
 - **Concurrent RKPD calls are capped.**
   `system/security/keystore2/rkpd_client/src/lib.rs` defines
@@ -4303,14 +4332,14 @@ It now returns a `java.time.Duration` instead of a raw deadline timestamp.
 The value is the time since boot at which the user may attempt PIN, pattern, or
 password again. It is `Duration.ZERO` when no lockout is in effect
 (`frameworks/base/core/java/com/android/internal/widget/LockPatternUtils.java`,
-lines 1187-1197). The result is served through a `PropertyInvalidatedCache` and
+lines 1227-1261). The result is served through a `PropertyInvalidatedCache` and
 backed by `ParcelDuration getLockoutEndTime(int userId)` on the lock-settings
-binder interface (`ILockSettings.aidl`, line 76).
+binder interface (`ILockSettings.aidl`, line 77).
 
 Second, a new string resource `config_lockscreenLockoutShortlink` (default
 `g.co/android/unlock`) gives the bouncer a recovery URL. The bouncer shows it
 once a device is locked out
-(`frameworks/base/core/res/res/values/config.xml`, line 1552, with
+(`frameworks/base/core/res/res/values/config.xml`, line 1606, with
 its `java-symbol` in `symbols.xml`). SystemUI substitutes it into the locked-out
 bouncer messages when the `android.security.Flags.lockscreenTimeoutShortlink`
 aconfig flag is set
@@ -4354,11 +4383,13 @@ const DEFAULT_PER_UID_KEY_LIMIT: i32 = 200_000;   // line 79
 const API_37_PER_UID_KEY_LIMIT: i32 = 50_000;     // line 82
 ```
 
-The check is gated by the `keystore2` aconfig flag `limit_keys_per_uid`
-(`security_level.rs:563`). When the flag is on, key generation fails for an app
-targeting Android 17 once its key count reaches
-`API_37_PER_UID_KEY_LIMIT` (the comparison at line 584). The caller sees a
-Keystore error. Apps below the target keep the looser 200,000 fallback.
+In Android 17 QPR2, the `limit_keys_per_uid` flag gate was removed from
+`check_key_counts` (`security_level.rs:561-605`), making the check
+unconditional. Key generation fails for an app targeting Android 17 once its
+key count reaches `API_37_PER_UID_KEY_LIMIT` (`security_level.rs:580-605`). The
+caller sees `ResponseCode::TOO_MANY_APP_KEYS_SDK37` (or
+`ResponseCode::TOO_MANY_APP_KEYS` for older targets). Apps below target SDK 37
+and system apps keep the 200,000 limit.
 
 `keystore2` also tracks per-UID key counts for diagnostics. `dumpsys` prints
 the worst offenders via `KEYS_PER_UID_MAX_UIDS` / `KEYS_PER_UID_MIN_KEY_COUNT`
@@ -4426,6 +4457,7 @@ Each Android version reduces the attack surface:
 | 15 | Per-app locale, tighter intent restrictions |
 | 16 | Advanced Protection mode, Identity Credential maturation |
 | 17 | ML-DSA post-quantum keys, KeyMint/Gatekeeper in protected VMs, RKP hardening |
+| 17 QPR2 | ML-KEM in KeyMint V6, SQLite WAL Keystore2, SELinux direct CIL/CTS sentinels, monotonic DICE, Trusty 6.18 & Rust CFI, DLP & AppLock |
 
 ### 40.11.4  Security Architecture Principles
 
@@ -4511,7 +4543,7 @@ transport. One example is a client in a protected VM and the SecretKeeper
 service in a TEE.  AuthGraph is the protocol that bootstraps that channel. It is
 an authenticated key-exchange (AKE) protocol with an AIDL contract,
 `IAuthGraphKeyExchange` (`hardware/interfaces/security/authgraph/aidl/android/hardware/security/authgraph/IAuthGraphKeyExchange.aidl`),
-and a roughly 7.5K-line Rust reference implementation under `system/authgraph/`.
+and a Rust reference implementation under `system/authgraph/`.
 
 ### 40.12.1  What AuthGraph Provides
 
@@ -4788,17 +4820,21 @@ flowchart TD
     HAL -->|"WeaverReadResponse"| LS
 ```
 
-The newest addition to the contract is `warmUp()`, a `oneway` hint added in
-Weaver AIDL v3 (in `hardware/interfaces/weaver/aidl`, not in `system/weaver`).
-It conveys that a read or write will probably happen within a few seconds (for
-example when the user starts entering their PIN).  An implementation whose
+The newest additions to the contract are `warmUp()` and `getTimeout()`, added in
+Weaver AIDL v3 (`hardware/interfaces/weaver/aidl/android/hardware/weaver/IWeaver.aidl:161,180`).
+In Android 17 QPR2, `system/weaver` also updates to Weaver V3 (`hal/src/lib.rs:137-172`,
+`ta/src/lib.rs:172-241`, `wire/src/lib.rs:134-158`). `warmUp()` is a `oneway` hint
+conveying that a read or write will probably happen soon (for example, when the
+user enters a PIN). An implementation whose
 secure hardware sits in a low-power state can then start to move to a ready
-state asynchronously.  This cuts the latency of the upcoming credential check.
+state asynchronously. This cuts the latency of the upcoming credential check.
 
 The hint is purely advisory.  Reads and writes must still work without a
 preceding `warmUp()`.  There is no matching cool-down call: implementations
 re-enter low power after an idle timeout, recommended at five seconds.  The
-method may be a no-op where it does not apply.
+method may be a no-op where it does not apply. Desktop Weaver
+(`trusty/user/desktop/app/weaver/src/weaver.rs:134-195`) also implements
+`get_timeout` and aligns its 16-entry delay schedule with `SoftwareRateLimiter`.
 
 ## 40.15  Keystore Certificate Post-Processor
 
@@ -4894,7 +4930,283 @@ implementation of the post-processor contract.  The reusable platform addition
 is the `IKeystoreCertificatePostProcessor` AIDL and the named service lookup in
 Keystore, which any vendor service could implement instead.
 
-## 40.16  Try It
+## 40.16  Android 17 QPR2 Security Updates
+
+Android 17 QPR2 (`android17-qpr2-release`, SDK `37.2` / `CINNAMON_BUN_2`) expands
+post-quantum cryptography, policy compilation, and secure-world isolation across
+the security stack. It bumps Keystore2 to V7 and KeyMint to V6 for ML-KEM key
+encapsulation, while shifting Keystore2's SQLite store to WAL mode. SELinux
+moves CTS policy assertions into `cts_sepolicy.cil` and tightens `memfd_file`
+and `/proc/modules` confinement. Secretkeeper, AuthMgr-BE, Trusty, and the
+framework also add monotonic DICE checks, Rust user-space CFI, `keymint-in-vm`,
+and enterprise data-leak and app-lock services.
+
+### 40.16.1  Keystore2 V7, KeyMint V6, and ML-KEM
+
+Keystore2 bumps its VINTF manifest to `android.system.keystore2` V7
+(`system/security/keystore2/android.system.keystore2-service.xml:1-10`). Its
+AIDL interface uses `android.hardware.security.keymint-latest-defaults`
+(`system/hardware/interfaces/keystore2/aidl/Android.bp:23`) to import KeyMint V6
+(`hardware/interfaces/security/keymint/aidl/Android.bp:70-73`), while
+`android.system.keystore2-latest-defaults`
+(`system/hardware/interfaces/keystore2/aidl/Android.bp:76-81`) imports V7,
+matching `compatibility_matrix.202704.xml:346`. Keystore2 accepts HAL version `600`
+directly in `connect_keymint()`
+(`system/security/keystore2/src/globals.rs:254-290`).
+
+#### ML-KEM Post-Quantum Key Encapsulation
+
+KeyMint V6 adds Module-Lattice Key-Encapsulation Mechanism (ML-KEM, FIPS 203)
+to the HAL:
+
+- `Algorithm::ML_KEM = 5` in
+  `hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/Algorithm.aidl:31`.
+- `MlKemVariant` (`ML_KEM_768 = 1`, `ML_KEM_1024 = 2`) in `MlKemVariant.aidl:25-29`
+  (omitting ML-KEM-512).
+- `KeyPurpose::DECAPSULATE = 8` in `KeyPurpose.aidl:57`.
+- `Tag::ML_KEM_VARIANT = TagType.ENUM | 12` in `Tag.aidl:174` and
+  `ErrorCode::UNSUPPORTED_ML_KEM_VARIANT = -88` in `ErrorCode.aidl:113`.
+
+The reference implementation in `system/keymint/common/src/crypto/mlkem.rs:28-59`
+and `system/keymint/boringssl/src/mlkem.rs:24-93` supports ML-KEM-768 and
+ML-KEM-1024. Keys store a 64-byte seed (`SEED_SIZE = 64`), imported either raw
+or via the RFC 9935 PKCS#8 seed `CHOICE` (`mlkem.rs:114-174`). Public keys
+encode OIDs `2.16.840.1.101.3.4.4.2` (ML-KEM-768) and
+`2.16.840.1.101.3.4.4.3` (ML-KEM-1024).
+
+On legacy Keymaster devices, `km_compat` ignores `Tag::ML_KEM_VARIANT`
+(`system/security/keystore2/src/km_compat/km_compat_type_conversion.h:770-772`).
+KeyMint also extracts AIDL-to-`kmr_wire` conversion into `kmr_hal_conversions`
+(`system/keymint/hal/conversions/Android.bp:19-117`). That crate builds `v1`
+through `v5` variants and gates `"hal_v6"` on `RELEASE_AIDL_USE_UNFROZEN`.
+
+In `system/security/keystore2/aconfig/flags.aconfig:64-109`, fixed read-only
+flags prepare upper-layer support:
+
+- `mlkem_support` and `mldsa44_support` stage `AndroidKeyStore` provider
+  exposure (not yet wired in `AndroidKeyStoreProvider.java`, and
+  `MlDsaVariant.aidl` still omits ML-DSA-44).
+- `x25519_algorithm_name` stages `"X25519"` registration alongside `"XDH"`
+  (`AndroidKeyStoreProvider.java:74` still uses `X25519_ALIAS = "XDH"`).
+- `upgrade_sha` targets NIAP SHA-512 upgrades, matching `ShaVariant::Sha512`
+  HKDF functions in `system/security/keystore2/src/crypto/lib.rs:258-355`
+  (callers still pass `ShaVariant::Sha256`).
+
+#### Keyblob Deletion, RKP Strictness, SQLite WAL, and Telemetry
+
+`system/keymint/ta/src/lib.rs:1090-1113` verifies keyblob integrity in
+`delete_key()` via `keyblob_parse_decrypt_backlevel(keyblob, &[])` before
+freeing secure deletion slots. Forged keyblobs can no longer erase arbitrary
+slots. Elsewhere, `trusty/user/app/keymint/secure_storage_manager.rs:292-302`
+enforces write-once `provision_attestation_ids()`, and
+`trusty/user/app/sample/hwcryptohal/server/opaque_key.rs:1431` adds a
+`KeyMaterial::MlKem` placeholder.
+
+In Keystore2, `remote_provisioning.rs:118-136` fails key generation on
+RKP-only devices when RKP keys are missing or fetching fails. It returns the
+mapped `ResponseCode` error rather than falling back to unattested keys.
+
+Three storage and metrics flags update `system/security/keystore2/`:
+
+- **`wal_db_journalmode_v3`** (`flags.aconfig:5-10`): `database.rs:1226-1273`
+  switches the persistent SQLite database to `WAL` journal mode with
+  `PRAGMA persistent.synchronous = NORMAL`. Keystore2 uses the `reserved_disk`
+  group for `-wal`/`-shm` files when user space is full, falling back to
+  `EXTRA` if WAL fails.
+- **`sqlite_query_optimizations`** (`flags.aconfig:96-101`):
+  `database.rs:2747-2860,3250-3295` enables single-JOIN
+  `get_app_uids_affected_by_sid` and `unbind_auth_bound_keys_for_user` queries
+  plus sargable namespace range predicates.
+- **`atoms_v3` and streaming stats** (`flags.aconfig:80-85`): `atoms_v3`
+  defines the third-generation atom flag. `KeyOperationStreamingStats`
+  (`KeyOperationStreamingStats.aidl:27-32`, `metrics_store.rs:772-787`) logs
+  logarithmically bucketed call counts and input bytes.
+
+### 40.16.2  SELinux Direct CIL Builds, CTS Sentinels, and Confinement
+
+`system/sepolicy/Android.bp:747-763` replaces `general_sepolicy.conf` with
+`cts_sepolicy.cil`. CTS can now check conditional rules, including
+`neverallowxperm`, directly in CIL via `secilcheck`. Because `checkpolicy`
+strips comments, `system/sepolicy/public/cts_markers.te:3-18` declares sentinel
+types when `is_cts` is `true`. `cts_sentinel_neverallow` in
+`public/te_macros:535-540` wraps conditional neverallows around sentinel
+`process fork` assertions.
+
+Platform `se_policy_cil` targets compile directly from policy sources without
+intermediate `se_policy_conf` targets (`se_policy_conf` remains only for
+Microdroid policy in `system/sepolicy/microdroid/Android.bp:315`).
+`system/sepolicy/tools/rename_base_typeattr.py:17-24` renames
+`base_typeattr_NNN` attributes to `{prefix}_typeattr_NNN` (such as `product`
+in `Android.bp:358-365`) for unbundled partitions. A proposed build-time
+`sepolicy_compat_neverallows` target was reverted before QPR2 shipped.
+
+QPR2 also tightens kernel and IPC boundaries in `system/sepolicy/`:
+
+- **`memfd_file` ioctls**: `private/domain.te:320,642` applies mandatory
+  `ioctl` allow-listing (`FIOCLEX`, `FIONCLEX`) and `neverallowxperm` checks to
+  `memfd_file`.
+- **`/proc/modules` isolation**: `private/app_neverallows.te:211-227` adds
+  `proc_modules` to the files blocked for `all_untrusted_apps`.
+- **New domains and attributes**: `private/storageproxyd_system.te:1-14`
+  moves `storageproxyd_system` policy into `system/sepolicy` for `vold`
+  IPC. `private/native_webview_zygote.te:1-60` confines WebView isolated-app
+  spawning, and `private/hal_timestamp.te:1-16` adds `hal_timestamp` rules for
+  the RFC 3161 `ITimeStamper` HAL.
+- **New service contexts**: `private/service.te` (`lines 5-6,18,20,26,46,69,101-105`)
+  and `private/service_contexts` (`lines 177-181,209,233-234,295,297,370,480`)
+  register `app_lock_service`, `keychain_manager_service`,
+  `data_leak_prevention_service`, `safety_evaluator_service`,
+  `cross_device_trust_service`, `app_interaction_service`,
+  `aiseal_system_internal_service`, and `accessor_trusty_keymint_device_service`.
+
+### 40.16.3  DICE Policy Monotonicity, AuthMgr-BE Gate, and `no_std` Crates
+
+`system/secretkeeper/dice_policy/src/lib.rs:248-323` adds
+`check_policy_update_monotonicity()`. It rejects DICE policy updates that drop
+constraints, alter `EXACT_MATCH_CONSTRAINT` values, or lower
+`GREATER_OR_EQUAL_CONSTRAINT` thresholds.
+
+`system/see/authmgr/authmgr-be/src/authorization.rs:657-773` enforces
+monotonic policy updates during pVM rollback protection. It also closes a
+post-factory `NotNormal` recovery gap. Any `NotNormal` DICE chain must satisfy
+the stored `Normal` instance's root constraint or match device `UDS_pub` via
+`verify_root_key_authorized()`.
+
+Elsewhere in `system/`:
+
+- `system/weaver` implements Weaver V3 (`warmUp()` and `getTimeout()`, section
+  40.14).
+- `system/keymint`, `system/see/authmgr`, `system/secretkeeper`,
+  `system/gatekeeper/rust`, and `system/authgraph` adopt Soong's `no_std`
+  module variants.
+- `system/lfi` updates its allocator and `boxrt` stack-protector support for
+  AAC sandboxing.
+
+### 40.16.4  Trusty 6.18 Prebuilts, FF-A Notifications, Rust CFI, and VMs
+
+QPR2 adds `kernel/prebuilts/common-modules/trusty/6.18/arm64/` with prebuilt
+Linux 6.18 Trusty and pKVM modules (`ffa-core.ko`, `ffa-module.ko`,
+`pkvm-dma-buf-heap.ko`, `trusty-ffa.ko`, `trusty-ipc.ko`, and peers).
+`trusty/device/arm/generic-arm64/project/linux-inc.mk:52-58,85` sets
+`LINUX_PREBUILTS_VERSION := 6.18` and uses `ANDROID_OPTIONAL_MODULES` for
+`pkvm-dma-buf-heap.ko`. Alongside it, `external/ff-a-acs` (`METADATA:5-20`)
+imports the Arm FF-A v1.2 Architecture Compliance Suite.
+
+Trusty kernel and IPC hardening in QPR2 includes:
+
+- **FF-A notifications and virtio-msg**:
+  `trusty/user/base/interface/arm_ffa/include/interface/arm_ffa/arm_ffa.h:945-960`
+  and `trusty/kernel/lib/arm_ffa/rust/lib.rs:29-37` wire FF-A notification
+  ABIs. `external/trusty/lk/dev/virtio/vsock-rust/src/msg/driver.rs:69-73,295-324`
+  negotiates `EventDelivery::Notifications` and falls back to `Polling` when
+  unsupported.
+- **Rust user-space CFI and handle bounds**:
+  `external/trusty/lk/arch/arm64/toolchain.mk:33-39` enables Rust user-space
+  CFI (`ARCH_arm64_SUPPORTS_RUST_CFI := true` with
+  `aarch64-unknown-trusty-user.json` and `-Zsanitizer=cfi` in
+  `trusty/user/base/make/common_flags.mk:106-114`).
+  `trusty/kernel/lib/trusty/handle_set.c:55-59` caps handle-set nesting at
+  `MAX_HSET_DEPTH` = 8 (9 with `WITH_WAIT_ANY_SUPPORT`). `tipc` adopts `accept2`
+  (`trusty/kernel/lib/trusty/ipc.c:1156`), and
+  `trusty/device/arm/generic-arm64/Android.bp:31-34` packages test auth tokens
+  via `qemu_pvmfw_rmem_token_test_generator.rs`.
+- **`IDice` Binder and `keymint-in-vm`**:
+  `trusty/user/base/interface/dice/aidl/android/trusty/dice/IDice.aidl:23-43`
+  exposes `getDiceChain()` and `sign(data, aad)` over RPC Binder. `authmgr-fe`
+  serves `DiceService` on `com.android.trusty.dice`
+  (`trusty/user/app/authmgr/authmgr-fe/src/dice_service.rs:28-64`) and keeps
+  `com.android.trusty.hwbcc` for Widevine OEMCrypto. `keymint-in-vm`
+  (`trusty/user/app/keymint/security_vm/keymint_device.rs:47-90`) exposes
+  KeyMint AIDL services directly through `kmr_hal_conversions`, and KeyMint and
+  Gatekeeper add `secure-storage-mock-rust` toggles.
+- **Storage isolation and desktop Trusty**:
+  `trusty/user/app/storage/client.c:142-197` isolates per-session client
+  filesystems on `TRUSTY_SHIPPING_API_LEVEL >= 202604`, and
+  `block_device_tipc.c:1069-1100` maps TDP fallback to TDEA. On desktop,
+  `trusty/user/app/keymint/desktop/src/main.rs:43-120` configures
+  `desktop_keymint::uds_signer_name()` with `RequireUdsCertificates(true)`.
+  `HatSeedProvisioningService`
+  (`trusty/user/desktop/lib/keymint_ta/hat_seed_provisioning_service.rs:26-90`)
+  uses `IAuthGraphKeyExchange` to authenticate the Toscana FaceAuth Microdroid
+  VM (`apk:com.google.android.desktop.tuscany_avf`) and provision an encrypted
+  `auth_token_key_seed`. Desktop `finger_guard` v2 adds `cancelSession()` and
+  `enableDevOptions()` (`IClientSession.aidl:29-68`) plus SDCP firmware-hash
+  pinning (`trusty/user/desktop/app/finger_guard/src/service.rs:74-78`).
+
+#### Trusty VM KeyMint and IDice Binder Architecture
+
+```mermaid
+flowchart LR
+    K2["Android keystore2<br/>(V7, KeyMint V6)"] -->|"accessor_trusty_keymint_device_service"| VMKM["trusty/user/app/keymint<br/>(VmKeyMintDevice + kmr_hal_conversions)"]
+    VMKM -->|"IDice Binder<br/>(com.android.trusty.dice)"| AMFE["authmgr-fe<br/>(DiceService + PvmDice)"]
+    AMFE -->|"AuthMgr Phase 1/2 +<br/>DICE monotonicity"| AMBE["AuthMgr-BE<br/>(NotNormal root-key gate)"]
+    WV["Widevine OEMCrypto"] -.->|"Legacy TIPC<br/>(com.android.trusty.hwbcc)"| AMFE
+```
+
+### 40.16.5  Framework Trust Pairing, LockSettings, DLP, and AppLock
+
+Framework, mainline, and enterprise updates span five areas:
+
+- **Cross-Device Trust and CDM Trust Pairing**:
+  `frameworks/base/core/java/android/app/trust/crossdevice/CrossDeviceTrustManager.java:40-90`
+  adds scaffolded `@Hide` enrollment APIs gated by
+  `android.security.Flags.FLAG_ENABLE_CROSS_DEVICE_UNLOCK`, backed by
+  `CrossDeviceTrustManagerService` and `CrossDeviceTrustAgentService`
+  (`DEBUG_ENABLE_TRUST = false` in `CrossDeviceTrustAgentService.java:43`). It
+  pairs with `CompanionDeviceManager.requestDeviceTrustPairing()`
+  (`companion/flags.aconfig:208`, `trust_pairing`), `TRUST_TYPE_SCREEN_AUTOMATION`
+  (`CompanionDeviceManager.java:276`), `BluetoothOobPairingInitiatorProcessor`,
+  `TrustResumptionProcessor`, and `TrustKeyStore`.
+- **Biometrics, SLD, LockSettings, and Keystore footprint**:
+  `BiometricPrompt.Builder.setAuthenticationPurpose()`
+  (`BiometricPrompt.java:460-468`, `prompt_auth_purpose`) lets apps hint
+  prompt intent. Secure Lock Device adds Flexiglass biometric lockout fallback
+  to PIN (`secure_lock_device_flexiglass` in `security/flags.aconfig:239`,
+  `BouncerOverlayContentViewModel.kt:256-262`). `LockSettingsService` adds
+  `enable_previous_credential` (`LockSettingsService.java:3425-3458,3673-3677`)
+  for previous-protector verification and `lock_ce_storage_when_user_not_running`
+  (`3691-3715,4011`) to lock CE storage when LSKF changes on a stopped user.
+  `KeyStoreAuthorization.java` moves from the bootclasspath into
+  `frameworks/base/services/core/` (`services/core/Android.bp:256`) to trim
+  per-app memory.
+- **CompOS, RKPD, and DeviceLock**:
+  `system/security/ondevice-signing/CompOsAppPublicKeyManager.h:25-28` and
+  `odsign_main.cpp:541-561` sign and verify CompOS app public keys and record
+  `ACompOs_KeyCache_OdsignMetrics`. `Provisioner.java:211-263` in
+  `packages/modules/RemoteKeyProvisioning` verifies that the attested leaf
+  public key matches the requested key, while `RegistrationBinder.java:303-306`
+  maps 4xx `HTTP_CLIENT_ERROR` responses to `ERROR_PERMANENT`.
+  `packages/modules/DeviceLock` supports preinstalled kiosk provisioning across
+  secondary users (`ProvisionHelperImpl.java:515-545`), bypasses Private DNS
+  on fallback gRPC channels (`DeviceCheckInClientImpl.java:448`), adds
+  `StringResolverUtils` (`StringResolverUtils.java:46-80`), and removes four
+  launched flags.
+- **Data Leak Prevention and AppLock**:
+  `frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java`
+  evaluates admin-configured clipboard, drag-and-drop, intent-sharing,
+  screen-capture, and content-URI rules
+  (`DataLeakPreventionService.java:208-251,309-702`). The
+  `enable_data_leak_prevention` flag
+  (`frameworks/base/core/java/android/app/dataleakprevention/flags.aconfig:5`)
+  gates binder-service publication
+  (`DataLeakPreventionService.java:1445-1448`), while `checkPrintingAction()`
+  (`DataLeakPreventionService.java:255-260,715-719`) remains an unimplemented
+  `TODO` stub that always returns `DataLeakPreventionVerdictAllow`.
+  `AppLockService` (`services/core/java/com/android/server/security/applock/AppLockService.java`),
+  gated by `app_lock_core` and `app_lock_apis` (`security/flags.aconfig:168-180`),
+  manages per-package lock state with `AppLockController`. Settings also
+  refactors `BinaryTransparencyFragment` to a ViewModel and Catalyst screen.
+- **SecurityLog and Telemetry**:
+  `SecurityLogMonitor` adds per-user buffers when
+  `multi_user_management_reporting` and `policy_streamlining_security_logging_enabled`
+  are enabled (`SecurityLogMonitor.java:258-261`). `SecurityLog.java:676-724`
+  adds `TAG_USER_LOGIN_ATTEMPT`, `TAG_DATA_LEAK_PREVENTION_EVENT`,
+  `TAG_PACKAGE_INSTALL_FAILED`, and `TAG_PACKAGE_UNINSTALL_FAILED`.
+  `system/security/security_telemetry/flatbuffer/security_telemetry.fbs:15-179`
+  defines FlatBuffers telemetry schemas (`SecurityChipKind`, `NativeProcess`,
+  `AppProcess`, `AgentStartEvent`, `ProcessExecEvent`, and `SecurityTelemetryBatch`).
+
+## 40.17  Try It
 
 This section provides hands-on exercises for exploring Android's security
 subsystems.
@@ -5310,10 +5622,11 @@ compromised:
 The key insight is that these layers are not alternatives -- they are
 **cumulative**.  An attacker must defeat all of them simultaneously to fully
 compromise a device.  Each layer assumes the layer below it might be
-partially compromised and provides independent protection.  Android 17 extends
-the same philosophy to new fronts.  Post-quantum signatures hedge against future
-cryptographic breaks.  Moving the root-of-trust HALs into protected VMs
-shrinks the host attack surface that can reach them.
+partially compromised and provides independent protection.  Android 17 and QPR2
+extend the same philosophy to new fronts.  Post-quantum signatures and KEMs
+hedge against future cryptographic breaks.  Moving root-of-trust HALs into
+protected VMs, enforcing monotonic DICE policies, and enabling Rust user-space
+CFI shrink the reachable attack surface.
 
 ### Key Source Files Reference
 
@@ -5323,29 +5636,39 @@ shrinks the host attack surface that can reach them.
 | `system/sepolicy/public/` | Exported types & attributes | SELinux TE |
 | `system/sepolicy/private/` | Platform-private policy | SELinux TE |
 | `system/sepolicy/vendor/` | Vendor HAL policy | SELinux TE |
+| `system/sepolicy/public/cts_markers.te` | CTS sentinel markers for CIL assertions | SELinux TE |
+| `system/sepolicy/tools/rename_base_typeattr.py` | Unbundled `base_typeattr` renamer | Python |
 | `external/avb/` | Android Verified Boot | C |
 | `external/avb/libavb/` | Core AVB library | C |
 | `external/avb/avbtool.py` | AVB build tool | Python |
 | `system/security/keystore2/` | Keystore2 service | Rust |
 | `system/security/keystore2/src/` | Keystore2 core modules | Rust |
 | `system/security/keystore2/aidl/` | Keystore2 AIDL interface | AIDL |
+| `system/security/ondevice-signing/CompOsAppPublicKeyManager.h` | CompOS app key cache validation | C++ |
+| `system/security/security_telemetry/flatbuffer/security_telemetry.fbs` | Advanced security telemetry FlatBuffers schema | FlatBuffers |
 | `system/core/trusty/` | Trusty HAL integrations | Rust/C++ |
 | `system/core/trusty/keymint/` | KeyMint HAL for Trusty | Rust |
 | `system/core/trusty/gatekeeper/` | Gatekeeper HAL for Trusty | C++ |
-| `system/core/trusty/confirmationui/` | Confirmation UI for Trusty | C++ |
-| `system/core/trusty/secretkeeper/` | SecretKeeper HAL | Rust |
 | `system/core/trusty/confirmationui/` | Trusty ConfirmationUI HAL (links libteeui) | C++ |
+| `system/core/trusty/secretkeeper/` | SecretKeeper HAL | Rust |
 | `system/teeui/libteeui/` | Protected Confirmation rendering engine | C++ |
 | `system/nvram/` | Access-controlled NVRAM reference HAL | C++ |
 | `hardware/interfaces/security/authgraph/aidl/` | AuthGraph AKE HAL interface | AIDL |
 | `system/authgraph/` | AuthGraph AKE reference implementation | Rust |
 | `system/authgraph/core/src/keyexchange.rs` | AuthGraph handshake state machine | Rust |
 | `system/secretkeeper/` | SecretKeeper reference implementation | Rust |
+| `system/secretkeeper/dice_policy/src/lib.rs` | DICE policy matching & monotonicity checks | Rust |
 | `hardware/interfaces/security/see/authmgr/aidl/` | SEE AuthMgr authorization HAL | AIDL |
+| `system/see/authmgr/authmgr-be/src/authorization.rs` | AuthMgr-BE monotonic & `NotNormal` checks | Rust |
+| `system/weaver/` | Weaver V3 reference HAL and TA | Rust |
 | `system/core/trusty/libtrusty/` | IPC library for Trusty | C |
-| `trusty/` | Trusty TEE OS | C |
-| `trusty/kernel/` | Trusty kernel (Little Kernel) | C |
-| `trusty/user/` | Trusty userspace TAs | C |
+| `trusty/` | Trusty TEE OS | C/Rust |
+| `trusty/kernel/` | Trusty kernel (Little Kernel) | C/Rust |
+| `trusty/user/` | Trusty userspace TAs | C/Rust |
+| `trusty/user/base/interface/dice/aidl/` | `IDice` VM attestation Binder AIDL | AIDL |
+| `trusty/user/app/keymint/security_vm/` | `keymint-in-vm` Binder service | Rust |
+| `trusty/user/desktop/lib/keymint_ta/hat_seed_provisioning_service.rs` | Desktop FaceAuth HAT seed provisioning | Rust |
+| `external/ff-a-acs/` | Arm FF-A v1.2 Architecture Compliance Suite | C/Assembly |
 | `system/vold/` | Volume daemon (encryption) | C++ |
 | `system/vold/FsCrypt.cpp` | File-Based Encryption | C++ |
 | `system/vold/MetadataCrypt.cpp` | Metadata encryption | C++ |
@@ -5353,10 +5676,16 @@ shrinks the host attack surface that can reach them.
 | `hardware/interfaces/biometrics/` | Biometric HALs | AIDL/C++ |
 | `hardware/interfaces/biometrics/fingerprint/aidl/` | Fingerprint HAL | AIDL |
 | `hardware/interfaces/biometrics/face/aidl/` | Face HAL | AIDL |
-| `hardware/interfaces/security/keymint/aidl/` | KeyMint HAL | AIDL |
+| `hardware/interfaces/security/keymint/aidl/` | KeyMint V6 HAL | AIDL |
 | `system/keymint/common/src/crypto/mldsa.rs` | ML-DSA post-quantum keys (Android 17) | Rust |
+| `system/keymint/common/src/crypto/mlkem.rs` | ML-KEM post-quantum KEM (Android 17 QPR2) | Rust |
+| `system/keymint/hal/conversions/` | Standalone KeyMint HAL-to-wire conversions | Rust |
 | `system/keymint/ta/src/clock.rs` | KeyMint-hosted secure clock | Rust |
 | `system/security/keystore2/src/remote_provisioning.rs` | RKP routing and gating | Rust |
 | `system/security/keystore2/postprocessor_client/` | Attestation cert post-processing client | Rust |
 | `packages/services/DroidfoodAttestationFixer/` | RKP cert post-processor service | Rust/C++ |
 | `frameworks/base/packages/NetworkSecurityConfig/` | Network security | Java |
+| `frameworks/base/services/core/java/android/security/KeyStoreAuthorization.java` | System-server Keystore authorization client | Java |
+| `frameworks/base/services/core/java/com/android/server/dataleakprevention/` | Data Leak Prevention service | Java |
+| `frameworks/base/services/core/java/com/android/server/security/applock/` | App Lock service | Java |
+| `frameworks/base/services/core/java/com/android/server/trust/crossdevice/primary/` | Cross-Device Trust services | Java |

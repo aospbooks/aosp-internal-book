@@ -164,10 +164,12 @@ graph LR
     US --> UAUTH
 ```
 
-`UsbAuthManager` is constructed only when the `enableUsbHostAuthorization` flag
-is set (see `frameworks/base/services/usb/java/com/android/server/usb/UsbService.java`
-around the `mAuthManager = new UsbAuthManager(...)` call). It bridges to a new
-out-of-process Rust daemon. It is covered in Section 39.10.
+`UsbAuthManager` is constructed only when `UsbAuthManager.isFeatureSupported()` is
+true and `mHostManager` is non-null (`UsbService.java:261-264`). It bridges to
+an out-of-process Rust daemon, covered in Section 39.10. `UsbDeviceManager` is
+constructed when `/sys/class/android_usb` exists or when
+`enableFeatureUsbDevice()` and `FEATURE_USB_DEVICE` are both present
+(`UsbService.java:265-270`).
 
 The service's lifecycle follows the standard `SystemService` pattern:
 
@@ -817,15 +819,17 @@ private static final int COMBO_SINK_DEVICE =
 
 ### 39.3.9 Command-Line USB Diagnostics: usb_info_tools
 
-The `system/usb_info_tools/` project ships two small Rust diagnostic binaries.
+The `system/usb_info_tools/` project ships three Rust diagnostic binaries.
 `typec_connector_class` (`system/usb_info_tools/typec_connector_class_helper/`)
 walks the kernel's USB Type-C Connector Class under `/sys/class/typec` and
-prints per-port data/power roles and PD state. This is handy when
-what `UsbPortManager` reports is compared with the raw sysfs the HAL reads.
+prints per-port data/power roles and PD state. This is handy when what
+`UsbPortManager` reports is compared with the raw sysfs the HAL reads.
 `dumpsys_to_lsusb` (`system/usb_info_tools/dumpsys_to_lsusb/`) parses
 `dumpsys usb` output and renders it in `lsusb`-style verbose and tree views.
-For the broader on-device debugging workflow these tools slot into, see
-Chapter 58.
+In Android 17 QPR2, `usb4_devinfo_helper`
+(`system/usb_info_tools/usb4_devinfo_helper/src/main.rs`) queries USB4 and
+Thunderbolt device details from sysfs and debugfs. For the broader on-device
+debugging workflow these tools slot into, see Chapter 58.
 
 ---
 
@@ -1110,17 +1114,27 @@ the host-side ADB server uses to discover ADB-capable devices:
 
 ### 39.4.7.1 USB Transport (Host Side)
 
-Source: `packages/modules/adb/client/usb_linux.cpp`, `packages/modules/adb/client/usb_libusb.cpp`
+Source: `packages/modules/adb/client/usb_linux.cpp`,
+`packages/modules/adb/client/usb_libusb.cpp`,
+`packages/modules/adb/client/adbusb/`
 
-On the host, the ADB server discovers and communicates with devices through
-either:
+On the host, the ADB server uses one of three USB transport paths:
 
-1. **Direct USB I/O** (`usb_linux.cpp`): Scans `/dev/bus/usb/` and uses
-   `usbdevfs` ioctls for direct device communication. This is the traditional
-   approach.
+1. **Direct OS USB I/O** (`usb_linux.cpp`, `usb_osx.cpp`, `usb_windows.cpp`):
+    Scans `/dev/bus/usb/` on Linux using `usbdevfs` ioctls. This is the default
+    on Linux (`packages/modules/adb/client/adbusb/adb_usb_connection.cpp:132-134`),
+    and the legacy fallback on macOS and Windows when `ADB_USB_LEGACY=1` is set
+    (`adb_usb_connection.cpp:126-131`).
 
-2. **libusb** (`usb_libusb.cpp`): Uses the libusb library for portable USB
-   access. Provides hotplug notification support.
+2. **`libadbusb`** (`packages/modules/adb/client/adbusb/adb_usb_connection.cpp`):
+    Default on macOS and Windows unless `ADB_USB_LEGACY=1` is set
+    (`packages/modules/adb/client/main.cpp:144-152`,
+    `adb_usb_connection.cpp:125-135`). Provides a shared `AdbUsbConnection`
+    layer over OS-native hotplug and I/O backends (`macos.cpp`, `windows.cpp`);
+    `linux.cpp:19-22` is an unimplemented stub.
+
+3. **`libusb`** (`usb_libusb.cpp`): Optional portable backend enabled with
+    `ADB_LIBUSB=1` (`transport_usb.cpp:180-187`).
 
 The host USB transport scans for USB interfaces matching the ADB
 class/subclass/protocol identifiers. Then it claims the interface and opens
@@ -1243,11 +1257,13 @@ connection banner. Key features defined in `transport.h`:
 | `delayed_ack` | Delayed acknowledgment for throughput |
 | `devraw` | Raw device access service |
 
-### 39.4.11 WiFi ADB
+### 39.4.11 WiFi ADB and the mDNS Redesign
 
 Starting with Android 11, ADB supports wireless connections via Wi-Fi. The
 `adbd` daemon listens on TCP port 5555 (or a configured port) and uses mDNS
-for service discovery:
+for service discovery. In Android 17 QPR2, `adbd` can listen on both
+`service.adb.tcp.port` and `service.adb.listen_addrs` when the
+`adbd_use_both_tcp_port_and_listen_addrs` flag is enabled:
 
 ```c
 // From daemon/main.cpp
@@ -1258,15 +1274,77 @@ if (access(USB_FFS_ADB_EP0, F_OK) == 0) {
 
 // Also listen on TCP if configured
 std::string prop_port = android::base::GetProperty("service.adb.tcp.port", "");
-if (sscanf(prop_port.c_str(), "%d", &port) == 1 && port > 0) {
+if (android::base::ParseInt(prop_port, &port, 1, 65535)) {
     addrs.push_back(android::base::StringPrintf("tcp:%d", port));
     addrs.push_back(android::base::StringPrintf("vsock:%d", port));
-    setup_adb(addrs);
 }
 ```
 
 WiFi ADB uses TLS for encrypted communication, with pairing handled through
 QR codes or 6-digit pairing codes.
+
+Android 17 QPR2 removes both `external/openscreen` and `external/mdnsresponder`
+and replaces the mDNS stacks on host and device
+(`packages/modules/adb/docs/dev/adb_wifi_2.md`):
+
+- **Host mDNS (`libadbmdns`)**: `packages/modules/adb` deletes its openscreen
+    host backend (`client/openscreen/*`). The Rust-backed `libadbmdns` crate
+    (`packages/modules/adb/client/adbmdns/README.md`) is now the sole host
+    mDNS query stack. Its `ZeroConfig` core (`zero_config.rs`) and
+    `ZeroConfigDriver` (`zero_config_driver.rs`) bridge to C++ via
+    `adbmdns_bridge.rs` and `adbmdns.cpp`.
+
+- **Device mDNS on API 37+ (`NsdManager`)**: On API 37+, `adbd`
+    (`packages/modules/adb/daemon/mdns.cpp:97-161`) delegates mDNS registration
+    to framework `NsdManager` via `adbd_auth`. It calls
+    `adbd_auth_register_service()` and `adbd_auth_unregister_service()`, and
+    defers TCP registration until `on_framework_connected()`. In `system_server`,
+    `AdbdServicesManager` (`AdbdServicesManager.java`) publishes `_adb._tcp` and
+    `_adb-tls-connect._tcp` through `NsdManager` and omits
+    `WifiManager.MulticastLock` on APF v6+ chipsets. Likewise,
+    `adbd_wifi_init()` (`packages/modules/adb/daemon/adb_wifi.cpp:196-203`)
+    expects lifecycle messages over `adbd_auth`. Then
+    `enable_wifi_debugging()`, `disable_wifi_debugging()`, and
+    `adbd_send_tls_server_port()` (`adb_wifi.cpp:152-194`) manage the TLS
+    server and send its port.
+
+- **Device mDNS on API 36 and below (`AdbMdnsdService`)**: Without
+    `external/mdnsresponder`, `adbd` replaces `libmdnssd` with a minimal native
+    Unix domain socket client (`AdbMdnsdService` in
+    `packages/modules/adb/daemon/mdnsd_client.h:39-60`). `MdnsWorkerThread`
+    (`packages/modules/adb/daemon/mdns_pre37.cpp:104-194`) starts `mdnsd` and
+    writes `reg_service_request` IPC packets to `/dev/socket/mdnsd`. On pre-37
+    targets, `adb_wifi_pre37.cpp` retains the `persist.adb.tls_server.enable`
+    and `service.adb.tls.port` property bridge.
+
+- **Unplug&Debug service (scaffolded)**:
+    `packages/modules/adb/daemon/services.cpp:322-328` adds the
+    `auto-setup-adb-over-wifi:` service behind
+    `com.android.adbd.flags.support_auto_setup_adb_over_wifi`. It sends the
+    active USB key to the framework via `adbd_auth` to configure Wi-Fi ADB,
+    gated to API 38+ (`__builtin_available(android 38, *)`).
+
+#### ADB Over Wi-Fi mDNS Architecture (Android 17 QPR2)
+
+```mermaid
+flowchart LR
+    subgraph DEV37["Device API 37+"]
+        ADBD37["adbd mdns.cpp"] -->|"adbd_auth_register_service()"| AUTH["adbd_auth"]
+        AUTH --> NSDM["AdbdServicesManager<br/>(NsdManager)"]
+    end
+
+    subgraph DEV36["Device API 36 or older"]
+        ADBD36["adbd mdns_pre37.cpp"] --> UDS["AdbMdnsdService<br/>(/dev/socket/mdnsd)"]
+    end
+
+    subgraph HOST["Host ADB Server"]
+        TRANS["transport_mdns.cpp"] --> BRIDGE["adbmdns.cpp /<br/>adbmdns_bridge.rs"]
+        BRIDGE --> ZC["libadbmdns ZeroConfig<br/>(sole host mDNS stack)"]
+    end
+
+    NSDM <-->|"mDNS<br/>UDP 5353"| ZC
+    UDS <-->|"mDNS<br/>UDP 5353"| ZC
+```
 
 ---
 
@@ -1604,8 +1682,7 @@ The MTP implementation spans three layers:
 
 - `MtpServer.cpp/h`: Main MTP protocol engine
 - `MtpFfsHandle.cpp/h`: FunctionFS transport (modern)
-- `MtpFfsCompatHandle.cpp/h`: Compatibility FunctionFS transport
-- `MtpDevHandle.cpp/h`: Legacy `/dev/mtp_usb` transport
+- `MtpDevHandle.cpp/h`: Legacy `/dev/mtp_usb` transport (deprecated)
 - `MtpDataPacket.cpp/h`: Data container serialization
 - `MtpRequestPacket.cpp/h`: Command container parsing
 - `MtpResponsePacket.cpp/h`: Response container construction
@@ -1636,28 +1713,25 @@ The MTP implementation spans three layers:
 Source: `frameworks/av/media/mtp/MtpServer.cpp`
 
 The `MtpServer` constructor selects the appropriate USB transport based on
-FunctionFS availability:
+FunctionFS availability and the `enable_mtp_legacy_dev_handle_removal` flag.
+Android 17 QPR2 removes `MtpFfsCompatHandle` and `sys.usb.ffs.aio_compat`:
 
 ```cpp
-// Transport selection in MtpServer constructor
-bool ffs_ok = access(FFS_MTP_EP0, W_OK) == 0;
-if (ffs_ok) {
-    bool aio_compat = android::base::GetBoolProperty(
-            "sys.usb.ffs.aio_compat", false);
-    mHandle = aio_compat
-            ? new MtpFfsCompatHandle(controlFd)
-            : new MtpFfsHandle(controlFd);
+// Transport selection in MtpServer constructor (MtpServer.cpp:143-152)
+bool useFfs = android::hardware::usb::flags::enable_mtp_legacy_dev_handle_removal() ||
+              access(FFS_MTP_EP0, W_OK) == 0;
+if (useFfs) {
+    mHandle = new MtpFfsHandle(controlFd);
 } else {
     mHandle = new MtpDevHandle();  // Legacy /dev/mtp_usb
 }
 ```
 
-Three transport implementations exist:
+Two transport implementations remain:
 
 1. **`MtpFfsHandle`**: Modern FunctionFS with async I/O -- highest performance
-2. **`MtpFfsCompatHandle`**: FunctionFS with compatibility mode for devices
-   where native AIO has issues
-3. **`MtpDevHandle`**: Legacy kernel MTP device node (`/dev/mtp_usb`)
+2. **`MtpDevHandle`**: Legacy kernel MTP device node (`/dev/mtp_usb`), retained
+   only while `enable_mtp_legacy_dev_handle_removal` is off
 
 The main server loop (`MtpServer::run()`) processes MTP transactions:
 
@@ -2057,11 +2131,19 @@ mEnableAoaUserspaceImplementation =
 `DEVICE_UAOA_ENABLED_PROPERTY` is `ro.usb.userspace.aoa.enabled` -- the same
 property that starts the `aoad` daemon (Section 39.11). When the flag and
 property are both set, `UsbDeviceManager` connects to `aoad` and queries its
-`AoaInitializationStatus`. If the daemon failed to open the accessory control
-endpoint, userspace AOA is disabled and the kernel driver is used instead. On a
-successful handover, `UsbDeviceManager` also disables the in-kernel AOA driver
-on older kernels (below 6.6) by writing `0` to the kernel's
-`android_kernel_aoa_enabled` toggle.
+`AoaInitializationStatus`. If `disabledByUser` is true (via
+`persist.sys.usb.force_disable_userspace_aoa`) or `openControlResult` is not
+`SUCCESS`, userspace AOA is disabled (`UsbDeviceManager.java:491-497`). The
+kernel driver is used instead. On a successful handover, `UsbDeviceManager`
+also disables the in-kernel AOA driver on older kernels (below 6.6) by writing
+`0` to the kernel's `android_kernel_aoa_enabled` toggle.
+
+For stream-based writes, `UsbManager.openAccessoryOutputStream()`
+(`UsbManager.java:1359-1375`) calls
+`UsbDeviceManager.openAccessoryForOutputStreamEncapsulated()`
+(`UsbDeviceManager.java:3255-3294`) when `enableAoaConnectionEncapsulation()`
+is enabled. This returns both the bulk-out file descriptor and the negotiated
+`maxPacketSize` in a single `AoaStreamOutputHandle` IPC.
 
 Earlier development drops of this code read accessory string descriptors from
 FunctionFS directly in `system_server` via a native helper. That helper was
@@ -2292,6 +2374,31 @@ if (!usbManager.hasPermission(device)) {
     usbManager.requestPermission(device, permissionIntent);
 }
 ```
+
+### 39.8.6.1 Persistent USB Device Permissions and Settings UI (Android 17 QPR2)
+
+Historically, USB device permissions lasted only until the device disconnected.
+Android 17 QPR2 adds persistent per-device permissions behind
+`android.hardware.usb.flags.enable_persistent_usb_device_permissions`
+(`frameworks/base/core/java/android/hardware/usb/flags/desktop_usb_flags.aconfig:5-10`).
+
+In `UsbUserPermissionManager`
+(`frameworks/base/services/usb/java/com/android/server/usb/UsbUserPermissionManager.java:90-105`),
+`mTemporaryDevicePermissionMap` tracks ephemeral per-session grants, while
+`mPersistentDevicePermissionMap` persists grants across reconnects. Persistent
+grants are keyed by `UsbDeviceFingerprint`
+(`frameworks/base/services/usb/java/com/android/server/usb/UsbDeviceFingerprint.java:57-113`),
+a SHA-256 fingerprint of device identity, and written to `usb_permissions.xml`.
+
+To manage those grants, `UsbManager` adds `@SystemApi`
+`revokePermission(UsbDevice, String)` and the `ACTION_USB_PERMISSION_CHANGED`
+broadcast (`UsbManager.java:176-177, 1634-1645`), guarded by `MANAGE_USB`. In
+`Settings`, `UsbDetailsConnectedDevicesController`
+(`packages/apps/Settings/src/com/android/settings/connecteddevice/usb/UsbDetailsConnectedDevicesController.java:50-173`)
+lists connected USB devices when the flag is active. Selecting a device opens
+`UsbDeviceDetailsFragment` (`UsbDeviceDetailsFragment.java:41-157`), where
+`UsbDeviceDetailsAppsWithPermissionController` displays each permitted app with
+a revoke button backed by `UsbBackend.revokeDevicePermission()`.
 
 ### 39.8.7 Opening USB Devices
 
@@ -2692,12 +2799,13 @@ a new out-of-process Rust daemon. A declarative policy drives the daemon. The
 framework supplies the current "system state" (booted, logged in, screen
 locked, set-up) and relays any interactive prompts to the user.
 
-The whole feature is gated by the `enable_usb_host_authorization` flag in the
-`usb_desktop` aconfig namespace
-(`frameworks/base/services/usb/java/com/android/server/usb/flags/usb_flags.aconfig`),
-reflecting that this is primarily desktop/large-screen hardening. On a phone
-build with the flag off, none of this runs and host devices behave as in
-earlier releases.
+The whole feature is gated by `UsbAuthManager.isFeatureSupported()`
+(`frameworks/base/services/usb/java/com/android/server/usb/UsbAuthManager.java:309-316`).
+It checks the `enable_usb_host_authorization` flag in `usb_flags.aconfig`, or
+`android.hardware.usb.flags.enable_host_authorization` combined with
+`UsbProperties.isHostAuthorizationEnabled()`. This reflects that the feature is
+primarily desktop and large-screen hardening. On a phone build with the flags
+off, none of this runs and host devices behave as in earlier releases.
 
 ### 39.10.2 Components
 
@@ -2749,7 +2857,9 @@ The daemon's `usbauthservice.rc`
 (`frameworks/native/services/usbauthservice/usbauthservice.rc`) declares the
 `usb_auth` service running as `user system` / `group system` in `class
 late_start`. It is a Tokio-based Rust binary that listens to ueventd USB
-add/remove events rather than polling.
+add/remove events rather than polling. Under `enable_usbauth_async_io`
+(`usb_flags.aconfig:85-93`), the daemon treats sysfs I/O as async through a
+dedicated I/O channel so status callbacks wait for writes to complete.
 
 ### 39.10.3 The AIDL Surface
 
@@ -2884,7 +2994,11 @@ to load, the daemon falls back to the static one (`manager.rs`). The files are n
 ### 39.10.6 Framework Integration
 
 `UsbService` constructs a `UsbAuthManager` (and hands it to `UsbHostManager` via
-`setAuthManager`) only when `enableUsbHostAuthorization()` is true. From there:
+`setAuthManager`) only when `UsbAuthManager.isFeatureSupported()` is true and
+`mHostManager` is non-null (`UsbService.java:261-264`). `isFeatureSupported()`
+requires `enableUsbHostAuthorization()`, or `enableHostAuthorization()` paired
+with `UsbProperties.isHostAuthorizationEnabled()`
+(`UsbAuthManager.java:309-316`). From there:
 
 1. `UsbHostManager.usbDeviceAdded()` calls `mAuthManager.usbDeviceAdded(deviceAddress)`
    for each attaching device; with authorization on, host enumeration is gated
@@ -2918,17 +3032,26 @@ standalone process that speaks to FunctionFS. The repo layout is:
 system/usb/
     aoa/
         aidl/   # android.hardware.usb.aoa interface
-        daemon/ # aoad (C++)
+        daemon/ # aoad (Rust entry point + cxx FFI over C++ core)
     tests/      # host-side stability tests moved here from CTS
 ```
 
-`aoad` (`system/usb/aoa/daemon/main.cpp`) is a C++ binary that registers itself
-as the `aoad` Binder service. Its `aoad.rc`
-(`system/usb/aoa/daemon/aoad.rc`) ships the service as `disabled`. The service runs as
-`user system` / `group system usb uhid` with seclabel `u:r:aoad:s0`. It is
-started by a property trigger on `ro.usb.userspace.aoa.enabled=true`. This is
-the same property `UsbDeviceManager` checks when it decides whether to use
-userspace AOA (Section 39.7.5).
+In Android 17 QPR2, `aoad` replaces its C++ `main.cpp` entry point with a Rust
+binary (`system/usb/aoa/daemon/main.rs:24-40`) that registers the `aoad` Binder
+service. It implements `IUsbAoa` in `libaoa_svc_rs`
+(`system/usb/aoa/daemon/lib.rs:28-170`) over a `cxx` FFI bridge
+(`system/usb/aoa/daemon/ffi.rs:15-65`) wrapping `libaoad_core`. A Rust
+`aoad_fuzzer` (`aoad_rust_fuzzer.rs`) also replaces the old C++ fuzzer
+(`system/usb/aoa/daemon/Android.bp:20-86`).
+
+For least-privilege sandboxing,
+`system/core/libcutils/include/private/android_filesystem_config.h:158` reserves
+`AID_AOAD` (`1103`). `system/usb/aoa/daemon/aoad.rc:1-9` runs the disabled
+service as `user aoad` / `group aoad usb uhid` (instead of `system`) with
+seclabel `u:r:aoad:s0`. The default USB gadget AIDL service also adds `aoad` to
+its group list (`android.hardware.usb.gadget-service.example.rc:4`). The daemon
+is started by a property trigger on `ro.usb.userspace.aoa.enabled=true`, the
+same property `UsbDeviceManager` checks in Section 39.7.5.
 
 ### 39.11.2 The IUsbAoa Interface
 
@@ -2943,6 +3066,7 @@ interface IUsbAoa {
     ParcelFileDescriptor openAccessoryForInputStream();
     ParcelFileDescriptor openAccessoryForOutputStream();
     int getMaxPacketSize();
+    AoaStreamOutputHandle openAccessoryForOutputStreamEncapsulated();
     AccessoryMetadata getAccessoryStrings();
     boolean isStartRequested();
 }
@@ -2952,19 +3076,24 @@ The oneway `IUsbAoaCallback` reports handshake progress with a single
 `onAccessoryStateChanged(in AccessoryHandshakeState state)`. The
 `AccessoryHandshakeState` enum mirrors the AOA control requests: `UNKNOWN = 0`,
 `GET_PROTOCOL = 1`, `SEND_STRING = 2`, `START = 3`. `AccessoryMetadata` carries
-the six AOA strings (manufacturer, model, description, version, URI, serial),
-and `AoaInitializationStatus` reports whether the FunctionFS directories are
-present. It also reports an `openControlResult` code. The framework uses this
-code to decide whether the handover succeeded.
+the six AOA strings (manufacturer, model, description, version, URI, serial).
+`AoaInitializationStatus` (`AoaInitializationStatus.aidl:24-49`) reports
+`isFfsDirectoryPresent`, an `openControlResult` code, and `disabledByUser` (set
+when `persist.sys.usb.force_disable_userspace_aoa` is true). `UsbDeviceManager`
+uses these fields to decide whether the handover succeeded.
 
 ### 39.11.3 What the Daemon Does
 
 `aoad` owns the AOA gadget's FunctionFS endpoints. On startup
-`UsbAoaService::initialize()` (`system/usb/aoa/daemon/UsbAoaService.cpp`) checks
-the FunctionFS directories, opens the accessory control endpoint, and -- on
-success -- starts a monitor thread. The endpoint paths and the USB descriptors
-(vendor-specific class/subclass, full/high/super-speed variants) live in
-`system/usb/aoa/daemon/AoaDescriptors.h`.
+`UsbAoaService::initialize()` (`system/usb/aoa/daemon/UsbAoaService.cpp:91-129`)
+checks `persist.sys.usb.force_disable_userspace_aoa`, verifies the FunctionFS
+directories, opens the accessory control endpoint, and starts a monitor thread.
+In the Rust daemon (`system/usb/aoa/daemon/main.rs:32-34`), `impl Interface for
+UsbAoaService {}` (`system/usb/aoa/daemon/lib.rs:52`) leaves `dump()` at its
+no-op default (`frameworks/native/libs/binder/rust/src/binder.rs:76-78`). Neither
+`ffi.rs` nor `libaoad_wrapper.h` bridges `UsbAoaService::dump()`
+(`UsbAoaService.cpp:539-576`), so `dumpsys aoad` is a no-op. The endpoint paths
+and USB descriptors live in `system/usb/aoa/daemon/AoaDescriptors.h`.
 
 ```mermaid
 graph TD
@@ -3034,12 +3163,15 @@ hands to the accessory app. It uses `getAccessoryStrings()` /
 
 Crucially, when the handover succeeds `UsbDeviceManager` disables the in-kernel
 AOA driver on kernels older than 6.6 (newer kernels coordinate cleanly). So the
-two implementations never both drive the gadget. If `aoad` reports a failed
-`openControlResult`, the framework reverts `mEnableAoaUserspaceImplementation` to
-`false`, and the classic kernel path takes over. The userspace path is a strict
-upgrade that degrades safely. The host-side stability tests for this path now
-live under `system/usb/tests/hostside/`. They moved out of CTS as part of the
-split.
+two implementations never both drive the gadget. If `aoad` reports
+`disabledByUser` or a failed `openControlResult`, the framework reverts
+`mEnableAoaUserspaceImplementation` to `false`, and the classic kernel path takes
+over. In Developer Options, `DisableUserspaceAoaPreferenceController`
+(`packages/apps/Settings/src/com/android/settings/development/DisableUserspaceAoaPreferenceController.java:29-69`)
+toggles `persist.sys.usb.force_disable_userspace_aoa` and prompts for a reboot
+so developers can force the kernel path. The host-side stability tests for this
+path now live under `system/usb/tests/hostside/`. They moved out of CTS as part
+of the split.
 
 ---
 
@@ -3232,6 +3364,10 @@ adb connect <device-ip>:<connection-port>
 
 # Verify connection
 adb devices -l
+
+# Check discovered mDNS services on host
+adb mdns check
+adb mdns services
 ```
 
 ### 39.13.10 Port Forwarding Experiment
@@ -3511,10 +3647,11 @@ adb shell cat /sys/bus/usb/devices/1-1/authorized 2>/dev/null
 ### 39.13.22 Inspect the Userspace AOA Daemon
 
 ```bash
-# Is userspace AOA selected on this device?
+# Is userspace AOA selected or force-disabled?
 adb shell getprop ro.usb.userspace.aoa.enabled
+adb shell getprop persist.sys.usb.force_disable_userspace_aoa
 
-# Is the aoad daemon registered?
+# Is the aoad daemon registered? (dumpsys aoad is a no-op in the Rust binder)
 adb shell service list | grep aoad
 
 # Watch the AOA handshake driven by aoad
@@ -3549,7 +3686,9 @@ detection, compliance warnings, and DisplayPort Alt Mode.
 **ADB Architecture (Section 39.4)**: The three-component ADB architecture
 (client, server, daemon) communicates through a simple message protocol over
 USB or TCP. RSA-based authentication secures connections, and feature
-negotiation enables protocol evolution.
+negotiation enables protocol evolution. Host discovery uses `libadbmdns`, while
+`adbd` delegates mDNS on API 37+ to `NsdManager` via `adbd_auth` and uses
+`AdbMdnsdService` on API 36 and below.
 
 **ADB Commands (Section 39.5)**: Shell v2 protocol multiplexes stdin/stdout/
 stderr. File sync v2 supports compression (Brotli, LZ4, Zstd). ABB provides
@@ -3567,9 +3706,9 @@ sequence. AOAv2 adds audio streaming. A new userspace AOA implementation
 provides flexibility beyond the kernel driver.
 
 **USB Host Mode (Section 39.8)**: `UsbHostManager` monitors the USB bus via JNI
-native code. It parses device descriptors and maintains deny lists. The
-permission model requires explicit user consent for application access to USB
-devices.
+native code. It parses device descriptors and maintains deny lists. Per-app
+device access supports ephemeral or flag-gated persistent permissions managed in
+`Settings` (`UsbDeviceDetailsFragment`).
 
 **USB Host Device Authorization (Section 39.10)**: Android 17 adds a
 desktop/large-screen hardening layer. A new Rust daemon (`usbauthservice`,
@@ -3580,11 +3719,11 @@ the device. It also asks the framework (`UsbAuthManager` + a SystemUI dialog)
 to prompt the user.
 
 **The aoad Daemon (Section 39.11)**: AOA protocol handling moves out of the
-kernel and `system_server`. It goes into a standalone `aoad` C++ daemon in the
-new `system/usb` repo. The daemon exposes `android.hardware.usb.aoa.IUsbAoa`. It monitors the
-FunctionFS control endpoint for the AOA handshake. It bridges the bulk endpoints
-to an app-facing file descriptor. `UsbDeviceManager` gates the handover on
-a flag plus `ro.usb.userspace.aoa.enabled`.
+kernel and `system_server` into the standalone `aoad` daemon in `system/usb`. In
+Android 17 QPR2, `aoad` uses a Rust entry point (`main.rs`) and `cxx` FFI bridge
+over `libaoad_core`, sandboxed as `AID_AOAD` (`1103`). It exposes
+`android.hardware.usb.aoa.IUsbAoa` and honors
+`persist.sys.usb.force_disable_userspace_aoa`.
 
 ### Key Source Paths Reference
 
@@ -3595,6 +3734,7 @@ a flag plus `ro.usb.userspace.aoa.enabled`.
 | USB HAL (AIDL) | `hardware/interfaces/usb/aidl/` |
 | USB Gadget HAL | `hardware/interfaces/usb/gadget/aidl/` |
 | ADB module | `packages/modules/adb/` |
+| ADB host mDNS (`libadbmdns`) | `packages/modules/adb/client/adbmdns/` |
 | ADB daemon | `packages/modules/adb/daemon/` |
 | ADB client | `packages/modules/adb/client/` |
 | MTP native library | `frameworks/av/media/mtp/` |
@@ -3602,5 +3742,7 @@ a flag plus `ro.usb.userspace.aoa.enabled`.
 | USB host auth daemon | `frameworks/native/services/usbauthservice/` |
 | USB auth AIDL | `frameworks/base/core/java/android/hardware/usb/IUsbAuthManager.aidl` |
 | USB auth framework bridge | `frameworks/base/services/usb/java/com/android/server/usb/UsbAuthManager.java` |
-| Userspace AOA daemon (aoad) | `system/usb/aoa/daemon/` |
+| Userspace AOA daemon (aoad) | `system/usb/aoa/daemon/main.rs` |
 | AOA AIDL | `system/usb/aoa/aidl/android/hardware/usb/aoa/` |
+| Settings USB Device Details | `packages/apps/Settings/src/com/android/settings/connecteddevice/usb/UsbDeviceDetailsFragment.java` |
+| USB diagnostics tools | `system/usb_info_tools/` |

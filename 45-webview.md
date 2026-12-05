@@ -142,25 +142,30 @@ sequenceDiagram
     Note over Renderer: Sandboxed renderer<br/>with seccomp-bpf
 ```
 
-The `WebViewZygote` class manages the lifecycle of this child zygote:
+The `WebViewZygote` class manages the lifecycle of this child zygote. When `native_webview_zygote` is enabled and ABI bitness matches, it selects `Process.NATIVE_ZYGOTE_PROCESS` and `"native_webview_zygote"` (Section 45.10):
 
 ```
-Source: frameworks/base/core/java/android/webkit/WebViewZygote.java
+Source: frameworks/base/core/java/android/webkit/WebViewZygote.java (lines 164-182)
 
-    sZygote = Process.ZYGOTE_PROCESS.startChildZygote(
+    sZygote = zygoteProcess.startChildZygote(
             "com.android.internal.os.WebViewZygoteInit",
-            "webview_zygote",
+            zygoteName,
             Process.WEBVIEW_ZYGOTE_UID,
             Process.WEBVIEW_ZYGOTE_UID,
-            sharedAppGid,
+            sharedAppGid,  // Access to shared app GID for ART profiles
             runtimeFlags,
-            "webview_zygote",  // seInfo
+            zygoteName, // seInfo
             abi,
             TextUtils.join(",", Build.SUPPORTED_ABIS),
-            null,
+            null, // instructionSet
             Process.FIRST_ISOLATED_UID,
             Integer.MAX_VALUE,  // TODO(b/123615476) deal with user-id ranges properly
-            sPackage.applicationInfo);
+            sPackage.applicationInfo,
+            nativePreloadLibrary,
+            null, // nativePreloadInit
+            nativeReservedAddress,
+            nativeReservedSize,
+            nativeLibraryRelroPath);
 ```
 
 Key observations:
@@ -261,6 +266,8 @@ WebView behavior is influenced by several flag mechanisms:
    - `user_agent_reduction` (`FLAG_USER_AGENT_REDUCTION`): Enables User-Agent string reduction
    - `deprecate_start_safe_browsing` (`FLAG_DEPRECATE_START_SAFE_BROWSING`): Deprecates the
      explicit `startSafeBrowsing()` call now that it is a no-op
+   - `native_webview_zygote`: Enables the Native WebView Zygote and native renderers in Android 17 QPR2 (enabled in `trunk_staging`; off in `cp4a`)
+   - `native_webview_zygote_api` (`FLAG_NATIVE_WEBVIEW_ZYGOTE_API`): Exposes `WebViewDelegate.isNativeWebViewZygoteEnabled()` as `@SystemApi` (enabled in `trunk_staging`; off in `cp4a`)
 
    The service side declares one flag in
    `frameworks/base/services/core/java/com/android/server/webkit/flags.aconfig`,
@@ -380,7 +387,7 @@ WebView explicitly refuses to load in privileged system processes. The `getProvi
 method checks the caller's UID (Android 17 keeps the same five-UID denylist):
 
 ```
-Source: frameworks/base/core/java/android/webkit/WebViewFactory.java (lines 342-346)
+Source: frameworks/base/core/java/android/webkit/WebViewFactory.java (lines 331-337)
 ```
 
 ```java
@@ -500,6 +507,8 @@ graph LR
     style RF fill:#ffd43b,color:#000
 ```
 
+In Android 17 QPR2, `DoReserveAddressSpace()` (`frameworks/base/native/webview/loader/loader.cpp:52-82`) passes a 64-bit hint address when `android::webkit::native_webview_zygote()` is enabled. That hint places `gReservedAddress` near `(1ULL << 38)` so `native_webview_zygote` can map the same RELRO file with `MAP_FIXED_NOREPLACE` (Section 45.10.3).
+
 ---
 
 ## 45.3 WebView Provider
@@ -601,10 +610,11 @@ which it was created (typically the main/UI thread). In Android 17 this enforcem
 regardless of the app's `targetSdkVersion`. Earlier releases gated the throw behind a
 `sEnforceThreadChecking` field (only apps targeting API 18+ got the exception; older apps
 merely logged a warning). Android 17 removed that field and the `always_enforce_thread_checking`
-flag that backed it, so there is no longer a compatibility escape hatch:
+flag that backed it, so there is no longer a compatibility escape hatch. Android 17 QPR2
+also annotates UI-thread `WebView` methods with `@UiThread`:
 
 ```
-Source: frameworks/base/core/java/android/webkit/WebView.java (checkThread(), lines 2643-2657)
+Source: frameworks/base/core/java/android/webkit/WebView.java (checkThread(), lines 2735-2749)
 ```
 
 ### 45.3.3 WebViewChromium: The Concrete Implementation
@@ -668,6 +678,7 @@ Key capabilities exposed through this delegate:
 - **Application context**: `getApplication()` provides access to the embedding app
 - **Data directory**: `getDataDirectorySuffix()` supports multi-process data isolation
 - **Startup metrics**: `getStartupTimestamps()` provides timing data for performance analysis
+- **Native WebView Zygote status**: `isNativeWebViewZygoteEnabled()` (`@FlaggedApi(Flags.FLAG_NATIVE_WEBVIEW_ZYGOTE_API)`) reports whether Java-less native renderers are enabled for the current WebView package
 
 ---
 
@@ -696,7 +707,7 @@ behind the `android.webkit.update_service_v2` aconfig flag, which has since been
 unconditionally, so there is no longer an older `WebViewUpdateServiceImpl` fallback.
 
 ```
-Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateService.java (lines 64, 73)
+Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateService.java (lines 65, 74)
 ```
 
 The service delegates all platform queries through a `SystemInterface` (implemented by
@@ -812,7 +823,9 @@ sequenceDiagram
 
 The wait timeout for RELRO preparation is 1000 milliseconds (`WAIT_TIMEOUT_MS`), which is
 deliberately shorter than the 5000ms `KEY_DISPATCHING_TIMEOUT` to avoid ANR (Application
-Not Responding) dialogs.
+Not Responding) dialogs. When `native_webview_zygote` is enabled for the new provider,
+`WebViewZygote.onWebViewProviderChanged()` also calls `NativeZygoteProcess.prewarmNativeZygote()`
+before stopping the old zygote (Section 45.10.1).
 
 ### 45.4.5 Mainline Module Integration
 
@@ -1579,9 +1592,11 @@ The renderer process runs in a restricted sandbox with multiple layers of isolat
 
 2. **SELinux policy**: The renderer runs in the `isolated_app` SELinux domain, which
    restricts file system access, network operations, and system calls. `webview_zygote`
-   is the domain of the zygote process itself; its policy only permits it to
-   dyntransition forked renderers into `isolated_app`
+   is the domain of the Java WebView Zygote process; when the Native WebView Zygote is active,
+   it runs in the `native_webview_zygote` domain instead. Both zygote domains only permit
+   `dyntransition` of forked renderers into `isolated_app`
    (`system/sepolicy/private/webview_zygote.te`,
+   `system/sepolicy/private/native_webview_zygote.te`,
    `system/sepolicy/private/isolated_app.te`).
 
 3. **seccomp-bpf**: A BPF filter restricts the set of system calls the renderer can
@@ -2271,10 +2286,11 @@ renderer crash.
 ## 45.9 WebView in Android 17
 
 Android 17 does not rewrite the WebView architecture described in the preceding sections. It
-makes four focused changes that deserve attention. The first two are a launched APEX shell for
-the update service and the full rollout of the second-generation update-service
-implementation. The other two are the removal of the thread-checking compatibility escape
-hatch and a new OEM hook for the text-selection menu. This section covers each, anchored to the 17 source.
+makes four focused changes in the initial release, plus the Native WebView Zygote added in
+Android 17 QPR2 (Section 45.10). The first two are a launched APEX shell for the update service
+and the full rollout of the second-generation update-service implementation. The other two are
+the removal of the thread-checking compatibility escape hatch and a new OEM hook for the
+text-selection menu. This section covers the four base changes, anchored to the 17 source.
 
 ### 45.9.1 The WebViewBootstrap APEX Shell
 
@@ -2377,7 +2393,7 @@ out. The old implementation is removed, so `WebViewUpdateService` constructs the
 implementation unconditionally:
 
 ```
-Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateService.java (lines 64, 73)
+Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateService.java (lines 65, 74)
 Source: frameworks/base/services/core/java/com/android/server/webkit/flags.aconfig (flag "update_service_v2")
 ```
 
@@ -2386,7 +2402,7 @@ The provider-selection algorithm and the validity checks (`VALIDITY_INCORRECT_SD
 described in Section 45.4 all live in this implementation:
 
 ```
-Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java (validityResult(), lines 589-606; findPreferredWebViewPackage(), lines 476-512)
+Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java (validityResult(), lines 589-607; findPreferredWebViewPackage(), lines 476-517)
 ```
 
 Note one subtlety in the signature check. On debuggable builds signatures are skipped (for
@@ -2394,7 +2410,7 @@ development). System apps are accepted as providers regardless of signature, bef
 configured-signature comparison runs:
 
 ```
-Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java (providerHasValidSignature(), lines 669-681)
+Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java (providerHasValidSignature(), lines 669-686)
 ```
 
 ### 45.9.3 Thread Checking Is Now Unconditional
@@ -2404,10 +2420,11 @@ As noted in Section 45.3.2, Android 17 removed the `sEnforceThreadChecking` fiel
 `RuntimeException` when a WebView method is called on the wrong thread, regardless of the app's
 `targetSdkVersion`. Previously, apps targeting below API 18 only got a logged warning. This
 closes a long-standing compatibility gap where stale apps could quietly call WebView from the
-wrong thread and trigger hard-to-diagnose corruption:
+wrong thread and trigger hard-to-diagnose corruption. Android 17 QPR2 also adds `@UiThread`
+annotations to UI-thread `WebView` methods:
 
 ```
-Source: frameworks/base/core/java/android/webkit/WebView.java (checkThread(), lines 2643-2657)
+Source: frameworks/base/core/java/android/webkit/WebView.java (checkThread(), lines 2735-2749)
 ```
 
 ### 45.9.4 SelectionActionMenuClient: OEM Selection-Menu Customization
@@ -2427,7 +2444,7 @@ the `config_webViewSelectionActionMenuClientPackage` framework resource. The sam
 is reused across all WebView instances in the process:
 
 ```
-Source: frameworks/base/core/java/android/webkit/WebViewDelegate.java (getSelectionActionMenuClient(), lines 187-207)
+Source: frameworks/base/core/java/android/webkit/WebViewDelegate.java (getSelectionActionMenuClient(), lines 186-205)
 ```
 
 Its surface lets an OEM:
@@ -2446,7 +2463,184 @@ The default items are enumerated by the `DEFAULT_ITEM_*` constants
 `DEFAULT_ITEM_WEB_SEARCH`). Because this is a `@SystemApi` keyed off a framework config
 resource, it is an OEM/device-integrator hook, not something a normal application sets.
 
-## 45.10 Try It
+## 45.10 Native WebView Zygote (Android 17 QPR2)
+
+Android 17 QPR2 introduces an optional native-zygote path for WebView renderers, gated by
+`android.webkit.native_webview_zygote` and `android.webkit.native_webview_zygote_api`. Both
+flags are enabled in `trunk_staging`, while the `cp4a` release config leaves them unset and
+off by default. Instead of forking from a Java child zygote with an ART runtime,
+`WebViewZygote` can use `zygote_next`. That native child zygote hosts Java-less WebView renderer
+processes.
+
+```
+Source: frameworks/base/core/java/android/webkit/flags.aconfig (lines 54-67)
+Source: build/release/aconfig/trunk_staging/android.webkit/native_webview_zygote_flag_values.textproto
+Source: build/release/aconfig/trunk_staging/android.webkit/native_webview_zygote_api_flag_values.textproto
+```
+
+### 45.10.1 Prewarming and ABI Matching in WebViewZygote
+
+`WebViewZygote.isNativeWebViewZygoteEnabledForPackage()` gates the feature on both the flag and
+ABI bitness parity. It returns `false` if `Flags.nativeWebviewZygote()` is disabled or `pkg` is
+`null`. Otherwise, `Build.is64BitAbi()` must return the same result for
+`pkg.applicationInfo.primaryCpuAbi` and `ro.product.cpu.abi`:
+
+```
+Source: frameworks/base/core/java/android/webkit/WebViewZygote.java (lines 82-103)
+```
+
+When `WebViewZygote.onWebViewProviderChanged()` receives an eligible package, it calls
+`NativeZygoteProcess.prewarmNativeZygote()` before stopping the previous child zygote.
+`ServiceRecord` also calls `prewarmNativeZygote()` when creating a service that sets both
+`ServiceInfo.FLAG_NATIVE_SERVICE` and `ServiceInfo.FLAG_ISOLATED_PROCESS`:
+
+```
+Source: frameworks/base/core/java/android/webkit/WebViewZygote.java (lines 105-113)
+Source: frameworks/base/services/core/java/com/android/server/am/ServiceRecord.java (lines 1214-1218)
+```
+
+In JNI, `android_os_NativeZygoteProcess_prewarmNativeZygote()` checks the
+`zygote.zygote_next.server_ready` property. If `zygote_next` is not ready, it starts the
+`zygote_next` service via `ctl.start` and sets `persist.zygote.zygote_next.start_on_boot` to
+`"true"`:
+
+```
+Source: frameworks/base/core/jni/android_os_NativeZygoteProcess.cpp (lines 264-276)
+```
+
+### 45.10.2 Spawning SpawnSubspeciesAndroidNative and Service Routing
+
+When connecting to the child zygote, `WebViewZygote.connectToZygoteIfNeededLocked()` switches
+its target from `Process.ZYGOTE_PROCESS` to `Process.NATIVE_ZYGOTE_PROCESS`. It also sets
+`zygoteName` (passed as both `niceName` and `seInfo`) to `"native_webview_zygote"`. It then
+gathers the provider's native library name, reserved address, reserved size, and RELRO path:
+
+```
+Source: frameworks/base/core/java/android/webkit/WebViewZygote.java (lines 146-191)
+```
+
+#### Native WebView Zygote Spawn and RELRO Architecture
+
+```mermaid
+flowchart LR
+    WVZ["WebViewZygote<br/>(system_server)"] -->|"startChildZygote()<br/>(SpawnSubspeciesAndroidNative)"| NZP["NativeZygoteProcess<br/>(FlatBuffers over socket)"]
+    NZP --> ZN["zygote_next<br/>(android-native species)"]
+    ZN -->|"fork + dyntransition<br/>+ preload_lib()"| NWZ["native_webview_zygote<br/>(domain: native_webview_zygote)"]
+    LDR["loader.cpp<br/>(64-bit hint_addr)"] -.->|"same virtual address"| REL["/data/misc/shared_relro/*.relro"]
+    REL -->|"RelroInfo::new()<br/>(MAP_FIXED_NOREPLACE)"| NWZ
+    NWZ -->|"fork + dyntransition"| RND["Native Renderer<br/>(domain: isolated_app)"]
+```
+
+`NativeZygoteProcess.startChildZygote()` builds `LoadedApk.LinkerNamespaceParams` for the
+provider APK and calls `nativeStartNativeChildZygote()`. That JNI helper serializes a
+FlatBuffers `SpawnSubspeciesAndroidNative` payload and sends it to `zygote_next`. It then
+returns a native `ChildZygoteProcess` bound to an abstract `LocalSocket`:
+
+```
+Source: frameworks/base/core/java/android/os/NativeZygoteProcess.java (lines 144-198)
+Source: frameworks/base/core/jni/android_os_NativeZygoteProcess.cpp (lines 182-251)
+Source: system/zygote/zygote-messages/schemas/messages.fbs (lines 34-52)
+```
+
+Inside `zygote_next`, `handle_message_spawn_subspecies()` first calls `child_process::re_initialize()`
+in the forked child. Its `set_seccomp_filters()` step installs the app-zygote seccomp filter and
+sets `PR_SET_NO_NEW_PRIVS`. After `setresuid()` drops the UID, `re_initialize_epilogue()`
+transitions the SELinux context into `native_webview_zygote`. Next, `speciate()` calls
+`install_setuidgid_seccomp_filter()`, initializes process state via `app_process_init()`, builds
+`RelroInfo::new()`, and invokes `native_activity_thread::preload_lib()`. Finally,
+`re_initialize_as_subspecies()` opens the subspecies socket before `WebViewZygote` connects via
+`ZygoteProcess.waitForConnectionToNativeZygote()`:
+
+```
+Source: system/zygote/zygote/src/server.rs (lines 473-519, 1061-1070)
+Source: system/zygote/zygote/src/child_process.rs (lines 115-140)
+Source: system/zygote/species/android-native/src/lib.rs (lines 298-316, 383-450)
+Source: frameworks/base/libs/native_activity_thread/src/preload.rs (lines 35-80)
+Source: frameworks/base/core/java/android/os/ZygoteProcess.java (lines 1206-1220)
+```
+
+Three framework safeguards keep renderer routing consistent:
+
+1. **Variant matching in `ActiveServices`**: `ActiveServices` routes a WebView isolated
+   service to `HostingRecord.byWebviewZygote()` only when
+   `WebViewZygote.isNativeWebViewZygoteEnabled() == r.mIsNativeIsolated`
+   (`frameworks/base/services/core/java/com/android/server/am/ActiveServices.java:6772-6783`).
+   This prevents `native_webview_zygote` from hosting Java isolated services and prevents Java
+   `webview_zygote` from hosting native-only renderers.
+
+2. **Null fallback and tracing**: If `WebViewZygote.getProcess()` returns `null`,
+   `Process.startWebView()` falls back to `Process.start()` on the regular zygote
+   (`frameworks/base/core/java/android/os/Process.java:865-896`). In
+   `frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java`,
+   `finishAttachApplicationInner()` emits `HOSTING_ZYGOTE_VARIANT` (`HOSTING_ZYGOTE_VARIANT_NATIVE`
+   or `HOSTING_ZYGOTE_VARIANT_LEGACY`) in Perfetto `process_start` traces (lines 6118-6138).
+   `getHostingZygoteVariant()` (lines 18255-18262) logs the same distinction for
+   `FrameworkStatsLog.PROCESS_START_TIME` (lines 6146-6167) and `ProcessMemoryState` (line 18804).
+
+3. **Provider query API**: `WebViewDelegate.isNativeWebViewZygoteEnabled()`
+   (`frameworks/base/core/java/android/webkit/WebViewDelegate.java:225-229`) exposes the active
+   zygote mode to the Chromium provider APK behind `@FlaggedApi(Flags.FLAG_NATIVE_WEBVIEW_ZYGOTE_API)`.
+
+### 45.10.3 Shared RELRO Mapping via Hint Address and MAP_FIXED_NOREPLACE
+
+Unlike the Java `webview_zygote`, which forks from the Java `zygote` and inherits its reserved
+`mmap` region, `native_webview_zygote` forks from `zygote_next`. To share clean RELRO pages
+from `/data/misc/shared_relro/*.relro` between app processes and native renderers, both sides
+must load `libwebviewchromium.so` at the same virtual address.
+
+On 64-bit targets (`__aarch64__` or `__x86_64__`), when `android::webkit::native_webview_zygote()`
+is enabled, `DoReserveAddressSpace()` supplies a `hint_addr` to `mmap()`. It starts at
+`1ULL << 38` (the midpoint of a 39-bit address space) plus
+`(arc4random() & 0xFFFFF) * getpagesize()`. This places the reservation away from standard ASLR
+library and stack regions while preserving entropy:
+
+```
+Source: frameworks/base/native/webview/loader/loader.cpp (lines 52-82, 204-210)
+Source: frameworks/base/core/java/android/webkit/WebViewLibraryLoader.java (lines 238-249)
+```
+
+`WebViewZygote` forwards `WebViewLibraryLoader.getReservedAddress()`, `getReservedSize()`, and
+`getRelroPath()` in `SpawnSubspeciesAndroidNative`. Inside `native_activity_thread`,
+`RelroInfo::new()` opens the `.relro` file read-only and calls `mmap_anonymous()` at
+`reserved_addr` with `PROT_NONE` and `MAP_PRIVATE | MAP_FIXED_NOREPLACE` (`0x100000`). Using
+`MAP_FIXED_NOREPLACE` fails safely if anything occupies that range, avoiding silent mapping
+overwrites, and logs `NativeRelroReservationReported`. `LinkerNamespace::load_library()` then
+passes `ANDROID_DLEXT_RESERVED_ADDRESS`, `ANDROID_DLEXT_USE_RELRO`, and
+`ANDROID_DLEXT_RESERVED_ADDRESS_RECURSIVE` to `android_dlopen_ext()`:
+
+```
+Source: frameworks/base/libs/native_activity_thread/src/library_loader.rs (lines 52-111)
+Source: frameworks/base/libs/native_activity_thread/src/library_loader/namespace.rs (lines 128-168)
+```
+
+### 45.10.4 Restricted native_webview_zygote SELinux Domain
+
+SELinux isolates the native child zygote in its own `native_webview_zygote` domain.
+`seapp_contexts` assigns `user=webview_zygote seinfo=native_webview_zygote` to
+`domain=native_webview_zygote`, and `zygote_next.te` enforces that only `zygote_next` can
+`dyntransition` or `transition` into `native_webview_zygote`:
+
+```
+Source: system/sepolicy/private/seapp_contexts (line 183)
+Source: system/sepolicy/private/zygote_next.te (lines 21, 59-61)
+```
+
+Because `native_webview_zygote` hosts no ART runtime, `native_webview_zygote.te` omits the
+`apex_art_data_file`, `dalvikcache_data_file`, `dex2oat_exec`, and `self:process execmem`
+rules present in `webview_zygote.te`. Its policy grants read/execute access to `apk_data_file`,
+read access to `shared_relro_file`, UID/GID capability transitions, and `dyntransition` to
+`isolated_app`. It also allows `zygote_next` parent FD/socket inheritance and
+`system_unsolzygote` socket sends to `system_server`. Strict `neverallow` rules block app data
+files, GPU device nodes, network sockets, property writes, non-`crash_dump` exec transitions,
+and `service_manager` lookups other than `activity_service` and `webviewupdate_service`:
+
+```
+Source: system/sepolicy/private/native_webview_zygote.te (lines 1-157)
+Source: system/sepolicy/private/isolated_app.te (lines 23-30)
+Source: system/sepolicy/private/system_server.te (line 317)
+```
+
+## 45.11 Try It
 
 This section provides hands-on exercises to explore WebView internals on a real device
 or emulator.
@@ -2956,6 +3150,22 @@ defaults to `false`. The `dumpsys webviewupdate` output is identical
 whether the selection logic runs from the platform or from the module. This is the point of
 the `SystemInterface` boundary.
 
+### Exercise 45.19: Inspect the Native WebView Zygote
+
+On a build with `native_webview_zygote` enabled (such as `trunk_staging`):
+
+```bash
+# Check whether zygote_next is ready
+adb shell getprop zygote.zygote_next.server_ready
+
+# Inspect zygote_next, webview_zygote, and native_webview_zygote processes with SELinux labels
+adb shell ps -AZ | grep -E "zygote_next|webview_zygote"
+```
+
+When the flag is off (default in `cp4a`), only `webview_zygote` spawns on demand. When enabled
+on an ABI-matched device, `native_webview_zygote` appears in the `u:r:native_webview_zygote:s0`
+domain as a child of `zygote_next`.
+
 ---
 
 ## Summary
@@ -2998,6 +3208,16 @@ processes. The key components are:
   unconditionally regardless of target SDK. `SelectionActionMenuClient` gives OEMs a hook to
   customize the text-selection menu (`packages/modules/WebViewBootstrap/apex/`,
   `frameworks/base/core/java/android/webkit/SelectionActionMenuClient.java`).
+
+- **Native WebView Zygote (Android 17 QPR2)**: Gated by `android.webkit.native_webview_zygote`
+  and `native_webview_zygote_api`, this path is enabled in `trunk_staging` and off in `cp4a`. When ABI
+  bitness matches, `WebViewZygote` prewarms `NativeZygoteProcess` and spawns `native_webview_zygote`
+  via `SpawnSubspeciesAndroidNative`. `loader.cpp` and `library_loader.rs` align the reserved address
+  space with a 64-bit hint address and `MAP_FIXED_NOREPLACE`. Clean `/data/misc/shared_relro/*.relro`
+  pages stay shared across processes, while `native_webview_zygote.te` enforces an ART-free SELinux
+  sandbox (`frameworks/base/core/java/android/webkit/WebViewZygote.java`,
+  `frameworks/base/libs/native_activity_thread/src/library_loader.rs`,
+  `system/sepolicy/private/native_webview_zygote.te`).
 
 The updatable nature of WebView -- independent of the platform OS version -- is one of
 Android's most significant architectural decisions for security and web compatibility.

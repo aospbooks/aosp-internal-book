@@ -18,24 +18,29 @@ domain interactor -> UI view-model, broadly an MVVM/MVI shape). The new
 architecture uses Dagger dependency injection, Kotlin coroutines, and Jetpack
 Compose.
 
-Android 17 carries this migration further than any prior release.  Two
-structural shifts dominate this chapter:
+Android 17 (including QPR2, SDK 37.2) carries this migration further than any
+prior release.  Two structural shifts dominate this chapter:
 
 - **The Scene framework ("flexiglass")** -- a Compose `SceneTransitionLayout`
   that replaces the hand-rolled `NotificationPanelViewController` /
   `CentralSurfacesImpl` swipe and state machinery. It uses declarative *scenes*
-  (Lockscreen, Shade, QuickSettings, Gone) and *overlays* (Bouncer,
-  NotificationsShade, QuickSettingsShade). It is gated by `SceneContainerFlag`.
-- **The `pods/` modularization** -- a new top-level `pods/` directory inside the
-  SystemUI package. Self-contained feature modules (scene, shade, qs,
-  statusbar, notifications, brightness, user, ...) are being extracted into it
-  as independently buildable Soong modules. Code moved into `pods/` keeps its
-  `com.android.systemui.*` package name, so a class like `Scenes` can move from
-  `src/` to `pods/scene/src/api/` without changing its fully-qualified name.
+  (Lockscreen, Shade, QuickSettings, Gone, Dream, Communal, Occluded, plus
+  flag-gated Supervision and UserSelection) and *overlays* (Bouncer,
+  NotificationsShade, QuickSettingsShade, QuickAction). In QPR2,
+  `scene_container` is enabled read-only in release configs (`cp3a` and `cp4a`).
+- **The `pods/` modularization** -- a top-level `pods/` directory inside the
+  SystemUI package. Self-contained feature modules (`scene`, `shade`, `qs`,
+  `statusbar`, `notifications`, `brightness`, `user`, `agenticon`,
+  `screencapture`, ...) are extracted into it as independently buildable Soong
+  modules. Code moved into `pods/` keeps its `com.android.systemui.*` package
+  name, so a class like `Scenes` can move from `src/` to `pods/scene/src/api/`
+  without changing its fully-qualified name. QPR2 also turns on
+  `strict_deps: "error"` on `SystemUI-core` and adds the standalone
+  `packages/apps/SystemUIAuxiliary` repository.
 
 This chapter examines every major subsystem in detail. It traces the code from
 process startup through each visible surface. It also includes the Android 17
-changes in each section.
+and QPR2 changes in each section.
 
 ---
 
@@ -390,8 +395,10 @@ Alongside this `src/` tree, Android 17 adds a sibling `pods/` directory at the
 top of the SystemUI package
 (`frameworks/base/packages/SystemUI/pods/`).  Each *pod* is a self-contained
 feature module with its own Soong build target and its own `src/`, `ui/`, and
-test sources.  Examples are `pods/scene/`, `pods/shade/`, `pods/qs/`, `pods/statusbar/`,
-`pods/notifications/`, `pods/brightness/`, `pods/user/`, and more.
+test sources.  Examples include `pods/scene/`, `pods/shade/`, `pods/qs/`,
+`pods/statusbar/`, `pods/notifications/`, `pods/brightness/`, `pods/user/`,
+`pods/agenticon/`, `pods/screencapture/`, `pods/bouncer_copy/`, and
+`pods/pinpad_copy/`.
 
 Code that
 moves into a pod keeps its `com.android.systemui.*` package name, so the move is
@@ -402,6 +409,17 @@ under package `com.android.systemui.scene.shared.model`.  The rest of the
 scene framework (interactors, startables, view-models) still lives under
 `src/com/android/systemui/scene/`.  When a path in this chapter does not resolve
 under `src/`, check the matching `pods/` module.
+
+Android 17 QPR2 tightens build hygiene across SystemUI and its libraries.
+`SystemUI-srcs-defaults` (inherited by `SystemUI-core`) enables
+`strict_deps: "error"` (`frameworks/base/packages/SystemUI/Android.bp:484,515`).
+The shared `compilelib` module is renamed to `SystemUI-compile-constants`
+(`frameworks/libs/systemui/compilelib/Android.bp:38-40`).  Separately,
+`external/combo-breaker` (`external/combo-breaker/Android.bp:16-31`) is
+pre-staged for Compose multi-column text flow, with visibility restricted to
+`//frameworks/base/packages/SystemUI/pods/notifications/content/ui`.  The target
+`com.android.systemui.notifications.content.ui_main`
+(`pods/notifications/content/ui/Android.bp:39-59`) does not yet link it.
 
 ```mermaid
 graph LR
@@ -578,6 +596,21 @@ The `StatusBarIconController` maintains the list of icons and their visibility.
 icons over light backgrounds.  The tinting boundary comes from the
 `AppearanceRegion` list (window bounds plus the
 `APPEARANCE_LIGHT_STATUS_BARS` bit) that WindowManager reports to SystemUI.
+
+Under `StatusBarSettings` (`android.app.status_bar_settings`, enabled read-only
+in `cp4a`), status bar notification icons move from a boolean silent toggle to
+a three-state model.  `NotificationListenerSettingsRepository`
+(`frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/data/repository/NotificationListenerSettingsRepository.kt:54-70`)
+maps `Settings.Secure.NOTIFICATION_ICONS_STATUS` to `NotificationClutterModel`
+(`ShowAll`, `HideSilent`, or `ShowNone`).  `StatusBarNotificationIconsInteractor`
+(`NotificationIconsInteractor.kt:244-260`) filters `statusBarNotifs` from that
+state, defaulting to `HideSilent`.
+
+Separately, `pods/agenticon/` adds the `AgentIcon` surface across
+`AgentIconLocation` (`STATUS_BAR`, `SHADE`, `QUICK_SETTINGS`, and
+`LOCK_SCREEN`), gated by `StatusBarAgentIcon`
+(`android.app.status_bar_agent_icon`, disabled by default in `cp4a`).  `StatusBarRoot`
+and `KeyguardStatusBarView` host the start-side slot when the flag is active.
 
 ### 48.2.6  Status Bar States
 
@@ -953,11 +986,27 @@ sequenceDiagram
 
 ### 48.4.5  Built-in Tiles
 
-AOSP ships roughly 30 built-in QS tiles.  The set has shifted in Android 17.
-`ModesTile.kt` and `ModesDndTile.kt` (the "Modes" / Do-Not-Disturb rework),
-`RecordIssueTile.kt` (developer issue recording), `FlashlightTileWithLevel.kt`
-(brightness-adjustable torch), and `SensorPrivacyToggleTile.java` are present.
-The old `DreamTile.java` has been dropped:
+AOSP ships over 30 built-in QS tiles.  The set has shifted in Android 17 and
+QPR2.  `ModesTile.kt` and `ModesDndTile.kt` (the "Modes" / Do-Not-Disturb
+rework), `RecordIssueTile.kt` (developer issue recording),
+`FlashlightTileWithLevel.kt` (brightness-adjustable torch), and
+`SensorPrivacyToggleTile.java` are present.  The old `DreamTile.java` has been
+dropped.
+
+Android 17 QPR2 adds three new tile implementations:
+
+- **`CameraTile.kt`** (`tileSpec = "camera"`) -- launches the camera via
+  `CameraTileUserActionInteractor` (`qs/tiles/impl/camera/`). It is gated by
+  `com.android.systemui.qs_camera_tile` (enabled in `trunk_staging`, off by
+  default in `cp4a`) and `PackageManager.FEATURE_CAMERA_ANY`.
+- **`ImeTile.kt`** (`tileSpec = "ime"`) -- opens the IME switcher or language
+  settings (`qs/tiles/impl/ime/`). It is gated by
+  `com.android.systemui.qs_ime_tile` (enabled read-only in `cp3a` and `cp4a`).
+- **Wireless Connected Displays tile** (`WirelessConnectedDisplaysTileModule.kt`,
+  `tileSpec = "wireless_connected_displays"`) -- uses the modern static tile
+  pipeline (`QSTileViewModelFactory.Static`) instead of a `QSTileImpl` subclass.
+  It is gated by `com.android.systemui.wireless_connected_displays` (off by
+  default in `cp4a`, section 48.10.6).
 
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/
@@ -965,19 +1014,21 @@ frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/
   AlarmTile.kt                 ModesTile.kt
   BatterySaverTile.java        NfcTile.java
   BluetoothTile.java           NightDisplayTile.java
-  CameraToggleTile.java        NotesTile.kt
-  CastTile.java                OneHandedModeTile.java
-  ColorCorrectionTile.java     QRCodeScannerTile.java
-  ColorInversionTile.java      QuickAccessWalletTile.java
-  DataSaverTile.java           RecordIssueTile.kt
-  DeviceControlsTile.kt        ReduceBrightColorsTile.java
-  FlashlightTile.java          RotationLockTile.java
-  FlashlightTileWithLevel.kt   ScreenRecordTile.java
-  FontScalingTile.kt           SensorPrivacyToggleTile.java
-  HearingDevicesTile.java      UiModeNightTile.java
-  HotspotTile.java             WifiTile.kt
-  InternetTileNewImpl.kt       WorkModeTile.java
-  LocationTile.java            MicrophoneToggleTile.java
+  CameraTile.kt                NotesTile.kt
+  CameraToggleTile.java        OneHandedModeTile.java
+  CastTile.java                QRCodeScannerTile.java
+  ColorCorrectionTile.java     QuickAccessWalletTile.java
+  ColorInversionTile.java      RecordIssueTile.kt
+  DataSaverTile.java           ReduceBrightColorsTile.java
+  DeviceControlsTile.kt        RotationLockTile.java
+  FlashlightTile.java          ScreenRecordTile.java
+  FlashlightTileWithLevel.kt   SensorPrivacyToggleTile.java
+  FontScalingTile.kt           UiModeNightTile.java
+  HearingDevicesTile.java      WifiTile.kt
+  HotspotTile.java             WorkModeTile.java
+  ImeTile.kt                   MicrophoneToggleTile.java
+  InternetTileNewImpl.kt
+  LocationTile.java
   MobileDataTile.kt
 ```
 
@@ -1122,8 +1173,8 @@ before any user content is visible and must correctly manage authentication
 
 ### 48.5.1  KeyguardViewMediator
 
-`KeyguardViewMediator` is the largest CoreStartable in SystemUI at roughly 4,700
-lines.  It mediates between the `KeyguardService` (which receives lock/unlock
+`KeyguardViewMediator` is one of the largest `CoreStartable` classes in
+SystemUI.  It mediates between the `KeyguardService` (which receives lock/unlock
 commands from the framework) and the keyguard UI:
 
 ```java
@@ -1727,6 +1778,78 @@ then stitched together into a single image.
 profile content, using `ICrossProfileService` to proxy operations across
 user boundaries.
 
+### 48.9.7  Screen-Recording Markup (`SystemUIAuxiliary`)
+
+Android 17 QPR2 adds a new top-level repository,
+`packages/apps/SystemUIAuxiliary`, for out-of-process Jetpack Ink markup during
+screen recording.  Its first module, `ScreenRecordingMarkup`, builds as the
+privileged, platform-signed, `system_ext_specific` APK
+`SystemUI-ScreenRecordingMarkup`
+(`packages/apps/SystemUIAuxiliary/ScreenRecordingMarkup/Android.bp:20-63`).
+The manifest defines the signature-level permission
+`com.android.systemui.screenrecord.permission.USE_MARKUP` and requests
+`SYSTEM_ALERT_WINDOW` (`ScreenRecordingMarkup/AndroidManifest.xml:19-32`).  It
+also exports `MarkupService` (`android:foregroundServiceType="systemExempted"`)
+guarded by `USE_MARKUP`.
+
+#### SystemUI-to-ScreenRecordingMarkup Cross-Process Architecture
+
+```mermaid
+flowchart LR
+    SYSUI["SystemUI<br/>(MarkupServiceRepositoryImpl)"] -->|"bindServiceAsUser<br/>(IMarkupService, USE_MARKUP)"| SVC["SystemUIAuxiliary<br/>(MarkupService)"]
+    SVC -.->|"IMarkupServiceCallback<br/>(onVisibilityChanged)"| SYSUI
+    SVC -->|"show / hide / setColor"| INT["MarkupInteractor<br/>(BrushFamily.decode)"]
+    SVC -->|"createFullscreenDialog"| DLG["MarkupDialogFactory<br/>(ComponentDialog + InProgressStrokes)"]
+    DLG -->|"creates"| VM["MarkupViewModel<br/>(Brush builder)"]
+    VM -.->|"observes state"| INT
+```
+
+SystemUI's markup pod defines the AIDL contract at
+`frameworks/base/packages/SystemUI/pods/screencapture/record/markup/aidl/src/api/com/android/systemui/screencapture/record/markup/`:
+
+- **`IMarkupService.aidl`** (`IMarkupService.aidl:22-28`) exposes
+  `show(int displayId, int windowType)`, `hide()`, `isVisible()`,
+  `setColor(int color)`, and `setCallback(IMarkupServiceCallback)`.
+- **`IMarkupServiceCallback.aidl`** (`IMarkupServiceCallback.aidl:20-26`)
+  defines the `oneway` callback `onVisibilityChanged(in boolean isVisible)`.
+
+Inside `ScreenRecordingMarkup`, `MarkupInteractor`
+(`domain/interactor/MarkupInteractor.kt:41-95`) decodes
+`R.raw.screenrecording_markup` into a Jetpack Ink `BrushFamily` and resolves
+the target `Display`.  `MarkupViewModel` (`ui/viewmodel/MarkupViewModel.kt:29-46`)
+builds a `Brush` (size `15f`, epsilon `0.1f`, caller-supplied ARGB color).
+`MarkupDialogFactory` (`ui/MarkupDialogFactory.kt:31-63`) mounts Jetpack Ink's
+`InProgressStrokes` composable inside a full-screen translucent `ComponentDialog`
+driven by `MarkupService` (`MarkupService.kt:68-88`).
+`DismissExceptionHandler` (`DismissExceptionHandler.kt:24-48`) calls
+`onVisibilityChanged(false)` synchronously via `onProcessAboutToCrash()` if the
+auxiliary process crashes.
+
+On the SystemUI side, `pods/screencapture/record/markup/` supplies
+`MarkupServiceComponentName`
+(`aidl/src/api/.../MarkupServiceComponentName.kt:21-25`),
+`MarkupServiceRepository`
+(`src/api/.../data/repository/MarkupServiceRepository.kt:23-35`),
+`MarkupServiceRepositoryImpl`
+(`src/main/.../data/repository/MarkupServiceRepositoryImpl.kt:44-101`), and
+`ScreenCaptureMarkupModule`
+(`src/dagger/.../dagger/ScreenCaptureMarkupModule.kt:25-28`).
+In QPR2, `MarkupServiceRepositoryImpl` binds via
+`bindServiceAsUser(..., Context.BIND_AUTO_CREATE, UserHandle.CURRENT)` and does
+not yet call `setCallback(IMarkupServiceCallback)` (lines 71-86).
+`MarkupServiceComponentName` (`MarkupServiceComponentName.kt:23-24`) targets
+package `com.android.systemui.screencapture.record.markup`, whereas
+`ScreenRecordingMarkup/AndroidManifest.xml:17` declares
+`com.android.systemui.screenrecord.markup`. The feature flag
+`com.android.systemui.large_screen_record_markup`
+(`aconfig/systemui.aconfig:1146-1151`) is enabled in `trunk_staging`, and
+`SystemUI_pod_monolith_apis` includes the `.aidl_api` and `_api` targets
+(`SystemUI/Android.bp:758-759`). However,
+`com.android.systemui.screencapture.record.markup_dagger` is not yet wired into
+`pods/bundle/{aosp,core,phone}/Android.bp`. Because
+`SystemUI/AndroidManifest.xml` also omits `USE_MARKUP`, the cross-process path
+remains scaffolded.
+
 ---
 
 ## 48.10  Multi-Display SystemUI
@@ -1876,6 +1999,33 @@ The per-display classes are built by the
 `@PerDisplaySingleton` scope. It is created when a display appears. Its
 coroutine scope is canceled when the display is removed, so display-scoped
 controllers tear down with their display.
+
+### 48.10.6  Wireless Connected Displays and `SystemUIGo` Per-Display Decorations
+
+Android 17 QPR2 adds a Wireless Connected Displays stack spanning `displaylib`
+and SystemUI behind `com.android.systemui.wireless_connected_displays`
+(`WirelessConnectedDisplays.kt:25-37`, off by default in `cp4a`):
+
+- **`displaylib/wireless/`**: `frameworks/libs/systemui/displaylib/src/com/android/app/displaylib/wireless/`
+  provides `WirelessDisplaysRepository`, `WirelessDisplaysInteractor`, and shared
+  models (`WirelessDisplay`, `WirelessDisplayConnectionStatus`,
+  `WirelessDisplaysUiType`).
+- **SystemUI view-model and dialog**: `display/wireless/` hosts
+  `WirelessDisplaysViewModel` (`WirelessDisplaysViewModel.kt:33-98`),
+  `WirelessDisplaysTileDetailsViewModel`, `WirelessDisplaysTileDialogDelegate`,
+  and the Compose detail surface `WirelessConnectedDisplaysTileDetailsContent`.
+- **QS tile**: `qs/tiles/impl/display/wireless/` wires
+  `WirelessConnectedDisplaysTileModule`, `WirelessDisplaysTileDataInteractor`,
+  `WirelessDisplaysTileUserActionInteractor`, and `WirelessDisplaysTileMapper`
+  under tile spec `"wireless_connected_displays"`.
+
+On low-RAM Go devices, `packages/apps/SystemUIGo` now includes
+`PerDisplaySystemDecorationsReferenceModule`
+(`frameworks/base/packages/SystemUI/src/com/android/systemui/decor/dagger/PerDisplaySystemDecorationsReferenceModule.kt:30-43`)
+inside `PerDisplaySystemUIGoModule`
+(`packages/apps/SystemUIGo/src/com/android/systemui/go/PerDisplaySystemUIGoModule.java:25-31`).
+That binds `ReferenceSystemDecorationsSubcomponent` per display alongside
+`PerDisplayStatusBarReferenceModule`.
 
 ---
 
@@ -2182,7 +2332,7 @@ used a single seed.
 Each `TonalPalette` contains 13 tonal stops:
 
 ```java
-// frameworks/libs/systemui/monet/src/com/android/systemui/monet/TonalPalette.java
+// frameworks/libs/systemui/monet/host/src/com/android/systemui/monet/TonalPalette.java
 public static final List<Integer> SHADE_KEYS =
     Arrays.asList(0, 10, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000);
 ```
@@ -2275,9 +2425,10 @@ private void createOverlays(int color) {
     assignColorsToOverlay(mNeutralOverlay, DynamicColors.getAllNeutralPalette());
 
     mDynamicOverlay = newFabricatedOverlay("dynamic");
-    assignColorsToOverlay(mDynamicOverlay, DynamicColors.getAllDynamicColorsMapped());
-    assignColorsToOverlay(mDynamicOverlay, DynamicColors.getFixedColorsMapped());
-    assignColorsToOverlay(mDynamicOverlay, DynamicColors.getCustomColorsMapped());
+    Map<String, DynamicColor> dynamicColors = new java.util.LinkedHashMap<>();
+    dynamicColors.putAll(DynamicColors.getAllDynamicColorsMapped());
+    dynamicColors.putAll(DynamicColors.getCustomColorsMapped());
+    assignColorsToOverlay(mDynamicOverlay, dynamicColors);
 }
 ```
 
@@ -2285,34 +2436,33 @@ Every color token gets `_light` and `_dark` resource variants:
 
 ```java
 overlay.setResourceValue(prefix + "_light", TYPE_INT_COLOR_ARGB8,
-    p.second.getArgb(mLightColorScheme.getMaterialScheme()), null);
+    color.getArgb(mLightColorScheme.getMaterialScheme()), null);
 overlay.setResourceValue(prefix + "_dark", TYPE_INT_COLOR_ARGB8,
-    p.second.getArgb(mDarkColorScheme.getMaterialScheme()), null);
+    color.getArgb(mDarkColorScheme.getMaterialScheme()), null);
 ```
 
-This applies to every token list, including the fixed colors
-(e.g. `primaryFixed`). They go through the same code path and get both
-variants. Fixed colors simply resolve to the same value in both schemes.
+This applies to every token list, including fixed colors such as
+`primaryFixed`, which QPR2 consolidates into `getAllDynamicColorsMapped()`. Fixed
+colors simply resolve to the same value in both schemes.
 
 ### 48.12.8  DynamicColors Token Mapping
 
-The `DynamicColors` class generates the full set of color tokens:
+The `DynamicColors` class lives in `monet-host` so both SystemUI and build-time
+host tools can share its cached token maps:
 
 ```java
-// frameworks/libs/systemui/monet/src/com/android/systemui/monet/DynamicColors.java
+// frameworks/libs/systemui/monet/host/src/com/android/systemui/monet/DynamicColors.java
 public class DynamicColors {
-    // Palette colours: accent1_0..1000, accent2_*, accent3_*, neutral1_*, neutral2_*
-    public static List<Pair<String, DynamicColor>> getAllAccentPalette();
-    public static List<Pair<String, DynamicColor>> getAllNeutralPalette();
+    // Palette colors: accent1_0..1000, accent2_*, accent3_*, neutral1_*, neutral2_*, error_*
+    public static Map<String, DynamicColor> getAllAccentPalette();
+    public static Map<String, DynamicColor> getAllNeutralPalette();
+    public static Map<String, DynamicColor> getAllErrorPalette();
 
-    // Material Dynamic Colors: primary, onPrimary, primaryContainer, ...
-    public static List<Pair<String, DynamicColor>> getAllDynamicColorsMapped();
+    // Material Dynamic Colors (including fixed colors): primary, primaryFixed, ...
+    public static Map<String, DynamicColor> getAllDynamicColorsMapped();
 
-    // Fixed colours: primaryFixed, secondaryFixed, ...
-    public static List<Pair<String, DynamicColor>> getFixedColorsMapped();
-
-    // Custom SystemUI-specific colours
-    public static List<Pair<String, DynamicColor>> getCustomColorsMapped();
+    // Custom SystemUI-specific colors (including surface_effect_4, gen_widget)
+    public static Map<String, DynamicColor> getCustomColorsMapped();
 }
 ```
 
@@ -2399,19 +2549,51 @@ new ColorScheme(seed, isDark, mThemeStyle, mContrast)
 This adjusts the tonal mapping so that foreground/background color pairs
 maintain the selected contrast ratio.
 
-### 48.12.13  Key Source Paths (Monet)
+### 48.12.13  Build-Time Dynamic Color Generation and Picker Updates
+
+Android 17 QPR2 moves `DynamicColors.java`, `CustomDynamicColors.java`, and
+`TonalPalette.java` into the `monet-host` library under
+`frameworks/libs/systemui/monet/host/`.  A new host binary,
+`monet_dynamiccolors_generator`
+(`frameworks/libs/systemui/monet/generator/src/main/com/android/systemui/monet/generator/MonetColorsGenerator.kt`),
+generates `values/colors.xml` and `values-night/colors.xml` directly from
+`DynamicColors` during the Soong build (`dynamiccolors_generated_res_zip` in
+`frameworks/libs/systemui/dynamiccolors/Android.bp:20-32`).  `CustomDynamicColors`
+also adds `surface_effect_4` and `gen_widget` tokens
+(`CustomDynamicColors.java:477-495`), and `dynamiccolors` declares the
+`android.systemserver.flags-aconfig` package (`dynamiccolors/Android.bp:41-43`).
+
+The companion customization apps (`packages/apps/WallpaperPicker2` and
+`packages/apps/ThemePicker`) receive several QPR2 updates:
+
+- **Desktop direct-set**: `WallpaperPreviewFragment` selects
+  `DesktopPreviewScene` (`DesktopPreviewScene.kt:56-96`) on desktop UIs to
+  provide a single-page preview with a direct `ApplyButton`.
+- **Compose categories and promo carousel**: `WallpaperPicker2` introduces
+  `CategoriesScreen` in Jetpack Compose (`category/ui/view/compose/CategoriesScreen.kt`)
+  and a promo carousel flag `enable_picker_main_screen_promo_carousel`
+  (`customization_picker.aconfig:151`).
+- **AI Clocks and quick affordances**: `BaseFlags.kt` gates AI clock picker
+  and suggestion paths behind `enable_ai_clocks` and
+  `enable_ai_clocks_suggestion`. `ThemePicker` also integrates the clock editor
+  and `app_launch_quick_affordances` with tap-to-delete confirmation.
+- **`librenderscript-toolkit` removal**: `ThemePicker/Android.bp` drops the
+  legacy `librenderscript-toolkit` dependency.
+
+### 48.12.14  Key Source Paths (Monet)
 
 | Path | Description |
 |---|---|
 | `frameworks/libs/systemui/monet/src/com/android/systemui/monet/ColorScheme.java` | Seed selection, palette generation |
-| `frameworks/libs/systemui/monet/src/com/android/systemui/monet/TonalPalette.java` | 13-stop tonal palette wrapper |
-| `frameworks/libs/systemui/monet/src/com/android/systemui/monet/DynamicColors.java` | Token-to-DynamicColor mapping |
-| `frameworks/libs/systemui/monet/src/com/android/systemui/monet/CustomDynamicColors.java` | SystemUI-specific custom tokens |
+| `frameworks/libs/systemui/monet/host/src/com/android/systemui/monet/TonalPalette.java` | 13-stop tonal palette wrapper (`monet-host`) |
+| `frameworks/libs/systemui/monet/host/src/com/android/systemui/monet/DynamicColors.java` | Cached token-to-`DynamicColor` maps (`monet-host`) |
+| `frameworks/libs/systemui/monet/host/src/com/android/systemui/monet/CustomDynamicColors.java` | SystemUI custom tokens (`surface_effect_4`, `gen_widget`) |
+| `frameworks/libs/systemui/monet/generator/src/main/com/android/systemui/monet/generator/MonetColorsGenerator.kt` | Build-time XML color generator |
 | `frameworks/libs/systemui/monet/src/com/android/systemui/monet/Shades.java` | Legacy shade generation |
-| `frameworks/libs/systemui/monet/src/com/android/systemui/monet/SchemeClock.java` | Clock face colour scheme |
+| `frameworks/libs/systemui/monet/src/com/android/systemui/monet/SchemeClock.java` | Clock face color scheme |
 | `frameworks/libs/systemui/monet/src/com/android/systemui/monet/SchemeClockVibrant.java` | Vibrant clock variant |
-| `frameworks/base/packages/SystemUI/src/com/android/systemui/theme/ThemeOverlayController.java` | Orchestrator (CoreStartable) |
-| `frameworks/base/packages/SystemUI/src/com/android/systemui/theme/ThemeOverlayApplier.java` | OverlayManager transaction |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/theme/ThemeOverlayController.java` | Orchestrator (`CoreStartable`) |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/theme/ThemeOverlayApplier.java` | `OverlayManager` transaction |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/theme/ThemeModule.java` | Dagger module |
 
 ---
@@ -2445,6 +2627,8 @@ SystemUI is already a long-lived foreground process with rendering, input,
 and IPC plumbing in place, so the Shell library piggy-backs on it. On Wear,
 TV, or Auto, a different SystemUI variant links a different form-factor
 Shell module (see 48.13.7). The loading mechanism is the same.
+
+#### WM Shell and SystemUI Process Boundary
 
 ```mermaid
 flowchart LR
@@ -3135,7 +3319,9 @@ signal together with keyguard, dock, and power state. When low-light
 behavior calls for the low-light dream, `LowLightClockDreamAction`
 (in `lowlightclock/`) invokes
 `lowLightDreamManager.setAmbientLightMode(mode)`. The library handles
-the rest:
+the rest.
+
+#### Low-Light Dream Trigger and Transition Flow
 
 ```mermaid
 flowchart LR
@@ -3178,6 +3364,15 @@ For the broader screensaver / `DreamService` architecture (DreamManagerService,
 `DreamOverlayService`, doze + AOD interaction), see Chapter 48 §48.5
 (Lock Screen) and §48.15 (Keyguard Deep Dive). Those sections trace the
 `DREAMING` state through the keyguard state machine.
+
+In Android 17 QPR2, `DreamPolicy`
+(`frameworks/base/core/java/android/service/dreams/DreamPolicy.java:45-98`) and
+`DreamPolicyState` (`frameworks/base/services/core/java/com/android/server/dreams/DreamPolicyState.java`)
+extract dream policy evaluation out of `PowerManagerService` and
+`DreamManagerService`.  `DreamPolicy` captures timeout, unplug, enablement, and
+restriction flags (`RESTRICTION_AMBIENT_DISPLAY_NOT_SUPPRESSED` and
+`RESTRICTION_DEVICE_KEPT_AWAKE`), while `PowerManagerService` listens for
+`onDreamPolicyChanged` updates.
 
 ### 48.14.7  Key Source Files Reference (LowLightDreamLib)
 
@@ -3680,6 +3875,8 @@ object Scenes {
     val Occluded: SceneKey       // showWhenLocked activity over keyguard
     val QuickSettings: SceneKey  // Full QS (accordion second pull)
     val Shade: SceneKey          // Notifications + QQS (single/split shade)
+    val Supervision: SceneKey    // Supervision restricted lockscreen scene
+    val UserSelection: SceneKey  // HSUM signed-out OS user picker scene
 }
 ```
 
@@ -3689,7 +3886,7 @@ object Scenes {
 object Overlays {
     val Bouncer: OverlayKey             // PIN / pattern / password challenge
     val NotificationsShade: OverlayKey  // Dual-shade notifications panel
-    val QuickActions: OverlayKey        // Anchored QuickActionPanels (large screen)
+    val QuickAction: OverlayKey         // Anchored QuickActionPanel (large screen)
     val QuickSettingsShade: OverlayKey  // Dual-shade quick settings panel
 }
 ```
@@ -3726,11 +3923,30 @@ data class SceneContainerConfig(
 )
 ```
 
-`SceneContainerFrameworkModule` provides the concrete config.  The scene set is
-`Gone`, `Communal`, `Dream`, `Occluded`, `Lockscreen`, and (when not in
+`SceneContainerFrameworkModule` provides the concrete config.  The core scene set
+is `Gone`, `Communal`, `Dream`, `Occluded`, `Lockscreen`, and (when not in
 dual-shade mode) `QuickSettings` and `Shade`.  The overlay set is
 `NotificationsShade`, `QuickSettingsShade`, `Bouncer`, and -- when the
-`StatusBarPopupChips` flag is on -- `QuickActions`.
+`StatusBarQuickActionChips` flag (`status_bar_popup_chips`) is on --
+`QuickAction`.
+
+Android 17 QPR2 adds two flag-gated scenes to `SceneContainerFrameworkModule`
+(`SceneContainerFrameworkModule.kt:134-146`):
+
+- **`Scenes.UserSelection`** (`UserSelectionScene.kt:59-86`) -- renders the
+  signed-out OS user picker for Headless System User Mode (HSUM) devices,
+  including controls to create users or launch guest sessions. It is gated by
+  `com.android.systemui.enable_hsum_login_screen_in_sysui` (off by default).
+- **`Scenes.Supervision`** (`SupervisionScene.kt:58-124`) -- sits between
+  `Lockscreen` and `Gone` when device supervision is in restricted mode.
+  `SupervisionRestrictedModeInteractor.redirectScene()`
+  (`deviceentry/domain/interactor/SupervisionRestrictedModeInteractor.kt:34-55`)
+  redirects `Scenes.Gone` transitions to `Scenes.Supervision`, invoked by
+  `SceneInteractorImpl` (`SceneInteractorImpl.kt:163-165,234-236`). It reads
+  `isRestricted` from `SupervisionInteractor`
+  (`supervision/domain/interactor/SupervisionInteractor.kt:27-48`). The scene
+  is gated by `com.android.systemui.supervision_lockscreen_scene` (off by
+  default).
 
 ### 48.16.3  SceneTransitionLayout: The Compose Engine
 
@@ -3865,28 +4081,26 @@ their output onto the scene container.
 ### 48.16.6  The SceneContainerFlag Gate
 
 The whole framework is gated by `SceneContainerFlag`, backed by the
-`scene_container` aconfig flag (`aconfig/systemui.aconfig`):
+`scene_container` aconfig flag (`aconfig/systemui.aconfig:1870`):
 
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/scene/shared/flag/
 //   SceneContainerFlag.kt
 object SceneContainerFlag {
-    @JvmField var isEnabledOnVariant: Boolean = true
+    const val DESCRIPTION = "SceneContainerFlag"
 
     @JvmStatic
     inline val isEnabled
-        get() = sceneContainer() && isEnabledOnVariant
+        get() = sceneContainer()
 }
 ```
 
-`isEnabledOnVariant` lets a SystemUI variant (for example Automotive) force the
-framework off regardless of the aconfig flag, set early in the `Application`
-constructor.  Throughout the codebase, refactored call sites use
+Throughout the codebase, refactored call sites use
 `SceneContainerFlag.isUnexpectedlyInLegacyMode()` / `assertInLegacyMode()` guards
-so that legacy and new paths cannot silently both run.  The flag is not
-yet enabled by default on phones.  So the legacy controllers documented earlier
-in this chapter remain the shipping code path in Android 17.  The scene
-framework runs ahead of them behind the flag.
+so that legacy and new paths cannot silently both run.  In Android 17 release
+configs (`cp3a`, inherited by `cp4a`), `scene_container` is set to `ENABLED`
+(`READ_ONLY`).  Earlier variants kept the legacy controllers as the shipping
+fallback while Flexiglass ran behind the flag.
 
 ### 48.16.7  Key Source Paths (Scene Framework)
 
@@ -3901,16 +4115,165 @@ framework runs ahead of them behind the flag.
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/scene/SceneContainerFrameworkModule.kt` | Dagger module providing `SceneContainerConfig` |
 | `frameworks/base/packages/SystemUI/compose/scene/src/com/android/compose/animation/scene/SceneTransitionLayout.kt` | Compose scene engine |
 | `frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/scene/ui/composable/SceneContainer.kt` | SystemUI scene container composable |
+| `frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/login/ui/composable/UserSelectionScene.kt` | HSUM user selection scene |
+| `frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/supervision/ui/composable/SupervisionScene.kt` | Supervision restricted mode scene |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/deviceentry/domain/interactor/SupervisionRestrictedModeInteractor.kt` | Redirects `Gone` to `Supervision` when restricted |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/shade/shared/flag/DualShadeFlag.kt` | Dual-shade feature gate |
 
 ---
 
-## 48.17  Try It: Add a Custom QS Tile
+## 48.17  Shared SystemUI Libraries (`frameworks/libs/systemui/`)
+
+The `frameworks/libs/systemui/` tree holds reusable libraries shared across
+SystemUI, Launcher3, and customization apps.  Android 17 QPR2 adds three new
+libraries (`tunable/`, `ondeviceintelligencelib/`, and `cuebarlib/`), alongside
+`monet/generator/` (section 48.12.13) and `MultisensoryDelegate` in `msdllib/`.
+
+### 48.17.1  Runtime Parameter Tuning (`tunable/`)
+
+`frameworks/libs/systemui/tunable/` (`com.android.tunable`,
+`tunable/Android.bp:20-45`) provides runtime parameter tuning for Compose
+animations and springs.  A build-time Python tool,
+`tools/definitions_generator.py`, compiles schema protobufs
+(`tunables.proto`, `springs.proto`) into Kotlin `TunableDefinition` types and
+Java lite protobufs (`tunable_definitions_gen_defaults`).
+
+At runtime, `TunableRegistry` (`TunableValue.kt:62-70`) returns a reactive
+`TunableValue<T>` backed by Compose `State<T>`.  When the build is `eng` or
+`userdebug` and `com.android.systemui.shared.tunable`
+(`frameworks/libs/systemui/aconfig/systemui.aconfig:239`) is enabled, the
+factory returns `SettingsRepository` backed by `Settings.Global`.  Otherwise, it
+falls back to `StaticRepository` with compiled defaults (`TunableValue.kt:73-77`).
+
+### 48.17.2  On-Device Intelligence Client (`ondeviceintelligencelib/`)
+
+`frameworks/libs/systemui/ondeviceintelligencelib/`
+(`ondeviceintelligence-client`, `ondeviceintelligencelib/README.md`) provides a
+lightweight client over the platform `OnDeviceIntelligenceManager`.  Clients
+avoid pulling in large external AI SDK archives while keeping `platform_apis: true`
+compatibility.
+
+The library bundles two core parts:
+
+- **`safeparcel-processor/`** (`SafeParcelProcessor.java:65-66`) -- an
+  annotation processor (supporting both javac and KSP) that generates `Creator`
+  and `writeToParcel` code for `@SafeParcelable` models.
+- **`prompt/` and `core/`** -- `SafeParcelable` request and response models
+  (`GenerateContentRequest`, `GenerateContentResponse`, `Content`, `Candidate`,
+  `ModelRequest`, `ModelResponse`, and `ModelEndpoint`).
+
+### 48.17.3  Proactive Assistance Cue Bar (`cuebarlib/`)
+
+`frameworks/libs/systemui/cuebarlib/` extracts shared Cue Bar UI and logging
+components out of `Launcher3` into a common library.  In QPR2, AOSP also renames
+"Magic Cue" terminology across these components to **Proactive Assistance**.
+
+Key modules under `cuebarlib/src/com/android/cuebar/` include:
+
+- **Data and domain**: `ActionModel`, `AmbientCueRepository`, `AmbientCueActions`,
+  `CueBarPrefs`, `TaskbarSessionInfo`, and `AmbientCueInteractor`.
+- **View-models and Compose UI**: `AmbientCueViewModel`, `ActionViewModel`,
+  `PillStyleViewModel`, `NavBarPill`, `ShortPill`, `ActionList`, and
+  `EnergyEffectsModifier`.
+- **Logging**: `AmbientCueLogger` and `AmbientCueAceLogger` (after deleting the
+  obsolete `InsightListener` interface).
+
+### 48.17.4  Multisensory Feedback (`msdllib` `MultisensoryDelegate`)
+
+`frameworks/libs/systemui/msdllib/` adds `MultisensoryDelegate`
+(`MultisensoryDelegate.kt:29-57`) and `PlatformMultisensoryDelegate`
+(`PlatformMultisensoryDelegate.kt:26-54`).  `MSDLPlayer.createDelegatePlayer`
+(`MSDLPlayer.kt:115-129`) instantiates `MultisensoryDelegate`, gated by
+`android.os.multisensory.enable_multisensory_feedback` (enabled read-only in
+`cp4a`).
+
+`MultisensoryDelegate` splits playback into two paths.  Simple `MSDLToken`
+events route directly to `MultisensoryManager.playToken()`.  Tokens carrying
+`InteractionProperties.DynamicVibrationScale` fall back to `Vibrator`
+compositions or predefined waveform effects when primitives are unsupported.
+
+---
+
+## 48.18  Personal Context and System Dialog Integrations
+
+Android 17 QPR2 adds several bound services, renderers, and system permission
+dialogs inside `frameworks/base/packages/SystemUI/`.  These components connect
+platform services (`PersonalContextManager`, `HidPermissionManagerService`, and
+`AutofillManager`) to SystemUI surfaces.
+
+### 48.18.1  `VisualizerViewHostService`
+
+`VisualizerViewHostService`
+(`src/com/android/systemui/personalcontext/VisualizerViewHostService.kt:68-93`)
+is an exported single-user `Service` protected by `BIND_CONTEXT_COMPONENT_SERVICE`
+and gated by `android.service.personalcontext.surface_based_workflows` (enabled
+read-only in `cp4a`, `AndroidManifest.xml:1430-1436`).  It hosts
+`SurfaceControlViewHost` sessions for embedded personal-context visualizations.
+
+All session state updates in `activeSessions` and `SurfaceControlViewHost` calls
+run on the injected `@Main` executor.  The service communicates with external
+visualizers via `IInsightVisualizer` to inflate and update `RemoteViews` inside
+`EmbeddedScrollLayout` containers.
+
+### 48.18.2  `ScreenWhisperBridgeService`
+
+`ScreenWhisperBridgeService`
+(`src/com/android/systemui/personalcontext/ScreenWhisperBridgeService.kt:63-93`)
+is also exported under `BIND_CONTEXT_COMPONENT_SERVICE` and gated by
+`surface_based_workflows` (`AndroidManifest.xml:1415-1421`).  It implements
+`IScreenWhisperBridge.Stub` to bridge screen whisper and remote autofill render
+requests from `system_server` into `AgentIconInteractor` (`pods/agenticon/`).
+
+Before publishing to `AgentIconInteractor`, `shouldSuppressWhisper()`
+(`ScreenWhisperBridgeService.kt:140-149`) checks whether the IME is visible or
+whether the active task mismatches `taskId`.  When `CommandQueue` reports
+`IME_VISIBLE`, active whispers dismiss with `WhisperDismissReason.IME_VISIBLE`.
+
+### 48.18.3  `AutofillRemoteAppRenderer` and Understander Consent
+
+Two companion components under `personalcontext/` handle augmented autofill
+and registration consent:
+
+- **`AutofillRemoteAppRenderer`** (`AutofillRemoteAppRenderer.kt:34-119`) --
+  handles `BundleInsight` payloads of type `TYPE_AUTOFILL_REMOTE_APP`, gated by
+  `com.android.systemui.enable_ace_autofill_remote_app_renderer` (enabled
+  read-only in `cp4a`). It verifies an active `IVoiceInteractionManagerService`
+  session and a platform-signed origin hint before calling
+  `AutofillManager.autofillRemoteApp()`.
+- **`AutofillInsightConverterService`** (`AutofillInsightConverterService.kt:51-76`)
+  -- implements `IAutofillInsightConverterService.Stub` behind
+  `android.service.personalcontext.enable_augmented_autofill_destination` to
+  convert insights into `InlineSuggestionUi` datasets.
+- **`RequestEnablePersonalContextUnderstanderActivity`**
+  (`RequestEnablePersonalContextUnderstanderActivity.kt:37-99`) -- prompts the
+  user when `SYSTEM_UID` requests enabling a personal context understander,
+  gated by `android.service.personalcontext.allow_understander_registration`
+  (enabled read-only in `cp4a`).
+
+### 48.18.4  Three-State HID Permission Dialog
+
+`HidPermissionActivity`
+(`src/com/android/systemui/hid/HidPermissionActivity.kt:33-116`) displays a
+three-button USB or Bluetooth HID permission prompt launched by
+`HidPermissionManagerService` in `system_server`.  The activity checks
+`com.android.hardware.input.Flags.hidApi()` (enabled read-only in `cp3a` and
+`cp4a`) and verifies `launchedFromUid == Process.SYSTEM_UID`.
+
+The dialog returns one of three `HidPermissionResult` values over
+`IHidPermissionCallback`:
+
+- **`HidPermissionResult.GRANTED_ALWAYS`** -- triggered by the "Always allow" button.
+- **`HidPermissionResult.GRANTED_ONCE`** -- triggered by the "Allow only this time" button.
+- **`HidPermissionResult.DENIED`** -- triggered by the "Deny" button.
+
+---
+
+## 48.19  Try It: Add a Custom QS Tile
 
 This hands-on exercise demonstrates how to add a new built-in Quick Settings
 tile to SystemUI.  We will create a "Caffeine" tile that keeps the screen awake.
 
-### 48.17.1  Step 1: Create the Tile Class
+### 48.19.1  Step 1: Create the Tile Class
 
 Create a new file in the tiles directory:
 
@@ -4037,7 +4400,7 @@ public class CaffeineTile extends QSTileImpl<BooleanState> {
 }
 ```
 
-### 48.17.2  Step 2: Register the Tile in the QS Factory
+### 48.19.2  Step 2: Register the Tile in the QS Factory
 
 `QSFactoryImpl` no longer uses a `switch` over tile specs.  Instead it holds a
 `Map<String, Provider<QSTileImpl<?>>> mTileMap` and looks up the spec:
@@ -4067,7 +4430,7 @@ abstract QSTileImpl<?> bindCaffeineTile(CaffeineTile tile);
 No factory edit is required.  The map is assembled from every `@IntoMap`
 binding.
 
-### 48.17.3  Step 3: Add Drawable Resources
+### 48.19.3  Step 3: Add Drawable Resources
 
 Add icon resources to the SystemUI `res/` directory:
 
@@ -4079,7 +4442,7 @@ frameworks/base/packages/SystemUI/res/drawable/
 
 For vector drawables, use 24x24dp with the appropriate tint.
 
-### 48.17.4  Step 4: Add to Default Tile List (Optional)
+### 48.19.4  Step 4: Add to Default Tile List (Optional)
 
 To include the tile in the default QS panel, modify the string resource:
 
@@ -4090,7 +4453,7 @@ To include the tile in the default QS panel, modify the string resource:
 </string>
 ```
 
-### 48.17.5  Step 5: Build and Test
+### 48.19.5  Step 5: Build and Test
 
 ```bash
 # Build SystemUI
@@ -4111,7 +4474,7 @@ Verify the tile appears in the QS editor.  If not in the default list, open
 the QS edit mode (pencil icon) and drag the "Caffeine" tile into the active
 area.
 
-### 48.17.6  Step 6: Verify Functionality
+### 48.19.6  Step 6: Verify Functionality
 
 ```bash
 # Check wake lock state
@@ -4121,7 +4484,7 @@ adb shell dumpsys power | grep -i "wake lock"
 # Look for: "SystemUI:CaffeineTile" in the output
 ```
 
-### 48.17.7  Architecture Summary of a QS Tile
+### 48.19.7  Architecture Summary of a QS Tile
 
 ```mermaid
 graph TD
@@ -4146,7 +4509,7 @@ graph TD
     QTV -->|"displayed in"| QSP
 ```
 
-### 48.17.8  Testing the Tile
+### 48.19.8  Testing the Tile
 
 For unit testing, follow the existing pattern in the SystemUI test directory:
 
@@ -4228,19 +4591,31 @@ The codebase is transitioning from monolithic controllers to a layered
 data/domain/UI architecture with Dagger DI, Kotlin coroutines, and Jetpack
 Compose.  Key modernization efforts in Android 17 include:
 
-- **Scene framework ("flexiglass")** -- replacing `CentralSurfacesImpl` and
+- **Scene framework ("flexiglass")** -- replaces `CentralSurfacesImpl` and
   `NotificationPanelViewController` with a Compose `SceneTransitionLayout` of
-  scenes and overlays (`SceneContainerFlag`, section 48.16)
-- **`pods/` modularization** -- extracting feature modules (scene, shade, qs,
-  statusbar, notifications, ...) into independently buildable Soong modules
+  scenes and overlays (section 48.16). `scene_container` is enabled read-only
+  in `cp3a` and `cp4a`, alongside the `Supervision` and `UserSelection` scenes.
+- **`pods/` modularization** -- extracting feature modules (`scene`, `shade`,
+  `qs`, `statusbar`, `notifications`, `agenticon`, `screencapture`, ...) into
+  independently buildable Soong modules with `strict_deps: "error"` on
+  `SystemUI-core`
 - **Home status bar pipeline** -- replacing `CollapsedStatusBarFragment` with an
-  MVVM `HomeStatusBarViewModel` / `HomeStatusBarViewBinder`
-- **QS Compose** -- `QSFragmentCompose` replacing the old `QSFragment` / `QSImpl`
+  MVVM `HomeStatusBarViewModel` / `HomeStatusBarViewBinder`, plus tri-state
+  status bar notification icons (`StatusBarSettings`)
+- **QS Compose and new tiles** -- `QSFragmentCompose` replacing the old
+  `QSFragment` / `QSImpl`, plus `CameraTile`, `ImeTile`, and the Wireless
+  Connected Displays tile
 - **Volume MVI rewrite** -- `volume/dialog/` replacing `VolumeDialogImpl`
 - **Dual shade** -- separate notifications and quick-settings shades
   (`NotificationsShade` / `QuickSettingsShade` overlays, `DualShadeFlag`)
-- **Predictive Back** -- back gesture with animation preview
+- **Out-of-process markup and personal context** -- `SystemUIAuxiliary`
+  (`ScreenRecordingMarkup` with Jetpack Ink), `VisualizerViewHostService`,
+  `ScreenWhisperBridgeService`, and `HidPermissionActivity`
+- **Shared libraries (`frameworks/libs/systemui/`)** -- `tunable/`,
+  `ondeviceintelligencelib/`, `cuebarlib/`, `monet/generator/`, and
+  `MultisensoryDelegate` in `msdllib/`
 - **Connected-display status bar** -- per-display status bar on external displays
+  and `PerDisplaySystemDecorationsReferenceModule` in `SystemUIGo`
 
 ### Key Source Paths
 
@@ -4288,3 +4663,12 @@ Compose.  Key modernization efforts in Android 17 include:
 | `frameworks/base/packages/SystemUI/plugin/src/com/android/systemui/plugins/qs/QSTile.java` | Tile plugin interface |
 | `frameworks/base/packages/SystemUI/plugin/src/com/android/systemui/plugins/GlobalActions.java` | Power menu plugin |
 | `frameworks/base/packages/SystemUI/plugin/src/com/android/systemui/plugins/VolumeDialogController.java` | Volume plugin |
+| `packages/apps/SystemUIAuxiliary/ScreenRecordingMarkup/src/main/com/android/systemui/screenrecord/markup/MarkupService.kt` | Out-of-process Jetpack Ink markup service |
+| `frameworks/base/packages/SystemUI/pods/screencapture/record/markup/src/main/com/android/systemui/screencapture/record/markup/data/repository/MarkupServiceRepositoryImpl.kt` | SystemUI binder repository for markup |
+| `frameworks/libs/systemui/tunable/src/main/kotlin/TunableValue.kt` | Runtime parameter-tuning registry |
+| `frameworks/libs/systemui/ondeviceintelligencelib/prompt/src/com/android/systemui/ondeviceintelligence/prompt/GenerateContentRequest.kt` | SafeParcelable LLM prompt request |
+| `frameworks/libs/systemui/cuebarlib/src/com/android/cuebar/ui/viewmodel/AmbientCueViewModel.kt` | Proactive Assistance cue bar view-model |
+| `frameworks/libs/systemui/msdllib/src/com/google/android/msdl/domain/MultisensoryDelegate.kt` | `MultisensoryManager` MSDL delegate |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/personalcontext/VisualizerViewHostService.kt` | `SurfaceControlViewHost` personal context host |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/personalcontext/ScreenWhisperBridgeService.kt` | Screen whisper bridge to `AgentIcon` |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/hid/HidPermissionActivity.kt` | Three-state HID permission dialog |

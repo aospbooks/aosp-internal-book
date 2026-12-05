@@ -243,7 +243,7 @@ classDiagram
 The constructor wires up the settings-based provider resolution:
 
 ```java
-// From CredentialManagerService.java (line ~130)
+// From CredentialManagerService.java:138
 public CredentialManagerService(@NonNull Context context) {
     super(
             context,
@@ -1527,12 +1527,12 @@ if (Flags.multiUserFixEnabled()) {
 }
 ```
 
-These flags let a release roll out behavior changes gradually without code branches.
-This follows the AOSP trunk-stable development model. As flags graduate to "launched",
-their branches collapse. By Android 17 the `clear_session_enabled` and
-`hybrid_filter_opt_fix_enabled` flags cited by earlier code paths have been removed,
-and their behavior is now unconditional. Several bugfix flags described in section
-41.8 are still live.
+In Android 17, `clear_session_enabled` and `hybrid_filter_opt_fix_enabled` were removed,
+making their session-cleanup behavior unconditional. By Android 17 QPR2
+(`android-17.0.0_r2`, SDK 37.2), `parceled_credential_fix_enabled`,
+`package_update_fix_enabled`, and `clear_credentials_fix_enabled` have also been
+removed. A new flag, `size_based_parceling_enabled`, was added in
+`flags.aconfig:116-124`. Several bugfix flags described in section 41.8 remain live.
 
 ### 41.7.10 Security Considerations
 
@@ -1844,31 +1844,40 @@ Optimization strategies:
 
 The Credential Manager framework is mature by Android 17, so the release brings no new
 top-level architecture. The 16-to-17 work is a cluster of correctness and
-hardening fixes. The fixes appear as new entries in
-`frameworks/base/core/java/android/credentials/flags.aconfig`. The work also retires
-flags whose behavior has graduated to unconditional. This section maps each change to
-the code it gates.
+hardening fixes in `frameworks/base/core/java/android/credentials/flags.aconfig`.
+Graduated flags are removed as their behavior becomes unconditional. This section maps
+each change to the code it gates.
 
 ### 41.8.1 The Android 17 Flag Set
 
-The flags relevant to this release, all in the `credential_manager` namespace:
+The flags in the `credential_manager` namespace that remain declared in
+`frameworks/base/core/java/android/credentials/flags.aconfig` for Android 17 and 17 QPR2:
 
-| Flag | Kind | What it changes |
-|---|---|---|
-| `multi_user_fix_enabled` | bugfix | Settings writes during package/service removal target the affected `userId` |
-| `parceled_credential_fix_enabled` | bugfix | `GetCredentialProviderData` parcels entry lists as `ParceledListSlice` |
-| `ttl_fix_enabled` | bugfix | Mitigation for the "transaction too large" parceling failure |
-| `package_update_fix_enabled` | bugfix | Removes a provider from settings when its app is updated or its component changes |
-| `cpif_exc_fix_enabled` | bugfix | Catches exceptions thrown inside `CredentialProviderInfoFactory` |
-| `safeguard_candidate_credentials_api_caller` | bugfix | Restricts `getCandidateCredentials()` to the credential-autofill service |
-| `metric_bugfixes_continued` | bugfix | Continued metric-logging corrections (25Q3 work) |
+| Flag | Kind | Status in `android-17.0.0_r2` | What it changes |
+|---|---|---|---|
+| `multi_user_fix_enabled` | bugfix | Live (`CredentialManagerService.java:1249-1304`) | Targets settings writes during service removal to the affected `userId` |
+| `metric_bugfixes_continued` | bugfix | Live (`RequestSession.java:284`) | Captures missing metadata and response metrics |
+| `size_based_parceling_enabled` | bugfix | Added in r2 (`GetCredentialProviderData.java:103,155`); enabled in `trunk_staging`, off in `cp4a` | Uses `ParceledListSlice` only when serialized entries exceed 200 KB |
+| `ttl_fix_enabled` | bugfix | Declared in `flags.aconfig:6-12`; no Java reader | Reserved for transaction-size mitigation |
+| `cpif_exc_fix_enabled` | bugfix | Declared in `flags.aconfig:98-104`; no Java reader | Reserved to catch exceptions inside `CredentialProviderInfoFactory` |
+| `safeguard_candidate_credentials_api_caller` | bugfix | Declared in `flags.aconfig:78-84`; check is unconditional | Restricts `getCandidateCredentials()` to the credential-autofill service |
 
 **Source:** `frameworks/base/core/java/android/credentials/flags.aconfig`
 
-Two flags that earlier code branched on have been **removed** in 17, collapsing their
-branches: `clear_session_enabled` and `hybrid_filter_opt_fix_enabled`. Citations to
-`Flags.clearSessionEnabled()` from older sources no longer compile against the 17 tree
-because the symbol is gone. The session-cleanup behavior it gated is now always on.
+Five flags cited by earlier 16-to-17 code paths have been **removed** by Android 17 QPR2:
+`clear_session_enabled`, `hybrid_filter_opt_fix_enabled`,
+`parceled_credential_fix_enabled`, `package_update_fix_enabled`, and
+`clear_credentials_fix_enabled`. Citations to `Flags.clearSessionEnabled()`,
+`Flags.parceledCredentialFixEnabled()`, or `Flags.packageUpdateFixEnabled()` do not
+compile against the Android 17 QPR2 tree because those symbols are gone. Their gated
+behavior is now unconditional:
+
+- `CredentialManagerServiceImpl.handlePackageUpdateLocked()` (`CredentialManagerServiceImpl.java:159-173`)
+  unconditionally calls `mMaster.handleServiceRemovedMultiModeLocked()` if updating a
+  provider throws `SecurityException`, `PackageManager.NameNotFoundException`, or
+  `NullPointerException`.
+- `GetCredentialProviderData` unconditionally falls back to `ParceledListSlice` when
+  `Flags.sizeBasedParcelingEnabled()` is off.
 
 ### 41.8.2 Multi-User Settings Correctness
 
@@ -1905,31 +1914,48 @@ That method threads the `userId` all the way down.
 ### 41.8.3 Parceling Large Provider Responses
 
 A provider with many stored credentials can produce a `GetCredentialProviderData`
-whose entry lists overflow the Binder transaction limit when the UI intent is built. In
-Android 17, `parceled_credential_fix_enabled` switches the three entry lists
-(credential entries, action chips, authentication entries) from raw
-`writeTypedList()` to `ParceledListSlice`. This type streams large lists across Binder
-and does not cause `TransactionTooLargeException`:
+whose entry lists overflow the Binder transaction limit when the UI intent is built. To
+prevent `TransactionTooLargeException`, Android 17 moved the three entry lists
+(credential entries, action chips, authentication entries) to `ParceledListSlice`, which
+streams large lists across Binder.
+
+In Android 17 QPR2, `parceled_credential_fix_enabled` was removed, making
+`ParceledListSlice` the baseline path. A new flag, `size_based_parceling_enabled`, adds
+a size threshold (`200 * 1024` bytes) so small payloads skip `ParceledListSlice` overhead:
 
 ```java
-// From GetCredentialProviderData.writeToParcel(), Android 17
-if (Flags.parceledCredentialFixEnabled()) {
+// From GetCredentialProviderData.writeToParcel(), Android 17 QPR2 (lines 153-179)
+if (Flags.sizeBasedParcelingEnabled()) {
+    int totalSizeBytes =
+            measureTypedListSizeBytes(mCredentialEntries)
+                    + measureTypedListSizeBytes(mActionChips)
+                    + measureTypedListSizeBytes(mAuthenticationEntries);
+    boolean useParceledListSlice =
+            totalSizeBytes > PARCELED_LIST_SLICE_SIZE_THRESHOLD_BYTES;
+    dest.writeBoolean(useParceledListSlice);
+    if (useParceledListSlice) {
+        dest.writeTypedObject(new ParceledListSlice<>(mCredentialEntries), flags);
+        dest.writeTypedObject(new ParceledListSlice<>(mActionChips), flags);
+        dest.writeTypedObject(new ParceledListSlice<>(mAuthenticationEntries), flags);
+    } else {
+        dest.writeTypedList(mCredentialEntries);
+        dest.writeTypedList(mActionChips);
+        dest.writeTypedList(mAuthenticationEntries);
+    }
+} else {
     dest.writeTypedObject(new ParceledListSlice<>(mCredentialEntries), flags);
     dest.writeTypedObject(new ParceledListSlice<>(mActionChips), flags);
     dest.writeTypedObject(new ParceledListSlice<>(mAuthenticationEntries), flags);
-} else {
-    dest.writeTypedList(mCredentialEntries);
-    dest.writeTypedList(mActionChips);
-    dest.writeTypedList(mAuthenticationEntries);
 }
 ```
 
-The read path in the `Parcel` constructor mirrors this with
-`in.readTypedObject(ParceledListSlice.CREATOR)`. The companion `ttl_fix_enabled` flag
-addresses the same transaction-size class of failure on the request side. Together
-they make the selector robust for password managers that hold hundreds of entries.
+When `size_based_parceling_enabled` is on (enabled in `trunk_staging`, off by default in
+`cp4a`), `writeToParcel()` writes a leading boolean discriminator before the lists. The
+`Parcel` constructor (`GetCredentialProviderData.java:103-144`) reads that discriminator
+to pick either `ParceledListSlice.CREATOR` or `readTypedList()`. When the flag is off,
+both sides use `ParceledListSlice` unconditionally.
 
-**Source:** `frameworks/base/core/java/android/credentials/selection/GetCredentialProviderData.java`
+**Source:** `frameworks/base/core/java/android/credentials/selection/GetCredentialProviderData.java:52,101-194`
 
 ### 41.8.4 Hardening Provider Discovery and the Autofill Caller
 
@@ -1964,9 +1990,166 @@ the deprecated standalone API.
 
 ---
 
-## 41.9 Try It
+## 41.9 Android 17 QPR2 Updates
 
-### 41.9.1 Inspecting Credential Manager State
+Android 17 QPR2 (`android-17.0.0_r2`, `CP4A.261205.010`, SDK 37.2 /
+`CINNAMON_BUN_2`) adds client-side leak fixes and selector resilience in Credential
+Manager. It also introduces SystemUI remote autofill rendering, Screen Whisper
+autofill support, and biometric prompt purpose hints.
+
+### 41.9.1 Client Transport Leak Fixes and Selector Resilience
+
+`CredentialManager` (`frameworks/base/core/java/android/credentials/CredentialManager.java`)
+now guards against leaking caller Activities across configuration changes such as
+screen rotation:
+
+- **Weak context references:** `GetCredentialTransport` (`CredentialManager.java:771,775-782`)
+  and `CreateCredentialTransport` (`CredentialManager.java:841,846-853`) store a
+  `WeakReference<Context>` instead of a strong `Context`. Their `onPendingIntent()`
+  methods (lines 785-807 and 856-878) return early if that reference was cleared.
+- **Callback clearing:** IPC transport stubs (`CredentialManager.java:621-998`) clear
+  `mCallback = null` after delivering `onResult()` or `onError()`. Most callbacks run
+  inside `mExecutor.execute(...)`, while `GetCredentialTransportPendingUseCase` (lines
+  694-721) and `ClearCredentialStateTransport.onSuccess()` (lines 920-929) clear
+  `mCallback` directly on the Binder thread. Only the `SendIntentException` paths in
+  `GetCredentialTransport.onPendingIntent()` (lines 801-802) and
+  `CreateCredentialTransport.onPendingIntent()` (lines 872-873) leave `mCallback` set.
+  Because `system_server` retains Binder stubs for active sessions, clearing `mCallback`
+  releases the caller's `OutcomeReceiver` once delivery completes.
+
+On the selector UI side (`frameworks/base/packages/CredentialManager/`), stale or
+re-fired intents previously caused crashes. For example, tapping an autofill inline
+`PendingIntent` twice threw an uncaught `IllegalArgumentException` while deserializing
+`ParceledListSlice`-backed provider lists. Two changes make initialization degrade cleanly:
+
+- `ProviderListParser` (`ProviderListParser.kt:40-91`) isolates `readEnabled()` and
+  `readDisabled()` behind a testable interface.
+- `CredentialManagerRepo` (`CredentialManagerRepo.kt:95-178`) wraps provider list reads
+  and initial UI state setup in `try/catch`, returning
+  `DialogState.CANCELED_FOR_INITIALIZATION_ERROR`. `CredentialSelectorActivity`
+  (`CredentialSelectorActivity.kt:219-243`) sends `RESULT_CODE_DATA_PARSING_FAILURE`
+  and finishes instead of crashing.
+
+Section 41.8.3 covers the companion `size_based_parceling_enabled` change in
+`GetCredentialProviderData` (`GetCredentialProviderData.java:52,101-194`).
+
+### 41.9.2 SystemUI Remote Autofill and Screen Whisper Integration
+
+Android 17 QPR2 adds two SystemUI-mediated remote autofill paths under
+`frameworks/base/packages/SystemUI/src/com/android/systemui/personalcontext/`, backed
+by `AutofillManager.autofillRemoteApp()` (`AutofillManager.java:4158-4177`):
+
+1. **Direct remote autofill via `AutofillRemoteAppRenderer`:**
+    `AutofillRendererService` (`AutofillRendererService.kt:55-93`) delegates
+    `BundleInsight` items whose `insightTypeName` equals `"AutofillRemoteApp"` to
+    `AutofillRemoteAppRenderer` (`AutofillRemoteAppRenderer.kt:34-132`). The renderer is
+    gated by `com.android.systemui.enable_ace_autofill_remote_app_renderer`
+    (`systemui.aconfig:577-582`), which is `ENABLED` (`READ_ONLY`) in `cp4a`. Before
+    calling `AutofillManager.autofillRemoteApp()`, `AutofillRemoteAppRenderer.onRender()`
+    verifies three constraints. First, `IVoiceInteractionManagerService.isSessionRunning`
+    must be true. Second, an origin `BundleHint` of type `"AutofillRemoteAppHint"` must
+    come from `R.string.config_autofillRemoteAppOriginPackage` (`"android"` in
+    `SystemUI/res/values/config.xml:1339`). Third, the originating package must match
+    `"android"` via `PackageManager.checkSignatures()`.
+
+2. **Screen Whisper autofill via `ScreenWhisperBridgeService`:**
+    `ScreenWhisperBridgeService` (`ScreenWhisperBridgeService.kt:63-360`) is declared in
+    `SystemUI/AndroidManifest.xml:1415-1421` behind
+    `android.service.personalcontext.surface_based_workflows`
+    (`personalcontext/flags.aconfig:84-90`), which is `ENABLED` (`READ_ONLY`) in `cp4a`.
+    Privileged callers invoke `PersonalContextManager.publishRemoteAutofillHint()`
+    (`frameworks/base/core/java/android/app/personalcontext/PersonalContextManager.java:913-930`)
+    with an `AutofillId` and `ActivityId`.
+    `PersonalContextManagerService.publishRemoteAutofillHint()`
+    (`PersonalContextManagerService.java:2296-2337`) mints a `RemoteAutofillSurface`
+    (`RemoteAutofillSurface.java:29`), and `ScreenWhisperRenderer`
+    (`ScreenWhisperRenderer.java:425-460`) validates a `ScreenWhisperAutofillInsight`
+    (`frameworks/base/core/java/android/app/personalcontext/insight/ScreenWhisperAutofillInsight.java:51-98`)
+    before calling `IScreenWhisperBridge.showRemoteAutofill()`
+    (`IScreenWhisperBridge.aidl:28-33`).
+
+    `ScreenWhisperBridgeService` suppresses whispers when the IME is visible or when
+    `activityManagerWrapper.runningTask` does not match `taskId`. Otherwise it publishes
+    an `AgentContextualEventModel` to `AgentIconInteractor`. When the user taps the
+    whisper, `ScreenWhisperRenderer.onWhisperClicked()`
+    (`ScreenWhisperRenderer.java:526-606`) handles `PromptInsight` disambiguation,
+    launches an `ActionableInsight`, or calls `IAutoFillManager.autofillRemoteApp()` for
+    a `DisplayInsight`.
+
+On the target side, `AutofillManagerService.autofillRemoteApp()`
+(`AutofillManagerService.java:2367-2383`) forwards to
+`AutofillManagerServiceImpl.autofillRemoteAppLocked()`
+(`AutofillManagerServiceImpl.java:256-288`). It verifies the non-finishing activity
+for `(taskId, activityToken)` and invokes `IApplicationThread.performDirectAction()`
+with `AutofillManager.DIRECT_ACTION_ID_REMOTE_AUTOFILL`. `ActivityThread`
+(`ActivityThread.java:5217-5227`) delivers the value via
+`Activity.autofillViewIfAvailable()`.
+
+#### Remote Autofill and Screen Whisper Flow
+
+```mermaid
+flowchart LR
+    subgraph SYS["system_server"]
+        PCMS["PersonalContextManagerService"]
+        SWR["ScreenWhisperRenderer<br/>RemoteAutofillSurface"]
+        AFMS["AutofillManagerServiceImpl<br/>autofillRemoteAppLocked"]
+    end
+
+    subgraph SUI["SystemUI Process"]
+        AFRS["AutofillRendererService<br/>InsightRendererService"]
+        ARAR["AutofillRemoteAppRenderer<br/>enable_ace_autofill_remote_app_renderer"]
+        SWBS["ScreenWhisperBridgeService<br/>surface_based_workflows"]
+        AII["AgentIconInteractor"]
+    end
+
+    subgraph APP["Target App Process"]
+        AT["ActivityThread.performDirectAction<br/>DIRECT_ACTION_ID_REMOTE_AUTOFILL"]
+    end
+
+    PCMS -->|"InsightRendererService<br/>BundleInsight: AutofillRemoteApp"| AFRS
+    AFRS -->|"onRender"| ARAR
+    ARAR -->|"AutofillManager.autofillRemoteApp"| AFMS
+    PCMS -->|"publishRemoteAutofillHint"| SWR
+    SWR -->|"IScreenWhisperBridge.showRemoteAutofill"| SWBS
+    SWBS --> AII
+    SWR -->|"onWhisperClicked: DisplayInsight"| AFMS
+    AFMS -->|"Binder IPC"| AT
+```
+
+Separately in SystemUI and the autofill framework, `AutofillInsightConverterService`
+(`AutofillInsightConverterService.kt:51-127`, gated by
+`enable_augmented_autofill_destination`) converts `AugmentedAutofillInsight` items
+into V1 `InlineSuggestionUi` datasets for `AutofillManager.notifySystemInlineSuggestions()`.
+Meanwhile, out-of-process autofill UI decoupling
+(`AutofillUiPresenter.java:61`, `RemoteAutofillUiPresenter.java:46-120`,
+`AutofillUiService.java:45-108`, `IAutofillUiService.aidl:25`) is **scaffolded**
+behind `autofill_ui_decoupling` and `enable_autofill_ui_service`
+(`frameworks/base/services/autofill/features.aconfig:102-114`). Both flags remain off
+in `cp4a`, and `RemoteAutofillUiPresenter` rendering methods are `TODO` stubs in
+`android-17.0.0_r2`.
+
+### 41.9.3 BiometricPrompt Authentication Purpose Cross-Reference
+
+Credential providers often prompt for biometric verification inside their Phase 2
+`PendingIntent` Activity (section 41.7.20). In Android 17 QPR2,
+`BiometricPrompt.Builder.setAuthenticationPurpose()` (`BiometricPrompt.java:460-468`)
+and `EmbeddedBiometricPrompt.Builder.setAuthenticationPurpose()`
+(`EmbeddedBiometricPrompt.java:490-494`) let callers declare intent using
+`BiometricManager.AUTHENTICATION_PURPOSE_LOGIN`, `AUTHENTICATION_PURPOSE_PAYMENT`, or
+`AUTHENTICATION_PURPOSE_UNKNOWN` (`BiometricManager.java:256-270`).
+
+This API is gated by `android.hardware.biometrics.prompt_auth_purpose`
+(`biometrics/flags.aconfig:77-83`), which is `ENABLED` (`READ_ONLY`) in `cp4a`. As
+documented in `BiometricPrompt.java:449-454`, the purpose is a cosmetic hint for
+prompt copy (such as guiding the user "to pay" instead of "to authenticate"). It does
+not change cryptographic or authenticator-strength guarantees configured by
+`setAllowedAuthenticators()`.
+
+---
+
+## 41.10 Try It
+
+### 41.10.1 Inspecting Credential Manager State
 
 **List enabled credential providers:**
 
@@ -1983,9 +2166,9 @@ implements no dump handler. Its published `credential` binder falls back to
 `Binder`'s no-op `dump()`, so `adb shell dumpsys credential` prints nothing
 useful. To inspect state, rely on the `Settings.Secure` keys above and on logcat.
 The service logs provider construction, session lifecycle, and status changes
-under the `CredentialManager` tag (see section 41.9.8).
+under the `CredentialManager` tag (see section 41.10.8).
 
-### 41.9.2 Enabling a Provider
+### 41.10.2 Enabling a Provider
 
 ```bash
 # Set a provider as enabled (requires WRITE_SECURE_SETTINGS)
@@ -1997,7 +2180,7 @@ adb shell settings put --user 0 secure credential_service_primary \
     "com.example.myprovider/.MyCredentialProviderService"
 ```
 
-### 41.9.3 Implementing a Minimal Provider
+### 41.10.3 Implementing a Minimal Provider
 
 A basic password provider demonstrates the two-phase protocol.
 
@@ -2127,7 +2310,7 @@ credentialManager.getCredential(
 )
 ```
 
-### 41.9.4 Debugging Provider Communication
+### 41.10.4 Debugging Provider Communication
 
 **Enable verbose logging:**
 
@@ -2149,7 +2332,7 @@ adb logcat | grep -E "CredentialManagerServiceImpl|RemoteCredentialService"
 adb logcat | grep "Remote provider response timed"
 ```
 
-### 41.9.5 Credential Description API
+### 41.10.5 Credential Description API
 
 **Check if the description API is enabled:**
 
@@ -2163,7 +2346,7 @@ adb shell device_config get credential_manager enable_credential_description_api
 adb shell device_config put credential_manager enable_credential_description_api true
 ```
 
-### 41.9.6 Testing Passkey Flows
+### 41.10.6 Testing Passkey Flows
 
 To test passkey creation and authentication:
 
@@ -2189,7 +2372,7 @@ val createRequest = CreateCredentialRequest(
 credentialManager.createCredential(context, createRequest, ...)
 ```
 
-### 41.9.7 DeviceConfig Flags
+### 41.10.7 DeviceConfig Flags
 
 The Credential Manager respects several `DeviceConfig` flags:
 
@@ -2206,7 +2389,7 @@ adb shell device_config get credential_manager enable_credential_manager
 adb shell device_config put credential_manager enable_credential_manager false
 ```
 
-### 41.9.8 Sequence of Key Log Messages
+### 41.10.8 Sequence of Key Log Messages
 
 When tracing a complete get-credential flow, look for these log messages in order:
 
