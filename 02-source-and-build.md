@@ -9,7 +9,8 @@ source, learn the three layers of the build system, and configure a product.
 Then define modules, produce images, and run the result on an emulator.
 
 Every path and code snippet in this chapter was verified against the AOSP
-`android17-release` branch. Where we quote source files, we give their
+`android17-qpr2-release` branch (`android-17.0.0_r2`, build `CP4A.261205.010`,
+SDK `37.2` / `CINNAMON_BUN_2`). Where we quote source files, we give their
 location relative to the tree root so you can read along on your own checkout.
 
 ---
@@ -27,7 +28,7 @@ requirements:
 | Disk space (with build) | 400 GB | 600 GB+ (SSD strongly preferred) |
 | RAM | 32 GB | 64 GB+ |
 | CPU | 4 cores | 16+ cores (build is highly parallel) |
-| OS | Ubuntu 22.04+ / macOS (Intel or Apple Silicon) | Ubuntu 24.04 LTS |
+| OS | Ubuntu 22.04+ (`x86_64` or `arm64`) / macOS (Intel or Apple Silicon) | Ubuntu 24.04 LTS |
 | File system | Case-sensitive (ext4 on Linux) | ext4 (Linux) or case-sensitive APFS volume (macOS) |
 
 The build system requires a case-sensitive file system. On Linux ext4 is
@@ -126,7 +127,7 @@ mkdir aosp && cd aosp
 
 # Initialize with a specific branch
 repo init -u https://android.googlesource.com/platform/manifest \
-  -b android17-release
+  -b android17-qpr2-release
 ```
 
 Key flags for `repo init`:
@@ -175,7 +176,7 @@ The current AOSP default manifest at
   <remote  name="aosp"
            fetch=".."
            review="https://android-review.googlesource.com/" />
-  <default revision="android17-release"
+  <default revision="android17-qpr2-release"
            remote="aosp"
            sync-j="4" />
 
@@ -193,6 +194,9 @@ The current AOSP default manifest at
   </project>
   <project path="build/blueprint" name="platform/build/blueprint"
            groups="pdk,tradefed" />
+  <project path="build/pesto" name="platform/build/pesto" groups="pdk" />
+  <project path="build/release" name="platform/build/release"
+           groups="pdk,tradefed,sysui-studio" />
   <project path="build/soong" name="platform/build/soong"
            groups="pdk,tradefed,sysui-studio" >
     <linkfile src="root.bp" dest="Android.bp" />
@@ -252,7 +256,7 @@ A manifest file is hierarchical. Understanding each element in detail:
 
 **The `<default>` element:**
 ```xml
-<default revision="android17-release"
+<default revision="android17-qpr2-release"
          remote="aosp"
          sync-j="4" />
 ```
@@ -331,7 +335,7 @@ can substantially reduce this with partial clones:
 ```bash
 # Partial clone: blobs are fetched on demand
 repo init -u https://android.googlesource.com/platform/manifest \
-  -b android17-release \
+  -b android17-qpr2-release \
   --partial-clone \
   --clone-filter=blob:limit=10M
 
@@ -347,7 +351,7 @@ Key flags for `repo sync`:
 | `--no-tags` | Skip fetching tags (saves time/space) |
 | `--optimized-fetch` | Only fetch projects that changed |
 | `--prune` | Remove stale branches |
-| `--fail-fast` | Stop syncing after the first error; by default repo keeps going, so the old `-f`/`--force-broken` flag is now the default behaviour and a no-op |
+| `--fail-fast` | Stop syncing after the first error; by default repo keeps going, so the old `-f`/`--force-broken` flag is now the default behavior and a no-op |
 
 ### 2.1.6 Partial Sync and Groups
 
@@ -357,7 +361,7 @@ You do not always need the entire tree. The manifest assigns projects to
 ```bash
 # Sync only PDK (Platform Development Kit) projects
 repo init -u https://android.googlesource.com/platform/manifest \
-  -b android17-release \
+  -b android17-qpr2-release \
   -g pdk
 
 repo sync -j16
@@ -441,7 +445,7 @@ aosp/
   Android.bp           <-- Symlink to build/soong/root.bp
   art/                 <-- Android Runtime (ART)
   bionic/              <-- C library, dynamic linker, libm
-  bootable/            <-- Recovery, bootloader libraries
+  bootable/            <-- Recovery, bootloader libraries, GBL EFI prebuilts
   build/               <-- Build system
     blueprint/         <-- Blueprint parser and framework
     make/              <-- Make-based build system (legacy + glue)
@@ -670,7 +674,7 @@ The `doc.go` file in `build/blueprint/` describes the framework:
 
 **Source:** `build/blueprint/doc.go`
 
-The core of Blueprint is `context.go` (~195 KB), which defines the
+The core of Blueprint is `context.go` (~210 KB), which defines the
 `Context` struct. This is the central state object. It orchestrates the entire
 build process through four phases:
 
@@ -691,7 +695,7 @@ build process through four phases:
 //    4. Write                           WriteBuildFile
 ```
 
-**Source:** `build/blueprint/context.go`, lines 117-131
+**Source:** `build/blueprint/context.go`, lines 138-152
 
 The four phases in detail:
 
@@ -738,7 +742,7 @@ Key directories under `build/blueprint/`:
 | `pathtools/` | File path utilities and glob matching |
 | `depset/` | Dependency set implementation (like Bazel depsets) |
 | `bpfmt/` | Blueprint file formatter |
-| `bpmodify/` | Programmatic Blueprint file modification tool |
+| `bpmodify/` | Programmatic Blueprint file modification tool (including JSON batch and `select` ops) |
 | `bootstrap/` | Self-bootstrapping logic |
 | `gobtools/` | Go binary tools for serialization |
 | `gotestmain/` | Test main generator |
@@ -796,7 +800,7 @@ func RegisterPostDepsMutators(ctx android.RegisterMutatorsContext) {
 }
 ```
 
-**Source:** `build/soong/apex/apex.go`, lines 66-71
+**Source:** `build/soong/apex/apex.go`, lines 68-74
 
 #### Blueprint Providers
 
@@ -825,7 +829,7 @@ if info, ok := android.OtherModuleProvider(ctx, dep, CcObjectInfoProvider); ok {
 
 Soong is Android's build system proper. It is built *on top of* Blueprint,
 registering Android-specific module types, mutators, and singletons. The
-`build/soong/` directory contains 59 subdirectories, organized by the type of
+`build/soong/` directory contains 60 subdirectories, organized by the type of
 module or build functionality they handle.
 
 From `build/soong/README.md`:
@@ -873,6 +877,8 @@ Key subdirectories of `build/soong/`:
 | `snapshot/` | Vendor snapshot management | `snapshot_base.go` |
 | `linkerconfig/` | Linker namespace configuration | `linkerconfig.go` |
 | `aconfig/` | Build flags (aconfig) integration | `aconfig_declarations.go`, `all_aconfig_declarations.go` |
+| `soong_api/` | Soong API compliance and metadata database | `soong_api.go` |
+| `test_suites/` | Test-suite packaging and Bonsai pruning | `test_suites.go` |
 | `bin/` | Shell scripts for `m`, `mm`, `mmm`, etc. | `m`, `mm`, `mmm` |
 | `kernel/` | Kernel-related build logic | `prebuilt_kernel_modules.go` |
 
@@ -908,7 +914,7 @@ type LinkerInfo struct {
 }
 ```
 
-**Source:** `build/soong/cc/cc.go`, lines 81-99
+**Source:** `build/soong/cc/cc.go`, lines 82-100
 
 The `cc/` directory contains over 30 Go files, each handling a different
 aspect of C/C++ compilation:
@@ -956,7 +962,7 @@ func registerJavaBuildComponents(ctx android.RegistrationContext) {
 }
 ```
 
-**Source:** `build/soong/java/java.go`, lines 50-70
+**Source:** `build/soong/java/java.go`, lines 49-70
 
 **Genrule modules** (`build/soong/genrule/genrule.go`):
 
@@ -974,7 +980,7 @@ func RegisterGenruleBuildComponents(ctx android.RegistrationContext) {
 }
 ```
 
-**Source:** `build/soong/genrule/genrule.go`, lines 15-68
+**Source:** `build/soong/genrule/genrule.go`, lines 15-95
 
 The `genrule` module type is particularly useful for code generation, protocol
 buffer compilation, and AIDL interface generation. It also fits any other case
@@ -1269,10 +1275,12 @@ function set_global_paths()
 }
 ```
 
-**Source:** `build/make/envsetup.sh`, lines 265-321
+**Source:** `build/make/envsetup.sh`, lines 270-326
 
 This adds build tools, Bazel binaries, emulator prebuilts, and device tree
-compiler (dtc) to `PATH`.
+compiler (dtc) to `PATH`. The `get_host_prebuilt_prefix` helper
+(`build/make/envsetup.sh:137-152`) detects `linux-arm64` on Linux `aarch64`
+hosts alongside `linux-x86` and `darwin-x86`.
 
 4. **Sources vendor setup scripts** via `source_vendorsetup()`:
 
@@ -1307,7 +1315,7 @@ function source_vendorsetup() {
 }
 ```
 
-**Source:** `build/make/envsetup.sh`, lines 1067-1113
+**Source:** `build/make/envsetup.sh`, lines 1068-1114
 
 This discovers and executes `vendorsetup.sh` files under `device/`, `vendor/`,
 and `product/` directories. The current implementation does a single
@@ -1371,7 +1379,7 @@ function make()
 }
 ```
 
-**Source:** `build/make/envsetup.sh`, lines 1016-1036
+**Source:** `build/make/envsetup.sh`, lines 1021-1041
 
 This means that typing `make` in an AOSP tree actually invokes `soong_ui.bash
 --make-mode`, not GNU Make directly.
@@ -1423,7 +1431,7 @@ function lunch()
 }
 ```
 
-**Source:** `build/make/envsetup.sh`, lines 535-581
+**Source:** `build/make/envsetup.sh`, lines 540-586
 
 The `_lunch_meat` function does the heavy lifting:
 
@@ -1458,7 +1466,7 @@ function _lunch_meat()
 }
 ```
 
-**Source:** `build/make/envsetup.sh`, lines 449-493
+**Source:** `build/make/envsetup.sh`, lines 454-498
 
 This function:
 
@@ -1529,10 +1537,22 @@ ifneq (,$(findstring x86_64,$(UNAME)))
   HOST_ARCH := x86_64
   HOST_2ND_ARCH := x86
   HOST_IS_64_BIT := true
+else ifneq (,$(findstring Darwin arm64,$(UNAME)))
+  # Pretend Darwin arm64 is x86_64 for now
+  HOST_ARCH := x86_64
+  HOST_IS_64_BIT := true
+else ifneq (,$(findstring Linux aarch64,$(UNAME)))
+  HOST_ARCH := arm64
+  HOST_2ND_ARCH :=
+  HOST_IS_64_BIT := true
 endif
 ```
 
-**Source:** `build/make/core/envsetup.mk`, lines 122-183
+**Source:** `build/make/core/envsetup.mk`, lines 122-160
+
+On `Linux aarch64` hosts, `envsetup.mk` sets `HOST_ARCH := arm64` and skips
+Windows `HOST_CROSS_OS` cross-builds (`lines 164-166`). Section 2.10.9 covers
+the native `linux-arm64` host toolchains and musl configuration in detail.
 
 And defines the partition output directories:
 
@@ -1546,7 +1566,7 @@ TARGET_COPY_OUT_SYSTEM_EXT := $(_system_ext_path_placeholder)
 TARGET_COPY_OUT_ODM := $(_odm_path_placeholder)
 ```
 
-**Source:** `build/make/core/envsetup.mk`, lines 254-289
+**Source:** `build/make/core/envsetup.mk`, lines 270-305
 
 `config.mk` is the top-level configuration include. It starts with a guard
 that prevents direct invocation:
@@ -1675,7 +1695,7 @@ PRODUCT_OUT := $(TARGET_PRODUCT_OUT_ROOT)/$(TARGET_DEVICE)
 include $(BUILD_SYSTEM)/board_config.mk
 ```
 
-**Source:** `build/make/core/envsetup.mk`, lines 349-368
+**Source:** `build/make/core/envsetup.mk`, lines 366-384
 
 This is where `PRODUCT_OUT` -- the directory where all build outputs for the
 target device go -- is computed. For `aosp_arm64`, this resolves to
@@ -1696,7 +1716,7 @@ tapas Camera arm64 eng
 tapas Camera Gallery arm64 userdebug
 ```
 
-The `tapas` function (`build/make/envsetup.sh`, lines 674-743) configures an
+The `tapas` function (`build/make/envsetup.sh`, lines 679-748) configures an
 unbundled app build. It sets `TARGET_BUILD_APPS` to the specified app names.
 This tells the build system to build only those apps (and their dependencies)
 and not the entire platform.
@@ -1711,7 +1731,7 @@ banchan com.android.wifi arm64 eng
 banchan com.android.wifi com.android.bt arm64 userdebug
 ```
 
-The `banchan` function (`build/make/envsetup.sh`, lines 747-807) is similar
+The `banchan` function (`build/make/envsetup.sh`, lines 752-812) is similar
 to `tapas` but specialized for APEX modules. It uses `module_arm64` (or the
 appropriate architecture variant) as the product, since APEXes are largely
 device-independent.
@@ -1740,7 +1760,7 @@ function leftovers()
 }
 ```
 
-**Source:** `build/make/envsetup.sh`, lines 583-638
+**Source:** `build/make/envsetup.sh`, lines 588-643
 
 When you run `lunch`, it saves your selection to `out/.leftovers`. The next
 time you source `envsetup.sh`, you can either:
@@ -1788,6 +1808,7 @@ AOSP defines dozens of module types. The most commonly used are:
 | `cc_defaults` | Shared defaults for cc modules |
 | `cc_prebuilt_binary` | Prebuilt native binary |
 | `cc_prebuilt_library_shared` | Prebuilt shared library |
+| `cc_library_bundle` | Composite platform library bundle for ZAPTS (Android 17 QPR2) |
 
 **Java/Kotlin Module Types (defined in `build/soong/java/`):**
 
@@ -1817,6 +1838,9 @@ AOSP defines dozens of module types. The most commonly used are:
 | `bpf` | `build/soong/bpf/` | BPF program |
 | `cipd_package` | `build/soong/android/cipd/` | Fetch and install a CIPD package version (Android 17) |
 | `android_filesystem_prebuilt` | `build/soong/filesystem/` | Wrap a prebuilt partition image as a filesystem module (Android 17) |
+| `prebuilt_esp_file` | `build/soong/etc/` | Stage a prebuilt file into the `android_esp` partition (Android 17 QPR2) |
+| `ota_recovery_ramdisk_image` / `ota_recovery_container` | `build/soong/filesystem/` | Build isolated OTA recovery ramdisk and container images (Android 17 QPR2) |
+| `test_ownership` / `test_ownership_defaults` | `build/soong/android/` | Declare test-module and class-level ownership metadata (Android 17 QPR2) |
 
 Two of these module types are new in Android 17. `cipd_package` installs a
 specific version of a CIPD (Chrome Infrastructure Package Deployment) package
@@ -1835,12 +1859,46 @@ partition image (erofs or ext4) as a first-class filesystem module. The build
 unpacks the image. It does not assemble it from staged files:
 
 ```go
-func RegisterPrebuiltFilesystemComponents(ctx android.RegistrationContext) {
-    ctx.RegisterModuleType("android_filesystem_prebuilt", PrebuiltFilesystemFactory)
-}
+ctx.RegisterModuleType("android_filesystem_prebuilt", PrebuiltFilesystemFactory)
 ```
 
-**Source:** `build/soong/filesystem/prebuilt.go`, lines 27-28
+**Source:** `build/soong/filesystem/filesystem.go`, line 57 (implemented in `build/soong/filesystem/prebuilt.go`)
+
+Android 17 QPR2 adds several more Soong module types and language properties:
+
+- **`cc_library_bundle` (`build/soong/cc/library.go:249, 315-360, 558-561`)**:
+    Aggregates multiple native shared libraries into one composite platform library
+    for Zygote-Aware Page Table Sharing (ZAPTS). Bundles collect `bundled_libs`
+    and transitive dependencies of `root_modules`, minus `exclude_root_modules`,
+    `exclude_bundled_libs`, and `exclude_apex_deps` (tested in
+    `build/soong/cc/bundle_test.go`). For example, `libzygote_bundle`
+    (`frameworks/native/libs/zygotebundle/Android.bp:114-180`) merges libraries
+    rooted at `app_process`, `JNI_LIBRARIES`, and `PUBLIC_LIBRARIES`. ZAPTS is
+    gated off by default behind `RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING`
+    (`true` only in `trunk_staging`).
+
+- **`prebuilt_esp_file`, `vfat`, and `android_esp` (`build/soong/etc/prebuilt_etc.go:98, 849-857`;
+    `build/soong/filesystem/filesystem.go:542-586, 723-730, 2225`;
+    `build/soong/fsgen/filesystem_creator.go:1102-1114`)**: `prebuilt_esp_file`
+    stages prebuilt EFI System Partition files such as Generic Bootloader binaries
+    (`bootable/prebuilts/Android.bp:22-56`). Soong's filesystem builder adds
+    `vfat`, `vfat:12`, `vfat:16`, and `vfat:32` image generation via `mtools`.
+    `fsgen` and `android_device` wire the `android_esp` partition
+    (`android_esp.img`) with AVB disabled because the bootloader runs AVB.
+
+- **`ota_recovery_ramdisk` and `ota_recovery_container` (`build/soong/filesystem/ota_recovery.go:26-33`;
+    `build/soong/fsgen/ota_recovery.go:37-47, 341-372`;
+    `build/soong/scripts/gen_build_prop.py:621`)**: Devices can build a slim OTA
+    recovery ramdisk separate from the standard recovery image. Soong adds an
+    `ota_recovery_ramdisk` image variant across CC (`ota_recovery_ramdisk_available`),
+    Rust, shell modules, and build properties, plus `ota_recovery_ramdisk_image`
+    and `ota_recovery_container` packaging.
+
+- **Python static type-checking (`enable_mypy`) (`build/soong/python/python.go:103-106, 261-263, 445-515, 583-585`)**:
+    Python modules can opt into build-time static type-checking by setting
+    `enable_mypy: true`. Soong runs the host `mypy` tool (backed by
+    `external/python/mypy`, `external/python/mypy-extensions`, and
+    `external/python/pathspec`) and attaches `mypy.stamp` as a validation output.
 
 You can generate a complete, current list of module types and their properties
 by running:
@@ -1920,16 +1978,21 @@ The `genrule` module type runs arbitrary commands to generate source files:
 
 ```
 genrule {
-    name: "statslog-settings-java-gen",
+    name: "statslog_resolv.h",
     tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen) --java $(out) --module settings" +
-        " --javaPackage com.android.settings.core.instrumentation" +
-        " --javaClass SettingsStatsLog",
-    out: ["com/android/settings/core/instrumentation/SettingsStatsLog.java"],
+    cmd: "$(location stats-log-api-gen) --header $(genDir)/statslog_resolv.h --module resolv" +
+        " --namespace android,net,stats --minApiLevel 31",
+    out: [
+        "statslog_resolv.h",
+    ],
 }
 ```
 
-**Source:** `packages/apps/Settings/Android.bp`, lines 24-30
+**Source:** `packages/modules/DnsResolver/Android.bp`, lines 392-400
+
+(Java modules can also use the specialized `java_stats_log_library` module type
+instead of a raw `genrule`, as Settings does in
+`packages/apps/Settings/Android.bp:24-31`.)
 
 Key genrule properties:
 
@@ -2074,7 +2137,7 @@ android_library {
 }
 ```
 
-**Source:** `packages/apps/Settings/Android.bp`, lines 47-100+
+**Source:** `packages/apps/Settings/Android.bp`, lines 40-95+
 
 Key observations:
 
@@ -2565,6 +2628,16 @@ The key images in `out/target/product/<device>/`:
 | `recovery.img` | Recovery mode image |
 | `vbmeta.img` | Android Verified Boot metadata |
 | `dtbo.img` | Device tree blob overlays |
+| `android_esp.img` | EFI System Partition image (`vfat`, e.g., Generic Bootloader EFI binaries) |
+| `ota_recovery.img` | Standalone OTA recovery container image (when configured) |
+
+On `x86_64` targets that set `MICROCODE_UPDATE_ENABLED := true` and list CPU
+blobs in `BOARD_MICROCODE_BLOBS`, `build/make/core/Makefile:1703-1734` packs
+Intel blobs (from `external/intel-linux-microcode-data-files`) into an
+uncompressed `microcode.cpio` archive. Make prepends that archive to
+`vendor_ramdisk.img` (`INTERNAL_VENDOR_RAMDISK_TARGET`) and the vendor-boot
+recovery-media ramdisk (`INTERNAL_VENDOR_RAMDISK_RECOVERY_MEDIA_TARGET`,
+lines 3240-3290) for early boot loading.
 
 ### 2.5.5 The Soong Intermediates Directory
 
@@ -2647,20 +2720,20 @@ Default executor selection in `build/soong/ui/build/config.go`:
 
 ```go
 // Which builder are we using?
-type ninjaCommandType int
+type NinjaCommandType int
 
 const (
-    _ = iota
+    _ NinjaCommandType = iota
     NINJA_NINJA
     NINJA_N2
     NINJA_SISO
     NINJA_NINJAGO
 )
 
-var NINJA_DEFAULT ninjaCommandType = NINJA_SISO
+var NINJA_DEFAULT NinjaCommandType = NINJA_SISO
 ```
 
-**Source:** `build/soong/ui/build/config.go`, lines 61-72
+**Source:** `build/soong/ui/build/config.go`, lines 59-70
 
 `soong_ui` picks the executor from the `SOONG_NINJA` environment variable,
 falling back to `NINJA_DEFAULT` (Siso) when it is unset:
@@ -2680,17 +2753,17 @@ default:
 }
 ```
 
-**Source:** `build/soong/ui/build/config.go`, lines 328-339
+**Source:** `build/soong/ui/build/config.go`, lines 377-393
 
 So `SOONG_NINJA=ninja m` opts back into classic Ninja, and an unset
-`SOONG_NINJA` now means Siso. (On the older macOS versions used by some CI
-builders, `soong_ui` still falls back to Ninja.)
+`SOONG_NINJA` now means Siso. (On macOS, `soong_ui` currently forces Ninja
+when Siso is selected.)
 
 The Siso binary itself is checked in as a prebuilt under `prebuilts/siso/`
 (one binary per host: `prebuilts/siso/linux-x86/siso`,
 `prebuilts/siso/linux-arm64/siso`, `prebuilts/siso/darwin-x86/siso`), pinned by
 CIPD version in `prebuilts/siso/siso.versions`. `soong_ui` resolves the binary
-through `configImpl.SisoBin()`:
+through `configImpl.SisoBin()` (and `SisoTapBin()` for `siso-tap`):
 
 ```go
 func (c *configImpl) SisoBin() string {
@@ -2699,24 +2772,55 @@ func (c *configImpl) SisoBin() string {
 }
 ```
 
-**Source:** `build/soong/ui/build/config.go`, lines 2061-2064
+**Source:** `build/soong/ui/build/config.go`, lines 2366-2373
 
 When it runs Siso, `soong_ui` points it at a Starlark configuration tree that
 describes how each Ninja rule should be handled for remote execution. The
 canonical config lives in `build/soong/siso_config/` (`main.star`, plus
-language-specific `clang.star`, `java.star`, and `rust.star`):
+language-specific `clang.star`, `java.star`, and `rust.star`).
 
-> "This directory tells Siso how to handle RBE for the various Ninja rules.
-> It provides the configuration needed for supported projects in AOSP to use
-> RBE, either via `rewrapper` or using Siso's native RBE support."
+Android 17 QPR2 shifts RBE fully onto Siso's native REAPI path and adds new
+remote-execution controls in `build/soong/ui/build/`:
 
-**Source:** `build/soong/siso_config/README.md`, lines 1-5
+- **Removal of `rewrapper` rule wrapping**: Soong removed `rewrapper` command
+    wrapping from its rule generators (`cc/builder.go`, `java/builder.go`,
+    `java/dex.go`, `java/kotlin.go`, `rust/builder.go`, `apex/builder.go`, and
+    `android/package_ctx.go`). Both `soong_ui` (`ui/build/config.go:516-519`)
+    and `build/make/rbesetup.sh` now default `USE_REWRAPPER=false` under Siso,
+    leaving `UseRewrapper()` and `siso_config/main.star:30-37` only for legacy
+    compatibility when explicitly set.
+
+- **`USE_RBEPROXY` (`ui/build/config.go:532-554, 2001-2010`)**: Defaults to
+    `true` when `USE_RBE=true`, routing native REAPI traffic through `rbeproxy`.
+    Setting `USE_RBEPROXY=false` connects Siso directly to REAPI and forces
+    `USE_REWRAPPER=false` and `SOONG_SISO_NETWORK=true` (macOS still forces
+    `USE_RBEPROXY=true`).
+
+- **`SOONG_BOOTSTRAP_WITH_RBE` (`ui/build/config.go:1103-1105`;
+    `ui/build/soong.go:811`)**: Allows the Soong bootstrap phase to use RBE
+    whenever `USE_RBE=true`, unless explicitly disabled with
+    `SOONG_BOOTSTRAP_WITH_RBE=false`.
+
+- **`SOONG_SISO_RACING` and `RELEASE_SISO_RACING` (`ui/build/config.go:1341-1343`;
+    `ui/build/dumpvars.go:388`; `build/release/flag_declarations/RELEASE_SISO_RACING.textproto`)**:
+    Enables Siso racing mode, which races remote execution against local
+    execution. `EnableSisoRacing()` currently checks only
+    `!c.Environment().IsFalse("SOONG_SISO_RACING")` and does not read
+    `RELEASE_SISO_RACING` yet. `RELEASE_SISO_RACING` is declared (`false` by
+    default, `true` in `trunk_staging`) and dumped in `dumpvars.go`.
+
+- **`SOONG_TWO_PHASE_CACHING` (`ui/build/config.go:1091-1102, 1355-1361, 2371-2373`)**:
+    Enables two-phase caching on native REAPI builds and disables incremental
+    Soong analysis (`cmd/soong_ui/main.go:746-766`). `EnableGenerateTwoPhaseCaching()`
+    requires `SOONG_GEN_TWO_PHASE_CACHING=true`, `SOONG_TWO_PHASE_CACHING=true`,
+    and native REAPI. When enabled, `ui/build/ninja.go:307-313` and
+    `ui/build/soong.go:844-851` default `SISO_TAP_COMMAND` to `SisoTapBin()`
+    (currently checked in only at `prebuilts/siso/linux-x86/siso-tap`).
 
 The practical upshot for everyday builds is that `m` behaves the same as
 before. The executor is an implementation detail. A local Siso build can
 transparently reuse cached actions. It can also fan work out to a remote backend
-when one is configured. The old Ninja path required the separate `rbesetup.sh`
-ceremony for this. Siso does not.
+when one is configured.
 
 Build-executor selection flow in `soong_ui`:
 
@@ -2768,9 +2872,27 @@ recognizes the kernel's "Read-only file system" message and prints a hint
 
 The first two are wired through `BoardConfig`/`dumpvars` into
 `SetSrcDirIsRO()` and `SetSrcDirRWAllowlist()`
-(`build/soong/ui/build/config.go`, lines 807-808). A device that genuinely
+(`build/soong/ui/build/config.go`, lines 967-968). A device that genuinely
 needs to write into the tree during config can therefore opt out. The cost is
 that the guarantee of a clean checkout is lost.
+
+Android 17 QPR2 also expands **per-action sandboxing** via
+`SOONG_ACTION_SANDBOXING` (`build/soong/ui/build/config.go:2539-2546`,
+`build/soong/ui/build/ninja.go:216-269`, `build/soong/siso_config/main.star:74-90`).
+Two backends are supported: `nsjail` (works with Ninja and Siso) and
+experimental `landlock` (Siso only). Individual build rules now run sandboxed
+unless they explicitly set `SandboxDisabled: true`.
+
+QPR2 extends `nsjail` action sandboxing across `javac`, `turbine`, `kotlinc`,
+`ksp`, and `kaptStubs` (`build/soong/java/builder.go`, `java/kotlin.go`), plus
+`droidstubs` (`java/droidstubs.go`) and `rust_protobuf` (`rust/protobuf.go`).
+Sandboxing also covers SBOM and notice generation (`android/sbom.go`,
+`compliance/notice.go`), plus `target-files`, OTA, and super image packaging
+(`filesystem/android_device.go`). Remaining exceptions such as incremental
+`javac-inc`, `kotlin-incremental`, and partial-compile/incremental D8/R8 rules
+(`d8Inc`, `d8Incr8`, `d8r8`, `d8r8-partialcompileclean` in `java/dex.go`) still
+set `SandboxDisabled: true`. Standard `d8` and `r8` rules do not disable
+sandboxing.
 
 ---
 
@@ -3109,47 +3231,73 @@ lunch aosp_arm64 trunk_staging eng
 ```
 
 The available release configs are the `*.textproto` files under
-`build/release/release_configs/`. On `android17-release` these include
+`build/release/release_configs/`. On `android17-qpr2-release` these include
 `trunk_staging`, `eng`, `userdebug`, `user`, and the dated
-`mainline_2026_01`...`mainline_2026_04` mainline configs. They also include the
-per-quarter device configs (`ap2a`, `ap3a`, `ap4a`, `bp1a`...`bp4a`, `cp1a`,
-`cp2a`). Each
-config is small -- it names the aconfig value sets it pulls in and its config
-type:
+`mainline_2026_01`...`mainline_2026_09` mainline configs. They also include the
+per-quarter device configs (`ap2a`...`ap4a`, `bp1a`...`bp4a`, `cp1a`...`cp4a`).
+In QPR2, `cp3a.textproto` inherits `mainline_2026_07` and `cp2a`, while
+`cp4a.textproto` inherits `mainline_2026_09` and `cp3a`. Each config is small
+-- it names its inherited configs, its aconfig value sets, and its config type:
 
 ```
-name: "trunk_staging"
-aconfig_value_sets: "aconfig_value_set-platform_build_release-trunk_staging"
-release_config_type: RELEASE_CONFIG
+name: "cp4a"
+inherits: "mainline_2026_09"
+inherits: "cp3a"
+aconfig_value_sets: "aconfig_value_set-platform_build_release-cp4a"
 ```
 
-**Source:** `build/release/release_configs/trunk_staging.textproto`
+**Source:** `build/release/release_configs/cp4a.textproto`
 
 Release-scoped build flags are declared and given values under
 `build/release/`. For example, the platform version itself is now a release
-flag, not a hard-coded Make variable. On `trunk_staging` it resolves
-to API level 37, codename `Baklava`:
+flag, not a hard-coded Make variable. On `cp4a` (which `aosp_current` aliases),
+the release locks API level `37` (inherited from `cp2a`) and full SDK version
+`37.2` (`Build.VERSION_CODES_FULL.CINNAMON_BUN_2 = 3700002` in
+`frameworks/base/core/java/android/os/Build.java:1540-1541`). It also sets SDK
+Extension `24`, security patch `2026-12-05`, and codename `REL` (build ID
+`CP4A.261205.010` in `build/make/core/build_id.mk:21`). On `trunk_staging`,
+`RELEASE_PLATFORM_SDK_VERSION` is `"37"`, `RELEASE_PLATFORM_SDK_VERSION_FULL`
+is `"37.2"`, and `RELEASE_PLATFORM_VERSION_CODENAME` is `"DEV"`:
 
 ```
-name:  "RELEASE_PLATFORM_SDK_VERSION"
-value:  {
-  string_value:  "37"
+name: "RELEASE_PLATFORM_SDK_VERSION_FULL"
+value: {
+  string_value: "37.2"
 }
 ```
 
-**Source:** `build/release/flag_values/trunk_staging/RELEASE_PLATFORM_SDK_VERSION.textproto`
+**Source:** `build/release/flag_values/cp4a/RELEASE_PLATFORM_SDK_VERSION_FULL.textproto`
 
 The directory layout under `build/release/` separates declarations from
 values:
 
 | Path | Purpose |
 |------|---------|
-| `release_configs/*.textproto` | One file per release config (which value sets + type) |
+| `release_configs/*.textproto` | One file per release config (inheritance, value sets, type) |
 | `flag_declarations/` | `RELEASE_*` build-flag declarations (name, type, default) |
 | `flag_values/<release>/` | Per-release overrides of those flags |
 | `aconfig/` | aconfig value sets wired into release configs |
 | `build_config/*.scl` | Starlark build-config snapshots (e.g. finalized API levels) |
-| `release_config_map.textproto` | Declares release-config aliases (e.g. `aosp_current` -> `cp2a`) and the default aconfig containers for this directory |
+| `release_config_map.textproto` | Declares release-config aliases (`aosp_current` -> `cp4a`) and default aconfig containers |
+
+Key toolchain, runtime, and packaging flags at `android17-qpr2-release`
+illustrate how features graduate across release configs:
+
+| Flag | `cp4a` (`aosp_current`) | `trunk_staging` | Purpose & Source |
+|------|-------------------------|-----------------|------------------|
+| `RELEASE_BUILD_WITH_JDK_25` | `true` | `true` | Selects `prebuilts/jdk/jdk25` (`build/soong/ui/build/config.go:872-875`) |
+| `RELEASE_USE_DEX_V41` | `true` | `true` | Emits DEX container format v41 (`build/soong/android/config.go:2678-2680`) |
+| `RELEASE_D8_RELEASE_MODE_BY_DEFAULT` | `true` | `true` | Passes `--release` to D8 for non-test targets (`build/soong/java/dex.go:576-578`) |
+| `RELEASE_BUILD_CLANG_VERSION` | `clang-r596125` | `clang-r596125` | Selects the platform Clang toolchain version |
+| `RELEASE_UPROBESTATS_LIBBPF` | `true` | `true` | Switches UprobeStats to the `libbpf-rs` loader |
+| `RELEASE_AVF_VM_PROFILES` | `true` (via `cp3a`) | `true` | Enables AVF `vm_profiles.json` support |
+| `RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING` | `false` | `true` | Enables ZAPTS `cc_library_bundle` bundling (`flag_declarations/`) |
+| `RELEASE_SISO_RACING` | `false` | `true` | Declares Siso racing mode (`dumpvars.go:388`; `EnableSisoRacing()` reads only `SOONG_SISO_RACING` so far) |
+| `RELEASE_ART_ENABLE_BUILD_TIME_DEXOPT` | `false` | `true` | Enables centralized image-level build-time dexopt |
+| `RELEASE_FILES_MODULE` | `false` (scaffolded) | `false` | Enables `com.android.files` APEX instead of `DocumentsUI` |
+| `RELEASE_GRAPHICS_MODULE` | `false` (scaffolded) | `false` | Enables `com.android.graphics` APEX |
+| `RELEASE_LIBCORE_TARGET_JAVA_25` | `false` (scaffolded) | `false` | Targets Java 25 in `libcore` (defaults to Java 21) |
+| `RELEASE_R8_OPTIMIZE_BY_DEFAULT` | `false` (scaffolded) | `false` | Enables more aggressive R8 app optimization by default |
 
 The release configuration is parsed by a dedicated Go tool,
 `release_config`, which `soong_ui.bash` bootstraps alongside `soong_ui`:
@@ -3183,10 +3331,10 @@ holds `trunk_staging`, the `eng`/`user`/`userdebug` build variants, the dated
 
 The word `CANARY` does appear in two unrelated places. One
 is a preview codename mapped to API level 10000 in
-`build/soong/android/api_levels.go`. The other is the `cp2a` release config's
-`RELEASE_PLATFORM_VERSION_KNOWN_CODENAMES` value list (the `trunk_staging`
-list ends at `Baklava` and does not include it). Neither is a release config
-you can pass to `lunch`.
+`build/soong/android/api_levels.go:506`. The other is the `cp2a` and `cp4a`
+release configs' `RELEASE_PLATFORM_VERSION_KNOWN_CODENAMES` value list (the
+`trunk_staging` list ends at `Baklava,CinnamonBun,DEV` and omits `CANARY`).
+Neither is a release config you can pass to `lunch`.
 
 For source builds the working trunk config
 remains `trunk_staging`. The Canary channel is how prebuilt rolling images reach
@@ -3480,7 +3628,7 @@ func registerApexBuildComponents(ctx android.RegistrationContext) {
 }
 ```
 
-**Source:** `build/soong/apex/apex.go`, lines 45-60
+**Source:** `build/soong/apex/apex.go`, lines 47-62
 
 The `apexBundleProperties` struct defines all the properties an APEX module can
 declare:
@@ -3503,9 +3651,6 @@ type apexBundleProperties struct {
 
     Multilib apexMultilibProperties
 
-    // List of runtime resource overlays (RROs)
-    Rros []string
-
     // List of bootclasspath fragments
     Bootclasspath_fragments proptools.Configurable[[]string]
 
@@ -3524,10 +3669,13 @@ type apexBundleProperties struct {
 }
 ```
 
-**Source:** `build/soong/apex/apex.go`, lines 72-120
+**Source:** `build/soong/apex/apex.go`, lines 76-116
 
-The full `apexBundleProperties` struct also includes properties for controlling
-the APEX update behavior:
+Runtime resource overlays (`Rros proptools.Configurable[[]string]`) are declared
+in `overridableProperties` (`build/soong/apex/apex.go:402-413`) rather than
+`apexBundleProperties`, so `override_apex` modules can override them. The full
+`apexBundleProperties` struct also includes properties for controlling the APEX
+update behavior:
 
 ```go
 // Whether this APEX is considered updatable or not. When set to true,
@@ -3550,7 +3698,7 @@ Installable *bool
 Payload_fs_type *string
 ```
 
-**Source:** `build/soong/apex/apex.go`, lines 125-147
+**Source:** `build/soong/apex/apex.go`, lines 123-145
 
 The `ApexNativeDependencies` struct defines what goes inside the APEX:
 
@@ -3579,11 +3727,17 @@ type ApexNativeDependencies struct {
 }
 ```
 
-**Source:** `build/soong/apex/apex.go`, lines 188-209
+**Source:** `build/soong/apex/apex.go`, lines 205-228
 
 Note the use of `proptools.Configurable[[]string]`. This type supports the
 newer select statement conditional mechanism. The list of dependencies can
 then vary based on the build configuration.
+
+To preserve APEX namespace isolation when Zygote-Aware Page Table Sharing
+(ZAPTS) is enabled, `build/soong/apex/apex.go:1800-1809` disables APEX symlink
+optimization whenever `RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING` is true. That
+prevents an APEX from symlinking to a platform library that redirects into a
+composite `cc_library_bundle`.
 
 ### 2.7.5 Declaring an APEX Module
 
@@ -3678,8 +3832,15 @@ depending on the build variant:
 | `com.android.sdkext` | SDK extensions |
 | `com.android.tethering` | Tethering and connectivity |
 | `com.android.wifi` | Wi-Fi stack |
-| `com.android.neuralnetworks` | Neural Networks HAL |
+| `com.android.neuralnetworks` | Neural Networks / OnDeviceIntelligence |
 | `com.android.virt` | Virtualization framework |
+
+Android 17 QPR2 also scaffolds two new Mainline APEXes behind off-by-default
+release flags. `com.android.files` (`packages/modules/Files`) sits behind
+`RELEASE_FILES_MODULE` and is mutually exclusive with `DocumentsUI`
+(`build/make/target/product/base_system.mk:416`; `handheld_system.mk:96-101`).
+`com.android.graphics` (`packages/modules/Graphics`) sits behind
+`RELEASE_GRAPHICS_MODULE`.
 
 ---
 
@@ -3764,17 +3925,21 @@ Bazel build files.
 
 ### 2.8.5 Build Performance with RBE
 
-AOSP already supports RBE for some build actions through Soong's `remoteexec`
-package (`build/soong/remoteexec/`). To enable RBE:
+AOSP supports RBE through Siso's native REAPI integration (Section 2.5.7) and
+Soong's `remoteexec` package (`build/soong/remoteexec/`). `build/make/rbesetup.sh`
+now exports `USE_RBE="true"` and `USE_REWRAPPER="false"` so Siso drives remote
+execution directly without legacy `rewrapper` rule wrapping:
 
 ```bash
-# Source the RBE setup script
+# Source the RBE setup script (sets USE_RBE=true, USE_REWRAPPER=false)
 source build/make/rbesetup.sh
 
-# Set RBE-specific environment variables
-export USE_RBE=1
+# Required endpoint and credential variables
+export RBE_instance=...
 export RBE_service=...  # Your RBE endpoint (the key is case-sensitive)
-export RBE_DIR=...      # RBE client directory
+export RBE_metrics_project=...
+export RBE_credentials_helper=...
+export RBE_credentials_helper_args=...
 
 # Build with RBE
 m -j200  # Higher parallelism since work is distributed
@@ -3824,9 +3989,11 @@ remote execution.
 ### 2.8.7 Remote Build Execution (RBE)
 
 One of Bazel's key advantages is support for Remote Build Execution (RBE).
-AOSP already supports RBE for some build actions through Soong's `remoteexec`
-package (`build/soong/remoteexec/`). The `build/make/rbesetup.sh` script
-helps configure RBE credentials and endpoints.
+AOSP supports RBE through Siso's native REAPI engine (controlled by
+`USE_RBEPROXY`, `SOONG_SISO_RACING`, `SOONG_TWO_PHASE_CACHING`, and
+`SOONG_BOOTSTRAP_WITH_RBE`; see Section 2.5.7) and `build/soong/remoteexec/`.
+`build/make/rbesetup.sh` configures RBE variables and credentials with
+`USE_REWRAPPER="false"`.
 
 RBE works by:
 
@@ -4204,20 +4371,21 @@ component of your lunch combo — for
 out/soong/soong.<TARGET_PRODUCT>.variables
 ```
 
-The path is constructed in `build/make/core/config.mk:1317`:
+The path is constructed in `build/make/core/config.mk:1352`:
 
 ```makefile
 SOONG_VARIABLES := $(SOONG_OUT_DIR)/soong.$(TARGET_PRODUCT)$(COVERAGE_SUFFIX).variables
 ```
 
 For the `aosp_cf_x86_64_phone` lunch combo above, the file is
-`out/soong/soong.aosp_cf_x86_64_phone.variables`. A typical payload looks like:
+`out/soong/soong.aosp_cf_x86_64_phone.variables`. A typical payload on
+`trunk_staging` looks like:
 
 ```json
 {
     "Platform_sdk_version": 37,
-    "Platform_sdk_codename": "Baklava",
-    "Platform_version_active_codenames": ["Baklava"],
+    "Platform_sdk_codename": "DEV",
+    "Platform_version_active_codenames": ["DEV"],
     "DeviceName": "generic_arm64",
     "DeviceArch": "arm64",
     "DeviceArchVariant": "armv8-a",
@@ -4301,6 +4469,26 @@ cc_library {
 
 This mechanism allows the same source tree to produce different builds
 depending on the release configuration, without requiring separate branches.
+
+Android 17 QPR2 extends the aconfig toolchain in `build/soong/aconfig/` and
+`build/make/tools/aconfig/` with two major additions:
+
+- **Storage format `v4` and `int64` flags**: `aconfig` adds `v4` storage
+    parsing behind `RELEASE_ACONFIG_PARSE_V4` (enabled in `trunk_staging`). It
+    also adds `int64` flag storage and codegen, gated off by default behind
+    `RELEASE_ACONFIG_ENABLE_INT_FLAG`
+    (`build/make/tools/aconfig/aconfig/Android.bp:35-44`;
+    `src/storage/flag_table.rs:101-106`).
+
+- **Flag grouping**: `aconfig_declarations` gains a `group_declarations`
+    property (`build/soong/aconfig/aconfig_declarations.go:189`) to link
+    `PURPOSE_FLAG_GROUP` group flags with member flags. Consolidated cache
+    dumps now run `aconfig dump-cache --dedup --verify-groups`
+    (`build/soong/aconfig/init.go:71-76`), while runtime group overrides are
+    gated by `enable_aconfig_flag_grouping`. A separate flag
+    `RELEASE_ACONFIG_CPP_LAZY_INIT` is declared (`bool_value: false`) in
+    `build/release/flag_declarations/RELEASE_ACONFIG_CPP_LAZY_INIT.textproto`,
+    though its C++ lazy-init codegen wiring is not active in QPR2.
 
 ### 2.10.4 Build System Metrics
 
@@ -4405,12 +4593,15 @@ A single `cc_library` can thus expand into dozens of variants, each producing
 its own binary. The mutator system handles this expansion systematically:
 
 1. **Architecture mutator:** Creates one variant per target architecture
-   (arm64, x86_64, etc.) plus host variants.
+    (arm64, x86_64, etc.) plus host variants (such as `linux_glibc_x86_64` and
+    `linux_musl_arm64`).
 2. **Link type mutator:** Creates shared and static library variants.
 3. **APEX mutator:** Creates one variant per APEX the library appears in,
-   plus a platform variant.
+    plus a platform variant.
 4. **Sanitizer mutator:** Creates variants for ASan, TSan, HWSan, etc.
-5. **Image mutator:** Creates variants for different partition images.
+5. **Image mutator:** Creates variants for different partition images
+    (including `vendor`, `recovery`, and Android 17 QPR2's
+    `ota_recovery_ramdisk`).
 
 This is why the `out/soong/.intermediates/` directory is so large -- it
 contains separate build artifacts for every variant of every module.
@@ -4430,7 +4621,7 @@ func init() {
 }
 ```
 
-**Source:** `build/soong/soong_api/soong_api.go`, lines 35-37
+**Source:** `build/soong/soong_api/soong_api.go`, lines 43-45
 
 The singleton walks every module proxy in the graph and emits one
 `SoongApiModuleRecord` per module. The record carries identity, location,
@@ -4463,7 +4654,7 @@ func (c *soongApiSingleton) GenerateBuildActions(ctx android.SingletonContext) {
 }
 ```
 
-**Source:** `build/soong/soong_api/soong_api.go`, lines 104-141
+**Source:** `build/soong/soong_api/soong_api.go`, lines 216-269
 
 The records are written out as `soong_api.json`, packed into a
 `soong_api.zip`, and loaded into a queryable `soong_api.db` by the
@@ -4471,6 +4662,30 @@ The records are written out as `soong_api.json`, packed into a
 (`CipdVersion`, `CipdPackageName`). A prebuilt sourced from a `cipd_package`
 module (Section 2.4.2) uses this to carry its upstream package version into
 SBOM generation.
+
+Android 17 QPR2 expands Soong API (**SNAPI**) across transport, schema, and
+compliance generators:
+
+- **Dual UDS and TCP transport**: `SnapiService`
+    (`build/make/tools/soong_api/proto/soong_api.proto:28`;
+    `Server.java:63-64`) supports both Unix Domain Sockets (UDS) and TCP
+    loopback transport. Its Java and Python clients
+    (`SoongApiClient.java:76, 509-510`; `soong_api_client.py:53-62`;
+    `soong_api_query.py:62-64`) select UDS via `--uds` or `use_uds=True`.
+
+- **Expanded metadata collection**: `SoongApiModuleRecord`
+    (`build/soong/soong_api/soong_api.go:130-210`) now records filesystem and
+    image data (`InstallPairs`, `PlatformGeneratedFiles`, `SubFilesystems`,
+    `Kernel`, and `Dtb`). It also captures test-suite plans, `TestOwnership`
+    records from `test_ownership` modules, and aconfig declaration and library
+    bindings.
+
+- **`--snapi` SBOM and notice backends**: `build/soong/android/sbom.go:41-46, 118-136`
+    switches the default `sbom` target to `genSbomWithSnapiRule`, which runs
+    `build/make/tools/sbom/gen_sbom.py --snapi` against `soong_api.db` to emit
+    `snapi-sbom.spdx.json`. `build/make/tools/sbom/gen_notice_xml.py:64` also
+    adds a `--snapi` flag, while `build/soong/compliance/notice.go:93-99` still
+    runs `notice_xml` against `compliance-metadata.db` by default in QPR2.
 
 ### 2.10.8 Partial Analysis and On-Demand Variants
 
@@ -4490,7 +4705,7 @@ if value, ok := ret.environ.Get("SOONG_PARTIAL_ANALYSIS"); ok {
 }
 ```
 
-**Source:** `build/soong/ui/build/config.go`, lines 367-369
+**Source:** `build/soong/ui/build/config.go`, lines 424-426
 
 Blueprint then orders mutators so that a "pre-partial" group runs before the
 partial-analysis cutover. After the cutover, only the requested targets enter
@@ -4511,32 +4726,209 @@ supportedVariantsOnDemand map[string]TransitionInfos
 // Map of requested variation map to on-demand variants.
 // Set to empty at the end of mutator.
 cachedVariantsOnDemand map[string]*moduleInfo
+
+// Indicates the module group is not yet in the build graph.
+passive bool
 ```
 
-**Source:** `build/blueprint/context.go`, lines 407-413
+**Source:** `build/blueprint/context.go`, lines 439-452
 
 When a dependency requests a variant that was not eagerly split, Blueprint
 tries to create it on demand. It re-runs the relevant transitions and caches
 the result, so duplicate requests are cheap. Eager full splitting is still
 forced when Soong cannot know in advance which variant a consumer needs. This
-applies notably to combined Soong+Make (Kati) builds and to builds run with
-`AllowMissingDependencies`. The call is `SetSplitAllVariants(true)`:
+applies to combined Soong+Make (Kati) builds, `checkbuild` invocations, and
+explicit `SOONG_SPLIT_ALL_VARIANTS=true` runs. The call is
+`SetSplitAllVariants(true)`:
 
 ```go
 if configuration.Getenv("SOONG_SPLIT_ALL_VARIANTS") == "true" ||
-    configuration.Getenv("RUN_BUILD_TESTS") == "true" ||
-    cmdlineArgs.KatiEnabled ||
-    configuration.AllowMissingDependencies() {
+    cmdlineArgs.Checkbuild ||
+    // Soong does not have sufficient information to determine if an androidmk module
+    // has a dependency on a non primary soong module variant.
+    // Analyze all variants in soong+make builds.
+    cmdlineArgs.KatiEnabled {
     ctx.SetSplitAllVariants(true)
 }
 ```
 
-**Source:** `build/soong/cmd/soong_build/main.go`, lines 363-372
+**Source:** `build/soong/cmd/soong_build/main.go`, lines 331-338
+
+Android 17 QPR2 upgrades Blueprint (`build/blueprint/`) in five ways:
+
+- **Go 1.25 upgrade**: `build/blueprint/go.mod` moves to Go 1.25, matching the
+    checked-in `prebuilts/go/linux-x86` and `prebuilts/go/linux-arm64` Go
+    1.25.9 toolchains.
+
+- **Automatic partial-analysis fallback**: `build/blueprint/bootstrap/command.go:137-148`
+    reads target seeds from `PartialAnalysisTargetsFromFile`. When
+    `UnknownPartialAnalysisTargets()` sees non-module arguments (such as
+    intermediate or installed file paths), Blueprint resets
+    `SetPartialAnalysisTargets("")` and falls back to full analysis cleanly.
+    `WritePartialAnalysisAvailableTargets()` (`build/blueprint/context.go:1230-1244`)
+    records `partial_analysis_available_modules.txt` to avoid redundant
+    reanalysis on subsequent builds.
+
+- **Passive module activation**: During partial analysis, unselected module
+    groups stay marked `passive: true` (`build/blueprint/context.go:451, 3826-3867`).
+    Blueprint skips passive groups in normal mutator passes. If an active
+    dependency edge reaches one, Blueprint activates it and creates needed
+    variants on demand.
+
+- **Variants-on-Demand (VoD) exact lookups**: `OtherModuleDependencyExactVariantExists()`
+    (`build/blueprint/module_ctx.go:381-386, 730`) lets mutators test for an
+    exact on-demand variant without triggering eager full splits.
+
+- **Sandboxed Go unit tests and `bpmodify` batch ops**: Blueprint enables
+    `nsjail` action sandboxing on Go unit tests (`bootstrap/bootstrap.go:112-118`,
+    with `TestData` path mapping). `bpmodify` (`bpmodify/cmd/main.go:42-52`)
+    adds JSON batch operations (`-config`), AST validation (`-validate`), and
+    `select` syntax support.
 
 Together, partial analysis (fewer modules in the graph) and on-demand variants
 (fewer variants per module) reduce the analysis cost of focused builds. This
 matters most for the incremental, single-module workflows that developers run
 all day.
+
+### 2.10.9 Native Linux ARM64 Host Builds
+
+Android 17 QPR2 adds native `linux-arm64` host build support so AOSP can build
+directly on ARM64 Linux workstations and servers without x86 emulation. Three
+new prebuilt host toolchain repositories land in the QPR2 manifest:
+
+| Repository | Contents at `android17-qpr2-release` |
+|------------|--------------------------------------|
+| `prebuilts/clang/host/linux-arm64` | Host Clang toolchains (`clang-r584948b`, `clang-r596125`, `clang-r614150`) |
+| `prebuilts/go/linux-arm64` | Go `1.25.9` toolchain for Blueprint and Soong |
+| `prebuilts/rust-toolchain/linux-arm64` | Rust `1.95.0` and `1.96.0` toolchains (`libstd.linux-arm64`) |
+
+Host detection spans both the Make and Soong layers. `get_host_prebuilt_prefix`
+in `build/make/envsetup.sh:137-152` returns `linux-arm64` on `Linux` `aarch64`
+machines, and `build/make/core/envsetup.mk:154-166` sets `HOST_ARCH := arm64`
+while disabling Windows `HOST_CROSS_OS` cross-builds.
+
+On `linux-arm64`, Soong builds host binaries against hermetic **musl libc**
+automatically. `UseHostMusl()` forces musl on ARM64 Linux hosts:
+
+```go
+// UseHostMusl returns true if the host target has been configured to build against musl libc.
+func (c *config) UseHostMusl() bool {
+    const forceHostMusl = (runtime.GOOS == "linux" && runtime.GOARCH == "arm64")
+    return forceHostMusl || Bool(c.productVariables.HostMusl)
+}
+```
+
+**Source:** `build/soong/android/config.go`, lines 2617-2621
+
+`LinuxMusl` registers `Arm64` in `build/soong/android/arch.go:323`, and
+`PrebuiltOSIsMusl()` (`build/soong/android/config.go:1140-1142`) tells sandbox
+rules to stage `libc_musl.so` alongside prebuilt tools. For example,
+`toyboxToolDeps` (`build/soong/android/defs.go:495-498`) appends
+`prebuilts/build-tools/<prebuiltOS>/lib64/libc_musl.so`, and
+`build/soong/java/config/config.go:387-390` stages musl libraries alongside
+`prebuilts/jdk/jdk25/linux-arm64/bin/*` inputs for sandboxed and remote Java
+actions. On the target side, Soong also adds the `armv9-2a-sme2-nosve-sme` and
+`armv9-3a-nomops` ARM64 architecture variants in
+`build/soong/android/arch_list.go:32-34`, `cc/config/arm64_device.go:45-47`,
+and `rust/config/arm64_device.go:84-99`.
+
+### 2.10.10 Bonsai Test-Suite Pruning and Test Ownership
+
+Large AOSP test suites (such as `cts`, `vts`, and `general-tests`) can dominate
+presubmit build time when a small change only touches one component. Android 17
+QPR2 adds **Bonsai** test-suite pruning and declarative `test_ownership`
+modules in Soong.
+
+When the `CHANGE_INFO` environment variable is set, `soong_ui` runs
+`RunBonsaiGenerator()` (`build/soong/ui/bonsai/bonsai.go:49-65`) to parse
+Gerrit change metadata and `TEST_MAPPING` files into `out/bonsai_filter.txt`.
+During test-suite packaging, `loadBonsaiFilter()`
+(`build/soong/test_suites/test_suites.go:674-735`) parses three control
+directives from that file:
+
+- `#MODE:DENYLIST` (or `#MODE:ALLOWLIST`): Applies a differential denylist of
+    unselected test modules (or an explicit allowlist) so unaffected tests drop
+    out of suite archives.
+- `#REFERENCED_SUITES:`: Prunes macro suites not referenced by the change while
+    preserving default suites such as `general-tests`.
+- `#DISABLED`: Keeps full unpruned suite packaging.
+
+After filtering, `writeBonsaiPruningReport()`
+(`build/soong/test_suites/test_suites.go:756-800`) writes
+`out/soong/.intermediates/bonsai_pruning_report.json` (and dists
+`bonsai_pruning_report.json`) with evaluated, pruned, and retained module and
+macro-suite counts.
+
+To route test failures accurately, Android 17 QPR2 also adds `test_ownership`
+and `test_ownership_defaults` modules (`build/soong/android/test_ownership.go:30-140`).
+Each `test_ownership` module binds a `test_module` to a `component_id` and
+optional regex-like `class_owners` rules (`class_pattern`, `team`,
+`component_id`). The `test_ownership_validator` parallel singleton rejects
+duplicate `test_module` bindings at analysis time, and `soong_api` exports
+`TestOwnershipInfoRecord` into `soong_api.db`
+(`build/soong/soong_api/soong_api.go:187, 202-209`).
+
+### 2.10.11 Metalava Declarative API Surfaces
+
+Every public, system, module-lib, and test SDK stub in AOSP passes through
+**Metalava** (`tools/metalava/`), invoked by Soong `droidstubs` rules
+(`build/soong/java/droidstubs.go`). Android 17 QPR2 adds a dedicated
+`prebuilts/metalava` repository (`prebuilts/metalava/Android.bp:19-45`) with
+Maven prebuilts (`prebuilts-metalava-antlr4-runtime`,
+`prebuilts-metalava-antlr4-tool`, `prebuilts-metalava-asm`, and supporting
+libraries) for building Metalava in-tree.
+
+The largest architectural shift in QPR2 is the move from imperative CLI
+annotation flags to **declarative XML API surface configurations**:
+
+- **Declarative `<api-surface>` configs**: Soong passes `--config-file` and
+    `--api-surface` (`build/soong/java/droidstubs.go:937-947`) pointing at
+    `build/soong/java/metalava/main-config.xml`. Each `<api-surface>` element
+    declares inheritance (`extends="public"`, etc.), `<selection-criteria>`
+    annotation rules, and `contents="delta|standalone"`
+    (`tools/metalava/metalava/src/main/java/com/android/tools/metalava/config/ApiSurfacesConfig.kt:301-329`).
+- **`SelectedApiUpdater` evaluation**:
+    `SelectedApiUpdater` (`tools/metalava/metalava-model/src/main/java/com/android/tools/metalava/model/api/SelectedApiUpdater.kt:33-52`)
+    computes each class and member's selected API variants from the config rules
+    instead of ad-hoc show/hide flag combinations.
+- **Removed and deprecated legacy CLI options**: In `ApiSelectionOptions.kt:45-175`,
+    Metalava removes `--show-single-annotation` and
+    `--show-for-stub-purposes-annotation`, and deprecates `--show-annotation`,
+    `--show-unannotated`, and `--hide-annotation` in favor of `--api-surface`.
+- **Doc-tag removals and annotation replacements**: Metalava removes `@doconly`
+    Javadoc tag support and raises `Issues.UNSUPPORTED_DOC_TAG` as an error
+    (`Issues.kt:185`), replacing it with configured `<doc-only>` annotations
+    (`android.annotation.DocOnly`). It also deprecates both `@hide` and
+    `@removed` doc tags (`Issues.DEPRECATED_SURFACE_DOC_TAG` at `Issues.kt:182`,
+    default `Severity.HIDDEN`; `TagType.kt:288-300`) in favor of annotations
+    (`android.annotation.Hide`, `android.annotation.RemovedFromApi`).
+
+#### Declarative Metalava API surface hierarchy (`build/soong/java/metalava/main-config.xml`)
+
+```mermaid
+flowchart LR
+    XML["main-config.xml<br/>api-surfaces & selection-criteria"] --> SURFACES
+    subgraph SURFACES["API Surface Hierarchy"]
+        direction LR
+        PUB["public<br/>(unannotated=show, @Hide=hide)"] --> SYS["system<br/>(@SystemApi PRIVILEGED_APPS)"]
+        SYS --> MLIB["module-lib<br/>(@SystemApi MODULE_LIBRARIES)"]
+        MLIB --> SSRV["system-server<br/>(@SystemApi SYSTEM_SERVER)"]
+        SYS --> TEST["test<br/>(@TestApi)"]
+    end
+    SURFACES --> UPD["SelectedApiUpdater<br/>(--api-surface)"]
+    UPD --> OUT["SDK Stubs & Signature Files<br/>(contents=delta or standalone)"]
+```
+
+Metalava also adds `@RequiresFlag` to `tools/metalava/stub-annotations`
+(`RequiresFlag.java`). It introduces the `Issues.HIDING_API_METHOD_OVERRIDE`
+(`Issues.kt:176`; `ApiAnalyzer.kt:503-596`) and
+`Issues.REQUIRES_SYSTEM_PERMISSION` (`Issues.kt:118`;
+`ApiAnalyzer.kt:367-423`) checks. Signature tracking also expands to cover Java
+`sealed` and `record` types, Kotlin context parameters, and multiplatform code.
+Finally, `createTraceDriver`
+(`tools/metalava/metalava/src/main/java/com/android/tools/metalava/Tracing.kt:30-48`)
+embeds Perfetto tracing via `androidx.tracing` so long Metalava invocations can
+emit structured build traces.
 
 ---
 
@@ -4596,6 +4988,13 @@ development.
 | `SOONG_DELVE` | User (optional) | Debug port for soong_build |
 | `SOONG_UI_DELVE` | User (optional) | Debug port for soong_ui |
 | `NINJA_STATUS` | User (optional) | Custom Ninja status format |
+| `SOONG_NINJA` | User (optional) | Build executor (`siso` default, `ninja`, `n2`, `ninjago`) |
+| `SOONG_ACTION_SANDBOXING` | User (optional) | Per-action sandboxing backend (`nsjail` or `landlock`) |
+| `SOONG_PARTIAL_ANALYSIS` | User (optional) | Target list for Blueprint partial analysis |
+| `USE_RBE` / `USE_RBEPROXY` | User (optional) | Enable RBE and toggle `rbeproxy` vs. direct REAPI |
+| `SOONG_SISO_RACING` | User (optional) | Toggle Siso remote-vs-local racing (`false` disables) |
+| `SOONG_TWO_PHASE_CACHING` | User (optional) | Enable Siso two-phase caching on native REAPI |
+| `SOONG_BOOTSTRAP_WITH_RBE` | User (optional) | Toggle RBE during Soong bootstrap (`false` disables) |
 
 ### 2.11.3 Common Android.bp Properties for cc_library
 
@@ -4682,16 +5081,19 @@ platform `cc_library`.
 |------|----------|
 | `art/` | Android Runtime (ART VM, dex2oat, etc.) |
 | `bionic/` | C library (libc, libm, libdl, linker) |
-| `bootable/` | Recovery, bootloader libraries |
-| `build/blueprint/` | Blueprint meta-build framework |
+| `bootable/` | Recovery, bootloader libraries, `bootable/prebuilts` GBL EFI binaries |
+| `build/blueprint/` | Blueprint meta-build framework (Go 1.25) |
 | `build/make/` | Make-based build system and product config |
 | `build/soong/` | Soong build system (Go) |
 | `build/pesto/` | Bazel integration experiments |
 | `build/release/` | Release configuration (release configs, flag declarations/values) |
-| `build/soong/soong_api/` | Soong API compliance database singleton (Android 17) |
-| `build/soong/siso_config/` | Siso Starlark config for RBE/caching (Android 17) |
+| `build/soong/soong_api/` | Soong API (SNAPI) compliance and metadata database singleton |
+| `build/soong/siso_config/` | Siso Starlark config for RBE, caching, and sandboxing |
+| `build/soong/test_suites/` | Test-suite packaging and Bonsai pruning |
 | `cts/` | Compatibility Test Suite |
+| `prebuilts/metalava/` | Prebuilt Maven dependencies for building Metalava in-tree |
 | `prebuilts/siso/` | Prebuilt Siso build executor binaries (Android 17 default) |
+| `prebuilts/{clang/host,go,rust-toolchain}/linux-arm64/` | Native Linux `arm64` host build toolchains |
 | `dalvik/` | Dalvik VM (historical) |
 | `development/` | Developer tools and samples |
 | `device/` | Device configurations |
@@ -4728,6 +5130,7 @@ platform `cc_library`.
 | **APEX** | Android Pony EXpress. A container format for independently updatable system components. |
 | **Blueprint** | The meta-build framework underlying Soong. A Go library for parsing module definitions and generating Ninja manifests. |
 | **BoardConfig.mk** | Device-level configuration file that defines architecture, partition sizes, and hardware features. |
+| **Bonsai** | Soong test-suite pruning system that filters unselected test modules and macro suites using `CHANGE_INFO` and `out/bonsai_filter.txt`. |
 | **bp2build** | A since-removed tool that converted Android.bp files to Bazel BUILD files during an earlier Soong-to-Bazel migration effort. |
 | **bpfmt** | Blueprint file formatter (analogous to gofmt for Go). |
 | **Context** | The central state object in Blueprint that orchestrates the four build phases. |
@@ -4737,11 +5140,12 @@ platform `cc_library`.
 | **Goldfish** | The traditional Android emulator device, based on QEMU. |
 | **GSI** | Generic System Image. A system.img that should work on any device compliant with Project Treble. |
 | **HIDL** | Hardware Interface Definition Language. Legacy HAL interface language being replaced by AIDL. |
-| **Kati** | A Make-compatible build tool written in Go, used by AOSP instead of GNU Make. |
+| **Kati** | A Make-compatible build tool (`ckati` in C++, `rkati` in Rust) used by AOSP instead of GNU Make to generate Ninja manifests. |
 | **Kleaf** | Bazel-based kernel build system. The name is a portmanteau of "kernel" and "leaf" (Bazel). |
 | **KMI** | Kernel Module Interface. The stable ABI between the GKI kernel and vendor kernel modules. |
 | **Mainline** | The Android project for delivering OS component updates via the Play Store using APEX and APK. |
 | **Manifest** | An XML file defining the set of Git repositories that make up the AOSP source tree. |
+| **Metalava** | API signature extraction, stub generation, and API lint tool configured via declarative `<api-surface>` XML files. |
 | **Module** | The basic unit of building in Soong. Analogous to a "target" in Make or Bazel. |
 | **Mutator** | A Blueprint function that visits modules to modify them (e.g., creating architecture variants). |
 | **Ninja** | A fast, low-level build execution tool. Soong and Kati generate Ninja manifests; Ninja executes them. |
@@ -4750,12 +5154,14 @@ platform `cc_library`.
 | **RBE** | Remote Build Execution. Distributes build actions across a cluster for faster builds. |
 | **repo** | A Python tool that manages multiple Git repositories using a manifest file. |
 | **Siso** | A Ninja-compatible build executor with native remote-execution and caching support. Default executor in Android 17 (selectable via `SOONG_NINJA`). |
+| **SNAPI (Soong API)** | Queryable module and compliance metadata database (`soong_api.db`) served via `SnapiService` over UDS or TCP for SBOM and tooling queries. |
 | **Soong** | Android's primary build system, built on top of Blueprint. Processes Android.bp files. |
 | **soong_ui** | The build system driver/entry point. Orchestrates Soong, Kati, and the build executor (Siso or Ninja). |
 | **super.img** | The container image for dynamic partitions. Contains system, vendor, product, etc. |
 | **Treble** | The Android architecture that separates the OS framework from vendor-specific code, enabling faster updates. |
 | **Variant** | One of multiple builds of the same module (e.g., arm64 shared, arm64 static, x86_64 shared, etc.). |
 | **VNDK** | Vendor Native Development Kit. A set of system libraries with guaranteed ABI stability for vendors. |
+| **ZAPTS** | Zygote-Aware Page Table Sharing. Merges shared platform libraries into a `cc_library_bundle` so Zygote-forked processes share page tables. |
 
 ---
 
@@ -4848,11 +5254,12 @@ multicore CPU.
 
 ```bash
 # Install required packages (Ubuntu/Debian)
+# AOSP uses its checked-in prebuilt JDK (JDK 25 in cp4a/trunk_staging)
 sudo apt-get update
 sudo apt-get install -y git-core gnupg flex bison build-essential \
   zip curl zlib1g-dev libc6-dev-i386 libncurses5 \
   lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip \
-  fontconfig python3 python3-pip openjdk-21-jdk
+  fontconfig python3 python3-pip
 
 # Install repo
 mkdir -p ~/bin
@@ -4880,11 +5287,11 @@ cd ~/aosp
 ```bash
 # Initialize with the latest release branch
 repo init -u https://android.googlesource.com/platform/manifest \
-  -b android17-release
+  -b android17-qpr2-release
 
 # For a faster initial sync, use partial clones:
 # repo init -u https://android.googlesource.com/platform/manifest \
-#   -b android17-release \
+#   -b android17-qpr2-release \
 #   --partial-clone \
 #   --clone-filter=blob:limit=10M
 ```
@@ -4932,8 +5339,8 @@ The output will show the build configuration:
 
 ```
 ============================================
-PLATFORM_VERSION_CODENAME=Baklava
-PLATFORM_VERSION=Baklava
+PLATFORM_VERSION_CODENAME=DEV
+PLATFORM_VERSION=DEV
 TARGET_PRODUCT=aosp_arm64
 TARGET_BUILD_VARIANT=eng
 TARGET_ARCH=arm64
@@ -4941,13 +5348,14 @@ TARGET_ARCH_VARIANT=armv8-a
 TARGET_CPU_VARIANT=generic
 HOST_OS=linux
 HOST_OS_EXTRA=...
-BUILD_ID=...
+BUILD_ID=CP4A.261205.010
 OUT_DIR=out
 ============================================
 ```
 
-Note that `PLATFORM_VERSION` shows the codename, not a number: it only
-becomes `17` after release finalization, when the codename flips to `REL`.
+On `trunk_staging`, `PLATFORM_VERSION` shows `DEV` (API 37.2 preview). On
+`cp4a` (`aosp_current`), `PLATFORM_VERSION_CODENAME` is `REL` and
+`PLATFORM_VERSION` is `17`.
 
 ### 2.14.4 Building
 
@@ -5486,7 +5894,9 @@ graph LR
 | `build/make/core/envsetup.mk` | Core build variable setup |
 | `build/make/core/config.mk` | Build configuration entry point |
 | `build/make/target/product/*.mk` | Generic product definitions |
+| `build/release/` | Release configs (`cp3a`, `cp4a`, `trunk_staging`) and build flags |
 | `build/soong/apex/apex.go` | APEX build logic |
+| `tools/metalava/` | API surface extraction, stub generation, and API lint |
 | `prebuilts/clang/host/linux-x86/kleaf/` | Kernel build toolchain rules |
 
 **Three things the build system does:**
@@ -5494,10 +5904,10 @@ graph LR
 1. **Parses** thousands of `Android.bp` and `Android.mk` files to build a
    dependency graph of all modules in the tree.
 2. **Configures** the build based on the selected product, architecture, and
-   variant, using product makefiles and board configuration.
-3. **Executes** the build through Ninja. Ninja orchestrates parallel
-   compilation of C/C++, Java, Kotlin, Rust, and other languages. It then
-   assembles the results into flashable partition images.
+   variant, using product makefiles, release configs, and board configuration.
+3. **Executes** the build through Siso (or Ninja). The executor orchestrates
+   parallel compilation of C/C++, Java, Kotlin, Rust, and other languages. It
+   then assembles the results into flashable partition images.
 
 The next chapter explores the runtime architecture of Android. It shows what
 happens when these images boot on a device, from the bootloader through

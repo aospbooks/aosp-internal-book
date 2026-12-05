@@ -12,23 +12,29 @@ Starting with Android 14 (API 34) and maturing significantly in Android 15
 (API 35), the **aconfig** system introduces a unified, build-and-runtime
 feature flag infrastructure.  It sits at the intersection of build policy,
 runtime configuration, code generation, and testing, touching nearly every layer
-of the platform.  As of the Android 17 (API 37) tree, there are nearly 500
-`.aconfig` declaration files spanning frameworks, system services, HALs,
-Mainline modules, and vendor partitions.
+of the platform.  In Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2` /
+`CINNAMON_BUN_2`), the tree contains 533 `.aconfig` files.  They span
+frameworks, system services, HALs, Mainline modules, and vendor partitions.
 
-Android 17 advances the system on several fronts that this chapter covers in
-detail:
+Android 17 and Android 17 QPR2 advance the system on several fronts that this
+chapter covers in detail:
 
-- A **version-4 storage format** that lays the groundwork for
-  **integer-valued flags** (the `flag_type` field and `value_int` plumbing in the
-  proto schema).
-- A **read-only Java optimization** path that lets R8 collapse a
-  flag package down to a single class.
-- The removal of the standalone DeviceConfig code-generation template.
-- The migration of the runtime daemon (`aconfigd-system`) to a pure-Rust binary
-  with an earlier init entry point.
+- A **version-4 storage format** and **integer-valued flags** (`int64`), now
+  with Java, C++, and Rust accessor codegen plus C++ `cxx::bridge` and Java
+  storage-file parsing.  Flag declarations stay gated off by default behind
+  `RELEASE_ACONFIG_ENABLE_INT_FLAG`.
+- **Flag grouping** (`PURPOSE_FLAG_GROUP`, `group_declarations`, late-resolution
+  codegen, `aconfigd` `.group.pb` caches, and `aflags` tree view), with runtime
+  propagation gated off by default behind `enable_aconfig_flag_grouping`.
+- Graduated **read-only Java optimization** and impl-interface removal, removal
+  of the standalone DeviceConfig template, and removal of the legacy
+  `FeatureFlagsService` from `SystemServer`.
+- A pure-Rust `aconfigd-system` daemon with `early-platform-init`, a scaffolded
+  early-boot loop counter (`boot_count.pb`), and removal of legacy
+  `enable_aconfigd_from_mainline` and `enable_aconfig_storage_daemon` checks.
 
-Each section covers its own changes.  Section 3.9 gives a consolidated tour.
+Each section covers its own changes.  Section 3.9 details flag grouping, and
+Section 3.10 gives a consolidated tour of Android 17 and QPR2 changes.
 
 This chapter traces the entire feature flag pipeline.  It starts with the policy
 motivation behind trunk-stable development.  Next it covers the `.aconfig`
@@ -90,8 +96,9 @@ Trunk-Stable Model:
 In the trunk-stable model, the main branch is always in a releasable state.
 Features are enabled or disabled through flag configuration that is
 orthogonal to the code itself.  The **release configuration** selects which
-flags are enabled for a given build target (e.g., `bp4a`, `ap3a`,
-`trunk_staging`).
+flags are enabled for a given build target (for example, `cp3a`, `cp4a`, or
+`trunk_staging`).  In Android 17 QPR2, `aosp_current` maps to `cp4a`
+(`build/release/release_config_map.textproto:1-4`).
 
 ### 3.1.3  Flag Types and Permissions
 
@@ -120,18 +127,22 @@ code branches behind fixed read-only flags.
 
 Until Android 17, every flag was implicitly boolean.  Android 17 adds a
 **flag type** dimension to the declaration schema (`FLAG_TYPE_BOOLEAN` versus
-`FLAG_TYPE_INTEGER`).  A flag can then carry an integer payload rather than a
-mere on/off state.
+`FLAG_TYPE_INTEGER`).  A flag can then carry a 64-bit integer payload rather
+than a mere on/off state.
 
-This is groundwork.  The proto schema, the cache, the v4
-storage format, and the parser all carry the integer plumbing.  The declaration of an integer
-flag is gated behind the `RELEASE_ACONFIG_ENABLE_INT_FLAG` build flag.
-Accessor code generation for integer flags is not yet wired.  Sections 3.2.3
-and 3.9 cover the type field in detail.
+Android 17 QPR2 wires integer support across the proto schema, cache, v4
+storage format, and low-level storage APIs.  Java, C++, and Rust codegen also
+emit typed integer accessors.  Declaring an integer flag stays gated off by
+default behind `RELEASE_ACONFIG_ENABLE_INT_FLAG`.  The high-level Java runtime
+wrappers (`AconfigPackage`, `AconfigPackageInternal`, and
+`PlatformAconfigPackageInternal`) also do not yet expose `getInt64FlagValue`.
+Sections 3.2.3 and 3.10.1 cover integer flags in detail.
 
 ### 3.1.4  High-Level Architecture
 
-The aconfig system spans build time and runtime:
+The aconfig system spans build time and runtime.
+
+#### Build-Time and Runtime Architecture
 
 ```mermaid
 flowchart TB
@@ -220,17 +231,24 @@ message in `build/make/tools/aconfig/aconfig_protos/protos/aconfig.proto`.
 Each `.aconfig` file declares a package, a container, and one or more flags:
 
 ```protobuf
-// File: system/apex/apexd/apexd.aconfig
+// File: system/core/init/init.aconfig
 
-package: "com.android.apex.flags"
+package: "com.android.init.flags"
 container: "system"
 
 flag {
-  name: "mount_before_data"
-  namespace: "treble"
-  description: "This flag controls if allowing mounting APEXes
-                before the data partition"
-  bug: "361701397"
+  name: "enable_init_event_timestamp"
+  namespace: "system_performance"
+  description: "Enables recording timestamp of `on <event>` in init for better boot time analysis"
+  bug: "430701171"
+  is_fixed_read_only: true
+}
+
+flag {
+  name: "ueventd_priority_subsystems"
+  namespace: "system_performance"
+  description: "Guard the ueventd priority subsystems configuration feature."
+  bug: "518959869"
   is_fixed_read_only: true
 }
 ```
@@ -255,24 +273,25 @@ flag {
 flag {
   name: "dump_improvements"
   namespace: "core_experiments_team_internal"
-  description: "Added more information on dumpsys device_config"
+  description: "Added more information on `dumpsys device_config`"
   bug: "364399200"
   is_exported: true
 }
 ```
 
 A bugfix flag carrying `metadata { purpose: PURPOSE_BUGFIX }`, from the
-aconfigd storage module:
+aconfigd storage module (`new_aconfig_storage.aconfig:66-75`):
 
 ```protobuf
 // File: system/server_configurable_flags/aconfigd/
 //       new_aconfig_storage.aconfig
 
 flag {
-    name: "support_clear_local_overrides_immediately"
+    name: "writeback_unstaged_ota_flags"
     namespace: "core_experiments_team_internal"
-    description: "Support ability to clear local overrides immediately."
-    bug: "360205436"
+    description: "Write back unstaged OTA flags to ota.pb during boot"
+    bug: "369808805"
+    is_fixed_read_only: true
     metadata {
         purpose: PURPOSE_BUGFIX
     }
@@ -282,18 +301,19 @@ flag {
 ### 3.2.3  Declaration Fields
 
 Each `flag_declaration` message supports these fields, as defined by the
-`flag_declaration` message in `aconfig.proto` (lines 80-110):
+`flag_declaration` message in `aconfig.proto` (lines 85-123):
 
-| Field                | Type        | Required | Description                                       |
-|----------------------|-------------|----------|---------------------------------------------------|
-| `name`               | `string`    | Yes      | Snake_case identifier (e.g., `mount_before_data`)  |
-| `namespace`          | `string`    | Yes      | Organizational grouping for server-side management |
-| `description`        | `string`    | Yes      | Human-readable purpose of the flag                 |
-| `bug`                | `string`    | Yes      | Bug tracker ID; proto-`repeated`, but aconfig requires exactly one per flag |
-| `is_fixed_read_only` | `bool`      | No       | If true, permission is forced to `READ_ONLY`; the value can never change at runtime |
-| `is_exported`        | `bool`      | No       | If true, flag is accessible outside its container  |
-| `metadata`           | `message`   | No       | Additional metadata (purpose, storage backend)     |
-| `type`               | `flag_type` | No       | Value type; defaults to `FLAG_TYPE_UNSPECIFIED` (treated as boolean).  Added in Android 17 |
+| Field                | Type            | Required | Description                                       |
+|----------------------|-----------------|----------|---------------------------------------------------|
+| `name`               | `string`        | Yes      | Snake_case identifier (e.g., `ueventd_priority_subsystems`) |
+| `namespace`          | `string`        | Yes      | Organizational grouping for server-side management |
+| `description`        | `string`        | Yes      | Human-readable purpose of the flag                 |
+| `bug`                | `string`        | Yes      | Bug tracker ID; proto-`repeated`, but aconfig requires exactly one per flag |
+| `is_fixed_read_only` | `bool`          | No       | If true, permission is forced to `READ_ONLY`; the value can never change at runtime |
+| `is_exported`        | `bool`          | No       | If true, flag is accessible outside its container  |
+| `metadata`           | `message`       | No       | Additional metadata (purpose, storage backend)     |
+| `type`               | `flag_type`     | No       | Value type; defaults to `FLAG_TYPE_UNSPECIFIED` (treated as boolean).  Added in Android 17 |
+| `group`              | `FlagReference` | No       | Target group flag (`package`, `name`) that this member flag belongs to.  Added in Android 17 QPR2 |
 
 The `type` field (field 8) is new in Android 17.  It is an enum:
 
@@ -305,12 +325,19 @@ enum flag_type {
 }
 ```
 
-When a flag is `FLAG_TYPE_INTEGER`, the new `value_int` field carries its value.
-The field sits on `flag_value` (field 5) and `parsed_flag` (field 14).  The
-boolean `state` does not carry the value.  Section 3.9 covers integer flags and their current
-build-flag gating in more depth.
+When a flag is `FLAG_TYPE_INTEGER`, the `value_int` field carries its value.
+The field sits on `flag_value` (field 5), `tracepoint` (field 4), and
+`parsed_flag` (field 14).  The boolean `state` remains `DISABLED` for integer
+flags.  Section 3.10.1 covers integer flags and their build-flag gating in more
+depth.
 
-The `metadata` message supports:
+The `group` field (field 9, added in Android 17 QPR2) uses a `FlagReference`
+message (`package` and `name`, `aconfig.proto:78-81`).  It declares which group
+flag controls this member flag.  Declaring `group` alone does not activate
+grouping; a release configuration must also set `grouped_by` on the flag's
+value (Section 3.9).
+
+The `metadata` message supports (`aconfig.proto:127-146`):
 
 ```protobuf
 message flag_metadata {
@@ -318,6 +345,7 @@ message flag_metadata {
     PURPOSE_UNSPECIFIED = 0;
     PURPOSE_FEATURE = 1;
     PURPOSE_BUGFIX = 2;
+    PURPOSE_FLAG_GROUP = 3;
   }
 
   enum flag_storage_backend {
@@ -332,10 +360,11 @@ message flag_metadata {
 }
 ```
 
-The `purpose` field distinguishes between feature flags (which gate new
-functionality) and bugfix flags (which gate correctness fixes).  The
-`storage` field selects the runtime backend: the new `ACONFIGD`-based
-memory-mapped storage or the legacy `DEVICE_CONFIG` (Settings-based) storage.
+The `purpose` field distinguishes feature flags (`PURPOSE_FEATURE`), bugfix
+flags (`PURPOSE_BUGFIX`), and group flags (`PURPOSE_FLAG_GROUP`, added in
+Android 17 QPR2).  `aconfig create-cache` assigns `metadata.storage`
+(`ACONFIGD`, `DEVICE_CONFIG`, or `NONE`) on each `parsed_flag`.  Authors cannot
+set `storage` in `.aconfig` files (see section 3.8.8).
 
 ### 3.2.4  Naming Conventions
 
@@ -414,9 +443,11 @@ flag_value {
 }
 ```
 
-A `flag_value` may now also carry an integer payload through the `value_int`
-field (Android 17), used when the corresponding declaration is
-`FLAG_TYPE_INTEGER`.
+A `flag_value` can also carry a 64-bit integer payload in `value_int` (field 5)
+for `FLAG_TYPE_INTEGER` declarations.  In Android 17 QPR2, `flag_value` adds
+`grouped_by` (field 6, `FlagReference`, `aconfig.proto:180`) to activate flag
+grouping.  When `grouped_by` is set, the validator forbids setting `state`,
+`permission`, or `value_int` on that entry (`aconfig_protos/src/lib.rs:251-266`).
 
 ### 3.2.7  Value Resolution Order
 
@@ -433,8 +464,9 @@ flowchart LR
     style E fill:#c8e6c9
 ```
 
-1. **Declaration default:** All flags start as `DISABLED` with `READ_WRITE`
-   permission (defined in `commands.rs` line 74-75).
+1. **Declaration default:** Boolean flags start as `DISABLED` with `READ_WRITE`
+   permission.  Integer flags start with `UNINITIALIZED_INT_FLAG_VALUE`
+   (`i64::MAX`, `commands.rs:75-77`).
 2. **Values files** are applied in order.  Later values override earlier ones.
 3. **Build-time permission enforcement:** If `RELEASE_CONFIG_FORCE_READ_ONLY`
    is set, permissions coming from values files are silently rewritten to
@@ -444,15 +476,21 @@ flowchart LR
 4. **Fixed read-only enforcement:** Values files may still set the *state* of
    flags with `is_fixed_read_only: true`.  A values file that tries to give
    them `permission: READ_WRITE` is rejected with an error.
+5. **Group cache import and permission inheritance:** When a member flag
+   activates grouping, `create-cache` imports referenced group caches
+   (`--group-cache`).  It copies each group flag's permission onto its members
+   and validates constraints via `verify_group_flags()` (`commands.rs:414-470`).
 
 Each value application is recorded as a **tracepoint** in the cache, allowing
-developers to trace exactly which file set each flag's final value:
+developers to trace exactly which file set each flag's final value
+(`aconfig.proto:191-197`):
 
 ```protobuf
 message tracepoint {
   optional string source = 1;
   optional flag_state state = 2;
   optional flag_permission permission = 3;
+  optional int64 value_int = 4;
 }
 ```
 
@@ -493,7 +531,7 @@ interface.
 ### 3.3.2  Code Generation Modes
 
 The `aconfig` tool supports four code generation modes, controlled by the
-`--mode` parameter (defined in `codegen/mod.rs` lines 58-64):
+`--mode` parameter (defined in `codegen/mod.rs` lines 102-109):
 
 ```rust
 pub enum CodegenMode {
@@ -506,7 +544,7 @@ pub enum CodegenMode {
 
 These modes are selected via the `mode` property on `java_aconfig_library`,
 `cc_aconfig_library`, and `rust_aconfig_library` modules.  The supported
-mode strings are (from `codegen/java_aconfig_library.go` line 31):
+mode strings are (from `codegen/java_aconfig_library.go` line 32):
 
 ```go
 var aconfigSupportedModes = []string{
@@ -524,61 +562,73 @@ Looking at the template in
 `build/make/tools/aconfig/aconfig/templates/Flags.java.template`:
 
 ```java
-// Generated code for package com.android.apex.flags
+// Generated code for package com.android.init.flags
 
-package com.android.apex.flags;
+package com.android.init.flags;
 
+@android.annotation.Hide
 public final class Flags {
 
-    /** @hide */
-    public static final String FLAG_MOUNT_BEFORE_DATA =
-        "com.android.apex.flags.mount_before_data";
+    @android.annotation.Hide
+    public static final String FLAG_UEVENTD_PRIORITY_SUBSYSTEMS =
+        "com.android.init.flags.ueventd_priority_subsystems";
 
     @com.android.aconfig.annotations.AssumeTrueForR8
-    @com.android.aconfig.annotations.AconfigFlagAccessor
-    public static boolean mountBeforeData() {
-        return FEATURE_FLAGS.mountBeforeData();
+    public static boolean ueventdPrioritySubsystems() {
+        return true;  // Read-only flag returns default directly
     }
-
-    private static FeatureFlags FEATURE_FLAGS = new FeatureFlagsImpl();
 }
 ```
 
 Key observations:
 
 1. **Flag name constants** follow the pattern `FLAG_<UPPER_SNAKE_CASE>` and
-   store the fully-qualified flag name (`package.flag_name`).
+   store the fully-qualified flag name (`package.flag_name`).  Android 17 QPR2
+   uses `@android.annotation.Hide` instead of `/** @hide */` and removed the
+   old `@com.android.aconfig.annotations.AconfigFlagAccessor` annotation.
 
 2. **R8 annotations** enable the R8 optimizer to assume a flag's value at
    compile time:
-   - `@AssumeTrueForR8` -- on flags that are `ENABLED` and `READ_ONLY`
-   - `@AssumeFalseForR8` -- on flags that are `DISABLED` and `READ_ONLY`
+   - `@AssumeTrueForR8` -- on boolean flags that are `ENABLED` and `READ_ONLY`
+   - `@AssumeFalseForR8` -- on boolean flags that are `DISABLED` and `READ_ONLY`
    - Read-write flags have no such annotation, since their value can change
      at runtime.
 
-3. **Method naming** converts snake_case flag names to camelCase method names
-   (e.g., `mount_before_data` becomes `mountBeforeData()`).
+3. **Direct read-only returns** are now unconditional in non-test builds
+   (`Flags.java.template:55-59`).  Read-only getters return their compile-time
+   value directly, while read-write flags delegate to `FEATURE_FLAGS`.  Finalized
+   exported getters also carry `@android.annotation.ChecksSdkIntAtLeast`
+   (`Flags.java.template:39`).
 
-4. **In test mode**, `Flags.java` additionally exposes `setFeatureFlags()`
-   and `unsetFeatureFlags()` methods for injecting test doubles.
+4. **Method naming** converts snake_case flag names to camelCase method names
+   (for example, `ueventd_priority_subsystems` becomes
+   `ueventdPrioritySubsystems()`).  Integer flags use `long` as their return
+   type (`codegen/java.rs:277-283`).
+
+5. **In test mode**, `Flags.java` exposes `setFeatureFlags()` and
+   `unsetFeatureFlags()` methods for injecting test doubles.  Every getter
+   delegates through `FEATURE_FLAGS` in test mode so tests can override
+   read-only flags.
 
 ### 3.3.4  FeatureFlags.java -- The Interface
 
-The generated interface declares one boolean method per flag:
+The generated interface declares one typed method per overridable flag
+(`boolean` for boolean flags, `long` for integer flags):
 
 ```java
-package com.android.apex.flags;
+package com.android.init.flags;
 
-/** @hide */
+@android.annotation.Hide
 public interface FeatureFlags {
     @com.android.aconfig.annotations.AssumeTrueForR8
-    @com.android.aconfig.annotations.AconfigFlagAccessor
-    boolean mountBeforeData();
+    boolean ueventdPrioritySubsystems();
 }
 ```
 
 This interface is the contract that both the production and test
-implementations must satisfy.
+implementations must satisfy.  In production builds, read-only flags are
+omitted from `FeatureFlags` unless `preserve_legacy_impl_interface: true` is
+set on the `java_aconfig_library` (see section 3.6.6).
 
 ### 3.3.5  FeatureFlagsImpl.java -- Runtime Resolution
 
@@ -594,7 +644,7 @@ package com.example.flags;
 import android.os.flagging.PlatformAconfigPackageInternal;
 import android.util.Log;
 
-/** @hide */
+@android.annotation.Hide
 public final class FeatureFlagsImpl implements FeatureFlags {
     private static final String TAG = "FeatureFlagsImpl";
     private static volatile boolean isCached = false;
@@ -637,6 +687,11 @@ flag values from memory-mapped storage files under `/metadata/aconfig/`.
 
 The **package fingerprint** (`0xABCD1234L`) is a SipHash13 over the package's
 sorted flag names, used to verify that the correct storage file is being read.
+When a package has activated grouped flags, `init()` also loads each referenced
+group package using its own SipHash13 fingerprint
+(`FeatureFlagsImpl.new_storage.java.template:40-71`).  Like `Flags.java`, the
+generated `FeatureFlagsImpl` class carries `@android.annotation.Hide` in
+Android 17 QPR2.
 
 **Legacy DeviceConfig storage** -- template
 `FeatureFlagsImpl.legacy_flag.internal.java.template`.  (Through Android 16 this
@@ -649,7 +704,7 @@ package com.example.flags;
 
 import android.provider.DeviceConfig;
 
-/** @hide */
+@android.annotation.Hide
 public final class FeatureFlagsImpl implements FeatureFlags {
 
     @Override
@@ -686,7 +741,7 @@ removed the older namespace-grouped `getProperties()` bulk-read template.
 ```java
 package com.example.flags;
 
-/** @hide */
+@android.annotation.Hide
 public final class FeatureFlagsImpl implements FeatureFlags {
     @Override
     public boolean myFlag() {
@@ -712,11 +767,12 @@ package com.example.flags;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
-/** @hide */
+@android.annotation.Hide
 public class FakeFeatureFlagsImpl extends CustomFeatureFlags {
-    private final Map<String, Boolean> mFlagMap = new HashMap<>();
+    private final Map<String, Object> mFlagMap = new HashMap<>();
     private final FeatureFlags mDefaults;
     // Template literal: true when the library is exported
     private final boolean IS_EXPORTED = false;
@@ -736,9 +792,9 @@ public class FakeFeatureFlagsImpl extends CustomFeatureFlags {
     @Override
     protected boolean getValue(String flagName,
                                Predicate<FeatureFlags> getter) {
-        Boolean value = this.mFlagMap.get(flagName);
+        Object value = this.mFlagMap.get(flagName);
         if (value != null) {
-            return value;
+            return (Boolean) value;
         }
         if (mDefaults != null) {
             return getter.test(mDefaults);
@@ -746,7 +802,29 @@ public class FakeFeatureFlagsImpl extends CustomFeatureFlags {
         throw new IllegalArgumentException(flagName + " is not set");
     }
 
+    @Override
+    @SuppressWarnings("unchecked")
+    protected <T> T getGenericValue(String flagName,
+                                    Function<FeatureFlags, T> getter) {
+        Object value = this.mFlagMap.get(flagName);
+        if (value != null) {
+            return (T) value;
+        }
+        if (mDefaults != null) {
+            return getter.apply(mDefaults);
+        }
+        throw new IllegalArgumentException(flagName + " is not set");
+    }
+
     public void setFlag(String flagName, boolean value) {
+        setFlagInternal(flagName, value);
+    }
+
+    public void setFlag(String flagName, long value) {
+        setFlagInternal(flagName, value);
+    }
+
+    private void setFlagInternal(String flagName, Object value) {
         if (!this.mFlagMap.containsKey(flagName) && !IS_EXPORTED) {
             throw new IllegalArgumentException(
                 "no such flag " + flagName);
@@ -755,15 +833,18 @@ public class FakeFeatureFlagsImpl extends CustomFeatureFlags {
     }
 
     public void resetAll() {
-        for (Map.Entry entry : mFlagMap.entrySet()) {
+        for (Map.Entry<String, Object> entry : mFlagMap.entrySet()) {
             entry.setValue(null);
         }
     }
 }
 ```
 
-This class enables unit tests to set specific flag values without requiring
-a running system or `DeviceConfig` provider.
+In Android 17 QPR2, `mFlagMap` stores `Object` values rather than only
+`Boolean` (`FakeFeatureFlagsImpl.java.template:16`).  The added
+`getGenericValue()` and `setFlag(String, long)` methods support integer flags
+alongside boolean flags.  This class enables unit tests to set flag values
+without a running system or `DeviceConfig` provider.
 
 ### 3.3.7  CustomFeatureFlags.java -- Delegation Wrapper
 
@@ -773,12 +854,16 @@ callers to inject custom flag resolution logic:
 ```java
 package com.example.flags;
 
+import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
-/** @hide */
+@android.annotation.Hide
 public class CustomFeatureFlags implements FeatureFlags {
     private BiPredicate<String, Predicate<FeatureFlags>> mGetValueImpl;
+    private BiFunction<String, Function<FeatureFlags, ?>, ?>
+        mGetGenericValueImpl;
 
     public CustomFeatureFlags(
             BiPredicate<String, Predicate<FeatureFlags>> getValueImpl) {
@@ -801,35 +886,41 @@ public class CustomFeatureFlags implements FeatureFlags {
 
     @com.android.aconfig.annotations.AssumeTrueForR8
     private boolean isOptimizationEnabled() {
-        return false;  // template literal {optimize_read_only_getter}
+        return true;  // false in test mode, true otherwise
     }
 
     protected boolean getValue(String flagName,
                                Predicate<FeatureFlags> getter) {
         return mGetValueImpl.test(flagName, getter);
     }
+
+    protected <T> T getGenericValue(String flagName,
+                                    Function<FeatureFlags, T> getter) {
+        // Invokes mGetGenericValueImpl for non-boolean flags
+    }
 }
 ```
 
-The body of `isOptimizationEnabled()` is the build-flag-controlled template
-literal `{optimize_read_only_getter}`.  It is `false` when the read-only-getter
-optimization is off (as in this sample).  It is `true` when the
-`RELEASE_ACONFIG_OPTIMIZE_READ_ONLY_JAVA` build flag enables it.  The
-`@AssumeTrueForR8` annotation additionally lets R8 assume the method returns
-`true`.  R8 can then optimize away the `isFlagReadOnlyOptimized` checks for
-read-only flags in release builds, even when the generated body is `false`.
+In Android 17 QPR2, the read-only Java optimization is always enabled in
+non-test builds (`CustomFeatureFlags.java.template:65-67`).  The earlier
+`RELEASE_ACONFIG_OPTIMIZE_READ_ONLY_JAVA` build flag launched and was removed.
+`isOptimizationEnabled()` now returns `false` in test mode and `true`
+otherwise, while `@AssumeTrueForR8` still lets R8 fold read-only checks.
+Non-boolean flags delegate through `getGenericValue()` using a second
+`BiFunction` constructor parameter (`CustomFeatureFlags.java.template:29-40,75-80`).
 
 ### 3.3.8  ExportedFlags.java -- Simplified External API
 
 For exported flag libraries (`mode: "exported"`, when Soong additionally
-passes the `--single-exported-file true` codegen argument), the aconfig tool
-generates `ExportedFlags.java` *instead of*
-`CustomFeatureFlags.java` and `FakeFeatureFlagsImpl.java`.  Soong passes this
-argument for the exported-flags library rule.  It is a CLI flag of `aconfig
-create-java-lib`, not a `java_aconfig_library` property.  The emitted set
-becomes `Flags.java`, `FeatureFlags.java`, `FeatureFlagsImpl.java`, and
-`ExportedFlags.java`.  The generated class provides a simplified API for
-external consumers (apps built outside the platform):
+passes `--single-exported-file true`), the aconfig tool generates
+`ExportedFlags.java` *instead of* `Flags.java`, `CustomFeatureFlags.java`, and
+`FakeFeatureFlagsImpl.java` (`codegen/java.rs:160-173`).  Omitting `Flags.java`
+in Android 17 QPR2 avoids compilation conflicts for external consumers that
+expect only `ExportedFlags.java`.  Soong passes `--single-exported-file true`
+in the exported-flags library rule; it is a CLI flag of `aconfig
+create-java-lib`, not a `java_aconfig_library` property.  The emitted set is
+`FeatureFlags.java`, `FeatureFlagsImpl.java`, and `ExportedFlags.java`.  The
+generated class provides a simplified API for apps built outside the platform:
 
 ```java
 // Generated: ExportedFlags.java
@@ -853,6 +944,7 @@ public final class ExportedFlags {
         // ...
     }
 
+    @androidx.annotation.ChecksSdkIntAtLeast(api=36)
     public static boolean myExportedFlag() {
         if (Build.VERSION.SDK_INT >= 36) {
             return true;  // Finalized at API level 36
@@ -867,36 +959,37 @@ public final class ExportedFlags {
 }
 ```
 
-This class is self-contained: it never references the `Flags` class, instead
-caching values it reads through `AconfigPackage` in a private static
-self-instance.  Its accessors include SDK version checks for finalized
-flags, ensuring backward compatibility when apps target multiple Android
-versions.  In this mode the other generated classes (`Flags`,
-`FeatureFlags`, `FeatureFlagsImpl`) are annotated `@Deprecated` to encourage
+This class is self-contained: it never references `Flags`, instead caching
+values read through `AconfigPackage` in a private static self-instance.  When a
+flag belongs to an active group, `init()` loads the group's `AconfigPackage`
+and reads the group flag instead (`ExportedFlags.java.template:25-34`).  Its
+accessors include SDK version checks for finalized flags, preserving backward
+compatibility across Android versions.  In single-exported-file mode,
+`FeatureFlags` and `FeatureFlagsImpl` are annotated `@Deprecated` to encourage
 migration to `ExportedFlags`.
 
-The SDK level baked into the check is not a constant -- it is the API level at
-which the flag was actually finalized.  The condition is produced by
-`ApiLevel::conditional()` in
-`build/make/tools/aconfig/convert_finalized_flags/src/lib.rs`, which reads the
-finalized-flags records (e.g. `prebuilts/sdk/<N>/finalized-flags.txt`).  Android
-17 extends this for **minor SDK versions**.  For levels at or above Baklava the
-generated condition becomes a dual check against both the major and minor SDK:
+The SDK level baked into the check is the API level at which the flag was
+actually finalized.  `ApiLevel::conditional()` in
+`build/make/tools/aconfig/convert_finalized_flags/src/lib.rs` builds this
+condition from finalized-flags records (such as
+`prebuilts/sdk/<N>/finalized-flags.txt`).  For API levels at or above Baklava,
+the generated condition checks both major and minor SDK versions:
 `Build.VERSION.SDK_INT >= 36 && Build.VERSION.SDK_INT_FULL >= <level>`.  Here
-`SDK_INT_FULL` encodes the minor version (the multiplier is 100000).
+`SDK_INT_FULL` encodes the minor version with a multiplier of 100000.
 
-This path is gated by the `RELEASE_ACONFIG_SUPPORT_MINOR_SDK` build flag.
-Independently,
-`RELEASE_ACONFIG_GENERATE_CHECKS_SDK_ANNOTATION` makes the generator emit an
-`@androidx.annotation.ChecksSdkIntAtLeast` annotation on each finalized exported
-getter so static analysis tools understand the version gate.
+In Android 17 QPR2, minor-SDK support and `@ChecksSdkIntAtLeast` annotations
+are both unconditional.  The earlier `RELEASE_ACONFIG_SUPPORT_MINOR_SDK` and
+`RELEASE_ACONFIG_GENERATE_CHECKS_SDK_ANNOTATION` build flags launched and were
+removed.  `convert_finalized_flags/Android.bp:20` hardcodes the
+`support_minor_sdk` Cargo feature, and `ExportedFlags.java.template:50` always
+emits `@androidx.annotation.ChecksSdkIntAtLeast` on finalized exported getters.
 
 ### 3.3.9  FeatureFlagsImpl Template Selection
 
 The aconfig Java codegen selects from four `FeatureFlagsImpl` templates.  The
 choice depends on the code generation mode, whether the library is exported, and
-which storage backend the package uses.  In Android 17 the selection logic in the
-`add_feature_flags_impl_template` function (`codegen/java.rs`) is:
+which storage backend the package uses.  The selection logic in
+`add_feature_flags_impl_template()` (`codegen/java.rs`) is:
 
 1. **Test mode** (checked first, overrides everything else) -- uses
    `FeatureFlagsImpl.test_mode.java.template` (throws on every access).
@@ -905,15 +998,17 @@ which storage backend the package uses.  In Android 17 the selection logic in th
    exported flags do not use the DeviceConfig backend.
 3. **DeviceConfig storage** (`use_device_config`, non-exported) -- uses
    `FeatureFlagsImpl.legacy_flag.internal.java.template`, which reads each flag
-   via `DeviceConfig.getBoolean()`.
+   via `DeviceConfig.getBoolean()` (or `DeviceConfig.getLong()` for integers).
 4. **New aconfigd storage** (the default, non-exported) -- uses
    `FeatureFlagsImpl.new_storage.java.template`, which reads from memory-mapped
    files via `PlatformAconfigPackageInternal` / `AconfigPackageInternal`.
 
-Android 17 removed the previously separate `FeatureFlagsImpl.deviceConfig.java.template`;
-the DeviceConfig path now shares the `legacy_flag.internal` template.  The
-complete template inventory in `build/make/tools/aconfig/aconfig/templates/`
-(13 files) is:
+Android 17 removed the previously separate
+`FeatureFlagsImpl.deviceConfig.java.template`; the DeviceConfig path shares
+`legacy_flag.internal`.  Android 17 QPR2 splits C++ test codegen into its own
+`cpp_test_source_file.template` (`codegen/cpp.rs:96-99`).  The complete
+template inventory in `build/make/tools/aconfig/aconfig/templates/` (14 files)
+is:
 
 ```
 CustomFeatureFlags.java.template
@@ -927,6 +1022,7 @@ FeatureFlagsImpl.test_mode.java.template
 Flags.java.template
 cpp_exported_header.template
 cpp_source_file.template
+cpp_test_source_file.template
 rust.template
 rust_test.template
 ```
@@ -935,13 +1031,18 @@ The template engine used is `TinyTemplate` (a Rust crate), with
 template directives like `{{ if condition }}`, `{{ for item in list }}`,
 and `{variable}` substitution.
 
-When the **read-only Java optimization** is active (Android 17, governed by the
-`RELEASE_ACONFIG_OPTIMIZE_READ_ONLY_JAVA` build flag), the generator can take an
-even more aggressive shortcut.  Read-only getters in `Flags.java` return their
-default value directly.  When impl-interface removal is also allowed (see
-section 3.6.6), the generator can drop the `FeatureFlags`, `FeatureFlagsImpl`,
-`CustomFeatureFlags`, and `FakeFeatureFlagsImpl` classes entirely.  A package
-then collapses down to a single `Flags` class.  Section 3.9 traces this path.
+Because read-only Java optimization and impl-interface removal are now the
+default behavior in non-test builds, read-only getters in `Flags.java` return
+their default values directly.  Unless `preserve_legacy_impl_interface: true`
+is set on the `java_aconfig_library` (see section 3.6.6), a package with only
+read-only flags collapses down to a single `Flags` class.  `FeatureFlags`,
+`FeatureFlagsImpl`, `CustomFeatureFlags`, and `FakeFeatureFlagsImpl` are not
+emitted.  A companion `RELEASE_ACONFIG_OPTIMIZE_READ_WRITE_JAVA` build flag is
+declared (`bool_value: false`) in
+`build/release/flag_declarations/RELEASE_ACONFIG_OPTIMIZE_READ_WRITE_JAVA.textproto`.
+It targets direct static-field reads of read-write flags, but its codegen
+changes were reverted before Android 17 QPR2.  Section 3.10 summarizes these
+evolutions.
 
 ### 3.3.10  C++ Code Generation
 
@@ -1007,21 +1108,35 @@ Key design decisions in the C++ codegen:
    eliminate dead code at compile time.
 
 2. **Read-write flags** go through a `provider_` pointer that is
-   initialized at runtime from memory-mapped storage.
+   initialized at runtime from memory-mapped storage.  In Android 17 QPR2,
+   `codegen/cpp.rs:96-99` splits production and test implementations into
+   `cpp_source_file.template` and `cpp_test_source_file.template`.
 
-3. **C-linkage functions** (`extern "C"`) are provided for consumption
+3. **Integer flags** generate `int64_t` accessors in Android 17 QPR2
+   (`codegen/cpp.rs:206-214`).  Read-write integer values are fetched via
+   `get_int64_flag_value` and cached in `std::atomic_int64_t` slots initialized
+   to `INT64_MIN`.  Test mode stores overrides in an `i64_overrides_` map.
+
+4. **C-linkage functions** (`extern "C"`) are provided for consumption
    from C code and JNI.
 
-4. **`[[clang::no_destroy]]`** annotation is applied to the provider
-   pointer to avoid destruction-order issues in thread-safe contexts.
+5. **`[[clang::no_destroy]]`** annotation is applied to the provider
+   pointer to avoid destruction-order issues in thread-safe contexts.  Note
+   that `build/release/flag_declarations/RELEASE_ACONFIG_CPP_LAZY_INIT.textproto`
+   declares an off-by-default (`bool_value: false`) build flag intended to
+   eliminate static initializers via lazy provider loading.  However, the
+   corresponding `--lazy-init` C++ codegen and Soong wiring were reverted
+   before `android-17.0.0_r2`, so `provider_` remains statically initialized.
 
-5. **In test mode**, each flag also gets a setter function (`void
-   disabled_rw(bool val)`) and a `reset_flags()` function for test
-   cleanup.
+6. **Testing helpers:** In test mode, each flag gets a setter (`void
+   disabled_rw(bool val)` or `int64_t`) and `reset_flags()`.  Production
+   headers also expose `get_flag_provider_for_internal_testing(storage_dir)`
+   (`cpp_exported_header.template:79`) so integration harnesses can read from a
+   custom storage directory on debuggable (`ro.debuggable=1`) builds.
 
 ### 3.3.11  Rust Code Generation
 
-For Rust, the generated code uses a provider trait pattern similar to C++:
+For Rust, the generated code uses a provider pattern similar to C++:
 
 ```rust
 // Generated: src/lib.rs
@@ -1036,17 +1151,26 @@ pub fn disabled_rw() -> bool {
 }
 ```
 
+In Android 17 QPR2, Rust codegen supports `i64` integer flags via
+`get_int64_flag_value` and `int_start_index` (`codegen/rust.rs:147-152`).  It
+also computes SipHash13 package fingerprints unconditionally
+(`commands.rs:565-571`) and supports late-resolution group package lookups
+(`rust.template:53-99`).  Like C++, production Rust libraries expose
+`get_flag_provider_for_internal_testing(storage_dir)` (`rust.template:163-165`)
+for custom storage directories.
+
 In test mode, Rust flags use a single global provider.  It is a `static PROVIDER:
-Mutex<FlagProvider>` that holds a map of overrides.  Tests set the overrides
-with the generated `set_<flag>()` functions and clear them with
-`reset_flags()`.  Every
-getter and setter goes through `PROVIDER.lock().unwrap()`, so the overrides
-map is shared across threads and guarded by the mutex rather than being
-per-thread.
+Mutex<FlagProvider>` that holds `bool_overrides` and `i64_overrides` maps.
+Tests set overrides with the generated `set_<flag>()` functions and clear them
+with `reset_flags()`.  Every getter and setter goes through
+`PROVIDER.lock().unwrap()`, so overrides are shared across threads under the
+mutex rather than stored per-thread.
 
 ### 3.3.12  The Code Generation Pipeline
 
-The complete pipeline from declaration to usable library:
+The complete pipeline flows from declarations to generated libraries.
+
+#### End-to-End Code Generation Pipeline
 
 ```mermaid
 flowchart TB
@@ -1084,8 +1208,11 @@ flowchart TB
 
 ### 3.4.1  Storage Architecture Overview
 
-The aconfig system supports two storage backends for runtime flag resolution,
-selected per-flag through the `metadata.storage` field in declarations:
+The aconfig system supports two storage backends for runtime flag resolution.
+During `create-cache`, `aconfig` assigns each flag's backend in
+`metadata.storage`.
+
+#### New aconfigd Storage vs. Legacy DeviceConfig Storage
 
 ```mermaid
 flowchart TB
@@ -1111,12 +1238,12 @@ The new storage system was introduced to address performance and boot-time
 limitations of the DeviceConfig approach.  It consists of four binary file
 types, generated at build time by `aconfig create-storage`:
 
-| File Type       | Content                                                     |
-|-----------------|-------------------------------------------------------------|
-| `package_map`   | Maps package names to their offset ranges in the flag files |
-| `flag_map`      | Maps flag names (within a package) to offsets in flag_val   |
-| `flag_val`      | Compact array of boolean flag values                        |
-| `flag_info`     | Metadata about each flag (permissions, attributes)          |
+| File Type       | Content                                                       |
+|-----------------|---------------------------------------------------------------|
+| `package_map`   | Maps package names to their offset ranges in the flag files   |
+| `flag_map`      | Maps flag names (within a package) to offsets in flag_val     |
+| `flag_val`      | Compact array of boolean values (plus v4 64-bit integers)     |
+| `flag_info`     | Metadata about each flag (permissions, attributes)            |
 
 The `storage_file_info` proto in
 `build/make/tools/aconfig/aconfig_storage_file/protos/aconfig_storage_metadata.proto`
@@ -1160,18 +1287,23 @@ on early-init
     mkdir /metadata/aconfig/maps 0775 root system
     mkdir /metadata/aconfig/boot 0775 root system
     exec_start early_system_aconfigd_platform_init
+
+on property:sys.boot_completed=1
+    rm /metadata/aconfig/flags/boot_count.pb
 ```
 
 The same `mkdir` block also runs under an `on post-fs` trigger, which then
 `exec_start`s the `system_aconfigd_platform_init` service.  The
-`early-platform-init` entry point is gated behind a runtime check
-(`enable_earlier_aconfigd()`).  It writes an `/metadata/aconfig/early_init_done`
-marker once it has run.  So platform storage can be available earlier in boot
-than before.
+`early-platform-init` entry point checks `enable_earlier_aconfigd()` (enabled
+and `READ_ONLY` since `cp1a`).  It writes an `/metadata/aconfig/early_init_done`
+marker once it succeeds so platform storage is ready earlier in boot.  When
+boot completes (`sys.boot_completed=1`), `init` deletes
+`/metadata/aconfig/flags/boot_count.pb` (`aconfigd.rc:40-41`) to clear the
+boot-loop counter described in section 3.4.7.
 
 The storage files are memory-mapped read-only by client processes.  The
 constant `STORAGE_LOCATION` in `aconfig_storage_read_api/src/lib.rs`
-(line 62) defines the root path:
+(line 63) defines the root path:
 
 ```rust
 pub const STORAGE_LOCATION: &str = "/metadata/aconfig";
@@ -1211,14 +1343,20 @@ pub fn get_storage_file_version(
 ) -> Result<u32>
 ```
 
-Android 17 adds a fifth core reader, `get_int64_flag_value(file, index) ->
-Result<i64>`, for the new integer flags, alongside `get_flag_attribute` for
-reading a flag's info bits.  The integer reader is currently Rust-only; there is
-no corresponding `cxx::bridge` query for it yet, so C++ generated code still
-reads only booleans.
+Android 17 added a fifth core reader, `get_int64_flag_value(file, index) ->
+Result<i64>`, alongside `get_flag_attribute` for reading flag info bits.
+Android 17 QPR2 extends integer-flag support across the full low-level storage
+stack.  `aconfig_storage_read_api/src/lib.rs:222-226,252` exports
+`Int64FlagValueQueryCXX` and `get_int64_flag_value_cxx` over `cxx::bridge`.
+`aconfig_storage_write_api/src/lib.rs:71-80` adds `set_int64_flag_value`.
 
-These are low-level APIs intended only for use by generated code.
-Application developers should never call them directly.
+In Java, the storage-file reader under
+`build/make/tools/aconfig/aconfig_storage_file/srcs/android/aconfig/storage/`
+also parses v4 files (`FlagValueList.getInt64(int)` at lines 41-49).  However,
+the higher-level runtime wrappers `AconfigPackage`, `AconfigPackageInternal`,
+and `PlatformAconfigPackageInternal` still expose only `getBooleanFlagValue()`
+in Android 17 QPR2.  These low-level APIs are for generated code only;
+application developers should never call them directly.
 
 The read path for a single flag:
 
@@ -1263,7 +1401,7 @@ Each entry contains:
 
 ```rust
 pub struct PackageTableNode {
-    pub package_name: String,        // e.g., "com.android.apex.flags"
+    pub package_name: String,        // e.g., "com.android.init.flags"
     pub package_id: u32,             // Unique ID within this container
     pub fingerprint: u64,            // SipHash13 of flag names (v2+)
     pub redact_exported_reads: bool, // v3: redact exported-flag reads
@@ -1318,13 +1456,26 @@ v4 parser is enabled.
 
 **Flag Value** (`flag_val`):
 
-The flag value file is a compact array of boolean values.  Each flag
-occupies one byte (not one bit) for efficient random access without
-bit manipulation.  The offset for a specific flag is:
+In versions 1 through 3, `flag_val` is a compact array of boolean values.  Each
+boolean flag occupies one byte for direct random access without bit masking.
+Version 4 (`flag_value.rs:30-39,184-218`) extends `FlagValueHeader` with
+`num_int_flags` and `int_value_offset` and appends an 8-byte little-endian
+`i64` array after the booleans:
 
 ```
-offset = package.boolean_start_index + flag.flag_index
+[0: header][boolean_value_offset: 1-byte booleans][int_value_offset: 8-byte LE i64 values]
+
+boolean byte offset = header.boolean_value_offset + package.boolean_start_index + flag.flag_index
+int64 byte offset   = header.int_value_offset + (package.int_start_index + flag.flag_index) * 8
 ```
+
+`get_offset_for_boolean_flag()` checks that boolean offsets stay below
+`int_value_offset` in v4 files.  `get_offset_for_int_flag()` first calls
+`check_int_flag_support(version)` (requiring `INT_FLAG_MIN_VERSION = 4` in
+`aconfig_storage_file/src/lib.rs:62-87`) and verifies all 8 bytes fit within
+`file_size`.  The Java storage-file classes mirror this v4 layout in
+`FlagType.java:21-26`, `PackageTable.java:153,209-222`, `FlagTable.java:191-201`,
+and `FlagValueList.java:41-49,75-78`.
 
 **Flag Info** (`flag_info`):
 
@@ -1339,7 +1490,10 @@ pub enum FlagInfoBit {
 ```
 
 These bits track whether a flag is read-write and whether it has been
-overridden by server-side configuration or local `aflags` commands.
+overridden by server-side configuration or local `aflags` commands.  In v4,
+`FlagInfoHeader` (`flag_info.rs:30-39,182-193`) adds `num_int_flags` and
+`int_flag_offset`, and `FlagInfoList` separates `boolean_nodes` from
+`int_nodes`.
 
 **Storage file versions** are encoded as the first four bytes of each
 file.  The current version scheme:
@@ -1349,17 +1503,18 @@ file.  The current version scheme:
 | 1       | Basic package/flag maps and value storage              |
 | 2       | Added package fingerprints (SipHash13 of flag names)   |
 | 3       | Added exported read redaction support                  |
-| 4       | Added integer flags (Android 17)                       |
+| 4       | Added integer flags (`int64` values, Android 17 / QPR2) |
 
-The default write version is 2 (`DEFAULT_FILE_VERSION`).  The maximum supported
-read version is conditional in Android 17:
-`MAX_SUPPORTED_FILE_VERSION = if cfg!(enable_parse_v4) { 4 } else { 3 }`.  The v4
-format adds the integer-flag storage discussed above.  This is the package
-node's `int_start_index`, the `Int64` `StoredFlagType` variants, and the
-flag-info header's `num_int_flags` / `int_flag_offset` fields plus the
-`int_nodes` list.
-Whether v4 is written and parsed is driven by the `RELEASE_ACONFIG_PARSE_V4`
-build flag (which sets the `enable_parse_v4` Rust cfg).
+The default write version remains 2 (`DEFAULT_FILE_VERSION`, controlled by
+`RELEASE_ACONFIG_STORAGE_VERSION`).  The maximum supported read version is
+conditional (`aconfig_storage_file/src/lib.rs:62-68`):
+`MAX_SUPPORTED_FILE_VERSION = if cfg!(enable_parse_v4) { INT_FLAG_MIN_VERSION }
+else { 3 }`.  In Android 17 QPR2, `RELEASE_ACONFIG_PARSE_V4` is enabled in
+`trunk_staging`
+(`build/release/flag_values/trunk_staging/RELEASE_ACONFIG_PARSE_V4.textproto`)
+so parsers accept v4 files.  However, `RELEASE_ACONFIG_STORAGE_VERSION` stays
+`"2"` by default because the default storage-version bump to `"4"` was reverted
+before `android-17.0.0_r2`.
 
 ### 3.4.5  Package Fingerprint
 
@@ -1399,6 +1554,7 @@ mod ffi {
         pub package_exists: bool,
         pub package_id: u32,
         pub boolean_start_index: u32,
+        pub int_start_index: u32,
         pub fingerprint: u64,
     }
 
@@ -1416,6 +1572,12 @@ mod ffi {
         pub flag_value: bool,
     }
 
+    pub struct Int64FlagValueQueryCXX {
+        pub query_success: bool,
+        pub error_message: String,
+        pub flag_value: i64,
+    }
+
     extern "Rust" {
         pub fn get_package_read_context_cxx(
             file: &[u8], package: &str,
@@ -1428,14 +1590,19 @@ mod ffi {
         pub fn get_boolean_flag_value_cxx(
             file: &[u8], offset: u32,
         ) -> BooleanFlagValueQueryCXX;
+
+        pub fn get_int64_flag_value_cxx(
+            file: &[u8], offset: u32,
+        ) -> Int64FlagValueQueryCXX;
     }
 }
 ```
 
-Each query returns a result struct with an explicit `query_success` field
-and `error_message`.  This avoids Rust's `Result` type, which does not
-translate directly across the FFI boundary.  The `flag_type` is encoded
-as a `u16` for C++ compatibility.
+Each query returns a result struct with an explicit `query_success` field and
+`error_message` (`aconfig_storage_read_api/src/lib.rs:185-260`).  This avoids
+Rust's `Result` type, which does not translate directly across the FFI
+boundary.  `flag_type` is encoded as a `u16` for C++ compatibility, and
+`Int64FlagValueQueryCXX` adds C++ access to v4 `i64` values.
 
 ### 3.4.7  The aconfigd Service Architecture
 
@@ -1530,20 +1697,16 @@ const PLATFORM_STORAGE_RECORDS: &str =
 const ACONFIGD_SOCKET_BACKLOG: i32 = 8;
 
 pub fn start_socket() -> Result<()> {
-    let fd = rustutils::android::sockets::
-        android_get_control_socket(ACONFIGD_SOCKET)?;
+    let fd = sockets::android_get_control_socket(ACONFIGD_SOCKET)?;
     // ... unsafe { libc::listen(fd.as_raw_fd(),
     //              ACONFIGD_SOCKET_BACKLOG) } ...
     let listener = UnixListener::from(fd);
-    // Android 17 selects the records file at runtime:
-    let records = if enable_aconfigd_from_mainline() {
-        PLATFORM_STORAGE_RECORDS
-    } else {
-        STORAGE_RECORDS
-    };
+
+    let storage_records = PLATFORM_STORAGE_RECORDS;
+
     let mut aconfigd = Aconfigd::new(
         Path::new(ACONFIGD_ROOT_DIR),
-        Path::new(records));
+        Path::new(storage_records));
     aconfigd.initialize_from_storage_record()?;
 
     for stream in listener.incoming() {
@@ -1569,24 +1732,56 @@ pub fn start_socket() -> Result<()> {
 Note that a failed request is logged rather than propagated: one malformed or
 rejected override cannot take the daemon's accept loop down with it.
 
-The new `platform_storage_records.pb` (and the `enable_aconfigd_from_mainline()`
-switch that selects it) reflect a split in Android 17.  Platform-owned storage
-records are now separate from the records that the Mainline `aconfigd-mainline`
-daemon manages.
+In Android 17 QPR2, the split between platform and Mainline daemons is
+unconditional.  The legacy `enable_aconfig_storage_daemon` flag was deleted
+from `new_aconfig_storage.aconfig` and all runtime checks.  Runtime checks for
+`enable_aconfigd_from_mainline` were also removed across
+`system/server_configurable_flags`, `frameworks/base`, and
+`packages/modules/ConfigInfrastructure` (leaving only an unused declaration in
+`build/make/tools/aconfig/aconfig_flags/flags.aconfig:11-16`).
+`aconfigd-system` now always uses `platform_storage_records.pb`
+(`aconfigd_commands.rs:45,76`), while `aconfigd-mainline` uses
+`/metadata/aconfig/mainline_storage_records.pb`
+(`packages/modules/ConfigInfrastructure/aconfigd/src/aconfigd_commands.rs:27`).
+
+**Early-boot loop counter (scaffolded, off by default):** Android 17 QPR2 adds
+boot-loop tracking to `Aconfigd::initialize_platform_storage()` in
+`packages/modules/ConfigInfrastructure/aconfigd/src/aconfigd.rs:153-157,678-712`.
+This path is gated off by default behind
+`com.android.aconfig_new_storage.enable_boot_loop_detector`
+(`system/server_configurable_flags/aconfigd/new_aconfig_storage.aconfig:77-83`,
+`is_fixed_read_only: true`).  When enabled, `check_and_increment_boot_count()`
+reads `/metadata/aconfig/flags/boot_count.pb` (`BootLoopMetadata` in
+`packages/modules/ConfigInfrastructure/aconfigd/proto/aconfigd.proto:65-68`),
+resets `boot_count` to `0` if `build_fingerprint` changed, increments the
+counter by 1, and writes it back.  Once `boot_count >= 3`, it logs a warning
+while leaving the recovery action blank in QPR2 (`aconfigd.rs:705-708`).  On a
+healthy boot, `init` removes `/metadata/aconfig/flags/boot_count.pb` when
+`sys.boot_completed=1` (`aconfigd.rc:40-41`).
+
+During platform initialization, `apply_staged_ota_flags()` adds a bugfix flag,
+`writeback_unstaged_ota_flags` (enabled and `READ_ONLY` in `cp4a` and
+`trunk_staging`).  When enabled, it writes failed non-read-only OTA overrides
+back to `/metadata/aconfig/flags/ota.pb` instead of dropping them
+(`storage_files_manager.rs:452-467`).
 
 The `/metadata/aconfig/` directory structure at runtime:
 
 ```
 /metadata/aconfig/
-    storage_records.pb          # Index of all storage files
-    platform_storage_records.pb # Platform-only records
+    platform_storage_records.pb # Platform-only records (aconfigd-system)
+    mainline_storage_records.pb # Mainline records (aconfigd-mainline)
+    storage_records.pb          # Legacy combined index
     maps/
         system.package.map      # Per-container package maps
         system.flag.map
+        system.group.pb         # Lazily extracted flag-group cache (when grouping enabled)
         com.android.wifi.package.map
         com.android.wifi.flag.map
         ...
     flags/
+        boot_count.pb           # Early-boot loop counter (removed on sys.boot_completed=1)
+        ota.pb                  # Staged OTA flag overrides
         system.val              # Per-container flag values
         system.info
         com.android.wifi.val
@@ -1638,7 +1833,9 @@ try {
 
 ### 3.4.9  Flag Value Resolution at Runtime
 
-The complete resolution chain for a flag's value at runtime:
+A flag's final runtime value follows this resolution chain.
+
+#### Runtime Flag Value Resolution Flow
 
 ```mermaid
 flowchart TB
@@ -1694,25 +1891,42 @@ fn invoke_updatable_aflags() {
 Common `aflags` commands:
 
 ```bash
-# List all flags and their values
+# List all flags (hierarchical group tree view by default in Android 17 QPR2)
 adb shell aflags list
 
-# Filter the list to a container
+# List all flags in flat sorted rows
+adb shell aflags list --plain
+
+# Filter the list to a container or emit Base64-encoded protobuf
 adb shell aflags list --container system
+adb shell aflags list --format proto
 
 # Override a flag value (read-write flags only)
-adb shell aflags enable com.android.apex.flags.mount_before_data
+adb shell aflags enable android.provider.flags.dump_improvements
 
 # Clear an override (the subcommand is "unset", not "clear")
-adb shell aflags unset com.android.apex.flags.mount_before_data
+adb shell aflags unset android.provider.flags.dump_improvements
 ```
 
 The `enable`, `disable`, and `unset` subcommands accept an `-i`/`--immediate`
-flag.  Android 17 adds two listing capabilities.  First, `aflags list --format proto`
-emits a Base64-encoded `ProtoFlagList` (gated by the
-`android.provider.flags.aflags_list_proto` flag).  Second, when the
-`aflags_list_mainline_beta` flag is set, `aflags list` also merges Mainline Beta
-flags read from `device_config` storage.
+flag.  In Android 17 QPR2, `aflags list --format proto` is unconditional
+(`packages/modules/ConfigInfrastructure/aflags/src/main.rs:584-592`); the old
+`aflags_list_proto` flag was removed.  When `aflags_list_mainline_beta` is set,
+`aflags list` also merges Mainline Beta flags from `device_config`.
+
+Android 17 QPR2 adds flag-group awareness to `aflags`
+(`aflags/src/main.rs:244-319,361-369,401-409`).  `aflags list` now defaults to
+a tree view showing `▼ [GROUP] <pkg>.<flag>` parents with `├──` and `└──`
+member lines, followed by standalone flags.  Passing `--plain` restores flat
+sorted rows with `group(<group_flag>)` provenance.  `aflags enable`, `disable`,
+and `unset` reject overrides on grouped member flags and direct users to
+override the parent group flag instead.
+
+`packages/modules/ConfigInfrastructure/aflags/proto/aflags.proto` adds
+`VALUE_PICKED_FROM_GROUP = 4`, `enum FlagType`, `is_group_flag`, and
+`grouped_by`.  In the shim (`build/make/tools/aconfig/aflags/src/main.rs:82-85`),
+an off-by-default flag `exec_to_invoke_aflags` switches from spawning a child
+process to direct `exec()` to avoid stdout buffering.
 
 ---
 
@@ -1823,10 +2037,11 @@ are typically:
 //       new_aconfig_storage.aconfig
 
 flag {
-    name: "support_clear_local_overrides_immediately"
+    name: "writeback_unstaged_ota_flags"
     namespace: "core_experiments_team_internal"
-    description: "Support ability to clear local overrides immediately."
-    bug: "360205436"
+    description: "Write back unstaged OTA flags to ota.pb during boot"
+    bug: "369808805"
+    is_fixed_read_only: true
     metadata {
         purpose: PURPOSE_BUGFIX
     }
@@ -1876,7 +2091,7 @@ The aconfig build integration registers its module types through two
 packages:
 
 **From `build/soong/aconfig/init.go`** (`RegisterBuildComponents`, lines
-148-156):
+147-155):
 
 ```go
 func RegisterBuildComponents(ctx android.RegistrationContext) {
@@ -1903,11 +2118,11 @@ registered twice.  It is registered once as an ordinary module type
 (`AllAconfigDeclarationsSingletonFactory`).  The previous single
 `RegisterSingletonModuleType` was split into two parts.  One part is a module
 that runs the finalized-flags / metalava pipeline.  The other part is a
-singleton that emits the combined artifacts (see section 3.6.10).  A new `all_aconfig_declarations_extension` module type
-accompanies the split.
+singleton that emits the combined artifacts (see section 3.6.10).  A new
+`all_aconfig_declarations_extension` module type accompanies the split.
 
 **From `build/soong/aconfig/codegen/init.go`** (`RegisterBuildComponents`, lines
-83-88):
+86-91):
 
 ```go
 func RegisterBuildComponents(ctx android.RegistrationContext) {
@@ -1927,18 +2142,22 @@ func RegisterBuildComponents(ctx android.RegistrationContext) {
 The `aconfig_declarations` module type is the starting point of the flag
 pipeline.  It processes `.aconfig` source files and produces a binary cache.
 
-**Properties** (from `aconfig_declarations.go` lines 39-56):
+**Properties** (from `aconfig_declarations.go` lines 39-61):
 
-| Property      | Type                          | Required | Description                                        |
-|---------------|-------------------------------|----------|----------------------------------------------------|
-| `srcs`        | `proptools.Configurable[[]string]` | Yes | List of `.aconfig` files                            |
-| `package`     | `string`                      | Yes      | Java-style package name                             |
-| `container`   | `string`                      | Yes      | Container the flags belong to                       |
-| `exportable`  | `bool`                        | No       | Whether flags can be repackaged for export          |
+| Property             | Type                               | Required | Description                                                          |
+|----------------------|------------------------------------|----------|----------------------------------------------------------------------|
+| `srcs`               | `proptools.Configurable[[]string]` | Yes      | List of `.aconfig` files                                             |
+| `package`            | `string`                           | Yes      | Java-style package name                                              |
+| `container`          | `string`                           | Yes      | Container the flags belong to                                        |
+| `group_declarations` | `[]string`                         | No       | `aconfig_declarations` modules supplying group flags (Android 17 QPR2) |
+| `values`             | `[]string`                         | No       | Local value overrides restricted to internal aconfig tests           |
+| `exportable`         | `bool`                             | No       | Whether flags can be repackaged for export                           |
 
 In Android 17 `srcs` became a `proptools.Configurable[[]string]` (rather than a
-plain `[]string`).  So the list of declaration files can vary via `select()`
-based on product/release variables.
+plain `[]string`), so declarations can vary via `select()`.  Android 17 QPR2
+adds `group_declarations` for flag grouping (see section 3.9) and an
+internal-test-only `values` property restricted to `build/make/tools/aconfig`
+and `build/soong/aconfig` (`aconfig_declarations.go:199-212`).
 
 Example from frameworks/base:
 
@@ -1953,10 +2172,11 @@ aconfig_declarations {
 }
 ```
 
-The build action invokes `aconfig create-cache` with all declaration files
-and any matching values from the release configuration.  In Android 17 the core
-build rule in `init.go` (lines 32-51) writes the declarations and values to a
-**response file** to avoid command-line length limits.  It also uses Soong's
+The build action invokes `aconfig create-cache` with all declaration files,
+matching release-config values, and any `--group-cache` inputs.  The core build
+rule in `build/soong/aconfig/init.go` (lines 33-53) passes declarations and
+values through a **response file** and writes a module-specific cache file
+named `<module>.aconfig.pb` (`aconfig_declarations.go:222`).  It uses Soong's
 `CpIfChanged` helper instead of a hand-written `cmp`/`mv` idiom:
 
 ```go
@@ -1971,6 +2191,7 @@ aconfigRule = pctx.AndroidStaticRule("aconfig",
             ` ${allow-read-write}`,
             ` ${mainline-beta-namespace-config}`,
             ` ${force-read-only}`,
+            ` ${group_caches}`,
             ` --cache ${out}.tmp`,
             ` && `, android.CpIfChanged, ` ${out}.tmp ${out}`,
         ),
@@ -1992,7 +2213,7 @@ release-config build flags: `${allow-read-write}` is the negation of
 The `aconfig_values` module type provides flag value overrides for a specific
 package.  Values modules are collected into value sets.
 
-**Properties** (from `aconfig_values.go` lines 28-33):
+**Properties** (from `aconfig_values.go` lines 29-35):
 
 | Property  | Type       | Required | Description                              |
 |-----------|------------|----------|------------------------------------------|
@@ -2002,10 +2223,10 @@ package.  Values modules are collected into value sets.
 Example:
 
 ```blueprint
-// build/release/aconfig/bp4a/android.app/Android.bp
+// build/release/aconfig/cp4a/android.app/Android.bp
 
 aconfig_values {
-    name: "aconfig-values-platform_build_release-bp4a-android.app-all",
+    name: "aconfig-values-platform_build_release-cp4a-android.app-all",
     package: "android.app",
     srcs: [
         "*_flag_values.textproto",
@@ -2018,7 +2239,7 @@ aconfig_values {
 The `aconfig_value_set` module type aggregates multiple `aconfig_values`
 modules into a single set that can be referenced by a release configuration.
 
-**Properties** (from `aconfig_value_set.go` lines 31-37):
+**Properties** (from `aconfig_value_set.go` lines 33-39):
 
 | Property | Type       | Description                                    |
 |----------|------------|------------------------------------------------|
@@ -2028,10 +2249,10 @@ modules into a single set that can be referenced by a release configuration.
 Example:
 
 ```blueprint
-// build/release/aconfig/bp4a/Android.bp
+// build/release/aconfig/cp4a/Android.bp
 
 aconfig_value_set {
-    name: "aconfig_value_set-platform_build_release-bp4a",
+    name: "aconfig_value_set-platform_build_release-cp4a",
     srcs: [
         "*/Android.bp",
     ],
@@ -2045,12 +2266,23 @@ The `srcs` property is a newer approach that automatically discovers
 
 The bridge between value sets and the build is the release configuration
 variable `RELEASE_ACONFIG_VALUE_SETS`.  This variable lists the
-`aconfig_value_set` modules that should be applied for the current build
-target.
+`aconfig_value_set` modules that apply for the current build target.
 
-In the Soong build, each `aconfig_declarations` module automatically
-adds a dependency on the value sets specified by this variable (from
-`aconfig_declarations.go` lines 92-98):
+In Android 17 QPR2, the release-config chain advances through `cp3a` and
+`cp4a`.  `build/release/release_configs/cp3a.textproto` inherits
+`mainline_2026_07` and `cp2a` (`RELEASE_PLATFORM_SDK_VERSION_FULL = "37.1"`,
+SDK Extension `23`, security patch `2026-10-05`, and `gnu++23` via
+`RELEASE_BUILD_CPP_STD_VERSION`).  `build/release/release_configs/cp4a.textproto`
+inherits `mainline_2026_09` and `cp3a` (`37.2`, SDK Extension `24`, security
+patch `2026-12-05`).  `build/release/release_config_map.textproto` aliases
+`aosp_current` to `cp4a`.  Notable `cp4a` platform build flags include
+`RELEASE_BUILD_WITH_JDK_25`, `RELEASE_USE_DEX_V41`,
+`RELEASE_D8_RELEASE_MODE_BY_DEFAULT`, `RELEASE_UPROBESTATS_LIBBPF`, and
+`RELEASE_BUILD_CLANG_VERSION` (`"clang-r596125"`).
+
+In the Soong build, each `aconfig_declarations` module adds dependencies on
+configured value sets and any `group_declarations` modules (from
+`aconfig_declarations.go` lines 106-119):
 
 ```go
 func (module *DeclarationsModule) DepsMutator(
@@ -2060,14 +2292,19 @@ func (module *DeclarationsModule) DepsMutator(
         ctx.AddDependency(ctx.Module(), implicitValuesTag,
             valuesFromConfig...)
     }
+    // ... extra release configs ...
+    if len(module.properties.Group_declarations) > 0 {
+        ctx.AddDependency(ctx.Module(), groupDeclarationsTag,
+            module.properties.Group_declarations...)
+    }
 }
 ```
 
-The resolution chain:
+#### Release-Config Flag Resolution Flow
 
 ```mermaid
 flowchart LR
-    RC["Release Config<br/>(e.g., bp4a.scl)"] -->|"RELEASE_ACONFIG_<br/>VALUE_SETS"| AVS["aconfig_value_set<br/>modules"]
+    RC["Release Config<br/>(e.g., cp4a.textproto)"] -->|"RELEASE_ACONFIG_<br/>VALUE_SETS"| AVS["aconfig_value_set<br/>modules"]
     AVS -->|"values deps"| AV["aconfig_values<br/>modules"]
     AV -->|"package match"| AD["aconfig_declarations<br/>modules"]
     AD -->|"create-cache"| Cache["Binary cache<br/>(per package)"]
@@ -2098,20 +2335,24 @@ java_aconfig_library {
 }
 ```
 
-The `preserve_legacy_impl_interface` property is new in Android 17.  By default
-the codegen rule passes `--allow-impl-interface-removal`, driven by the
-`RELEASE_ACONFIG_DEFAULT_ALLOW_JAVA_IMPL_INTERFACE_REMOVAL` build flag.  This
-lets read-only flags be dropped from the generated `FeatureFlags` interface
-and implementation when nothing needs the runtime indirection.  Setting
-`preserve_legacy_impl_interface: true` overrides that and keeps the full
-interface for callers that still depend on it.
+In Android 17 QPR2, `allow_impl_interface_removal` defaults directly to
+`!preserve_legacy_impl_interface` (`java_aconfig_library.go:111`).  The earlier
+`RELEASE_ACONFIG_DEFAULT_ALLOW_JAVA_IMPL_INTERFACE_REMOVAL` build flag launched
+and was removed.  Read-only flags are dropped from `FeatureFlags` and
+`FeatureFlagsImpl` by default.  Setting `preserve_legacy_impl_interface: true`
+opts a library out so callers that still reference those generated interfaces
+keep compiling.  Because caches can now import group packages, `javaRule`,
+`cppRule`, and `rustRule` in `build/soong/aconfig/codegen/init.go:41,59,73` all
+pass `--package ${package}` explicitly.
 
-The module automatically adds dependencies on (only when `sdk_version` is not
-`"none"`):
+The module automatically adds five shared libraries when `sdk_version` is not
+`"none"` (`java_aconfig_library.go:76-85`):
 
 - `aconfig-annotations-lib` -- for R8 optimization annotations
-- `unsupportedappusage` -- for backward compatibility annotations
 - `aconfig_storage_stub` -- for runtime storage access
+- `checks-sdk-int-at-least-annotation` -- for `@ChecksSdkIntAtLeast` annotations
+- `framework-annotations-lib` -- for `@android.annotation.Hide` and framework annotations
+- `unsupportedappusage` -- for backward compatibility annotations
 
 And registers JarJar rename rules for the generated classes to support
 repackaging in the exported case:
@@ -2159,7 +2400,7 @@ runtime storage access is needed.
 
 The generated file names follow the pattern:
 
-- **Source:** `<package_with_underscores>.cc` (e.g., `com_android_apex_flags.cc`)
+- **Source:** `<package_with_underscores>.cc` (e.g., `com_android_init_flags.cc`)
 - **Header:** `include/<package_with_underscores>.h`
 
 ### 3.6.8  rust_aconfig_library
@@ -2206,7 +2447,7 @@ The `all_aconfig_declarations` singleton module collects every
 combined file.  This combined file is exported to the flag management
 server (Google's internal "Gantry" system):
 
-From `all_aconfig_declarations.go` (lines 43-49):
+From `all_aconfig_declarations.go` (lines 44-50):
 
 ```go
 // A singleton that collects all of the aconfig flags declared in the
@@ -2246,16 +2487,20 @@ struct of that provider carries no finalized-flags field
 `all_aconfig_declarations_extension` module type
 (`build/soong/aconfig/all_aconfig_declarations_extension.go`) extends a base
 `all_aconfig_declarations` to generate an alternate `finalized-flags.txt` for
-additional API surfaces in dist builds.  The
-`RELEASE_ACONFIG_FINALIZE_NON_API_FLAGS` build flag adds a finalize step for
-non-API flags in this pipeline.
+additional API surfaces in dist builds.  `AllDeclarationsRule` and
+`AllDeclarationsRuleTextProto` (`build/soong/aconfig/init.go:71,76`) also pass
+`--verify-groups` to `aconfig dump-cache` so group-flag constraints are checked
+across the whole tree.  `RELEASE_ACONFIG_FINALIZE_NON_API_FLAGS` now defaults
+to `true` in its flag declaration.
 
 ### 3.6.11  exported_java_aconfig_library
 
-The `exported_java_aconfig_library` singleton generates a JAR file
-containing Java flag accessor code for all exported flags across the
-entire tree.  This JAR is distributed as `android-flags.jar` with the
-SDK:
+The `exported_java_aconfig_library` singleton generates a JAR file containing
+Java flag accessor code for exported flags across the tree.  In Android 17
+QPR2, `build/soong/aconfig/exported_java_aconfig_library.go:29-63` builds a
+separate `.srcjar` per `aconfig_declarations` module via
+`exportedJavaSourceRule` and merges them with `android.MergeZipsRule`.  This
+JAR is distributed as `android-flags.jar` with the SDK:
 
 ```go
 ctx.DistForGoalWithFilename("sdk", this.intermediatePath,
@@ -2267,7 +2512,9 @@ to access exported flags without needing to build the full platform.
 
 ### 3.6.12  Dependency Graph
 
-The complete dependency graph for a typical flag integration:
+A typical flag integration connects declarations, release values, and codegen.
+
+#### Soong aconfig Module Dependency Graph
 
 ```mermaid
 flowchart TB
@@ -2354,7 +2601,7 @@ Examples of build flags:
 The `all_aconfig_declarations` singleton enforces a critical constraint:
 each package may only have one `aconfig_declarations` module in the
 entire tree.  This is checked during the singleton's `GenerateBuildActions`
-(from `all_aconfig_declarations.go`, around line 241):
+(from `all_aconfig_declarations.go`, lines 245-256):
 
 ```go
 var numOffendingPkg = 0
@@ -2402,18 +2649,27 @@ build.  (Note that `RELEASE_ACONFIG_VALUE_SETS` is read through
 `Config.ReleaseAconfigValueSets()` as a product variable; the others are
 `flag_declaration` entries under `build/release/flag_declarations/`.)
 
-Android 17 adds several more `RELEASE_ACONFIG_*` flag declarations under
+Active Android 17 / QPR2 `RELEASE_ACONFIG_*` flag declarations under
 `build/release/flag_declarations/`:
 
-| Build Flag (Android 17)                                | Effect                                                              |
-|--------------------------------------------------------|---------------------------------------------------------------------|
-| `RELEASE_ACONFIG_OPTIMIZE_READ_ONLY_JAVA`              | Read-only Java getters return their default directly, bypassing test-override support |
-| `RELEASE_ACONFIG_ENABLE_INT_FLAG`                      | Allows declaring integer-typed aconfig flags                         |
-| `RELEASE_ACONFIG_GENERATE_CHECKS_SDK_ANNOTATION`       | Emit `@ChecksSdkIntAtLeast` on finalized exported getters            |
-| `RELEASE_ACONFIG_DEFAULT_ALLOW_JAVA_IMPL_INTERFACE_REMOVAL` | Default to removing unnecessary internal Java codegen where possible |
-| `RELEASE_ACONFIG_PARSE_V4`                             | Parse and write the v4 storage format (integer-flag storage)         |
-| `RELEASE_ACONFIG_SUPPORT_MINOR_SDK`                    | Generate minor-SDK (`SDK_INT_FULL`) checks for finalized flags        |
-| `RELEASE_ACONFIG_FINALIZE_NON_API_FLAGS`               | Run a finalize step for non-API flags in the finalized-flags pipeline |
+| Build Flag                                | Default / Status | Effect                                                                |
+|-------------------------------------------|------------------|-----------------------------------------------------------------------|
+| `RELEASE_ACONFIG_ENABLE_INT_FLAG`         | `false`          | Allows declaring integer-typed aconfig flags                          |
+| `RELEASE_ACONFIG_PARSE_V4`                | `true` in `trunk_staging` | Enables parsing and writing the v4 storage format (`int64` values) |
+| `RELEASE_ACONFIG_FINALIZE_NON_API_FLAGS`  | `true`           | Passes non-API exported flags to `record-finalized-flags`             |
+| `RELEASE_ACONFIG_FINALIZE_INTERNAL_MODE`  | `false`          | Forces finalized boolean flags to `ENABLED` + `READ_ONLY` in `production` codegen (`codegen/java.rs:397-417`) |
+| `RELEASE_ACONFIG_FINGERPRINT_CPP`         | `true` in release | Enables SipHash13 package fingerprint verification in C++ codegen     |
+| `RELEASE_ACONFIG_CPP_LAZY_INIT`           | `false` (reverted wiring) | Declared for lazy C++ provider loading; `--lazy-init` codegen/Soong wiring reverted before QPR2 |
+| `RELEASE_ACONFIG_OPTIMIZE_READ_WRITE_JAVA`| `false` (reverted wiring) | Declared for direct static-field reads of read-write Java flags; codegen reverted before QPR2 |
+
+Four Android 17 build flags launched and were removed in Android 17 QPR2
+because their behavior is now unconditional.  They are
+`RELEASE_ACONFIG_OPTIMIZE_READ_ONLY_JAVA`,
+`RELEASE_ACONFIG_DEFAULT_ALLOW_JAVA_IMPL_INTERFACE_REMOVAL`,
+`RELEASE_ACONFIG_GENERATE_CHECKS_SDK_ANNOTATION`, and
+`RELEASE_ACONFIG_SUPPORT_MINOR_SDK`.  Rust package fingerprinting
+(`RELEASE_ACONFIG_FINGERPRINT_RUST`) was similarly graduated to always-on in
+`commands.rs:565-571`.
 
 ---
 
@@ -2913,11 +3169,18 @@ DeviceConfig.addOnPropertiesChangedListener(
 DeviceConfig was the precursor to aconfig's runtime storage and still serves as
 the backend for flags whose parsed metadata carries the `DEVICE_CONFIG` storage
 backend.  Flag authors do not choose that.  `assign_storage_backend()` in
-`build/make/tools/aconfig/aconfig/src/commands.rs:131-149` stamps
+`build/make/tools/aconfig/aconfig/src/commands.rs:133-152` stamps
 `metadata.storage` on each `parsed_flag` during `create-cache`.  It picks
 `DEVICE_CONFIG` for read-write flags that fall in a Mainline Beta namespace.
 Codegen then emits a `FeatureFlagsImpl` that reads through DeviceConfig for
 those flags.
+
+Android 17 QPR2 updates `DeviceConfig.java` with a hidden
+`NAMESPACE_PERSONAL_CONTEXT = "personal_context"` constant (`@Hide`, lines
+433-434) for personal-context features.  It also adds `"system_performance"`
+and `NAMESPACE_LATENCY_TRACKER` to `PUBLIC_NAMESPACES` (lines 651-655), which
+`@SystemApi getPublicNamespaces()` returns (line 1576) for namespaces readable
+without `READ_DEVICE_CONFIG`.
 
 **Limitations:**
 
@@ -3068,7 +3331,7 @@ When migrating a legacy flag to aconfig:
 
 For flags that were previously controlled via `DeviceConfig`, note that the
 declaration cannot pick a storage backend.  `verify_fields()` in
-`build/make/tools/aconfig/aconfig_protos/src/lib.rs:149-152` rejects any
+`build/make/tools/aconfig/aconfig_protos/src/lib.rs:182-185` rejects any
 declaration whose metadata sets `storage`, so a `.aconfig` file containing
 `storage:` fails to parse.  aconfig derives the backend itself during
 `create-cache`: `READ_ONLY` flags get `NONE`, read-write flags in a Mainline
@@ -3076,171 +3339,366 @@ Beta namespace get `DEVICE_CONFIG`, and everything else gets `ACONFIGD`.  A
 migrated flag therefore keeps a DeviceConfig-backed read path only by virtue of
 its namespace, not by anything the author writes in the declaration.
 
+### 3.8.9  Removal of Legacy FeatureFlagsService
+
+Android 17 QPR2 deletes the legacy `com.android.server.flags.FeatureFlagsService`
+from `SystemServer`
+(`frameworks/base/services/java/com/android/server/SystemServer.java`).  That
+pre-aconfig service and its hidden `android.flags.*` client APIs, along with
+`frameworks/base/services/flags/` and `Context.FEATURE_FLAGS_SERVICE`, were
+removed together.  They had no production consumers and exposed unnecessary
+system-server attack surface.  All framework and platform feature-flag
+management now flows through `aconfig`, `aconfigd`, and (for Mainline Beta
+namespaces) `DeviceConfig`.
+
 ---
 
-## 3.9  Android 17 Changes
+## 3.9  Flag Grouping
 
-This section consolidates the Android 17 changes to the aconfig system.  Several of
-them are noted in passing in earlier sections.  Here they are gathered with their
-source citations, so the evolution from Android 16 is easy to see in one place.
+Android 17 QPR2 introduces **flag grouping**, allowing multiple boolean member
+flags to share a single parent group flag's value and permission.  Teams can
+keep fine-grained flags in code while rolling out or rolling back an entire
+feature set through one control knob.
 
-### 3.9.1  Integer Flags
+### 3.9.1  Why Flag Grouping
 
-Through Android 16, every aconfig flag was boolean.  Android 17 introduces a
-**flag type** dimension so a flag can carry an integer value.  The proto schema
-in `build/make/tools/aconfig/aconfig_protos/protos/aconfig.proto` adds:
+Large platform features often span several packages and sub-features.  Without
+grouping, operators must coordinate server overrides across every individual
+flag to avoid half-enabled states.  Flag grouping binds member flags to one
+`PURPOSE_FLAG_GROUP` parent flag at release-configuration time.  When a member
+flag is ready to launch or clean up independently, release owners simply stop
+referencing `grouped_by` in that release's values file.
+
+### 3.9.2  Declarations, Release Values, and Soong Wiring
+
+A group flag is declared with `purpose: PURPOSE_FLAG_GROUP` (enum value `3` in
+`aconfig.proto:132`).  Each candidate member flag declares a `group`
+`FlagReference` pointing to its parent (`aconfig.proto:78-81,122`).  Here are
+real examples from `build/make/tools/aconfig/aconfig/tests/`:
 
 ```protobuf
-enum flag_type {
-  FLAG_TYPE_UNSPECIFIED = 0;  // assume boolean for backward compatibility
-  FLAG_TYPE_BOOLEAN = 1;
-  FLAG_TYPE_INTEGER = 2;
+// File: build/make/tools/aconfig/aconfig/tests/group_test.aconfig
+
+package: "com.android.aconfig.test.group"
+container: "system"
+
+flag {
+    name: "the_group_flag"
+    namespace: "core_experiments"
+    description: "This is the group flag"
+    bug: "123"
+    is_fixed_read_only: true
+    metadata {
+        purpose: PURPOSE_FLAG_GROUP
+    }
 }
 ```
 
-with `flag_declaration.type` (field 8), `flag_value.value_int` (field 5), and
-`parsed_flag.type`/`value_int` (fields 13 and 14).  The whole pipeline carries
-the plumbing: the cache, the parser, and the storage format all understand
-integer flags.
+```protobuf
+// File: build/make/tools/aconfig/aconfig/tests/member1_test.aconfig
 
-The feature is deliberately staged.  Declaring a `FLAG_TYPE_INTEGER` flag is
-rejected by the parser (`aconfig_protos/src/lib.rs`) unless the `enable_int_flag`
-Rust cfg is set, which the `RELEASE_ACONFIG_ENABLE_INT_FLAG` build flag
-(`build/release/flag_declarations/RELEASE_ACONFIG_ENABLE_INT_FLAG.textproto`)
-controls.  The storage format and the read API can carry integer
-values.  But **accessor code generation for integer flags is not yet wired**.
-Every generated Java/C++/Rust accessor in Android 17 still returns `bool`.  Integer
-flags are therefore best understood as schema-and-storage groundwork in this
-release.
+package: "com.android.aconfig.test.member1"
+container: "system"
 
-### 3.9.2  Version-4 Storage Format
-
-Integer flags require a new on-disk layout.  Android 17 adds **storage version
-4**, defined in `build/make/tools/aconfig/aconfig_storage_file/src/lib.rs`:
-
-```rust
-pub const MAX_SUPPORTED_FILE_VERSION: u32 =
-    if cfg!(enable_parse_v4) { 4 } else { 3 } as u32;
-pub const DEFAULT_FILE_VERSION: u32 = 2;
+flag {
+    name: "member_flag_one"
+    namespace: "core_experiments"
+    description: "Member flag one (grouped)"
+    bug: "123"
+    is_fixed_read_only: true
+    group {
+        package: "com.android.aconfig.test.group"
+        name: "the_group_flag"
+    }
+}
 ```
 
-Whether v4 is read and written is gated by the `enable_parse_v4` cfg, set by the
-`RELEASE_ACONFIG_PARSE_V4` build flag.  Relative to v3, version 4 adds:
+Declaring `group` alone does not bind the member flag.  Activation happens in a
+release-configuration `.values` / `.textproto` file through `grouped_by`:
 
-- Three integer variants to `StoredFlagType` (`ReadWriteInt64`, `ReadOnlyInt64`,
-  `FixedReadOnlyInt64`) and a `FlagValueType` enum (`Boolean`, `Int64`).
-- An `int_start_index` field on `PackageTableNode` (the integer-flag analog of
-  `boolean_start_index`). The read API's `PackageReadContext` has the same
-  field, `int_start_index`.
-- `num_int_flags` and `int_flag_offset` fields on the flag-info header, plus an
-  `int_nodes` list.
-- A Rust read function `get_int64_flag_value(file, index) -> Result<i64>` in
-  `build/make/tools/aconfig/aconfig_storage_read_api/src/lib.rs`.  There is no
-  `cxx::bridge` counterpart yet, so C++ generated code reads only booleans.
+```protobuf
+// File: build/make/tools/aconfig/aconfig/tests/member1_values.textproto
 
-The read flow and the four storage file types are otherwise unchanged from
-section 3.4.
+flag_value {
+    package: "com.android.aconfig.test.member1"
+    name: "member_flag_one"
+    grouped_by {
+        package: "com.android.aconfig.test.group"
+        name: "the_group_flag"
+    }
+}
+```
 
-### 3.9.3  Read-Only Java Optimization and Impl-Interface Removal
+In `Android.bp`, the member package's `aconfig_declarations` module lists the
+group module(s) in `group_declarations`
+(`build/make/tools/aconfig/aconfig/Android.bp:396-403`):
 
-Two cooperating build flags let Android 17 shrink the generated Java for
-read-only flags:
+```blueprint
+aconfig_declarations {
+    name: "aconfig.test.member1.declarations",
+    package: "com.android.aconfig.test.member1",
+    container: "system",
+    srcs: ["tests/member1_test.aconfig"],
+    group_declarations: ["aconfig.test.group.declarations"],
+}
+```
 
-- `RELEASE_ACONFIG_OPTIMIZE_READ_ONLY_JAVA` makes read-only getters in
-  `Flags.java` return their compile-time default value directly, bypassing the
-  `FEATURE_FLAGS` indirection.  `CustomFeatureFlags.isOptimizationEnabled()` (a
-  method marked `@AssumeTrueForR8`) reflects this so R8 can fold away the dynamic
-  read-only checks in release builds.
-- `RELEASE_ACONFIG_DEFAULT_ALLOW_JAVA_IMPL_INTERFACE_REMOVAL` lets the generator
-  drop read-only flags from the `FeatureFlags` interface and `FeatureFlagsImpl`
-  entirely.  It is plumbed into codegen as the `--allow-impl-interface-removal`
-  argument by `build/soong/aconfig/codegen/java_aconfig_library.go`, and the new
-  `preserve_legacy_impl_interface` module property opts a library out.
+Strict build-time validation enforces group invariants in
+`build/make/tools/aconfig/aconfig_protos/src/lib.rs:251-266,447-469,538-584`:
 
-When both apply, codegen can reduce a package of only read-only flags to a
-single `Flags` class with no `FeatureFlags`,
-`FeatureFlagsImpl`, `CustomFeatureFlags`, or `FakeFeatureFlagsImpl`.  The
-selection happens in `build/make/tools/aconfig/aconfig/src/codegen/java.rs`
-(the `is_read_only_optimized` / `preserve_impl_interface` logic) and
-`build/make/tools/aconfig/aconfig/src/commands.rs`
-(`optimize_read_only_getter = cfg!(optimize_read_only_java) && mode != Test`).
+- **No conflicting overrides:** A `flag_value` setting `grouped_by` cannot also
+  set `state`, `permission`, or `value_int`.
+- **Boolean only, no nesting (`parsed_flag::verify_fields()`):** Grouped member
+  flags must be boolean, and a `PURPOSE_FLAG_GROUP` flag cannot itself belong
+  to another group.
+- **Cross-flag checks (`verify_group_flags()`):** The referenced parent must
+  exist, carry `PURPOSE_FLAG_GROUP`, belong to the same container, and have a
+  matching `is_fixed_read_only` setting.
 
-### 3.9.4  Finalized-Flag and Exported-Flag Pipeline
+During `aconfig create-cache`, Soong passes each `group_declarations` cache via
+`--group-cache` (`build/soong/aconfig/init.go:44`).  The `ParsedCommand::CreateCache`
+handler (`main.rs:134`) invokes `commands::parse_flags()` (`commands.rs:187`).
+It imports the referenced group packages and copies each group flag's
+`permission` onto its activated members (`commands.rs:414-455`).  At the tree
+level, `AllDeclarationsRule` and `AllDeclarationsRuleTextProto` pass
+`--verify-groups` to `aconfig dump-cache` (`build/soong/aconfig/init.go:71,76`).
 
-The `all_aconfig_declarations` module was split into a module (which runs the
-finalized-flags / metalava pipeline) and a singleton (which emits the combined
-flag artifacts).  A new `all_aconfig_declarations_extension` module type serves
-extra API surfaces -- see section 3.6.10.  Two related codegen behaviors are new:
+### 3.9.3  Late-Resolution Code Generation
 
-- **Minor-SDK finalized checks.** For finalized exported flags at or above
-  Baklava, the generated `ExportedFlags` getter now checks both the major and the
-  minor SDK: `Build.VERSION.SDK_INT >= 36 && Build.VERSION.SDK_INT_FULL >=
-  <level>`.  The condition is produced by `ApiLevel::conditional()` in
-  `build/make/tools/aconfig/convert_finalized_flags/src/lib.rs` and gated by
-  `RELEASE_ACONFIG_SUPPORT_MINOR_SDK`.
-- **`@ChecksSdkIntAtLeast` generation.** With
-  `RELEASE_ACONFIG_GENERATE_CHECKS_SDK_ANNOTATION`, finalized exported getters
-  carry an `@androidx.annotation.ChecksSdkIntAtLeast` annotation so static
-  analysis understands the version gate.
+Code generation treats group flags and member flags differently across Java,
+C++, and Rust (`codegen/mod.rs:34-76`, `codegen/java.rs:53-58,339-365`,
+`codegen/cpp.rs:41-46,260-285`, `codegen/rust.rs:38-43,197-226`):
 
-The `finalized_flag` message in
-`build/make/tools/aconfig/aconfig_protos/protos/aconfig_internal.proto` still
-records `name`, `package`, and `min_sdk`; a code comment reserves future minor
-SDK / SDK-extension support.
+1. **Group flags are omitted from generated accessors.** Application and
+   framework code never calls `Flags.theGroupFlag()` directly; callers keep
+   checking their own member flag names.
+2. **Read-only grouped members inline `group_default_value`.** When a group
+   flag resolves to `READ_ONLY`, member getters return the group's compile-time
+   value directly and receive matching `@AssumeTrueForR8` / `@AssumeFalseForR8`
+   annotations.
+3. **Read-write grouped members read the group package at runtime.** Codegen
+   computes `get_group_flag_offset()` and `get_group_package_fingerprint()`
+   (SipHash13 of the group package).  Generated Java
+   (`FeatureFlagsImpl.new_storage.java.template:40-71`), C++, and Rust
+   (`rust.template:53-99`) load the group package and read at `group_offset`.
+   Exported Java code loads the group's `AconfigPackage`
+   (`ExportedFlags.java.template:25-34`), while legacy DeviceConfig templates
+   read the group flag's namespace and name.
 
-### 3.9.5  Runtime Daemon and aflags
+Because a member cache now embeds imported group packages, Soong passes
+`--package ${package}` explicitly to `create-java-lib`, `create-cpp-lib`, and
+`create-rust-lib` (`build/soong/aconfig/codegen/init.go:41,59,73`).
 
-The runtime side gained several refinements:
+### 3.9.4  Runtime Propagation in aconfigd and aflags
 
-- `aconfigd-system` is now a pure-Rust `rust_binary`
-  (`system/server_configurable_flags/aconfigd/Android.bp`); the
-  `enable_full_rust_system_aconfigd` migration flag has been removed.
-- A new `early-platform-init` entry point initializes platform storage earlier
-  in boot.  `aconfigd.rc` declares the `early_system_aconfigd_platform_init`
-  service and runs it from the `on early-init` block.  The
-  `enable_earlier_aconfigd()` gate and the
-  `/metadata/aconfig/early_init_done` marker it writes on success live in
-  `system/server_configurable_flags/aconfigd/src/main.rs`.
-- A `platform_storage_records.pb` index and an `enable_aconfigd_from_mainline()`
-  switch split platform-owned records from Mainline-managed records
-  (`system/server_configurable_flags/aconfigd/src/aconfigd_commands.rs`).
-- `aflags list --format proto` emits a Base64-encoded `ProtoFlagList` (gated by
-  the `android.provider.flags.aflags_list_proto` flag).  `aflags list` can now
-  merge Mainline Beta flags from `device_config` when `aflags_list_mainline_beta`
-  is set.  The clear subcommand is `aflags unset`.
+Runtime group handling in `aconfigd` is **off by default** in Android 17 QPR2.
+It is gated behind `com.android.aconfig.flags.enable_aconfig_flag_grouping`
+(`build/make/tools/aconfig/aconfig_flags/flags.aconfig:52-58`,
+`is_fixed_read_only: true`, with no release-config override enabled).
 
-### 3.9.6  Other Build-Integration Changes
+When that flag is enabled, `aconfigd` manages group state in three steps:
 
-- The `aconfig create-cache` Soong rule now passes declarations and values
-  through a **response file** and uses `CpIfChanged` instead of an inline
-  `cmp`/`mv` (`build/soong/aconfig/init.go`).  It also passes new
-  `mainline-beta-namespace-config` and `force-read-only` arguments.
-- `aconfig_declarations.srcs` is now a `proptools.Configurable[[]string]`, so the
-  set of declaration files can vary via `select()`
-  (`build/soong/aconfig/aconfig_declarations.go`).
-- Auto-added Java codegen dependencies (`aconfig-annotations-lib`,
-  `unsupportedappusage`, `aconfig_storage_stub`) are now added only when the
-  module's `sdk_version` is not `"none"`
-  (`build/soong/aconfig/codegen/java_aconfig_library.go`).
+1. **Lazy group-map cache:** `StorageFiles::get_group_mapping_table()`
+   (`packages/modules/ConfigInfrastructure/aconfigd/src/storage_files.rs:276-383`)
+   scans `/<container>/etc/aconfig_flags.pb` for flags with
+   `group_info.is_group_activated = true` and caches the result at
+   `/metadata/aconfig/maps/<container>.group.pb` (`GroupMapping` proto in
+   `packages/modules/ConfigInfrastructure/aconfigd/proto/aconfigd.proto:32-45`).
+   The container digest includes `flags_pb`, and `.group.pb` is deleted on
+   container updates or wipes.
+2. **Boot-time value cascade:** During boot-copy creation,
+   `apply_grouping_overrides()` (`storage_files.rs:1023-1060`) copies each
+   group flag's resolved boot value into its member flags' boot slots.
+3. **Override guard and immediate cascade:** `override_flag_value()` in
+   `storage_files_manager.rs:331-386` rejects direct overrides on grouped
+   member flags with `AconfigdError::CannotOverrideMemberFlag` (`lib.rs:149-150`).
+   For `LOCAL_IMMEDIATE` overrides on a group flag, it immediately writes the
+   new value into every member flag's boot value file.
+
+`FlagQueryReturnMessage` (`aconfigd.proto:176-178`) reports `grouped_by`,
+`is_group_flag`, and `has_group_override` back to clients.  The `aflags` CLI
+uses these fields to display hierarchical `▼ [GROUP]` trees by default.  It
+also shows `group(<group_flag>)` provenance under `--plain` and rejects member
+overrides client-side (see section 3.4.10).
+
+#### Flag Grouping Build and Runtime Flow
+
+```mermaid
+flowchart TB
+    GD["Group .aconfig<br/>(PURPOSE_FLAG_GROUP)"] --> GC["Group cache<br/>(--group-cache)"]
+    MD["Member .aconfig<br/>(group: FlagReference)"] --> CC["aconfig create-cache"]
+    MV["Release .values<br/>(grouped_by)"] --> CC
+    GC --> CC
+
+    CC --> CG["Codegen (Java / C++ / Rust)<br/>Member reads group_offset<br/>Group accessor omitted"]
+    CC --> PB["/{container}/etc/aconfig_flags.pb"]
+
+    PB -->|"Lazy extract<br/>(when grouping enabled)"| GPB["/metadata/aconfig/maps/<br/>{container}.group.pb"]
+    GPB --> AD["aconfigd<br/>Boot cascade + guard<br/>(CannotOverrideMemberFlag)"]
+    AD --> AF["aflags list<br/>(Tree view / --plain)"]
+
+    style GD fill:#e1f5fe
+    style MD fill:#e1f5fe
+    style MV fill:#e1f5fe
+    style CC fill:#fff9c4
+    style CG fill:#c8e6c9
+    style AD fill:#ffe0b2
+```
 
 ---
 
-## 3.10  Try It
+## 3.10  Android 17 and QPR2 Evolution
+
+This section consolidates Android 17 and QPR2 (`android-17.0.0_r2`, SDK `37.2`
+/ `CINNAMON_BUN_2`) changes to aconfig.  Each subsection gives source citations
+and current rollout status.
+
+### 3.10.1  Integer Flags and Version-4 Storage
+
+Through Android 16, every aconfig flag was boolean.  Android 17 added the
+`flag_type` schema (`FLAG_TYPE_INTEGER = 2` in `aconfig.proto:70-76`), parser
+gate (`RELEASE_ACONFIG_ENABLE_INT_FLAG`), and version-4 storage metadata.
+
+Android 17 QPR2 completes the low-level v4 `int64` storage and codegen plumbing:
+
+- **v4 binary layout:** `FlagValueHeader` (`flag_value.rs:30-39,184-218`) adds
+  `num_int_flags` and `int_value_offset`, storing 8-byte little-endian `i64`
+  values after the boolean array.  `FlagInfoHeader` (`flag_info.rs:30-39`) adds
+  `num_int_flags` and `int_flag_offset`, while `FlagInfoList`
+  (`flag_info.rs:247-251`) adds `int_nodes`.  `PackageTableNode`
+  (`package_table.rs:100-112`) adds `int_start_index`.
+- **Cross-language storage APIs:** `aconfig_storage_read_api/src/lib.rs:185-260`
+  exposes `Int64FlagValueQueryCXX` and `get_int64_flag_value_cxx` over
+  `cxx::bridge`.  `aconfig_storage_write_api/src/lib.rs:71-80` adds
+  `set_int64_flag_value`.  Java's `FlagValueList.getInt64(int)`
+  (`FlagValueList.java:41-49`) reads v4 files.
+- **Typed code generation:** Java (`codegen/java.rs:277-283`, `long`,
+  `CustomFeatureFlags.getGenericValue()`, `FakeFeatureFlagsImpl.setFlag(String,
+  long)`), C++ (`codegen/cpp.rs:206-214`, `int64_t`, `std::atomic_int64_t`
+  cache), and Rust (`codegen/rust.rs:147-152`, `i64`) all generate integer
+  accessors.
+- **Current rollout status:** `RELEASE_ACONFIG_PARSE_V4` is enabled in
+  `trunk_staging`, while `RELEASE_ACONFIG_STORAGE_VERSION` remains `"2"` and
+  `RELEASE_ACONFIG_ENABLE_INT_FLAG` stays `false`.  Higher-level Java wrappers
+  (`AconfigPackage`, `AconfigPackageInternal`, `PlatformAconfigPackageInternal`)
+  do not yet implement `getInt64FlagValue()`.
+
+### 3.10.2  Flag Grouping
+
+Android 17 QPR2 adds end-to-end build-time flag grouping (`PURPOSE_FLAG_GROUP`,
+`group_declarations`, `--group-cache`, `--verify-groups`, and late-resolution
+codegen across Java, C++, and Rust).  Runtime propagation and override guards
+in `aconfigd` remain gated off by default behind
+`com.android.aconfig.flags.enable_aconfig_flag_grouping`
+(`build/make/tools/aconfig/aconfig_flags/flags.aconfig:52-58`), while `aflags`
+ships group tree rendering and `--plain` output.  See section 3.9 for details.
+
+### 3.10.3  Graduated Java and C++ Codegen Optimizations
+
+Four build flags introduced in Android 17 launched and were removed in Android
+17 QPR2, making their behaviors unconditional:
+
+- **Read-only Java optimization** (`RELEASE_ACONFIG_OPTIMIZE_READ_ONLY_JAVA`
+  removed): non-test `Flags.java` getters return read-only defaults directly,
+  and `CustomFeatureFlags.isOptimizationEnabled()` returns `true` outside test
+  mode (`Flags.java.template:55-56`, `CustomFeatureFlags.java.template:65-67`).
+- **Java impl-interface removal**
+  (`RELEASE_ACONFIG_DEFAULT_ALLOW_JAVA_IMPL_INTERFACE_REMOVAL` removed):
+  `java_aconfig_library.go:111` enables removal by default unless a module sets
+  `preserve_legacy_impl_interface: true`.
+- **Minor-SDK checks and `@ChecksSdkIntAtLeast`**
+  (`RELEASE_ACONFIG_SUPPORT_MINOR_SDK` and
+  `RELEASE_ACONFIG_GENERATE_CHECKS_SDK_ANNOTATION` removed):
+  `convert_finalized_flags/Android.bp:20` hardcodes `support_minor_sdk`, and
+  exported/internal templates unconditionally emit `@ChecksSdkIntAtLeast`.
+
+Additional QPR2 codegen updates:
+
+- Java templates use `@android.annotation.Hide` instead of `/** @hide */`,
+  drop `@AconfigFlagAccessor`, and omit `Flags.java` in single-exported-file
+  mode (`codegen/java.rs:160-164`).
+- `RELEASE_ACONFIG_FINALIZE_INTERNAL_MODE` (off by default,
+  `codegen/java.rs:397-417`) can force finalized boolean flags to `ENABLED` and
+  `READ_ONLY` in `production` mode.
+- C++ splits test codegen into `cpp_test_source_file.template`
+  (`codegen/cpp.rs:96-99`), Rust enables package fingerprinting unconditionally
+  (`commands.rs:565-571`), and both add `get_flag_provider_for_internal_testing()`.
+- `RELEASE_ACONFIG_CPP_LAZY_INIT` and `RELEASE_ACONFIG_OPTIMIZE_READ_WRITE_JAVA`
+  are declared with `bool_value: false` under `build/release/flag_declarations/`,
+  but their `--lazy-init` C++/Soong and read-write Java codegen changes were
+  reverted before `android-17.0.0_r2`.
+
+### 3.10.4  Finalized-Flag and Exported-Flag Pipeline
+
+`all_aconfig_declarations` remains split into a module (running the
+metalava / finalized-flags pipeline) and a singleton (emitting combined
+artifacts), paired with `all_aconfig_declarations_extension` (section 3.6.10).
+In Android 17 QPR2, `AllDeclarationsRule` adds `--verify-groups`
+(`build/soong/aconfig/init.go:71,76`), `RELEASE_ACONFIG_FINALIZE_NON_API_FLAGS`
+defaults to `true`, and `exported_java_aconfig_library` builds per-module
+srcjars before merging them with `android.MergeZipsRule`
+(`build/soong/aconfig/exported_java_aconfig_library.go:29-63`).
+
+### 3.10.5  Runtime Daemon, Boot-Loop Counter, and aflags
+
+The runtime daemon and CLI saw significant QPR2 cleanup and additions:
+
+- **Unconditional daemon split:** `enable_aconfig_storage_daemon` was deleted,
+  and runtime `enable_aconfigd_from_mainline` checks were removed.
+  `aconfigd-system` always uses `/metadata/aconfig/platform_storage_records.pb`
+  while `aconfigd-mainline` uses `/metadata/aconfig/mainline_storage_records.pb`.
+  `enable_earlier_aconfigd` is `ENABLED` and `READ_ONLY` since `cp1a`.
+- **Early-boot loop counter (scaffolded, off by default):** Gated behind
+  `enable_boot_loop_detector` (`new_aconfig_storage.aconfig:77-83`),
+  `check_and_increment_boot_count()` (`aconfigd.rs:678-712`) tracks boots in
+  `/metadata/aconfig/flags/boot_count.pb`.  It resets on `build_fingerprint`
+  changes and warns at `>= 3` (recovery action left blank), while
+  `aconfigd.rc:40-41` removes `boot_count.pb` when `sys.boot_completed=1`.
+- **OTA writeback:** `writeback_unstaged_ota_flags` (enabled in `cp4a`)
+  preserves failed non-read-only OTA overrides in `/metadata/aconfig/flags/ota.pb`
+  (`storage_files_manager.rs:452-467`).
+- **`aflags` CLI:** `--format proto` is now unconditional
+  (`aflags/src/main.rs:584-592`), and `aflags list` defaults to group tree view
+  with `--plain` fallback.  Member overrides are rejected client-side, and
+  `exec_to_invoke_aflags` (off by default) avoids shim output buffering.
+
+### 3.10.6  Legacy Cleanup, DeviceConfig, and Release Configs
+
+- **Legacy `FeatureFlagsService` removed:** Android 17 QPR2 deletes
+  `com.android.server.flags.FeatureFlagsService` from `SystemServer`, along
+  with `frameworks/base/services/flags/`, hidden `android.flags.*`, and
+  `Context.FEATURE_FLAGS_SERVICE` (section 3.8.9).
+- **`DeviceConfig` namespaces:** `DeviceConfig.java` adds `@Hide
+  NAMESPACE_PERSONAL_CONTEXT = "personal_context"` (lines 433-434) and appends
+  `"system_performance"` and `NAMESPACE_LATENCY_TRACKER` to `PUBLIC_NAMESPACES`
+  (lines 651-655).
+- **Release-config progression:** `cp3a` (`37.1`, SDK Extension `23`, `gnu++23`)
+  and `cp4a` (`37.2`, SDK Extension `24`, `2026-12-05`) advance the release
+  train.  `aosp_current` aliases `cp4a` (section 3.6.5).
+- **Soong refinements:** `aconfig_declarations` gains `group_declarations`,
+  internal-test `values`, configurable `srcs`, response files with
+  `CpIfChanged`, and unique `<module>.aconfig.pb` cache names.
+  `java_aconfig_library` auto-adds five shared libraries when
+  `sdk_version != "none"`, and all codegen rules pass `--package ${package}`.
+
+---
+
+## 3.11  Try It
 
 The following exercises walk through the complete aconfig workflow, from
 declaring a flag to testing it in all states.
 
-### 3.10.1  Exercise 1: Inspect Existing Flags
+### 3.11.1  Exercise 1: Inspect Existing Flags
 
 Explore the flags declared in the AOSP tree:
 
 ```bash
 # Count all .aconfig declaration files
 find . -name "*.aconfig" -type f | wc -l
-# Expected: ~490 files (Android 17)
+# Expected: ~530 files (Android 17 QPR2)
 
 # Examine a simple flag declaration
-cat system/apex/apexd/apexd.aconfig
+cat system/core/init/init.aconfig
 
 # Examine a complex declaration with metadata
 cat packages/modules/ConfigInfrastructure/framework/flags.aconfig
@@ -3249,7 +3707,7 @@ cat packages/modules/ConfigInfrastructure/framework/flags.aconfig
 cat frameworks/base/android-sdk-flags/Android.bp
 ```
 
-### 3.10.2  Exercise 2: Trace the Build Pipeline
+### 3.11.2  Exercise 2: Trace the Build Pipeline
 
 Follow a single flag through the build system:
 
@@ -3267,7 +3725,7 @@ find build/release/aconfig -name "*.textproto" \
     -exec grep -l "android.sdk" {} \;
 ```
 
-### 3.10.3  Exercise 3: Examine Generated Code
+### 3.11.3  Exercise 3: Examine Generated Code
 
 After building, inspect the generated flag code:
 
@@ -3288,7 +3746,7 @@ cat android/sdk/FeatureFlags.java
 cat android/sdk/FeatureFlagsImpl.java
 ```
 
-### 3.10.4  Exercise 4: Use the aconfig Tool Directly
+### 3.11.4  Exercise 4: Use the aconfig Tool Directly
 
 The `aconfig` binary can be used standalone for exploration:
 
@@ -3347,9 +3805,10 @@ aconfig dump-cache \
     --format '{fully_qualified_name} state={state} \
               permission={permission}'
 
-# Generate Java code
+# Generate Java code (--package is required in Android 17 QPR2)
 mkdir -p /tmp/java-out
 aconfig create-java-lib \
+    --package com.example.test \
     --cache /tmp/test-cache.pb \
     --mode production \
     --out /tmp/java-out
@@ -3359,7 +3818,7 @@ find /tmp/java-out -name "*.java" -exec echo "=== {} ===" \; \
     -exec cat {} \;
 ```
 
-### 3.10.5  Exercise 5: Query Flags with dump-cache
+### 3.11.5  Exercise 5: Query Flags with dump-cache
 
 The `dump-cache` command supports rich formatting and filtering:
 
@@ -3387,7 +3846,7 @@ aconfig dump-cache \
     --format textproto
 ```
 
-### 3.10.6  Exercise 6: Write Flag-Guarded Code
+### 3.11.6  Exercise 6: Write Flag-Guarded Code
 
 Create a simple module that uses aconfig flags.
 
@@ -3463,7 +3922,7 @@ public class MyProcessor {
 }
 ```
 
-### 3.10.7  Exercise 7: Write Flag Tests
+### 3.11.7  Exercise 7: Write Flag Tests
 
 Write tests covering both flag states:
 
@@ -3518,7 +3977,7 @@ public class MyProcessorTest {
 }
 ```
 
-### 3.10.8  Exercise 8: Parameterized Flag Testing
+### 3.11.8  Exercise 8: Parameterized Flag Testing
 
 Test all flag combinations:
 
@@ -3566,16 +4025,20 @@ public class MyProcessorParameterizedTest {
 }
 ```
 
-### 3.10.9  Exercise 9: Inspect Runtime Flag State on Device
+### 3.11.9  Exercise 9: Inspect Runtime Flag State on Device
 
 Use device tools to examine and manipulate flags at runtime:
 
 ```bash
-# List all aconfig flags on the device
+# List all aconfig flags (hierarchical group tree view by default)
 adb shell aflags list
 
+# List all flags as flat rows or Base64 protobuf
+adb shell aflags list --plain
+adb shell aflags list --format proto | head -c 80
+
 # Filter by package
-adb shell aflags list | grep "com.android.apex"
+adb shell aflags list --plain | grep "com.android.init"
 
 # Check a specific flag value
 adb shell device_config get \
@@ -3587,7 +4050,7 @@ adb shell aflags enable \
     android.provider.flags.dump_improvements
 
 # Verify the override
-adb shell aflags list | grep dump_improvements
+adb shell aflags list --plain | grep dump_improvements
 
 # Clear the override (the subcommand is "unset")
 adb shell aflags unset \
@@ -3597,9 +4060,10 @@ adb shell aflags unset \
 adb shell ls -la /metadata/aconfig/
 adb shell ls -la /metadata/aconfig/maps/
 adb shell ls -la /metadata/aconfig/flags/
+adb shell ls -la /metadata/aconfig/boot/
 ```
 
-### 3.10.10  Exercise 10: Create a C++ Flag Library
+### 3.11.10  Exercise 10: Create a C++ Flag Library
 
 Integrate aconfig with a native module:
 
@@ -3658,7 +4122,7 @@ void processFrame(Frame& frame) {
 }
 ```
 
-### 3.10.11  Exercise 11: Explore the Soong Build Integration
+### 3.11.11  Exercise 11: Explore the Soong Build Integration
 
 Trace how Soong processes aconfig modules:
 
@@ -3683,7 +4147,7 @@ cat build/soong/aconfig/codegen/java_aconfig_library.go
 cat build/soong/aconfig/all_aconfig_declarations.go
 ```
 
-### 3.10.12  Exercise 12: Examine the aconfig Proto Schema
+### 3.11.12  Exercise 12: Examine the aconfig Proto Schema
 
 Study the protobuf definitions that underpin the system:
 
@@ -3725,35 +4189,39 @@ contributions to the platform are:
 
 - The `.aconfig` declaration format provides a standardized, protobuf-backed
   schema for flag metadata (package, namespace, container, permission,
-  purpose, storage backend)
+  purpose, integer types, and group links)
 - The Soong module types (`aconfig_declarations`, `aconfig_values`,
   `aconfig_value_set`, `java_aconfig_library`, `cc_aconfig_library`,
   `rust_aconfig_library`) create a type-safe, dependency-tracked pipeline
   from declaration to usable library
-- Release configurations select which value sets apply, enabling per-target
-  flag customization without code changes
+- Release configurations (`cp3a`, `cp4a`, `trunk_staging`) select value sets
+  and flag-group bindings without source edits
 
 **Code generation:**
 
-- The `aconfig` tool generates type-safe accessor code in Java, C++, and
-  Rust, eliminating string-based flag lookups
-- Generated code includes R8 optimization annotations that enable dead code
-  elimination for read-only flags
+- The `aconfig` tool generates type-safe boolean and 64-bit integer accessor
+  code in Java, C++, and Rust, eliminating string-based flag lookups
+- Read-only Java optimization, impl-interface removal, minor-SDK checks, and
+  late-resolution group lookups reduce generated overhead
 - Four code generation modes (production, test, exported, force-read-only)
   serve different build contexts
 
 **Runtime resolution:**
 
-- The `aconfigd` service and memory-mapped storage files provide boot-time
-  flag availability and zero-IPC flag reads
-- The legacy DeviceConfig backend remains available for backward compatibility
-- Read-write flags support server-side overrides without requiring OTA updates
+- The split `aconfigd-system` and `aconfigd-mainline` daemons serve
+  memory-mapped storage files (including the v4 `int64` format) with zero-IPC
+  reads and early-boot availability
+- Legacy `FeatureFlagsService` is removed from `SystemServer`, while
+  `DeviceConfig` remains available for Mainline Beta namespaces
+- Read-write flags support server-side and local overrides via `aflags`
+  (with hierarchical group views) without requiring OTA updates
 
 **Testing:**
 
 - The `SetFlagsRule`, `@EnableFlags` / `@DisableFlags` annotations, and
   `FlagsParameterization` provide comprehensive unit testing support
-- Generated `FakeFeatureFlagsImpl` classes enable isolated testing
+- Generated `FakeFeatureFlagsImpl` classes and native internal-testing
+  providers enable isolated testing
 - Test mode generation forces explicit flag configuration, preventing
   accidental dependencies on production defaults
 
@@ -3766,44 +4234,58 @@ continuous development cadence while the platform stays stable.
 
 | Path | Description |
 |------|-------------|
-| `build/make/tools/aconfig/aconfig_protos/protos/aconfig.proto` | Flag declaration and value protobuf schema |
-| `build/make/tools/aconfig/aconfig/src/commands.rs` | Core aconfig tool command implementations |
-| `build/make/tools/aconfig/aconfig/src/codegen/java.rs` | Java code generation logic |
-| `build/make/tools/aconfig/aconfig/src/codegen/cpp.rs` | C++ code generation logic |
-| `build/make/tools/aconfig/aconfig/src/codegen/rust.rs` | Rust code generation logic |
-| `build/make/tools/aconfig/aconfig/src/codegen/mod.rs` | CodegenMode enum and shared utilities |
-| `build/make/tools/aconfig/aconfig/templates/Flags.java.template` | Java Flags class template |
-| `build/make/tools/aconfig/aconfig/templates/FeatureFlags.java.template` | Java FeatureFlags interface template |
-| `build/make/tools/aconfig/aconfig/templates/FeatureFlagsImpl.new_storage.java.template` | New storage FeatureFlagsImpl template |
-| `build/make/tools/aconfig/aconfig/templates/FeatureFlagsImpl.legacy_flag.internal.java.template` | DeviceConfig (legacy) FeatureFlagsImpl template |
+| `build/make/tools/aconfig/aconfig_protos/protos/aconfig.proto` | Flag declaration, grouping, integer type, and value protobuf schema |
+| `build/make/tools/aconfig/aconfig_protos/src/lib.rs` | Flag verification and `verify_group_flags()` validation |
+| `build/make/tools/aconfig/aconfig/src/commands.rs` | Core aconfig tool commands, group cache import, and storage creation |
+| `build/make/tools/aconfig/aconfig/src/codegen/java.rs` | Java code generation (boolean, `long`, grouping, exported) |
+| `build/make/tools/aconfig/aconfig/src/codegen/cpp.rs` | C++ code generation (boolean, `int64_t`, grouping) |
+| `build/make/tools/aconfig/aconfig/src/codegen/rust.rs` | Rust code generation (boolean, `i64`, grouping) |
+| `build/make/tools/aconfig/aconfig/src/codegen/mod.rs` | `CodegenMode` enum and shared group offset/fingerprint helpers |
+| `build/make/tools/aconfig/aconfig/templates/Flags.java.template` | Java `Flags` class template |
+| `build/make/tools/aconfig/aconfig/templates/FeatureFlags.java.template` | Java `FeatureFlags` interface template |
+| `build/make/tools/aconfig/aconfig/templates/FeatureFlagsImpl.new_storage.java.template` | New storage `FeatureFlagsImpl` template (with group loading) |
+| `build/make/tools/aconfig/aconfig/templates/FeatureFlagsImpl.legacy_flag.internal.java.template` | DeviceConfig (legacy) `FeatureFlagsImpl` template |
 | `build/make/tools/aconfig/aconfig/templates/ExportedFlags.java.template` | Exported flags accessor template |
-| `build/make/tools/aconfig/aconfig/templates/FeatureFlagsImpl.test_mode.java.template` | Test mode FeatureFlagsImpl template |
-| `build/make/tools/aconfig/aconfig/templates/FakeFeatureFlagsImpl.java.template` | Test fake implementation template |
+| `build/make/tools/aconfig/aconfig/templates/FeatureFlagsImpl.test_mode.java.template` | Test mode `FeatureFlagsImpl` template |
+| `build/make/tools/aconfig/aconfig/templates/FakeFeatureFlagsImpl.java.template` | Test fake implementation template (`boolean` and `long`) |
 | `build/make/tools/aconfig/aconfig/templates/CustomFeatureFlags.java.template` | Custom delegation wrapper template |
 | `build/make/tools/aconfig/aconfig/templates/cpp_exported_header.template` | C++ header template |
-| `build/make/tools/aconfig/aconfig/templates/cpp_source_file.template` | C++ source template |
-| `build/soong/aconfig/init.go` | Soong module registration and build rules |
-| `build/soong/aconfig/aconfig_declarations.go` | aconfig_declarations module type |
-| `build/soong/aconfig/aconfig_values.go` | aconfig_values module type |
-| `build/soong/aconfig/aconfig_value_set.go` | aconfig_value_set module type |
+| `build/make/tools/aconfig/aconfig/templates/cpp_source_file.template` | C++ production source template |
+| `build/make/tools/aconfig/aconfig/templates/cpp_test_source_file.template` | C++ test source template (Android 17 QPR2) |
+| `build/soong/aconfig/init.go` | Soong module registration and build rules (`--group-cache`, `--verify-groups`) |
+| `build/soong/aconfig/aconfig_declarations.go` | `aconfig_declarations` module type (`group_declarations`) |
+| `build/soong/aconfig/aconfig_values.go` | `aconfig_values` module type |
+| `build/soong/aconfig/aconfig_value_set.go` | `aconfig_value_set` module type |
 | `build/soong/aconfig/all_aconfig_declarations.go` | Module + singleton collecting all declarations |
-| `build/soong/aconfig/all_aconfig_declarations_extension.go` | Extension module for extra API surfaces (Android 17) |
-| `build/soong/aconfig/exported_java_aconfig_library.go` | Exported JAR singleton |
+| `build/soong/aconfig/all_aconfig_declarations_extension.go` | Extension module for extra API surfaces |
+| `build/soong/aconfig/exported_java_aconfig_library.go` | Per-module exported srcjar + merge singleton |
 | `build/soong/aconfig/codegen/init.go` | Codegen module registration and build rules |
-| `build/soong/aconfig/codegen/java_aconfig_library.go` | java_aconfig_library module type |
-| `build/soong/aconfig/codegen/cc_aconfig_library.go` | cc_aconfig_library module type |
-| `build/soong/aconfig/codegen/rust_aconfig_library.go` | rust_aconfig_library module type |
+| `build/soong/aconfig/codegen/java_aconfig_library.go` | `java_aconfig_library` module type |
+| `build/soong/aconfig/codegen/cc_aconfig_library.go` | `cc_aconfig_library` module type |
+| `build/soong/aconfig/codegen/rust_aconfig_library.go` | `rust_aconfig_library` module type |
 | `build/soong/aconfig/codegen/aconfig_declarations_group.go` | Group module type |
-| `build/make/tools/aconfig/aconfig_storage_read_api/src/lib.rs` | Storage read API (incl. `get_int64_flag_value`) |
-| `build/make/tools/aconfig/aconfig_storage_file/src/lib.rs` | Storage file format, versions, `StoredFlagType` |
+| `build/make/tools/aconfig/aconfig_storage_file/src/lib.rs` | Storage file format, v4 constants, `StoredFlagType` |
+| `build/make/tools/aconfig/aconfig_storage_file/src/flag_value.rs` | v4 `FlagValueHeader` and `int64` value offsets |
+| `build/make/tools/aconfig/aconfig_storage_file/srcs/android/aconfig/storage/FlagValueList.java` | Java v4 `FlagValueList.getInt64()` reader |
+| `build/make/tools/aconfig/aconfig_storage_read_api/src/lib.rs` | Storage read API and `cxx::bridge` (`get_int64_flag_value_cxx`) |
+| `build/make/tools/aconfig/aconfig_storage_write_api/src/lib.rs` | Storage write API (`set_int64_flag_value`) |
 | `build/make/tools/aconfig/convert_finalized_flags/src/lib.rs` | Finalized-flag SDK-level condition generation |
 | `build/make/tools/aconfig/aconfig_storage_file/protos/aconfig_storage_metadata.proto` | Storage metadata proto |
-| `system/server_configurable_flags/aconfigd/aconfigd.rc` | aconfigd init service definition |
-| `system/server_configurable_flags/aconfigd/src/aconfigd_commands.rs` | aconfigd command handlers |
-| `packages/modules/ConfigInfrastructure/aflags/src/main.rs` | Updatable aflags device CLI tool |
-| `build/make/tools/aconfig/aflags/src/main.rs` | Thin shim that execs the updatable aflags binary in the ConfigInfrastructure APEX |
+| `build/make/tools/aconfig/aconfig_flags/flags.aconfig` | `enable_aconfig_flag_grouping` gate |
+| `system/server_configurable_flags/aconfigd/aconfigd.rc` | `aconfigd-system` init service and `boot_count.pb` cleanup |
+| `system/server_configurable_flags/aconfigd/src/aconfigd_commands.rs` | `aconfigd-system` command handlers (`platform_storage_records.pb`) |
+| `system/server_configurable_flags/aconfigd/new_aconfig_storage.aconfig` | Daemon flags (`enable_boot_loop_detector`, `writeback_unstaged_ota_flags`) |
+| `packages/modules/ConfigInfrastructure/aconfigd/src/aconfigd.rs` | Platform storage init and `check_and_increment_boot_count()` |
+| `packages/modules/ConfigInfrastructure/aconfigd/src/storage_files.rs` | Group cache (`.group.pb`) and `apply_grouping_overrides()` |
+| `packages/modules/ConfigInfrastructure/aconfigd/src/storage_files_manager.rs` | `CannotOverrideMemberFlag` guard and OTA flag writeback |
+| `packages/modules/ConfigInfrastructure/aconfigd/proto/aconfigd.proto` | `GroupMapping`, `BootLoopMetadata`, and socket query messages |
+| `packages/modules/ConfigInfrastructure/aflags/src/main.rs` | Updatable `aflags` CLI (group tree view, `--plain`, `--format proto`) |
+| `packages/modules/ConfigInfrastructure/aflags/proto/aflags.proto` | `FlagList` proto (`VALUE_PICKED_FROM_GROUP`, `FlagType`) |
+| `build/make/tools/aconfig/aflags/src/main.rs` | Thin shim invoking updatable `aflags` (`exec_to_invoke_aflags`) |
+| `packages/modules/ConfigInfrastructure/framework/java/android/provider/DeviceConfig.java` | `DeviceConfig` namespaces (`NAMESPACE_PERSONAL_CONTEXT`, `PUBLIC_NAMESPACES`) |
 | `platform_testing/libraries/flag-helpers/junit/src_base/android/platform/test/flag/junit/SetFlagsRule.java` | Test rule for flag control |
-| `platform_testing/libraries/annotations/src/android/platform/test/annotations/EnableFlags.java` | @EnableFlags annotation |
-| `platform_testing/libraries/annotations/src/android/platform/test/annotations/DisableFlags.java` | @DisableFlags annotation |
+| `platform_testing/libraries/annotations/src/android/platform/test/annotations/EnableFlags.java` | `@EnableFlags` annotation |
+| `platform_testing/libraries/annotations/src/android/platform/test/annotations/DisableFlags.java` | `@DisableFlags` annotation |
 | `frameworks/base/AconfigFlags.bp` | Framework flag library aggregation |
-| `build/release/aconfig/bp4a/Android.bp` | Release config value set example |
+| `build/release/aconfig/cp4a/Android.bp` | Android 17 QPR2 (`cp4a`) release config value set |
+| `build/release/release_configs/cp4a.textproto` | `cp4a` release configuration (`37.2`) |

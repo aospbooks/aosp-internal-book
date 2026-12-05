@@ -140,7 +140,8 @@ ART relies heavily on the Zygote process model for efficient process creation:
 
 This model means that the ART runtime's startup cost is paid only once
 (in the Zygote). All apps share the memory pages of the boot image through
-copy-on-write semantics.
+copy-on-write semantics. Android 17 QPR2 also introduces Zygote-Aware Page Table
+Sharing (ZAPTS) for consolidated native libraries (see section 18.13.3).
 
 ```mermaid
 flowchart TD
@@ -188,7 +189,9 @@ App images contain:
 
 At app startup, the runtime maps the app image into the heap, avoiding
 the cost of re-loading and re-initializing these classes. This significantly
-reduces cold-start latency for apps with many classes.
+reduces cold-start latency for apps with many classes. Android 17 QPR2 extends
+this format with multi-process `.art` containers (section 18.13.1) and optional
+decoupled app images (section 18.13.5).
 
 ### 18.1.6 Compilation Pipeline Overview
 
@@ -468,6 +471,11 @@ Every Java object begins with a two-word header:
 2. **Lock word** (`monitor_`, 32 bits at offset 4) -- Monitor state, hash
    code, or GC forwarding pointer.
 
+Android 17 QPR2 adds off-by-default scaffolding behind `UseCompactObjectHeader()`
+for a planned 32-bit compact header (see section 18.13.4). However,
+`mirror::Object` still unconditionally keeps both `klass_` and `monitor_`
+(`art/runtime/mirror/object.h:824-826`).
+
 Instance fields follow the header, ordered to minimize padding:
 
 - References first (for GC scanning efficiency)
@@ -618,10 +626,12 @@ stored as a managed `mirror::DexCache` object on the heap. It contains:
 - **Resolved strings array** -- maps `StringIndex` to `mirror::String*`
 - **Resolved types array** -- maps `TypeIndex` to `mirror::Class*`
 - **Resolved methods array** -- maps method index to `ArtMethod*`
-- **Resolved fields array** -- maps field index to `ArtField*`
+- **Resolved method types and call sites** -- caches `mirror::MethodType*` and
+  `mirror::CallSite*` entries (`art/runtime/mirror/dex_cache.h:586-594`)
 
-Unresolved entries contain `null` (or `GcRoot<nullptr>`), triggering
-resolution on first access.
+Android 17 QPR2 removed the per-field `DexCache` array and
+`ArtField::field_dex_idx_`. Unresolved entries contain `null` (or
+`GcRoot<nullptr>`), triggering resolution on first access.
 
 #### InternTable
 
@@ -1344,13 +1354,18 @@ header is defined in `art/runtime/oat/oat.h`:
 
 ```
 // art/runtime/oat/oat.h, lines 47-51
-class PACKED(4) OatHeader {
+class EXPORT PACKED(4) OatHeader {
  public:
   static constexpr std::array<uint8_t, 4> kOatMagic { { 'o', 'a', 't', '\n' } };
-  static constexpr std::array<uint8_t, 4> kOatVersion{{'2', '7', '5', '\0'}};
+  // Last oat version changed reason: Add executable startup code size field.
+  static constexpr std::array<uint8_t, 4> kOatVersion{{'2', '8', '1', '\0'}};
   ...
 };
 ```
+
+In Android 17 QPR2, `kOatVersion` advances to `281` to carry
+`executable_startup_code_size_` (`art/runtime/oat/oat.h:142-143, 235`) for
+profile-guided startup `madvise` hints (see section 18.13.2).
 
 The OAT header stores key-value metadata including:
 
@@ -2223,6 +2238,9 @@ Profile files (`.prof`) use a binary format defined in
    - Method index
    - DEX PC of the invoke instruction
    - Observed receiver types
+4. **Per-process sections (Android 17 QPR2)** -- Optional `kProcesses` and
+   `kProcessStartupClasses` sections track per-process startup classes
+   (section 18.13.1).
 
 The `profman` tool (`art/profman/`) provides profile manipulation:
 
@@ -2755,7 +2773,9 @@ class ReferenceProcessor {
 During GC:
 
 1. **Soft references** are cleared if memory is low (controlled by the
-   `clear_soft_references` flag).
+   `clear_soft_references` flag). Android 17 QPR2 adds a flag-gated early
+   reclaim heuristic in `Heap::ClearSoftReferencesForHeapOccupancy()`
+   (section 18.13.4).
 2. **Weak references** to unreachable objects are cleared.
 3. **Finalizer references** are enqueued for finalization.
 4. **Phantom references** are enqueued after their referents are collected.
@@ -3256,16 +3276,18 @@ caches resolved:
 - **Strings** -- resolved from `StringId` indices
 - **Types** -- resolved `mirror::Class` objects
 - **Methods** -- resolved `ArtMethod` pointers
-- **Fields** -- resolved `ArtField` pointers
+- **Method types and call sites** -- resolved `mirror::MethodType` and
+  `mirror::CallSite` objects (`art/runtime/mirror/dex_cache.h:586-594`)
 
-The DexCache accelerates repeated resolution of the same entity. Unresolved
+Android 17 QPR2 removed per-field caching from `mirror::DexCache`. The
+DexCache accelerates repeated resolution of the same entity. Unresolved
 entries contain `null` and trigger a resolution attempt on first access.
 
 ### 18.6.13 Resolution: Strings, Types, Methods, Fields
 
 The ClassLinker provides resolution services for all major DEX entities.
 Resolution converts symbolic references (indices) into direct runtime
-pointers, caching results in the DexCache.
+pointers, caching strings, types, and methods in the DexCache.
 
 #### String Resolution
 
@@ -3332,29 +3354,36 @@ Method resolution:
 #### Field Resolution
 
 ```
-// art/runtime/class_linker.h, lines 395-418
-ArtField* ResolveField(uint32_t field_idx, ArtMethod* referrer,
-                        bool is_static);
-ArtField* ResolveField(uint32_t field_idx,
-                        Handle<mirror::DexCache> dex_cache,
-                        Handle<mirror::ClassLoader> class_loader,
-                        bool is_static);
-ArtField* ResolveFieldJLS(uint32_t field_idx,
-                           Handle<mirror::DexCache> dex_cache,
-                           Handle<mirror::ClassLoader> class_loader);
+// art/runtime/class_linker.h, lines 390-416
+std::pair<ObjPtr<mirror::Class>, ArtField*> ResolveField(uint32_t field_idx,
+                                                         ArtMethod* referrer,
+                                                         bool is_static);
+std::pair<ObjPtr<mirror::Class>, ArtField*> ResolveField(
+    uint32_t field_idx,
+    Handle<mirror::DexCache> dex_cache,
+    Handle<mirror::ClassLoader> class_loader,
+    bool is_static);
+std::pair<ObjPtr<mirror::Class>, ArtField*> ResolveFieldJLS(
+    uint32_t field_idx,
+    Handle<mirror::DexCache> dex_cache,
+    Handle<mirror::ClassLoader> class_loader);
 ```
 
-Field resolution follows Java Language Specification (JLS) rules:
+Field resolution follows Java Language Specification (JLS) rules
+(`art/runtime/class_linker-inl.h:348-373`,
+`art/runtime/class_linker.cc:10897-10962`):
 
-1. Resolve the declaring class.
-2. Search the class and its superclasses for the field.
-3. If not found, search implemented interfaces.
-4. Cache the resolved `ArtField*`.
+1. Resolve the referenced class with `ResolveType()`.
+2. Search the class, its interfaces, and its superclasses via `Class::FindField()`.
+3. Enforce hidden-API checks and, for `ResolveField()`, check `is_static`.
+4. Return the declaring class and `ArtField*` pair without caching in `mirror::DexCache`.
 
-The `ResolveFieldJLS` variant follows Java field resolution semantics
-(it searches the class hierarchy in JLS-defined order). `ResolveField`
-with `is_static` performs a direct lookup in either the static or instance
-field arrays.
+In Android 17 QPR2, `mirror::DexCache` no longer caches resolved fields
+(section 18.6.12). Both variants search the hierarchy through
+`Class::FindField()` (`art/runtime/mirror/class.cc:1418-1421`).
+`ResolveFieldJLS()` accepts either static or instance fields per JLS rules,
+while `ResolveField()` also requires `resolved->IsStatic()` to match
+`is_static`.
 
 ### 18.6.14 ClassTable
 
@@ -4514,6 +4543,8 @@ Java code and covers:
 - Performing dex optimization (`dexopt()`) and checking whether it is
   needed (`getDexoptNeeded()`, `getDexoptStatus()`)
 - Managing profiles (merge, delete, cleanup)
+- Forwarding `--app-image-optional` and verifying CompOS-compiled artifacts via
+  `verifyDexoptArtifacts()` in Android 17 QPR2 (section 18.13.5)
 
 Background dex optimization (bg-dexopt) is scheduled by ART Service's Java
 code running in `system_server`, which then calls into `artd` to do the
@@ -4658,11 +4689,12 @@ Android 17 is where the V41 container format matures across the toolchain:
   multi-dex APKs keep the old zip-entry-name form
   (`art/libprofile/profile/profile_compilation_info.cc`, lines 645-663).
 
-The V41 rollout is staged behind a release flag (`RELEASE_USE_DEX_V41`). The
-flag toggled on and off through development before it settled. The format and
-the runtime code that parses it are present in the Android 17 ART module
-regardless. So a device that receives V41-encoded DEX from `dex2oat` or the
-build system parses it correctly.
+In Android 17 QPR2, `RELEASE_USE_DEX_V41` switches to `true` in `cp4a` and
+`trunk_staging` (`build/release/flag_values/cp4a/RELEASE_USE_DEX_V41.textproto`).
+`RELEASE_BUILD_WITH_JDK_25` and `RELEASE_D8_RELEASE_MODE_BY_DEFAULT` are also
+`true` in `cp4a`, making DEX container V41 standard on the r2 train (see
+section 18.13.7). The runtime parser in the ART module handles V41 DEX inputs
+regardless of how a build configures those flags.
 
 ### 18.11.4 Value Classes and Record Classes
 
@@ -4670,21 +4702,23 @@ build system parses it correctly.
 (`art/runtime/mirror/class_flags.h`) that the GC and runtime consult to take
 fast paths. Android 17 makes two related changes here.
 
-**Value classes (new flag).** A new bit marks value-based classes:
+**Value classes (new flag and runtime operations).** A new bit marks
+value-based classes:
 
 ```
-// art/runtime/mirror/class_flags.h, line 78
+// art/runtime/mirror/class_flags.h, line 79
 static constexpr uint32_t kClassFlagValue             = 0x00008000;
 ```
 
-A class is flagged when the verifier finds the `Ljdk/internal/ValueBased;`
-runtime annotation on it. This is gated behind the `value_classes` aconfig flag
-(`art/build/flags/art-flags.aconfig`), so it is inert unless the flag is on:
+During class linking, `ClassLinker::VerifyValueClass()` checks bootstrap
+classes for the `Ljdk/internal/ValueBased;` annotation and sets
+`kClassFlagValue`:
 
 ```
-// art/runtime/class_linker.cc, lines 10319-10331 (condensed)
+// art/runtime/class_linker.cc, lines 10619-10631
 bool ClassLinker::VerifyValueClass(Handle<mirror::Class> klass) {
-  if (!com::android::art::flags::value_classes()) {
+  // @ValueBased is applicable to BCP classes only.
+  if (!klass->IsBootStrapClassLoaded()) {
     return true;
   }
   ValueClassAnnotationVisitor visitor;
@@ -4696,18 +4730,30 @@ bool ClassLinker::VerifyValueClass(Handle<mirror::Class> klass) {
 }
 ```
 
-Value classes remain a preview-stage Java feature. For now the flag only records
-the property (`IsValueClass()` becomes queryable). The full set of identity and
-immutability checks is still to come.
+Android 17 QPR2 extends value-class runtime support behind the
+`com.android.art.flags.value_classes` aconfig flag
+(`art/build/flags/art-flags.aconfig:197-204`). `Object::IsValueObject()`
+(`art/runtime/mirror/object.h:290`) lets runtime paths identify value instances
+directly. When `value_classes` is enabled, ART computes field-by-field hashes
+in `System.identityHashCode` (`IdentityHashCodeValueClass` in
+`art/runtime/mirror/object.cc:483-487`).
+
+QPR2 also adds field-by-field value comparison (`Object::CompareStatewise()`)
+for CAS `VarHandle` operations (`art/runtime/mirror/var_handle.cc:907-909, 989-1034`)
+and synchronization checks (`art/runtime/monitor.cc:1208-1218, 1379-1389`).
+Interpreter equality adds matching value-object handling
+(`art/runtime/interpreter/interpreter_switch_impl-inl.h:498`, plus arm64, x86,
+and x86-64 Nterp paths). Value classes remain a preview Java feature, and
+`value_classes` stays off by default in Android 17 QPR2.
 
 **Record classes (now "normal").** Record classes are detected the same way --
 the `@dalvik.annotation.Record` annotation drives `SetRecordClass()`, which sets
-`kClassFlagRecord = 0x00000800` (`art/runtime/mirror/class_flags.h`, line 66).
+`kClassFlagRecord = 0x00000800` (`art/runtime/mirror/class_flags.h`, line 67).
 The Android 17 change is that setting the record flag no longer *clears*
 `kClassFlagNormal`:
 
 ```
-// art/runtime/mirror/class.h, lines 346-348
+// art/runtime/mirror/class.h, lines 350-352
 ALWAYS_INLINE void SetRecordClass() REQUIRES_SHARED(Locks::mutator_lock_) {
   AddRemoveClassFlags(kClassFlagRecord);   // was: AddRemoveClassFlags(kClassFlagRecord, kClassFlagNormal)
 }
@@ -4720,7 +4766,7 @@ keeping `kClassFlagNormal` set, the GC fast paths
 special-case `kClassFlagRecord` and simply test `kClassFlagNormal`. Both
 `kClassFlagRecord` and `kClassFlagValue` are added to
 `kClassFlagPerfettoIgnoredFlags` so heap-dump tooling masks them out when
-classifying object kinds (`art/runtime/mirror/class_flags.h`, lines 96-97).
+classifying object kinds (`art/runtime/mirror/class_flags.h`, lines 102-103).
 
 ### 18.11.5 MADV_FREE Re-enabled for the CC GC
 
@@ -4773,8 +4819,9 @@ changing its overall structure:
   So AOT-compiled images built by `dex2oat` carry the same `class_flags` the
   runtime would compute.
 
-None of these changes the OAT/VDEX file format version or the odrefresh
-recompilation triggers covered in section 18.8.
+Android 17 r1 kept the OAT and VDEX format versions unchanged. Android 17 QPR2
+then bumps `kOatVersion` to `281` for profile-guided startup `madvise` hints
+and adds multi-process and optional app images (see section 18.13).
 
 ### 18.11.7 libcore Class Library Uprev to OpenJDK 25
 
@@ -4784,19 +4831,30 @@ OpenJDK on a per-file basis rather than wholesale. The mapping table
 `libcore/EXPECTED_UPSTREAM` records, for each `ojluni` file, the exact upstream
 release tag it was last rebased from.
 
-Android 17 advances that tracking, so the single largest group of files now
-follows **OpenJDK 25** (`jdk25u/jdk-25.0.1-ga`). Of the roughly 2,774 mapped
-files, about 1,206 cite the `jdk-25.0.1-ga` tag (plus one early `jdk-25+26`
-build for `java.lang.foreign.MemoryLayout`). This makes 25 the plurality
-version.
+Android 17 advances that tracking so the largest group of files follows
+**OpenJDK 25**. By Android 17 QPR2, `libcore/EXPECTED_UPSTREAM` maps 2,792
+files. Of those, 1,222 cite `jdk25u/jdk-25.0.1-ga`, and 51 newly imported files
+cite `jdk25u/jdk-25.0.3-ga` (`java.time` and `jdk.internal.util`). One file
+(`java.lang.foreign.MemoryLayout`) still cites `jdk/jdk-25+26`.
 
-libcore remains a deliberate mix. Files still sit on `jdk21u/jdk-21.0.6-ga`,
-`jdk17u/jdk-17.0.14-ga`, `jdk11u/jdk-11.0.26-ga`, and even `jdk8u`/`jdk7u` tags
-where Android carries local divergence or has not yet rebased. So "OpenJDK 25"
-describes the dominant tracking point, not a uniform baseline. This uprev is
-purely a class-library refresh. It does not change the ART runtime, compiler,
-GC, or DEX/OAT formats described in this chapter. It changes only the `java.*`
-source that `dex2oat` compiles and the runtime loads.
+libcore remains a deliberate mix of `jdk21u`, `jdk17u`, `jdk11u`, `jdk8u`, and
+`jdk7u` baselines where Android keeps local divergence. Android 17 QPR2 adds a
+build-time target flag and three flagged JDK API additions:
+
+- **Java 25 bytecode target flag**: `libcore/JavaLibrary.bp:305-308, 508-511`
+  selects Java 25 when `RELEASE_LIBCORE_TARGET_JAVA_25` is `true` and defaults
+  to Java 21 otherwise. The flag stays `false` by default
+  (`build/release/flag_declarations/RELEASE_LIBCORE_TARGET_JAVA_25.textproto:1-11`).
+- **KDF and KEM cryptographic APIs**: `libcore` imports JDK 25
+  `javax.crypto.KDF`, `KDFParameters`, `KDFSpi`, and `HKDFParameterSpec`
+  (`libcore/ojluni/annotations/flagged_api/javax/crypto/KDF.annotated.java:27`).
+  It also imports JDK 21 `javax.crypto.KEM`, `KEMSpi`, and
+  `DecapsulateException` (`KEM.annotated.java:26`). Both API sets sit behind
+  `com.android.libcore.openjdk_25_v3_apis`, which remains off by default.
+- **`java.lang.Process.pid()`**: `Process.pid()`
+  (`libcore/ojluni/src/main/java/java/lang/Process.java:281`) is exposed under
+  `com.android.libcore.openjdk_25_v2_apis` (`Process.annotated.java:36`). That
+  flag is enabled in `cp4a` and `trunk_staging`.
 
 ### 18.11.8 Generational Mark-Compact Collection
 
@@ -4804,35 +4862,35 @@ Section 18.5.6 described generational collection for the Concurrent Copying
 collector (the `use_generational_cc_` / `young_gen_` flags). The Mark-Compact
 collector of section 18.5.17 gains the same generational treatment. A minor GC
 traces and compacts only recently-allocated objects instead of the whole heap.
-The feature is controlled by the `use_generational_cmc` aconfig flag and the
-`persist.device_config.runtime_native_boot.use_generational_gc` system property,
-both read in `ShouldUseGenerationalGC()`:
+Android 17 r1 gated this behind the `use_generational_cmc` aconfig flag.
+
+In Android 17 QPR2, `use_generational_cmc` is removed and generational CMC is
+permanent. `ShouldUseGenerationalGC()` now checks only the
+`persist.device_config.runtime_native_boot.use_generational_gc` property
+(default `true`):
 
 ```
-// art/runtime/gc/collector/mark_compact.cc, lines 331-338
+// art/runtime/gc/collector/mark_compact.cc, lines 333-337
 bool ShouldUseGenerationalGC() {
-  if (gUseUserfaultfd && !com::android::art::flags::use_generational_cmc()) {
-    return false;
-  }
-  return GetBoolProperty(
-      "persist.device_config.runtime_native_boot.use_generational_gc", true);
+  // Generational GC feature doesn't need a reboot. Any process (like dex2oat)
+  // can pick a different values than zygote and will be able to execute.
+  return GetBoolProperty("persist.device_config.runtime_native_boot.use_generational_gc", true);
 }
 ```
 
-The flag itself is fixed read-only (`art/build/flags/art-flags.aconfig`, the
-`use_generational_cmc` entry, namespace `art_performance`). When generational
-CMC is on, `MarkCompact` keeps `use_generational_` set and flips `young_gen_`
-for each minor collection (`art/runtime/gc/collector/mark_compact.cc`, lines
-508-511, 524-525). The new `YoungMarkCompact` wrapper class reports
-`kGcTypeSticky` from its `GetGcType()`
-(`art/runtime/gc/collector/mark_compact.h`, line 69). In contrast,
-`MarkCompact::GetGcType()` returns `kGcTypePartial` (line 148).
+When generational CMC is on, `MarkCompact` keeps `use_generational_` set
+(`art/runtime/gc/collector/mark_compact.cc`, line 523), and
+`YoungMarkCompact::RunPhases()` flips `young_gen_` for each minor collection
+(lines 506-508). The
+`YoungMarkCompact` wrapper class reports `kGcTypeSticky` from its `GetGcType()`
+(`art/runtime/gc/collector/mark_compact.h`, line 70). In contrast,
+`MarkCompact::GetGcType()` returns `kGcTypePartial` (line 149).
 
 Unlike the two-generation CC scheme, generational CMC tracks three generations
 and promotes by age rather than after a single survival:
 
 ```
-// art/runtime/gc/collector/mark_compact.cc, lines 1190-1196 (condensed)
+// art/runtime/gc/collector/mark_compact.cc, lines 1436-1442 (condensed)
 // All allocations since the last GC are in the young generation. Objects that
 // survive one GC move to the mid generation; objects that survive a second
 // contiguous GC are promoted to the old generation. A young GC marks both
@@ -4860,10 +4918,10 @@ The decision lives in `ArtField::IsUnmodifiable()`, which short-circuits for
 apps targeting Android B (SDK 36) or older:
 
 ```
-// art/runtime/art_field-inl.h, lines 528-534
-// Before and on Android B any field could be overwritten using reflection, with
-// final fields in record classes being the only exception. For compatibility,
-// allow apps targeting B or an older release to overwrite such fields.
+// art/runtime/art_field-inl.h, lines 611-617
+// Before and on Android B any field could be overwritten using reflection with
+// final fields in record classes being the only exception. For compatibility
+// purposes allow apps targeting B or an older release to overwrite such fields.
 uint32_t target_sdk_version = Runtime::Current()->GetTargetSdkVersion();
 if (IsSdkVersionSetAndAtMost(target_sdk_version, SdkVersion::kB)) {
   return false;
@@ -4874,12 +4932,12 @@ For an app targeting SDK 37 or higher the method returns true for an ordinary
 `static final` field, and the reflection path throws:
 
 ```
-// art/runtime/native/java_lang_reflect_Field.cc, lines 351-385 (condensed)
+// art/runtime/native/java_lang_reflect_Field.cc, lines 360-414 (condensed)
 ALWAYS_INLINE inline static bool ThrowIAEIfFieldIsNotOverwritable(
     ObjPtr<mirror::Field> field) {
   ArtField* art_field = field->GetArtField();
   // ... record an overwrite-attempt metric ...
-  if (art_field->IsWriteProtected()) {
+  if (art_field->IsWriteProtected(field->GetDeclaringClass())) {
     // System.in/out/err: modifiable via setIn/setOut/setErr only.
     // Reflection/JNI may still overwrite them for apps targeting B or older.
     ...
@@ -4895,7 +4953,7 @@ The JNI path enforces the same rule, but far more harshly. Each
 `SetStatic<Type>Field` implementation runs through `EnsureModifiable()`, which
 calls `RecordModificationAttempt()` and then, when `IsUnmodifiable()` holds,
 executes a `LOG(FATAL) << "Cannot set ..."` that aborts the whole process
-(`art/runtime/jni/jni_internal.cc`, lines 1666-1688). No exception is thrown
+(`art/runtime/jni/jni_internal.cc`, line 1947). No exception is thrown
 there -- `IllegalAccessException` is the reflection behavior only.
 
 Two carve-outs survive. One is the write-protected `System.in`/`out`/`err`
@@ -4904,7 +4962,7 @@ redefinition under a Java-debuggable runtime, which Android Studio relies on to
 hot-swap fields. Apps targeting SDK 37 and higher also lose the ability to
 modify `static final` fields whose type is `MethodHandle`, `VarHandle`, an
 `Atomic*FieldUpdater`, or `Unsafe`. This holds even where a plain field would
-still be writable (`art/runtime/art_field-inl.h`, lines 536-552).
+still be writable (`art/runtime/art_field-inl.h`, lines 619-643).
 
 Each attempt increments a runtime metric: `BcpStaticFinalFieldOverwrite` for
 boot-classpath fields and `AppStaticFinalFieldOverwrite` for app fields. So the
@@ -4951,7 +5009,7 @@ visible in the project structure (`system/zygote/README.md`):
   runtime purely to run the launcher logic. The `zygote_next` binary preloads
   shared libraries and then forks. It does not boot ART to run Java spawn code.
 - **Maintainability.** The security-critical file-descriptor allowlists are
-  data tables in `system/zygote/zygote/src/species/android_native.rs` with an
+  data tables in `system/zygote/species/android-native/src/lib.rs` with an
   explicit per-entry review action, rather than scattered imperative checks.
 
 This does not replace the ART runtime itself. A spawned Android app process
@@ -4970,49 +5028,67 @@ decide what a flavor of child process preloads and which file descriptors and
 sockets it may inherit. The callbacks also decide how control is finally handed
 to the new process (the `gestate` method, which never returns).
 
-The species implemented in 17 are tagged by `SpeciesTag`
-(`system/zygote/zygote/src/species.rs`):
+In Android 17 QPR2, each `Species` implementation builds as a dynamically loaded
+`rust_ffi_shared` library under `system/zygote/species/` that exports a
+`load_species` constructor symbol (`system/zygote/zygote/src/species.rs:30`):
 
-- `AndroidNative` (`"android-native-app"`, in
-  `system/zygote/zygote/src/species/android_native.rs`) -- the species that
-  produces ordinary Android app processes. This is the species the
-  `zygote_next.rc` service launches with (`--species android-native-app`).
-- `LibApp` (`"lib-app"`, in
-  `system/zygote/zygote/src/species/lib_app.rs`) -- loads a shared library that
-  exports a `zygote_entry` symbol and hands control to it; used for native,
-  non-managed payloads.
-- `Mock` (`"mock"`) -- a test-only species.
+- **`android-native`** (`libzygote_species_android_native`,
+  `system/zygote/species/android-native/Android.bp:25`) -- spawns native
+  Android processes and subspecies. The `zygote_next64.rc` and `zygote_next32.rc`
+  services launch with `--species /system/lib{64,}/libzygote_species_android_native.so`.
+- **`android-managed`** (`libzygote_species_android_managed`,
+  `system/zygote/species/android-managed/Android.bp:25-50`) -- new QPR2
+  scaffolding for managed Android apps. Its `src/arguments.rs`,
+  `src/arguments_builder.rs`, and `src/registrar.rs` modules re-implement
+  `AndroidRuntime` JVM option building and core JNI registration in Rust.
+  Lifecycle callbacks such as `gestate()` and `speciate()` remain `todo!()`
+  stubs (`src/lib.rs:74-154`).
+- **`lib-app`** (`system/zygote/species/lib-app/Android.bp:25`) -- loads a
+  shared library that exports a `zygote_entry` symbol for non-managed payloads.
+- **`mock`** (`system/zygote/species/mock/Android.bp:25`) -- a test-only
+  species.
+
+Android 17 QPR2 also adds `Species::preload()` (`zygote/src/species.rs:159`)
+for species-level preloading before the server accepts connections. The server
+runs `assert_single_threaded()` after each preloaded library and after
+`preload()` (`zygote/src/server.rs:1135, 1153`) to reject hidden background
+threads. During subspecies speciation, `android-native` forwards RELRO memory
+regions (`library_relro_path`, `reserved_address`, `reserved_size`) via
+`RelroInfo` to `preload_lib()` (`species/android-native/src/lib.rs:425-448`).
+
+QPR2 adds `libnativebridge` and `instruction_set` handling to `android-native`
+and its subspecies (`app_process_init()` in
+`species/android-native/src/lib.rs:178, 423`). It also adds `cgroup_uid`
+targeting when creating process cgroups (`src/lib.rs:342-356`) and logs
+`NativeSubspeciesZygoteForked` statsd atoms (`src/lib.rs:240-249`).
 
 A **subspecies** is the native zygote's equivalent of the classic *child
-zygote* (the app-zygote / per-app-zygote and WebView zygote). Instead of forking
-a child that immediately becomes an app, the server can fork a child that itself
-becomes a new zygote server. This new server is bound to its own socket and is
-ready to spawn further processes with a restricted profile.
+zygote* (the app-zygote / per-app-zygote and WebView zygote). Instead of
+spawning a child that immediately becomes an app, the server spawns a child
+that becomes a new zygote server. This new server binds to its own socket and
+spawns further processes with a restricted profile.
 
 This is driven by the `SpawnSubspecies` message and handled by
 `Server::handle_message_spawn_subspecies` ->
 `Server::re_initialize_as_subspecies` (`system/zygote/zygote/src/server.rs`).
 The handler resets the file-descriptor registry and rebinds the epoll loop and
-signal handling for the child server.
-The `SpawnSubspeciesAndroidNative` payload carries the restricted library paths,
-UID/GID range, and preload function that the subspecies will enforce. The
-classic app-zygote plays the same role when it restricts a sandboxed process.
+signal handling for the child server. The `SpawnSubspeciesAndroidNative` payload
+carries the restricted library paths, RELRO info, UID/GID range, and preload
+function that the subspecies enforces.
 
-The following diagram shows the native zygote species fork model and how a
-subspecies becomes a second server.
+#### Native Zygote Species and Subspecies Spawn Flow
 
 ```mermaid
 flowchart TD
-    Init["init starts<br/>zygote_next (disabled by default)"] --> Server["zygote_next Server<br/>(species: android-native-app)"]
-    Server -->|"preload libraries"| Server
+    Init["init starts zygote_next<br/>(disabled by default)"] --> Preload["Preload libraries + Species::preload()<br/>+ assert_single_threaded()"]
+    Preload --> Server["zygote_next Server<br/>(libzygote_species_android_native.so)"]
 
-    SS["system_server / framework<br/>(NativeZygoteProcess client)"] -->|"Spawn (FlatBuffers)"| Server
-    SS -->|"SpawnSubspecies (FlatBuffers)"| Server
+    SS["system_server / framework<br/>(NativeZygoteProcess client)"] -->|"Spawn / SpawnSubspecies<br/>(FlatBuffers)"| Server
 
-    Server -->|"fork() + Species::gestate()"| App1["App process<br/>(AndroidNative species)"]
-    Server -->|"fork() + re_initialize_as_subspecies()"| Sub["Subspecies server<br/>(own socket, restricted profile)"]
+    Server -->|"clone3() +<br/>Species::gestate()"| App1["App process<br/>(AndroidNative species)"]
+    Server -->|"clone3() +<br/>re_initialize_as_subspecies()"| Sub["Subspecies server<br/>(own socket, restricted profile)"]
 
-    Sub -->|"fork() + gestate()"| App2["Sandboxed child process"]
+    Sub -->|"clone3() + gestate()"| App2["Sandboxed child process"]
 ```
 
 ### 18.12.3 The FlatBuffers Command IPC
@@ -5032,10 +5108,18 @@ the full command vocabulary.
 
 `IdentityQuery` / `IdentityQueryResponse` ask the server which species/arch it
 is. `Spawn` and `SpawnSubspecies` carry a `SpawnCommon` with UID/GID,
-capabilities, rlimits, SELinux `se_info`, and scheduling priorities. They also
-carry a `SpawnPayload` union that selects `SpawnAndroidNative`,
-`SpawnSubspeciesAndroidNative`, `SpawnLibApp`, or `SpawnMock`. `SpawnResponse`
-carries the spawned PID. `Stat` / `StatResponse` serve process introspection.
+capabilities, rlimits, SELinux `se_info`, and scheduling priorities. Their
+`SpawnPayload` union selects `SpawnAndroidManaged`,
+`SpawnSubspeciesAndroidManaged`, `SpawnAndroidNative`,
+`SpawnSubspeciesAndroidNative`, `SpawnLibApp`, or `SpawnMock`
+(`messages.fbs:54-97`).
+
+In Android 17 QPR2, `SpawnAndroidNative` and `SpawnSubspeciesAndroidNative`
+also carry `instruction_set` and `cgroup_uid` (`messages.fbs:29, 31, 49, 51`).
+The subspecies schemas carry RELRO region fields (`library_relro_path`,
+`reserved_address`, `reserved_size` at `messages.fbs:38, 47-48, 68, 77-78`).
+`SpawnResponse` returns the spawned PID, and `Stat` / `StatResponse` serve
+process introspection.
 
 On the framework side the client is `NativeZygoteProcess`
 (`frameworks/base/core/java/android/os/NativeZygoteProcess.java`), an
@@ -5048,16 +5132,17 @@ in that file says `RESPONSE_DATA_BUF_SIZE` must stay in sync with
 that the two sides share one schema.
 
 The server's `epoll` loop dispatches each decoded `Message` (`Server::serve` in
-`system/zygote/zygote/src/server.rs`, line 1156). An `IdentityQuery` is
-answered. A `Spawn`/`SpawnSubspecies` triggers a `fork()` followed by
-`child_process::re_initialize` and either `Species::gestate` (for an app) or
+`system/zygote/zygote/src/server.rs`, line 1193). An `IdentityQuery` is
+answered. In QPR2, `Spawn` and `SpawnSubspecies` switch back from `fork()` to
+`sys::clone3()` (`server.rs:929`). The child then runs
+`child_process::re_initialize` followed by `Species::gestate` (for an app) or
 `re_initialize_as_subspecies` (for a subspecies server).
 
 ### 18.12.4 Relationship to the Classic Zygote and Boot Flow
 
-The native zygote reuses the same fork-and-specialize idea as the classic model
-in section 18.1.4. A long-lived server preloads shared resources once. Then it
-`fork()`s a child per process and re-initializes it.
+The native zygote reuses the same spawn-and-specialize idea as the classic
+model in section 18.1.4. A long-lived server preloads shared resources once.
+Then it calls `sys::clone3()` per child process and re-initializes it.
 
 The re-initialization drops the capability bounding set, sets secondary groups,
 and sets rlimits. Then it calls `setresgid` with the target GID. Next it applies
@@ -5071,66 +5156,333 @@ than the classic `ZygoteCommandBuffer` argument parsing.
 What differs is the launch wiring and how a process picks which zygote to use:
 
 - **Boot ordering (cross-reference Chapter 4, Boot and Init).** The classic
-  primary zygote is started by an init `.rc` service early in boot. The native
-  zygote's service `zygote_next` is marked `disabled` in
-  `system/zygote/zygote/zygote_next.rc`. It only auto-starts later, when the
-  property `persist.zygote.zygote_next.start_on_boot` is `true`. Otherwise it is
-  started on demand the first time a native process is requested. Init service
-  ordering and property-triggered starts are covered in Chapter 4.
+  primary zygote is started by an init `.rc` service early in boot. In Android
+  17 QPR2, the native zygote splits its init scripts into
+  `system/zygote/zygote/zygote_next32.rc` and `zygote_next64.rc`. Both declare
+  `zygote_next` as `disabled` and auto-start only when
+  `persist.zygote.zygote_next.start_on_boot` is `true`. Otherwise it starts on
+  demand when a native process is requested.
 - **system_server (cross-reference Chapter 20, system_server).** The classic
   zygote still forks `system_server` exactly as described in Chapter 20; the
   native zygote does not change that path in 17. The native zygote's
   *subspecies* are the analog of the child/app zygotes, not of system_server.
-- **Selection is flag-gated.** `Process.start` chooses the native path only when
-  the aconfig flag `android.os.Flags.nativeFrameworkPrototype()` is enabled
-  *and* the per-process `ZYGOTE_POLICY_FLAG_NATIVE_PROCESS` policy bit is set
-  (`frameworks/base/core/java/android/os/Process.java`, the `isNative`
-  computation). Otherwise it falls back to the classic `ZygoteProcess`.
+- **Selection is policy-gated.** `Process.start()` chooses
+  `NATIVE_ZYGOTE_PROCESS` only when the per-process
+  `ZYGOTE_POLICY_FLAG_NATIVE_PROCESS` policy bit is set
+  (`frameworks/base/core/java/android/os/Process.java:743, 836-837`). Otherwise
+  it uses the classic `ZygoteProcess`.
 
 ### 18.12.5 Default vs Flag-Gated Status in Android 17
 
-The native Rust zygote is **experimental and off by default in Android 17**. The
-evidence is consistent across three layers:
+The native Rust zygote remains **experimental and off by default for ordinary
+apps in Android 17 QPR2**. The evidence is consistent across three layers:
 
-- The init service `zygote_next` is declared `disabled`
-  (`system/zygote/zygote/zygote_next.rc`); nothing starts it at boot unless the
-  persisted opt-in property is set.
-- The aconfig flag that controls the framework side is
-  `native_framework_prototype` in
-  `frameworks/base/core/java/android/os/flags.aconfig`. It is in fact overridden
-  to `ENABLED` in stock release configs
-  (`build/release/aconfig/trunk_staging/android.os/native_framework_prototype_flag_values.textproto`
-  and the `cp2a` variant), so `nativeFrameworkPrototype()` returns true. What
-  keeps `zygote_next` off for ordinary processes is the *second* gate in the
-  `isNative` computation: the per-process `ZYGOTE_POLICY_FLAG_NATIVE_PROCESS`
-  bit. That bit is set in exactly one place (`ActiveServices.java`). It is set
-  only when `nativeFrameworkPrototype() && r.mIsNativeIsolated`, where
-  `mIsNativeIsolated` requires `ServiceInfo.FLAG_NATIVE_SERVICE` together with
-  `FLAG_ISOLATED_PROCESS` -- a new native-only isolated service type. Ordinary
-  apps and `system_server` never set that bit, so they
-  always fall back to the classic `ZygoteProcess`.
-- The Java client is annotated `@hide` and carries TODOs about still evolving
-  toward parity (`NativeZygoteProcess.java`). The JNI layer carries a TODO to
-  remove its temporary opt-in logic once `zygote_next` is used on all
-  form-factors (`android_os_NativeZygoteProcess.cpp`).
+- The init services in `system/zygote/zygote/zygote_next32.rc` and
+  `zygote_next64.rc` are declared `disabled`. Nothing starts them at boot
+  unless `persist.zygote.zygote_next.start_on_boot` is `true`.
+- `Process.start()` (`frameworks/base/core/java/android/os/Process.java:836-837`)
+  checks only `ZYGOTE_POLICY_FLAG_NATIVE_PROCESS` at runtime.
+  `ActiveServices.java:6807-6808` sets that bit only when
+  `ServiceRecord.mIsNativeIsolated` holds (`ServiceInfo.FLAG_NATIVE_SERVICE`
+  with `FLAG_ISOLATED_PROCESS` at `ServiceRecord.java:1214-1215`). Ordinary apps
+  and `system_server` always use the classic `ZygoteProcess`. The
+  `native_framework_prototype` aconfig flag
+  (`frameworks/base/core/java/android/os/flags.aconfig:391-397`, enabled in
+  `cp2a` through `cp4a` and `trunk_staging`) is not checked at runtime in
+  `frameworks/base/`. It remains only as a `@FlaggedApi` annotation on
+  `ServiceInfo.FLAG_NATIVE_SERVICE`, `R.attr.nativeService`, and
+  `PackageManager.PROPERTY_NATIVE_SERVICE_*` (`ServiceInfo.java:109`,
+  `PackageManager.java:379, 398`).
+- The new `species/android-managed/` crate is early scaffolding with `todo!()`
+  stubs in `gestate()` and `speciate()`. The Java client (`NativeZygoteProcess`)
+  remains `@hide` with parity TODOs.
 
 In other words, the classic C++/Java zygote of section 18.1.4 remains the
-default process launcher in Android 17. The Rust `zygote_next` is a
-forward-looking prototype that an enabled build can opt into per process. It is
-intended to eventually succeed the classic zygote, but does not do so in 17.
+default process launcher in Android 17 QPR2. The Rust `zygote_next` handles
+opt-in native isolated services and lays managed-app groundwork, without
+replacing the classic zygote yet.
 
 ---
 
+## 18.13 Android 17 QPR2 Updates
+
+Android 17 QPR2 (`android-17.0.0_r2`, build `CP4A.261205.010`, SDK `37.2` /
+`CINNAMON_BUN_2`) expands ART, Zygote, and the runtime toolchain. It introduces
+multi-process profiles and app images, profile-guided `.odex` startup
+`madvise`, and Zygote-Aware Page Table Sharing. It also adds compact object
+header scaffolding, optional app images, CompOS verified dexopt, and `cp4a`
+toolchain defaults. Several runtime features stay off by default in `cp4a`
+while staging in `trunk_staging`.
+
+### 18.13.1 Multi-Process Profiles and Two-Level App Images
+
+Multi-process apps often load different class sets in each process. Storing one
+flat app image forces every process to map classes used only by sibling
+processes. Android 17 QPR2 splits `.prof` profiles and `.art` app images by
+process behind two read-write flags in
+`art/build/flags/art-rw-flags.aconfig:188-201`:
+`com.android.art.rw.flags.per_process_profiles_and_app_images` and
+`per_process_app_images`. Both flags remain off by default in Android 17 QPR2.
+
+On the profile side, `ProfileCompilationInfo` adds two binary sections
+(`art/libprofile/profile/profile_compilation_info.cc:247, 250`): `kProcesses`
+(section 6) and `kProcessStartupClasses` (section 7). When per-process
+profiling is active, `ProfileSaver` records startup classes per process and
+marks foreground processes with `ProcessFlags::kForeground`
+(`art/runtime/jit/profile_saver.cc:436-440, 748-753`). `ProfileSaver` also
+builds `@`-delimited per-process profile filenames
+(`art/runtime/jit/profile_saver.cc:928-935`).
+
+On the image side, `.art` files adopt a two-level container format (image
+version `120` in `art/runtime/oat/image.h:93-199`). A single
+`GlobalImageHeader` sits at offset 0 and holds container-wide metadata.
+Per-process `ImageHeader` slices follow it in sequence. A `ProcessMetadata`
+table (`art/runtime/oat/image.h:544-628`) maps each process name, or the
+wildcard `"*"` (`kWildcardProcessName`), to slice offsets and sizes.
+`GlobalImageHeader::WriteGlobalContainerMetadata()`
+(`art/runtime/oat/image.cc:503-550`) writes the aligned GC bitmaps for all
+slices together at the end of the file.
+
+#### Multi-Process `.art` Container Layout
+
+```mermaid
+flowchart TB
+    subgraph DISK["Sequential .art File Layout (offset 0 to EOF)"]
+        GIH["GlobalImageHeader (offset 0)<br/>version 120, process_count_"]
+        SLICE1["Process Slice A<br/>(ImageHeader + payload)"]
+        SLICE2["Process Slice B<br/>(ImageHeader + payload)"]
+        PM["ProcessMetadata Directory<br/>(process name or '*' to offsets)"]
+        BMAP["Grouped GC Bitmaps<br/>(aligned at end of .art file)"]
+
+        GIH --> SLICE1
+        SLICE1 --> SLICE2
+        SLICE2 --> PM
+        PM --> BMAP
+
+        GIH -.->|"metadata table offset"| PM
+        PM -.->|"image_offset_"| SLICE1
+        PM -.->|"image_offset_"| SLICE2
+        PM -.->|"bitmap_offset_"| BMAP
+    end
+```
+
+During compilation, `Dex2Oat::ShouldGeneratePerProcessAppImage()`
+(`art/dex2oat/dex2oat.cc:2587-2591`) enables a per-process loop in
+`DoCompilation()` (`art/dex2oat/dex2oat.cc:3336-3395`). Between slices,
+`Dex2Oat::ResetRuntimeState()` (`art/dex2oat/dex2oat.cc:2348`) unloads the
+class loader, clears app-interned strings, and runs garbage collection. When
+`optional_app_image_support` is also on, `dex2oat` marks multi-process images
+as `kOptionalAppImage` (`art/dex2oat/dex2oat.cc:2689-2696`) so one shared OAT
+file can resolve references through `.bss` slots across slices.
+
+At runtime, `ImageSpace::Init()` reads the global header and looks up the
+current process name via `ReadGlobalImageHeaderAndProcessMetadata()` and
+`FindProcessMetadata()`
+(`art/runtime/gc/space/image_space.cc:167-189, 266-282, 1193-1245`). The
+runtime then maps only the slice and GC bitmap matching that process.
+
+### 18.13.2 Profile-Guided OAT Startup Madvise
+
+Before Android 17 QPR2, startup `madvise` hints could cover an entire `.odex`
+file up to the configured size cap, faulting in post-startup compiled code.
+QPR2 bumps `OatHeader::kOatVersion` to `281` (`art/runtime/oat/oat.h:51`) and
+adds `executable_startup_code_size_` (`art/runtime/oat/oat.h:142-143, 235`).
+
+During profile-guided compilation, `OatWriter` places startup methods
+contiguously from `executable_offset_` and stores that span in
+`executable_startup_code_size_`
+(`art/dex2oat/linker/oat_writer.cc:2504-2517`). When no profile is present,
+`OatWriter` records the full executable code size so behavior stays unchanged.
+
+At runtime, `OatFileManager` reads
+`com.android.art.rw.flags.madvise_odex_using_profile`
+(`art/build/flags/art-rw-flags.aconfig:72-77`,
+`art/runtime/oat/oat_file_manager.cc:406-410`), which stays off by default in
+QPR2. When enabled for AOT-compiled OAT files, `OatFile::GetMadviseRegions()`
+(`art/runtime/oat/oat_file.cc:2199-2215`) narrows `madvise` to the header plus
+startup code slice and `.data.img.rel.ro`.
+
+### 18.13.3 Zygote-Aware Page Table Sharing (ZAPTS)
+
+Android 17 QPR2 introduces Zygote-Aware Page Table Sharing (ZAPTS) to reduce
+kernel page-table memory across Zygote-forked processes. Rather than mapping
+dozens of separate platform `.so` files, ZAPTS packs shared libraries into one
+consolidated library bundle.
+
+`frameworks/native/libs/zygotebundle/Android.bp:114-180` defines
+`libzygote_bundle` with the new Soong `cc_library_bundle` module type
+(`build/soong/cc/library.go:249`). It collects transitive dependencies rooted
+at `app_process`, `JNI_LIBRARIES`, and `PUBLIC_LIBRARIES` (`Android.bp:123-125`).
+To avoid early-boot crashes and namespace leaks, it excludes `EARLY_PROCESSES`,
+`LLNDK_LIBRARIES`, `libnetd_client`, and symbol-conflicting libraries
+(`Android.bp:131-175`). `libandroid_runtime` and `libandroidfw` are also
+temporarily excluded for app compatibility (`Android.bp:176-179`).
+
+Build inclusion is gated by `RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING`
+(`build/make/target/product/base_system.mk:672-675`). That flag defaults to
+`false`
+(`build/release/flag_declarations/RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING.textproto:1-8`)
+and is enabled only in `trunk_staging`. When compiled with
+`-DRELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING` (`bionic/linker/Android.bp:108-109`),
+Bionic tracks alias sonames (`alias_sonames_` in
+`bionic/linker/linker_soinfo.h:541`, helpers at lines 332-335). It records
+aliases via `add_alias_soname()` (`bionic/linker/linker.cpp:1127-1129`) and
+matches versioned symbols via `has_alias_soname()`
+(`bionic/linker/linker.cpp:2568-2572`).
+
+At boot, `system/core/rootdir/init.zapts.rc:1-3` snapshots
+`persist.device_config.memory_management_native_boot.zapts.ptshare` (default
+`false`) into `ro.zapts.ptshare` during `post-fs-data`. Both
+`system/core/rootdir/init.zygote64.rc:22-23` and `init.zygote32.rc:25-26` pass
+`setenv LD_PTSHARE ${ro.zapts.ptshare:-0}` to Zygote. Earlier `kcmdlinectrl`
+(`androidboot.zapts`) and `LD_PREPEND_BUNDLES` experiments were reverted before
+r2 finalized.
+
+### 18.13.4 Memory, GC, and Locking Refinements
+
+Android 17 QPR2 adds three low-level memory, GC, and synchronization updates
+across ART and `system/libartpalette`:
+
+- **Compact 32-bit object header scaffolding**: `UseCompactObjectHeader()`
+  (`art/runtime/read_barrier_config.h:98`,
+  `art/runtime/read_barrier-inl.h:34-36`) returns true only when
+  `gUseUserfaultfd` and `com.android.art.rw.flags.compact_object_header`
+  (`art/build/flags/art-rw-flags.aconfig:173-178`) are both active. The flag
+  stays off by default; its target design shrinks headers to 32 bits with a
+  lock-word hash table. In QPR2, `mirror::Object` still unconditionally keeps
+  `klass_` and `monitor_` (`art/runtime/mirror/object.h:824-826`), and no
+  lock-word hash table exists yet. Only preparatory hooks check
+  `UseCompactObjectHeader()`: `SemiSpace` stores forwarding pointers in
+  `klass_` with bit 0 set (`art/runtime/gc/collector/semi_space.cc:94`,
+  `art/runtime/gc/collector/semi_space-inl.h:30, 43`). A debug check in
+  `mirror::Object::GetClass()` asserts bit 0 is clear
+  (`art/runtime/mirror/object-inl.h:54`). `ImageWriter` also tracks bin slots
+  in `bin_slots_` instead of `monitor_`
+  (`art/dex2oat/linker/image_writer.cc:683, 813, 838, 862`).
+- **Early `SoftReference` clearing**: `Heap::ClearSoftReferencesForHeapOccupancy()`
+  (`art/runtime/gc/heap.cc:4676-4697`) is gated by
+  `com.android.art.rw.flags.clear_softrefs_early`
+  (`art/build/flags/art-rw-flags.aconfig:203-211`, off by default). Using a
+  `1.1` concurrency-margin multiplier, it clears `SoftReference` objects before
+  live bytes plus concurrent allocation headroom exceed `growth_limit_` and
+  trigger a blocking GC.
+- **Blocker-hint futex waits in `libartpalette`**:
+  `system/libartpalette/libartpalette.map.txt:68-73` exports
+  `PaletteWaitPrivateWithBlockerHint` at `LIBARTPALETTE_6` (API 38, declared
+  in `art/libartpalette/include/palette/palette_method_list.h:125-129` via
+  `art/libartpalette/include/palette/palette.h:30-34`). On ART `Mutex`
+  contention, `WaitPrivateWithBlockerHint()`
+  (`art/runtime/base/mutex.cc:455-469`) passes an `_Atomic(pid_t)* blocker_hint`
+  so platform implementations can grant bounded priority inheritance to the
+  lock holder. If the platform returns `PALETTE_STATUS_NOT_SUPPORTED`, ART
+  falls back directly to `FUTEX_WAIT_PRIVATE`.
+
+### 18.13.5 Optional App Images, CompOS Verified Dexopt, and JIT Options
+
+QPR2 updates the compilation pipeline across `dex2oat`, `artd`, ART Service,
+and the JIT front-end:
+
+- **Optional decoupled app images**: `dex2oat` accepts `--app-image-optional`
+  (`art/dex2oat/dex2oat_options.cc:190`, `art/dex2oat/dex2oat.cc:705-707`) to
+  emit `kOptionalAppImage` artifacts. Instead of assuming the `.art` image is
+  always mapped, OAT code routes references through `.bss` slots. `Dexopter`
+  (`art/libartservice/service/java/com/android/server/art/Dexopter.java:529-530, 574-592`)
+  and `artd` (`art/artd/artd.cc:1588`) enable optional images under
+  `com.android.art.rw.flags.optional_app_image_support`
+  (`art-rw-flags.aconfig:152-157`) or the `--force-app-image-optional` shell
+  flag. At load time, `OatFileManager`
+  (`art/runtime/oat/oat_file_manager.cc:253-277`) skips optional app images for
+  background processes (`skip_background_optional_app_image`) or non-owned DEX
+  files (`skip_nonowned_optional_app_image`) to save dirty memory. All three
+  flags are enabled in `trunk_staging` and off by default in `cp4a`.
+- **CompOS verified dexopt**: `artd` adds `art/artd/secure_compilation.cc`
+  (`SecureCompilationResultBarrier`, `VerificationCmdlineBuilder`,
+  `GuestCmdlineBuilder`) and `Artd::verifyDexoptArtifacts()`
+  (`art/artd/artd.cc:1396`) to compile and verify artifacts inside CompOS. On
+  the Java side, `Dexopter.shouldUseCompOS()` (`Dexopter.java:544-551`) checks
+  `android.content.pm.verified_dexopt`
+  (`frameworks/base/core/java/android/content/pm/flags.aconfig:299-305`) and
+  `PackageState.shouldVerifyCompilationArtifacts()`.
+  `ArtManagerLocal.verifyDexoptArtifacts()`
+  (`art/libartservice/service/java/com/android/server/art/ArtManagerLocal.java:416-420`)
+  is guarded by `com.android.art.rw.flags.secure_compilation`
+  (`art-rw-flags.aconfig:108-115`). Both flags are enabled in `trunk_staging`
+  and off by default in `cp4a`.
+- **`--fast` JIT compiler lock**: `Jit::Create()`
+  (`art/runtime/jit/jit.cc:128-152`) recognizes `--fast` and calls
+  `JitOptions::SetUseFastCompilerOnly()` (`art/runtime/jit/jit_options.h:121-125`).
+  It locks JIT compilation to the fast compiler on non-debuggable arm64
+  runtimes (`art/runtime/jit/jit.cc:1552, 1865-1867`, `art/runtime/jit/jit.h:419`).
+  If both `--baseline` and `--fast` are passed, `--baseline` wins with a
+  warning.
+
+### 18.13.6 Startup Preloading, Virtual Threads, and Native Interop
+
+Three additional runtime and JNI updates land in Android 17 QPR2:
+
+- **`VMRuntime::preloadDexCaches` API 38 guard**:
+  `VMRuntime_preloadDexCaches()`
+  (`art/runtime/native/dalvik_system_VMRuntime.cc:380-420`) walks boot-image
+  class tables in the primary Zygote and initializes classes outside
+  `art/build/boot/nopreload-classes` (`art/build/boot/Android.bp:49`).
+  `dex2oat` also excludes classes ending in `$NoPreloadHolder` from static
+  field pre-initialization (`art/compiler/driver/compiler_options.cc:160`,
+  `art/dex2oat/driver/compiler_driver.cc:2546`). A platform guard
+  (`dalvik_system_VMRuntime.cc:385-390`) limits this hook to
+  `device_api_level >= 38` or an unreleased SDK 37 preview codename
+  (`ro.build.version.codename != "REL"`). Released Android 17 devices therefore
+  leave this hook inactive.
+- **Virtual thread runtime structures**: Under
+  `com.android.art.flags.virtual_thread_impl_v1`
+  (`art/build/flags/art-flags.aconfig:116-123`, enabled in `trunk_staging`, off
+  in `cp4a`), QPR2 adds the `mirror::VirtualThreadParkedStates` mirror class
+  for `dalvik.system.VirtualThreadParkedStates`
+  (`art/runtime/mirror/virtual_thread_parked_states.h:33-53`,
+  `art/runtime/class_root.h:110`, `art/runtime/class_linker.cc:1088-1090`). It
+  also adds `VirtualThreadFlag::kForceSwitchInterpreter`
+  (`art/runtime/thread.h:229, 1783`, `art/runtime/thread.cc:725-726`,
+  `art/runtime/native/jdk_internal_vm_Continuation.cc:93`), set unconditionally
+  on all mounted virtual threads and continuations to force switch-interpreter
+  execution.
+- **`libnativehelper` JNI wrapper fixes**: QPR2 fixes four lifecycle bugs in
+  header-only JNI helpers. `ScopedCriticalArray::reset()`
+  (`libnativehelper/header_only_include/nativehelper/scoped_primitive_array.h:187-203`)
+  releases prior arrays, caches array length before entering the critical
+  region, and zeros `mSize` on null. The macro-generated `Scoped<Type>ArrayRO`
+  and `Scoped<Type>ArrayRW` classes (`INSTANTIATE_SCOPED_PRIMITIVE_ARRAY_RO`
+  and `INSTANTIATE_SCOPED_PRIMITIVE_ARRAY_RW`,
+  `scoped_primitive_array.h:59-80`, `128-143`) release prior arrays on
+  `reset()` and handle `reset(nullptr)`. `ScopedUtfCharsBase`
+  (`scoped_utf_chars.h:109-126`) makes `size()` and `std::string_view`
+  null-safe. `ScopedLocalFrame` (`scoped_local_frame.h:23-32`) calls
+  `PopLocalFrame()` only if `PushLocalFrame()` succeeded.
+
+### 18.13.7 Android 17 QPR2 Toolchain and Release Flags
+
+In `build/release`, `cp4a` (`android-17.0.0_r2`) turns on three major runtime
+and bytecode-toolchain flags while keeping newer staging features off by
+default:
+
+| Release Flag (`build/release/`) | Default | `cp4a` | `trunk_staging` | Effect |
+|---------------------------------|---------|--------|-----------------|--------|
+| `RELEASE_USE_DEX_V41` | `false` | `true` | `true` | Emits DEX container format V41 by default |
+| `RELEASE_BUILD_WITH_JDK_25` | `false` | `true` | `true` | Compiles platform Java sources with JDK 25 |
+| `RELEASE_D8_RELEASE_MODE_BY_DEFAULT` | `false` | `true` | `true` | Runs D8 in release mode by default |
+| `RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING` | `false` | `false` | `true` | Installs `libzygote_bundle` and Bionic alias sonames |
+| `RELEASE_ART_ENABLE_BUILD_TIME_DEXOPT` | `false` | `false` | `true` | Enables image-level build-time dexopt |
+| `RELEASE_LIBCORE_TARGET_JAVA_25` | `false` | `false` | `false` | Targets Java 25 bytecode in `libcore` (defaults to 21) |
+| `RELEASE_DEPRECATE_RUNTIME_APEX` | `false` | `false` | `false` | Deprecates `com.android.runtime` APEX (off in r2) |
+
 ---
 
-## 18.13 ART Reference Summary
+## 18.14 ART Reference Summary
 
 This section gathers cross-subsystem reference material for the runtime. It has
 three parts: a data-flow map that ties the pieces together, a table of
 representative performance characteristics, and the per-release ART version
 history.
 
-### 18.13.1 Architecture Cross-Reference
+### 18.14.1 Architecture Cross-Reference
 
 The following diagram shows the major data flow between ART's subsystems
 during a typical app execution:
@@ -5186,7 +5538,7 @@ flowchart TD
     B1 --> E1
 ```
 
-### 18.13.2 Performance Characteristics
+### 18.14.2 Performance Characteristics
 
 Understanding ART's performance characteristics helps developers make
 informed choices:
@@ -5210,7 +5562,7 @@ informed choices:
 | dex2oat (speed-profile) | 5-60 seconds | Per app, depends on profile |
 | dex2oat (boot image) | 30-120 seconds | Full boot classpath |
 
-### 18.13.3 Version History
+### 18.14.3 Version History
 
 ART has evolved significantly over Android releases:
 
@@ -5229,6 +5581,7 @@ ART has evolved significantly over Android releases:
 | 15 | Continued CMC rollout, improved JIT |
 | 16 | DEX container (V41) groundwork |
 | 17 | Generational mark-compact (CMC) GC, static-final fields no longer reflectively writable, libcore uprev to OpenJDK 25, Pantherlake x86 variant (AVX2), AVX2 vectorization for x86-64, V41 container maturation, value-class flag, record classes treated as normal, MADV_FREE re-enabled for CC GC |
+| 17 QPR2 (r2) | Multi-process `.prof` profiles and two-level `.art` app images, OAT v281 profile-guided startup `madvise`, ZAPTS `libzygote_bundle`, `zygote_next` `android-managed` scaffolding and `clone3()`, permanent generational CMC, optional decoupled app images, CompOS `verified_dexopt`, compact object header flag, `cp4a` DEX V41 / JDK 25 / D8 release defaults, `libcore` KDF/KEM/`Process.pid()` |
 
 Key source files for further exploration:
 
@@ -5246,6 +5599,7 @@ Key source files for further exploration:
 | CC collector | `art/runtime/gc/collector/concurrent_copying.h` |
 | Region space | `art/runtime/gc/space/region_space.h` |
 | Page reclaim (MADV_FREE) | `art/libartbase/base/mem_map.cc` |
+| Compact header gate | `art/runtime/read_barrier-inl.h` |
 | Class flags | `art/runtime/mirror/class_flags.h` |
 | x86 ISA features | `art/runtime/arch/x86/instruction_set_features_x86.cc` |
 | x86-64 SIMD width | `art/compiler/optimizing/code_generator_x86_64.h` |
@@ -5253,14 +5607,20 @@ Key source files for further exploration:
 | JNI VM | `art/runtime/jni/java_vm_ext.h` |
 | JNI env | `art/runtime/jni/jni_env_ext.h` |
 | OAT header | `art/runtime/oat/oat.h` |
+| OAT startup madvise | `art/runtime/oat/oat_file.cc` |
+| Multi-process app images | `art/runtime/oat/image.h` |
+| CompOS secure compilation | `art/artd/secure_compilation.cc` |
 | VDEX format | `art/runtime/vdex_file.h` |
 | odrefresh | `art/odrefresh/odrefresh.h` |
 | libnativeloader | `art/libnativeloader/library_namespaces.h` |
+| Palette blocker hints | `art/libartpalette/include/palette/palette_method_list.h` |
+| ZAPTS library bundle | `frameworks/native/libs/zygotebundle/Android.bp` |
+| Rust Zygote managed species | `system/zygote/species/android-managed/src/lib.rs` |
 | JVMTI | `art/openjdkjvmti/OpenjdkJvmTi.cc` |
 
 ---
 
-## 18.14 Try It
+## 18.15 Try It
 
 ### Exercise 18.1 -- Inspect a DEX File
 

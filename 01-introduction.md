@@ -27,13 +27,15 @@ platform. Other readers are curious application developers who want to
 understand what happens when you call `startActivity()`. This book will give you the knowledge you need to
 read, understand, modify, build, and debug AOSP.
 
-This book targets **Android 17** -- API level 37, internal codename
-**Cinnamon Bun** (`VERSION_CODES.CINNAMON_BUN = 37` in
-`frameworks/base/core/java/android/os/Build.java`, which follows `BAKLAVA = 36`).
-Source citations are pinned to the AOSP `main` branch (the development trunk,
-also published as the `android17-release` branch) as it stood in mid-2026.
-Where Android 17 added or reshaped a subsystem, we note it and point to the
-chapter that covers it in depth.
+This book targets **Android 17 QPR2** (`android17-qpr2-release`,
+`android-17.0.0_r2`, build `CP4A.261205.010`), API level 37 / SDK `37.2`, and
+internal codename **Cinnamon Bun 2**. In
+`frameworks/base/core/java/android/os/Build.java`,
+`VERSION_CODES.CINNAMON_BUN = 37` follows `BAKLAVA = 36`, and
+`VERSION_CODES_FULL.CINNAMON_BUN_2 = 3700002` (`CINNAMON_BUN * 100000 + 2`). Source citations are pinned to the AOSP `main`
+and `android17-qpr2-release` tree as it stood in late 2026. Where Android 17 or
+QPR2 added or reshaped a subsystem, we note it and point to the chapter that
+covers it in depth.
 
 This first chapter sets the stage. We will define precisely what AOSP is (and
 what it is not). We will survey the architecture from kernel to application and
@@ -273,7 +275,7 @@ graph TB
         Drivers["Device Drivers<br/>(GPU, Camera, Touch,<br/>Modem, Sensors)"]
         Binder_Driver["Binder Driver<br/>(/dev/binder,<br/>/dev/hwbinder,<br/>/dev/vndbinder)"]
         Subsystems["Kernel Subsystems<br/>(Memory, Scheduler, Filesystems,<br/>Networking, Power)"]
-        AndroidKernel["Android-specific<br/>(Binder, ashmem/memfd,<br/>ION/DMA-BUF, fuse)"]
+        AndroidKernel["Android-specific<br/>(Binder, ashmem/memfd,<br/>DMA-BUF Heaps, fuse)"]
     end
 
     Applications --> FrameworkAPI
@@ -297,11 +299,12 @@ Let us examine each layer in detail, from the bottom up.
 
 ### 1.3.2 Layer 1: The Linux Kernel
 
-Android runs on the Linux kernel. As of Android 17, the kernel is based on the
-**Linux 6.x Long-Term Support (LTS)** branch. The `android17-6.18` GKI targets
-Linux 6.18, up from Android 16's `android16-6.12`. The kernel has Android-specific
-patches, which are managed through the **Android Common Kernel (ACK)** and the
-**Generic Kernel Image (GKI)** initiative. The supported kernel branches and their lifetimes are
+Android runs on the Linux kernel. As of Android 17 QPR2, the kernel is based on
+the **Linux 6.x Long-Term Support (LTS)** branch. The `android17-6.18` GKI
+targets Linux 6.18 (`6.18.21` in `kernel/configs/kernel-lifetimes.xml`), up from
+Android 16's `android16-6.12`. The kernel has Android-specific patches, which are
+managed through the **Android Common Kernel (ACK)** and the **Generic Kernel
+Image (GKI)** initiative. The supported kernel branches and their lifetimes are
 tracked in `kernel/configs/kernel-lifetimes.xml`, and per-branch GKI config
 fragments live under `kernel/configs/`.
 
@@ -314,7 +317,7 @@ subsystems and drivers:
 |---|---|---|
 | **Binder** | Android's primary IPC mechanism. A kernel driver that provides transaction-based communication between processes. Three devices: `/dev/binder` (framework), `/dev/hwbinder` (HAL), `/dev/vndbinder` (vendor). | `drivers/android/binder.c` in kernel |
 | **Ashmem / memfd** | Anonymous shared memory. Originally `ashmem`, now transitioning to standard Linux `memfd_create`. Used to share large data between processes (e.g., GraphicBuffer). | `drivers/staging/android/` (legacy) |
-| **ION / DMA-BUF Heaps** | Memory allocator for hardware buffers (GPU, camera, display). ION was Android-specific; DMA-BUF heaps is the upstream-friendly replacement. | `drivers/dma-buf/` |
+| **DMA-BUF Heaps** | Memory allocator for hardware buffers (GPU, camera, display). DMA-BUF heaps is the upstream-friendly replacement for the legacy ION allocator, which is removed in Android 17. | `drivers/dma-buf/` |
 | **Low Memory Killer** | Kills background processes under memory pressure. Originally Android-specific (`lowmemorykiller`), now uses userspace `lmkd` with kernel's PSI (Pressure Stall Information). | Userspace: `system/memory/lmkd/` |
 | **fuse (for storage)** | FUSE filesystem provides the scoped storage layer. Performance-critical path for app file access. | Standard kernel fuse |
 | **dm-verity** | Verified boot. Ensures system partitions have not been tampered with. | `drivers/md/dm-verity*` |
@@ -452,7 +455,7 @@ hardware/interfaces/
     light/              -- LED/backlight control
     media/              -- Media codec (OMX/Codec2)
     memtrack/           -- Memory tracking
-    neuralnetworks/     -- NNAPI (ML acceleration)
+    neuralnetworks/     -- NNAPI (ML acceleration; HAL deprecated in 17 QPR2)
     nfc/                -- NFC
     power/              -- Power management, power hints
     radio/              -- Telephony radio (RIL replacement)
@@ -464,7 +467,7 @@ hardware/interfaces/
     usb/                -- USB HAL
     vibrator/           -- Haptic feedback
     wifi/               -- Wi-Fi HAL
-    ... and more (60+ HAL interfaces total)
+    ... and more (50+ HAL interfaces total)
 ```
 
 Each HAL interface directory contains `.aidl` or `.hal` files that define the
@@ -1218,7 +1221,7 @@ components.
 
 ```
 frameworks/
-    base/                 -- The core framework (MASSIVE: ~15M lines, ~10M of Java/Kotlin/C++)
+    base/                 -- The core framework (Java/Kotlin APIs, system services, JNI, resources)
         core/             --   Core API classes (android.* packages)
             java/         --     Java source for framework APIs
             jni/          --     JNI bridge implementations
@@ -1373,12 +1376,13 @@ packages/
         Traceur/          --   System tracing
         WallpaperPicker2/ --   Wallpaper selection
         ManagedProvisioning/ -- Work profile setup
+        SystemUIAuxiliary/ --  Auxiliary SystemUI windows (added in 17 QPR2)
         Car/              --   Android Auto apps
         TV/               --   Android TV app
         TvSettings/       --   Android TV settings
         ...
 
-    modules/              -- Mainline modules (40+)
+    modules/              -- Mainline modules (45+)
         Bluetooth/        --   Bluetooth stack
         Wifi/             --   WiFi stack
         Connectivity/     --   Network connectivity (includes Tethering)
@@ -1386,7 +1390,9 @@ packages/
         Telecom/          --   Telecom service
         Media/            --   Media framework components
         Permission/       --   Permission controller
-        NeuralNetworks/   --   NNAPI runtime
+        Files/            --   Files app module (added in 17 QPR2)
+        Graphics/         --   Graphics Vulkan validation layers module (added in 17 QPR2)
+        NeuralNetworks/   --   NNAPI runtime & OnDeviceIntelligence (HAL deprecated in 17 QPR2)
         NpuManager/       --   NPU Manager (added in 17, Chapter 53)
         DnsResolver/      --   DNS resolution
         IPsec/            --   IPsec VPN
@@ -1659,9 +1665,10 @@ device/
         trusty/       --   Trusty TEE emulator device config
         common/       --   Common configuration shared across generics
     google/           -- Google devices (Pixel)
+        cuttlefish/   --   Cuttlefish virtual device
         sdv/          --   Software Defined Vehicle products (added in 17;
-                      --   sdv_core_arm64, sdv_core_cf, sdv_ivi_arm64,
-                      --   sdv_ivi_cf, sdv_media_arm64, sdv_media_cf, etc.)
+                      --   aosp_cf_*_sdv_core, aosp_cf_*_sdv_media,
+                      --   aosp_cf_*_auto_sdv, sdv_ivi_arm64, sdv_ivi_cf)
     google_car/       -- Google Automotive
     amlogic/          -- Amlogic SoC devices
     linaro/           -- Linaro reference boards
@@ -1669,10 +1676,11 @@ device/
 ```
 
 Android 17 introduced **`device/google/sdv/`**, the set of product
-configurations for the Software Defined Vehicle platform. It has these groups:
-the Cuttlefish-based `*_cf` products (`sdv_core_cf`, `sdv_ivi_cf`,
-`sdv_media_cf`), the `arm64` variants, and the lighter `sdv_core_*` tiers. See
-Chapter 62 (Device Form Factors).
+configurations for the Software Defined Vehicle platform. In Android 17 QPR2, it
+consolidates into Cuttlefish SDV Core (`aosp_cf_x86_64_sdv_core`,
+`aosp_cf_arm64_sdv_core`), SDV Media (`aosp_cf_*_sdv_media`), SDV Auto
+(`aosp_cf_*_auto_sdv`), and IVI (`sdv_ivi_cf`, `sdv_ivi_arm64`). See Chapter 62
+(Device Form Factors).
 
 A device configuration directory typically contains:
 
@@ -1706,6 +1714,7 @@ for development, and test infrastructure.
 
 ```
 bootable/
+    prebuilts/        -- Generic Bootloader (GBL) EFI prebuilts (added in 17 QPR2)
     recovery/         -- Recovery mode implementation
     deprecated-ota/   -- Legacy OTA update tools
     libbootloader/    -- Bootloader libraries
@@ -1838,6 +1847,7 @@ tools/
     netsim/           -- Network simulation
     rootcanal/        -- Bluetooth emulation
     external_updater/ -- Tool for updating external/ projects
+    libpts/           -- Headless Bluetooth SIG PTS test automation (added in 17 QPR2)
     carrier_settings/ -- Carrier configuration tools
     lint_checks/      -- Custom lint checks
     ...
@@ -1884,7 +1894,7 @@ early.
 
 #### `external/` -- Third-Party Libraries
 
-With over **470 subdirectories**, `external/` is one of the widest directories
+With over **480 subdirectories**, `external/` is one of the widest directories
 in AOSP. It contains third-party open-source libraries used throughout the
 platform:
 
@@ -2071,15 +2081,16 @@ infrastructure. Google's specific responsibilities include:
 **Mainline Modules:**
 
 - Google develops and maintains Mainline modules that can be updated via the
-  Play Store independently of full OS updates. As of Android 17, over 30
-  modules are "mainlined," including:
+  Play Store independently of full OS updates. As of Android 17 QPR2, over 45
+  modules live under `packages/modules/`, including:
   - Connectivity (WiFi, Bluetooth, Tethering, DNS)
   - Media (codecs, extractors)
   - Permissions
   - ART (the runtime itself!)
   - ADB
   - Scheduling
-  - Neural Networks (NNAPI)
+  - NPU Manager and Neural Networks / OnDeviceIntelligence
+  - Files and Graphics (scaffolded in 17 QPR2)
   - And more
 
 **Reference Hardware:**
@@ -2260,7 +2271,7 @@ documents every major release, from Android 1.0 to Android 17.
 | **14** | 34 | **Android 14** | Oct 2023 | Grammatical inflection API, regional preferences, path interop, credential manager, health connect, ultra HDR, lossless USB audio. **Platform stability** improvements. |
 | **15** | 35 | **Android 15 (Vanilla Ice Cream)** | 2024 | App archiving, partial screen sharing, satellite connectivity APIs, improved PDF rendering, **AV1 software codec**, NFC tap-to-pay improvements, private space (separate profile for sensitive apps), enhanced security for screen recording/projection, Health Connect expansion. |
 | **16** | 36 | **Android 16 (Baklava)** | Jun 2025 | **16 KB page size** support mandatory for new apps targeting API 36. **Live Updates** notification API for ongoing tasks (ride-share, delivery, navigation). **Predictive back gesture** on by default for apps targeting API 36. **Edge-to-edge enforcement** extended (must opt out explicitly). **Adaptive layouts** required for large-screen / foldable apps. Linux **6.12** LTS GKI. Continued Mainline module expansion. Performance class 16. |
-| **17** | 37 | **Android 17 (Cinnamon Bun)** | 2026 | New **Software Defined Vehicle (SDV)** platform (`system/software_defined_vehicle/`, `device/google/sdv/`, `hardware/sdv/`). **NPU Manager** Mainline module (`packages/modules/NpuManager`) for on-device NPU/AI accelerators. **Lightweight Fault Isolation (LFI)** in-process sandbox (`system/lfi`, `external/lfi`), first used by the swcodec APEX. Memory-management daemon **mmd** and the **pmgd** Process Memory Guardian. `fs_mgr` relocated from `system/core` to `system/fs`. Full version encoding (`SDK_INT_FULL`) for minor versions. First `android17-6.18` (Linux **6.18**) GKI configs. |
+| **17 / 17 QPR2** | 37 / 37.2 | **Android 17 (Cinnamon Bun / Cinnamon Bun 2)** | 2026 | New **Software Defined Vehicle (SDV)** platform (`system/software_defined_vehicle/`, `device/google/sdv/`, `hardware/sdv/`), consolidated in QPR2 with `libsdvgatewayclient` and High Availability Renderer (HAR). **NPU Manager** Mainline module (`packages/modules/NpuManager`) and **Lightweight Fault Isolation (LFI)** sandbox (`system/lfi`, `external/lfi`). Memory-management daemon **mmd**, **pmgd** Process Memory Guardian, and `fs_mgr` under `system/fs/`. `android17-6.18` (Linux **6.18**) GKI with eBPF telemetry and Wattson. QPR2 (`android-17.0.0_r2`, `CP4A.261205.010`) adds `bootable/prebuilts/` (GBL), `packages/modules/{Files,Graphics}`, `SystemUIAuxiliary`, `tools/libpts`, KeyMint V6 ML-KEM, and NNAPI HAL deprecation. |
 
 ### 1.6.2 Architectural Milestones
 
@@ -2772,7 +2783,7 @@ graph TB
     style Mainline_Model fill:#e8f5e9,stroke:#2e7d32
 ```
 
-As of Android 17, Mainline modules include:
+As of Android 17 QPR2, Mainline modules include:
 
 | Module | Type | What It Updates |
 |---|---|---|
@@ -2786,7 +2797,9 @@ As of Android 17, Mainline modules include:
 | **Connectivity** | APEX | Network connectivity |
 | **Telephony** | APEX | Telephony framework |
 | **Permission** | APEX | Runtime-permission logic and UI (ships the PermissionController and SafetyCenter apps) |
-| **Neural Networks** | APEX | NNAPI runtime |
+| **Files** | APEX | Files app module (new in 17 QPR2) |
+| **Graphics** | APEX | Vulkan validation layers module (new in 17 QPR2, off by default) |
+| **Neural Networks** | APEX | NNAPI runtime and OnDeviceIntelligence (NNAPI HAL deprecated in 17 QPR2) |
 | **NPU Manager** | APEX | NPU/AI-accelerator management (new in 17, Chapter 53) |
 | **StatsD** | APEX | Metrics collection |
 | **IPsec** | APEX | VPN |
@@ -3167,7 +3180,7 @@ Practical workflows:
 
 - **Drop the URL into a system prompt or project context.** Most coding
   assistants (Claude Code, Cursor, Copilot Workspace, Aider) accept arbitrary
-  URLs as background. `llms.txt` is small (~15 KB), so it fits comfortably.
+  URLs as background. `llms.txt` is small (~18 KB), so it fits comfortably. It indexes all 66 chapters and 6 appendices (`A`–`F`).
 - **Cite chapters by section number.** Section numbers like `9.4.2` are stable
   across edits. When you (or the assistant) want to reference a specific
   topic, the section number is a durable handle.

@@ -4,8 +4,8 @@ Android's system functionality is not delivered by a single monolithic process.
 `system_server` hosts the Java-based system services (ActivityManagerService,
 WindowManagerService, PackageManagerService, and dozens of others). A significant
 portion of the platform's critical functionality runs in **standalone native
-processes** written in C++. These native services handle everything from compositing
-pixels on screen, to routing touch events, to installing APKs on disk.
+processes** written in C++ or Rust. These native services handle everything from
+compositing pixels on screen, to routing touch events, to installing APKs on disk.
 
 This chapter explores the architecture and implementation of these native services.
 It shows how they register with `servicemanager`, communicate over Binder, and
@@ -19,7 +19,7 @@ pipelines, and understand the design decisions that shaped each service.
 
 ### 12.1.1 What Is a Native Service?
 
-A **native service** is a C++ process that:
+A **native service** is a C++ or Rust process that:
 
 1. Starts as an independent process (launched by `init` from an `.rc` file).
 2. Registers one or more Binder interfaces with `servicemanager`.
@@ -799,8 +799,8 @@ The `VsyncSchedule` class manages VRR-aware scheduling:
 - The Scheduler's own VRR idle timer notifies SurfaceFlinger through
   `ISchedulerCallback::vrrDisplayIdle()`
   (`frameworks/native/services/surfaceflinger/Scheduler/ISchedulerCallback.h:35`,
-  fired from `Scheduler.cpp:176`/`180`). SurfaceFlinger's override
-  (`SurfaceFlinger.cpp:8022`) forwards the state to the display's
+  fired from `Scheduler.cpp:176`/`182`). SurfaceFlinger's override
+  (`SurfaceFlinger.cpp:8657`) forwards the state to the display's
   refresh-rate overlay via `onVrrIdle()`. The unnecessary wakeups are
   suppressed inside the Scheduler's timer itself, not in this callback.
 - The `KernelIdleTimerController` enum (in `RefreshRateSelector`) selects how
@@ -2401,7 +2401,7 @@ graph TB
 
 The `freeCache()` method is called when disk space runs low, and it picks
 its victims per-UID rather than globally by age
-(`frameworks/native/cmds/installd/InstalldNativeService.cpp:2439`). It
+(`frameworks/native/cmds/installd/InstalldNativeService.cpp:2370`). It
 builds one `CacheTracker` per known UID and loads the stats of each
 tracker. It pushes the trackers into a priority queue ordered by
 `getCacheRatio()` -- how far that UID is over its allocated cache quota.
@@ -4067,12 +4067,197 @@ features described in 12.8 are otherwise unchanged.
 
 ---
 
-## 12.12 Try It
+## 12.12 Native Services in Android 17 QPR2
+
+Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2`) expands Rust adoption across
+platform daemons and hardens existing media and input services. New daemons and
+upgrades span CPU telemetry (`cpustatsd`), HID report streaming (`hidservice`),
+storage and USB daemons (`storaged`, `aoad`), and on-demand `cameraserver`
+startup.
+
+### 12.12.1 cpustatsd: Rust eBPF CPU Accounting Daemon
+
+`cpustatsd` (`frameworks/native/services/cpustats/`) is a new Rust
+(`edition: "2024"`) daemon added to `base_system.mk`
+(`build/make/target/product/base_system.mk:95`). It is designed to consume
+per-CPU eBPF ring-buffer events (`sched_switch`, `cpu_frequency`, and
+`sched_process_free`) in userspace instead of polling sysfs files.
+
+Its init configuration (`frameworks/native/services/cpustats/cpustats.rc:1-12`)
+defines the service as `disabled` in `class core` under `user system` and
+`group system`. It grants `capabilities BPF SYS_NICE PERFMON` and assigns
+`task_profiles ServiceCapacityLow`. Init starts `cpustatsd` only after
+`bpfloader` signals `on property:bpf.progs_loaded=1`.
+
+At startup (`frameworks/native/services/cpustats/src/main.rs:35-39`),
+`cpustatsd` checks the read-only flag
+`com.android.os.cpustats.cpu_stats_migration_infra_enabled`
+(`cpustats.aconfig:5-11`). When disabled, it parks its main thread indefinitely.
+Both `cpu_stats_migration_infra_enabled` and `cpu_stats_client_migration_enabled`
+(`cpustats.aconfig:13-18`) are enabled in `trunk_staging` but remain off in the
+`cp4a` release config.
+
+When active, `main.rs:41-97` initializes the BPF pipeline in four steps:
+
+1. **Discover topology**: `topology::parse_topology()` (`topology.rs:69-102`)
+   reads `/sys/devices/system/cpu/possible` and each core's `cpu_capacity`
+   (up to `MAX_CPUSTATS_CPUS = 16`) to assign cluster IDs.
+2. **Open pinned maps**: Opens each CPU's pinned ring buffer at
+   `/sys/fs/bpf/cpustats/map_cpustats_cpustats_ringbuf_{i}` and checks
+   `map_cpustats_cpustats_ringbuf_reserve_failures_map`. On `x86` and `x86_64`,
+   `setup_x86_perf_events()` (`x86.rs:30-75`) opens `PERF_COUNT_HW_CPU_CYCLES`
+   counters and inserts them into `cpustats_x86_perf_map`.
+3. **Unpause BPF streaming**: Writes `1` into
+   `map_cpustats_cpustats_enabled_map` so kernel tracepoints begin emitting
+   events only after `cpustatsd` is ready.
+4. **Enter real-time epoll loop**: `epoll_loop::run_epoll_loop()`
+   (`epoll_loop.rs:315-509`) calls `sched_setscheduler` for `SCHED_FIFO` priority
+   1 to avoid ring-buffer overflows under heavy CPU load.
+
+#### cpustatsd eBPF Ringbuffer Synchronization
+
+```mermaid
+flowchart LR
+    RB["Per-CPU BPF Ringbufs<br/>(sched_switch, cpu_freq, process_free)"] --> EP["epoll_wait<br/>(SCHED_FIFO priority 1)"]
+    TM["50 ms CLOCK_MONOTONIC<br/>timerfd"] --> EP
+    EP --> PROC["EventProcessor<br/>per-CPU watermarks"]
+    PROC -->|"SchedProcessFree"| PAUSE["Pause CPU &amp; queue<br/>to min_heap / pending_events"]
+    PAUSE -->|"min_watermark advances"| FLUSH["Flush in timestamp order"]
+```
+
+Cross-CPU event ordering relies on `EventProcessor` (`epoll_loop.rs:173-302`).
+Per-CPU `sched_switch` and `cpu_frequency` events stay ordered within each CPU
+ring buffer, so `EventProcessor` passes them through immediately unless that CPU
+is paused. When a `SchedProcessFree` exit event arrives, `EventProcessor`
+pauses dispatch on that CPU (`cpu_paused[cpu_id] = true`), queues subsequent
+events in `pending_events`, and pushes the exit event onto `min_heap`.
+
+Events in `min_heap` flush only after every CPU's `watermark` advances past the
+event's timestamp, preventing premature task-metadata cleanup across cores. A
+50 ms `CLOCK_MONOTONIC` `TimerFd` (`epoll_loop.rs:434-444`) triggers
+`force_timer_flush()` so idle CPUs do not stall the global watermark. In
+Android 17 QPR2, `cpustatsd` runs this ring-buffer drain and barrier loop,
+while `UidDelta` and `TaskDelta` accumulation callbacks remain stubbed for a
+follow-up change (`epoll_loop.rs:422,501`). Similarly, `cpustatsd.te:11` and
+`service_contexts:293` reserve the `cpustats` Binder context, though `main.rs`
+does not yet publish a Binder service.
+
+### 12.12.2 hidservice: FMQ Report Streaming and Focus Gating
+
+`hidservice` (`frameworks/native/services/hidservice/`) is a Rust lazy service
+built with Tokio (`Android.bp:47-58`, `hidservice.rc:1-6`). It registers as
+`"hid"` via `binder::register_lazy_service()` (`rust/service.rs:61-74`) and
+exits at startup unless `com.android.hardware.input.hid_api` is enabled
+(`service.rs:45-48`, enabled in `cp3a` and `cp4a`). It uses `ueventd`'s async
+`Watcher` to monitor `/dev/hidraw*` hotplug events.
+
+In Android 17 QPR2, `hidservice` adds low-latency input report streaming over
+Fast Message Queues (FMQ) behind
+`com.android.hardware.input.enable_hid_api_input_reports` (enabled read-only in
+`cp4a`). When an authorized device owner calls
+`IHidManager::getInputReportQueue()` (`IHidManager.aidl:86`,
+`hid_manager.rs:575-589`), `HidDeviceNative::get_input_report_queue()`
+(`hid_device_native.rs:382-448`) performs these steps:
+
+1. Allocates a `SynchronizedReadWrite` `MessageQueue<HidReportPacket>` holding
+   1,024 packets (`FMQ_QUEUE_SIZE = 1024`).
+2. Calls `drain_stale_events()` (`hid_device_native.rs:493-509`), bounded to 64
+   reads (`STALE_FLUSH_MAX_ITERATIONS`), to discard old kernel-buffered reports.
+3. Clones the non-blocking `hidraw` file descriptor into `tokio::io::unix::AsyncFd`
+   and spawns `run_hidraw_polling_task()` (`hid_device_native.rs:511-612`).
+4. Reads raw reports into a 16 KB buffer (`HIDRAW_BUFFER_SIZE = 16384`) and
+   calls `package_report_chunks()` (`hid_device_native.rs:471-486`) to slice
+   each report into fixed 64-byte `HidReportPacket` chunks (`FMQ_CHUNK_SIZE = 64`).
+   Each packet carries `payload`, `payloadSize`, `currentChunk`, and
+   `totalChunks` (`HidReportPacket.aidl:25-43`), written atomically via
+   `write_many()`. If the queue fills, `handle_full_queue()` drops the report,
+   throttles warnings, and sleeps 1 ms.
+
+#### hidservice FMQ Streaming and Focus Gating
+
+```mermaid
+flowchart LR
+    DEV["/dev/hidraw*"] -->|"AsyncFd read (16 KB)"| POLL["run_hidraw_polling_task"]
+    WMS["WindowManagerNativeService<br/>(window_native)"] -->|"IFocusListener"| FT["FocusTracker<br/>is_uid_focused()"]
+    FT -->|"Allow only focused UID"| POLL
+    POLL -->|"64-byte HidReportPacket"| FMQ["SynchronizedReadWrite FMQ<br/>(1024 packets)"]
+    FMQ --> APP["Device-owner App"]
+```
+
+To prevent background apps from sniffing HID reports, `run_hidraw_polling_task()`
+gates every read through `focus_tracker.is_uid_focused()`
+(`hid_device_native.rs:568-570`). `FocusTracker` (`focus_tracker.rs:175-316`)
+registers an `IFocusListener` lazily when active input-report clients rise from
+0 to 1, and unregisters when the last client closes (`client_started()` /
+`client_stopped()`).
+
+Because `IWindowManager` is large and Java-centric, `WindowManagerService` in
+`system_server` exposes `WindowManagerNativeService`
+(`frameworks/base/services/core/java/com/android/server/wm/WindowManagerNativeService.java:32-54`)
+under the lightweight `"window_native"` Binder service name
+(`WindowManagerService.java:6177-6180`, `IWindowManagerNative.aidl:26-42`).
+It enforces `android.Manifest.permission.MONITOR_INPUT` and delegates listener
+registration to `FocusNotificationController`
+(`FocusNotificationController.java:39-150`), which pushes
+`onFocusedDisplayChanged()` and `onFocusChanged(displayId, uid, pid)` updates.
+`FocusTracker::is_uid_focused()` (`focus_tracker.rs:313-316`) fails secure
+(returning `false` when focus state is absent) and forwards reports only to the
+UID focused on the globally focused display.
+
+### 12.12.3 storaged and aoad: Incremental Rust Migrations
+
+Two storage and peripheral daemons advance toward Rust in Android 17 QPR2:
+
+- **`storaged` (`system/core/storaged/`)**: Adds `libstoraged_rust`
+  (`Android.bp:209-255`), a `rust_library` crate implementing `DiskStats`,
+  `StreamStats`, `UidInfo`/`IoStats`/`TaskInfo` parsing
+  (`rust/src/uid_io_stats.rs:15-100`), and `HealthService` wrappers over
+  `android.hardware.health-V5-rust` (`rust/src/health.rs:31-100`).
+  `storaged_aidl_interface` enables the Rust backend (`Android.bp:124-146`)
+  and splits `UidInfo.aidl` into `IoStats.aidl` and `TaskInfo.aidl`
+  parcelables (`binder/android/os/storaged/`). In QPR2, `libstoraged_rust` is
+  library-only; the `storaged` `cc_binary` (`Android.bp:90-102`) still links
+  the C++ `libstoraged` library.
+- **`aoad` (`system/usb/aoa/daemon/`)**: Replaces its C++ `main.cpp` entry point
+  with a Rust binary (`main.rs:24-40`, `Android.bp:20-33`) serving `BnUsbAoa`
+  through a `cxx` FFI bridge (`ffi.rs:15-65`) over `libaoad_core`. For least
+  privilege, `android_filesystem_config.h:158` reserves `AID_AOAD` (`1103`), and
+  `aoad.rc:3-4` switches from `user system` to `user aoad` and
+  `group aoad usb uhid` (still gated on `ro.usb.userspace.aoa.enabled=true`).
+  See **Chapter 39 (USB and ADB, Section 39.11)** for the full AOA daemon
+  architecture and `UsbDeviceManager` integration.
+
+### 12.12.4 cameraserver: On-Demand Startup and Freeze Awareness
+
+`cameraserver` adds `TARGET_LAZY_CAMERASERVER`
+(`frameworks/av/camera/cameraserver/Android.bp:30-38,78-85`; declared in
+`build/make/core/android_soong_config_vars.mk:48`). When enabled at build time,
+`cameraserver` installs `cameraserver_lazy.rc` (`cameraserver_lazy.rc:1-11`)
+instead of `cameraserver.rc`. The lazy `.rc` file adds `disabled` alongside
+`interface aidl android.frameworks.cameraservice.service.ICameraService/default`
+so devices without built-in cameras (such as Android TV or external-USB-camera
+setups) avoid running `cameraserver` until needed.
+
+On the framework side, `CameraServiceProxy`
+(`frameworks/base/services/core/java/com/android/server/camera/CameraServiceProxy.java:701-705,1534-1554`)
+retries USB video-capture hotplug notifications while waiting for lazy startup
+under `com.android.internal.camera.flags.lazy_cameraserver`
+(`frameworks/av/camera/camera_platform.aconfig:325-333`, enabled in
+`trunk_staging`). In addition, `CameraService` adds
+`CameraFrozenStateCallback` (`CameraService.h:1396-1400`,
+`CameraService.cpp:5881,5914-5917`) behind `camera_freeze_aware`
+(`camera_platform.aconfig:315-323`). It uses
+`IBinder::FrozenStateChangeCallback` to avoid sending callbacks to frozen
+non-vendor clients, matching the `SensorService` freezer pattern (12.11.3).
+
+---
+
+## 12.13 Try It
 
 This section provides hands-on exercises for exploring the native services
 covered in this chapter.
 
-### 12.12.1 Overview
+### 12.13.1 Overview
 
 The exercises below are designed to be run on a development device or
 emulator with `adb` access. Some exercises require `root` access (available
@@ -4697,6 +4882,10 @@ All source paths referenced in this chapter are relative to the AOSP root:
 | installd | `frameworks/native/cmds/installd/` |
 | GpuService | `frameworks/native/services/gpuservice/` |
 | SensorService | `frameworks/native/services/sensorservice/` |
+| `cpustatsd` | `frameworks/native/services/cpustats/` |
+| `hidservice` | `frameworks/native/services/hidservice/` |
+| `storaged` | `system/core/storaged/` |
+| `aoad` | `system/usb/aoa/daemon/` |
 | dumpsys | `frameworks/native/cmds/dumpsys/` |
 
 The next chapters describe specific subsystems in more detail. They cover

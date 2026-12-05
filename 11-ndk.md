@@ -176,7 +176,7 @@ sysroot at different levels of completeness:
   Soong. It is an implicit dependency of the C-compatibility header check
   (`build/soong/cc/ndk_sysroot.go:141`). It is also an implicit dependency of
   every compile in a module with `sdk_version` set
-  (`build/soong/cc/compiler.go:815`)
+  (`build/soong/cc/compiler.go:949`)
 - `ndk_base.timestamp` -- depends on headers + stub shared libraries; this is
   the one the Make side pulls in, as an extra dependency of SDK-variant
   binaries (`build/make/core/binary.mk:215`)
@@ -222,6 +222,7 @@ for `ndk_library {` reveals the complete list:
 | `libneuralnetworks` | 27 | `packages/modules/NeuralNetworks/runtime/Android.bp` |
 | `libicu` | 31 | `external/icu/libicu/Android.bp` |
 | `libnativehelper` | 31 (`"S"`) | `system/extras/module_ndk_libs/libnativehelper/Android.bp` |
+| `libopenxr` | 38 | `frameworks/native/libs/openxr/Android.bp` |
 
 Each entry in this table corresponds to a Soong `ndk_library` block such as:
 
@@ -251,6 +252,7 @@ graph TD
     NDK --> IPC["IPC<br/>libbinder_ndk"]
     NDK --> UTIL["Utility<br/>liblog, libz,<br/>libsync, libicu"]
     NDK --> ML["Machine Learning<br/>libneuralnetworks"]
+    NDK --> XR["XR<br/>libopenxr"]
 
     style NDK fill:#333,color:white
     style BIONIC fill:#4a90d9,color:white
@@ -261,6 +263,7 @@ graph TD
     style IPC fill:#8b4513,color:white
     style UTIL fill:#666,color:white
     style ML fill:#9932cc,color:white
+    style XR fill:#008080,color:white
 ```
 
 ### 11.2.3 Key NDK APIs
@@ -469,22 +472,23 @@ The bionic C library contributes the largest collection of NDK headers. In
 `bionic/libc/Android.bp`, there are multiple `ndk_headers` modules:
 
 ```
-// bionic/libc/Android.bp (lines 2348-2359)
+// bionic/libc/Android.bp (lines 2365-2376)
 ndk_headers {
     name: "common_libc",
     from: "include",
     to: "",
     srcs: ["include/**/*.h"],
     license: "NOTICE",
-    // ...
+    skip_verification: true,
 }
 ```
 
-Additional header modules cover kernel UAPI headers, architecture-specific
-headers, and more:
+Additional header modules cover kernel UAPI headers (updated to Linux `v7.1` in
+`bionic/libc/kernel/uapi/linux/version.h:9-10`), architecture-specific headers,
+and more:
 
 ```
-// bionic/libc/Android.bp (lines 2361-2379)
+// bionic/libc/Android.bp (lines 2378-2396)
 ndk_headers {
     name: "libc_uapi",
     from: "kernel/uapi",
@@ -494,6 +498,7 @@ ndk_headers {
         // ...
     ],
     license: "NOTICE",
+    skip_verification: true,
 }
 ```
 
@@ -596,7 +601,7 @@ The module type is implemented by `NdkLibraryFactory()` in
 `build/soong/cc/ndk_library.go`:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 658-662)
+// build/soong/cc/ndk_library.go (lines 665-669)
 func NdkLibraryFactory() android.Module {
     module := newStubLibrary()
     android.InitAndroidArchModule(module, android.DeviceSupported,
@@ -610,7 +615,7 @@ func NdkLibraryFactory() android.Module {
 The `ndk_library` module type accepts these properties:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 95-123)
+// build/soong/cc/ndk_library.go (lines 93-129)
 type libraryProperties struct {
     // Relative path to the symbol map.
     Symbol_file *string `android:"path"`
@@ -681,7 +686,7 @@ sequenceDiagram
 The stub generation begins in the `compile()` method of `stubDecorator`:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 488-521)
+// build/soong/cc/ndk_library.go (lines 491-524)
 func (c *stubDecorator) compile(ctx ModuleContext, flags Flags,
         deps PathDeps) Objects {
     if !strings.HasSuffix(String(c.properties.Symbol_file), ".map.txt") {
@@ -701,7 +706,7 @@ func (c *stubDecorator) compile(ctx ModuleContext, flags Flags,
 The `ParseNativeAbiDefinition()` function invokes the `ndkstubgen` tool:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 272-300)
+// build/soong/cc/ndk_library.go (lines 275-303)
 func ParseNativeAbiDefinition(ctx android.ModuleContext,
         symbolFile string, apiLevel android.ApiLevel,
         genstubFlags string) NdkApiOutputs {
@@ -733,7 +738,7 @@ func ParseNativeAbiDefinition(ctx android.ModuleContext,
 This invokes the `genStubSrc` rule:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 39-44)
+// build/soong/cc/ndk_library.go (lines 42-47)
 genStubSrc = pctx.AndroidStaticRule("genStubSrc",
     blueprint.RuleParams{
         Command: "$ndkStubGenerator --arch $arch --api $apiLevel " +
@@ -755,7 +760,7 @@ Stub libraries are compiled with special flags that suppress warnings about
 the placeholder implementations:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 234-246, comments elided)
+// build/soong/cc/ndk_library.go (lines 237-249, comments elided)
 var stubLibraryCompilerFlags = []string{
     "-Wno-incompatible-library-redeclaration",
     "-Wno-incomplete-setjmp-declaration",
@@ -777,8 +782,8 @@ Each `ndk_library` produces stubs for every API level from `first_version` to
 the current release:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 159-169)
-func ndkLibraryVersions(ctx android.BaseModuleContext,
+// build/soong/cc/ndk_library.go (lines 157-167)
+func ndkLibraryVersions(ctx VersionedInterfaceContext,
         from android.ApiLevel) []string {
     versionStrs := []string{}
     for _, version := range ctx.Config().FinalApiLevels() {
@@ -802,7 +807,7 @@ the symbols that were available at that API level.
 Stubs are installed into a versioned path within the sysroot:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 593-596)
+// build/soong/cc/ndk_library.go (lines 596-599)
 func getVersionedLibraryInstallPath(ctx ModuleContext,
         apiLevel android.ApiLevel) android.OutputPath {
     return getUnversionedLibraryInstallPath(ctx).Join(ctx,
@@ -937,12 +942,11 @@ The system uses STG (Symbol/Type Graph), a tool that extracts ABI information
 from ELF binaries using DWARF debug information:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 53-58)
+// build/soong/cc/ndk_library.go (lines 55-58)
 stg = pctx.AndroidStaticRule("stg",
     blueprint.RuleParams{
-        Command: "$stg -S :$symbolList --file-filter :$headersList " +
-            "--elf $in -o $out",
-        CommandDeps: []string{"$stg"},
+        Command2: blueprint.NewCommand(stgTool,
+            " -S :$symbolList --file-filter :$headersList --elf $in -o $out"),
     }, "symbolList", "headersList")
 ```
 
@@ -974,15 +978,13 @@ When an ABI dump exists for a given API level, the build compares it against
 the prebuilt reference dump stored in `prebuilts/abi-dumps/ndk/`:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 60-68)
+// build/soong/cc/ndk_library.go (lines 60-67)
 stgdiff = pctx.AndroidStaticRule("stgdiff",
     blueprint.RuleParams{
-        Command: "$stgdiff $args --stg $in -o $out || " +
-            "(cat $out && echo 'Run " +
-            "$$ANDROID_BUILD_TOP/development/tools/ndk/" +
-            "update_ndk_abi.sh to update the ABI dumps.' " +
-            "&& false)",
-        CommandDeps: []string{"$stgdiff"},
+        Command2: blueprint.NewCommand(stgdiffTool,
+            " $args --stg $in -o $out || (", android.Cat, " $out && ",
+            android.Echo, " 'Run $$ANDROID_BUILD_TOP/development/tools/ndk/" +
+            "update_ndk_abi.sh to update the ABI dumps.' && false)"),
     }, "args")
 ```
 
@@ -999,7 +1001,7 @@ The diff logic checks two things:
    additions are allowed, but removals or modifications are not.
 
 ```go
-// build/soong/cc/ndk_library.go (lines 411-485)
+// build/soong/cc/ndk_library.go (lines 414-488)
 func (this *stubDecorator) diffAbi(ctx ModuleContext) {
     // Catch any ABI changes compared to the checked-in definition
     // ...
@@ -1047,7 +1049,7 @@ graph TD
 Interestingly, bionic libraries are currently exempted from ABI monitoring:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 350-365)
+// build/soong/cc/ndk_library.go (lines 353-368)
 func (this *stubDecorator) canDumpAbi(ctx ModuleContext) bool {
     if runtime.GOOS == "darwin" {
         return false
@@ -1077,17 +1079,22 @@ Every `ndk_library` module registers itself in a global list of known NDK
 libraries:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 209-232)
+// build/soong/cc/ndk_library.go (lines 207-235)
 func getNDKKnownLibs(config android.Config) *[]string {
     return config.Once(ndkKnownLibsKey, func() interface{} {
         return &[]string{}
     }).(*[]string)
 }
 
-func (c *stubDecorator) compilerInit(ctx BaseModuleContext) {
-    c.baseCompiler.compilerInit(ctx)
-
-    name := ctx.baseModuleName()
+func ndkLibsMutator(ctx android.BottomUpMutatorContext) {
+    if ctx.ModuleType() == "ndk_headers" {
+        ctx.AppendMandatoryAnalysisTargets([]string{ctx.ModuleName()})
+        return
+    }
+    if !strings.HasSuffix(ctx.ModuleName(), ndkLibrarySuffix) {
+        return
+    }
+    name := ctx.Module().BaseModuleName()
     // ...
     ndkKnownLibsLock.Lock()
     defer ndkKnownLibsLock.Unlock()
@@ -1103,7 +1110,7 @@ func (c *stubDecorator) compilerInit(ctx BaseModuleContext) {
 
 This list is used by the build system to validate that SDK-built modules only
 link against approved NDK libraries. A mutex (`ndkKnownLibsLock`) protects the
-list because `compilerInit()` runs during the parallel `BeginMutator` phase.
+list because `ndkLibsMutator()` runs during parallel mutator execution.
 
 ### 11.3.5 End-to-End: How an NDK Library Is Built
 
@@ -1176,7 +1183,7 @@ A library declares itself as LL-NDK by including an `llndk` block within its
 `cc_library` or `cc_library_shared` definition. For example, `libnativewindow`:
 
 ```
-// frameworks/native/libs/nativewindow/Android.bp (lines 72-80)
+// frameworks/native/libs/nativewindow/Android.bp (lines 76-86)
 cc_library {
     name: "libnativewindow",
     llndk: {
@@ -1203,7 +1210,7 @@ cc_library {
 Similarly, `libmediandk`:
 
 ```
-// frameworks/av/media/ndk/Android.bp (lines 87-91)
+// frameworks/av/media/ndk/Android.bp (lines 88-92)
 cc_library_shared {
     name: "libmediandk",
     llndk: {
@@ -1217,8 +1224,8 @@ The LL-NDK property structure is defined in
 `build/soong/cc/llndk_library.go`:
 
 ```go
-// build/soong/cc/llndk_library.go (lines 30-63)
-type llndkLibraryProperties struct {
+// build/soong/cc/llndk_library.go (lines 36-69)
+type LlndkLibraryProperties struct {
     // Relative path to the symbol map.
     Symbol_file *string `android:"path,arch_variant"`
 
@@ -1257,9 +1264,9 @@ The `llndkMutator` in `llndk_library.go` marks modules as LL-NDK during the
 build:
 
 ```go
-// build/soong/cc/llndk_library.go (lines 224-249)
+// build/soong/cc/llndk_library.go (lines 297-322)
 func llndkMutator(mctx android.BottomUpMutatorContext) {
-    m, ok := mctx.Module().(*Module)
+    m, ok := mctx.Module().(VersionedLinkableInterface)
     if !ok {
         return
     }
@@ -1267,15 +1274,15 @@ func llndkMutator(mctx android.BottomUpMutatorContext) {
         return
     }
 
-    lib, isLib := m.linker.(*libraryDecorator)
-    prebuiltLib, isPrebuiltLib := m.linker.(*prebuiltLibraryLinker)
-
-    if m.InVendorOrProduct() && isLib && lib.HasLLNDKStubs() {
-        m.VendorProperties.IsLLNDK = true
-    }
-    if m.InVendorOrProduct() && isPrebuiltLib &&
-            prebuiltLib.HasLLNDKStubs() {
-        m.VendorProperties.IsLLNDK = true
+    isLib := m.CcLibraryInterface()
+    isPrebuiltLib := m.IsPrebuilt()
+    if m.HasLlndkStubs() {
+        if m.InVendorOrProduct() && isLib {
+            m.SetVendorIsLlndk()
+        }
+        if m.InVendorOrProduct() && isPrebuiltLib {
+            m.SetVendorIsLlndk()
+        }
     }
     // ...
 }
@@ -1285,9 +1292,9 @@ The mutator skips modules that are disabled, not device targets, or NativeBridge
 targets:
 
 ```go
-// build/soong/cc/llndk_library.go (lines 252-263)
+// build/soong/cc/llndk_library.go (lines 325-336)
 func shouldSkipLlndkMutator(mctx android.BottomUpMutatorContext,
-        m *Module) bool {
+        m VersionedLinkableInterface) bool {
     if !m.Enabled(mctx) {
         return true
     }
@@ -1306,31 +1313,33 @@ func shouldSkipLlndkMutator(mctx android.BottomUpMutatorContext,
 The `llndk_libraries_txt` module generates a text file listing all
 LL-NDK libraries. This file is used by Make and by the linker configuration
 generator. The module type is registered alongside a companion singleton
-(`llndkLibrariesTxtSingletonFactory`) that collects the library names:
+(`llndkLibrariesTxtSingletonFactory`) that validates the library names:
 
 ```go
-// build/soong/cc/llndk_library.go (lines 127-138)
+// build/soong/cc/llndk_library.go (lines 138-147)
 // llndk_libraries_txt is a singleton module whose content is a list
 // of LLNDK libraries generated by Soong but can be referenced by
 // other modules.
 func llndkLibrariesTxtModuleFactory() android.Module {
     m := &llndkLibrariesTxtModule{}
+    m.AddProperties(&m.properties)
     android.InitAndroidArchModule(m, android.DeviceSupported,
-        android.MultilibCommon)
+        android.MultilibFirst)
     return m
 }
 ```
 
-The Make variable `LLNDK_LIBRARIES` is set by the singleton, which holds the
-collected module names:
+`AndroidMkEntries()` exports the Make variable `ALL_MODULES.<name>.LLNDK_LIBRARIES`
+with the collected module names:
 
 ```go
-// build/soong/cc/llndk_library.go (lines 218-220)
-func (txt *llndkLibrariesTxtSingleton) MakeVars(
-        ctx android.MakeVarsContext) {
-    ctx.Strict("LLNDK_LIBRARIES",
-        strings.Join(txt.moduleNames, " "))
-}
+// build/soong/cc/llndk_library.go (lines 279-283)
+ExtraFooters: []android.AndroidMkExtraFootersFunc{
+    func(w io.Writer, name, prefix, moduleDir string) {
+        fmt.Fprintf(w, "ALL_MODULES.%s.LLNDK_LIBRARIES := %s\n",
+            txt.Name(), strings.Join(txt.moduleNames, " "))
+    },
+},
 ```
 
 ### 11.4.6 LL-NDK vs NDK: Architecture Comparison
@@ -1370,7 +1379,7 @@ Some LL-NDK libraries have been moved into APEX modules. The
 `movedToApexLlndkLibraries` singleton tracks these:
 
 ```go
-// build/soong/cc/llndk_library.go (lines 74-103)
+// build/soong/cc/llndk_library.go (lines 84-105)
 func (s *movedToApexLlndkLibraries) GenerateBuildActions(
         ctx android.SingletonContext) {
     movedToApexLlndkLibrariesMap := make(map[string]bool)
@@ -1637,7 +1646,7 @@ vndk_prebuilt_shared {
 The prebuilt module matches against the device configuration:
 
 ```go
-// build/soong/cc/vndk_prebuilt.go (lines 186-198)
+// build/soong/cc/vndk_prebuilt.go (lines 196-208)
 func (p *vndkPrebuiltLibraryDecorator) MatchesWithDevice(
         config android.DeviceConfig) bool {
     arches := config.Arches()
@@ -1839,7 +1848,7 @@ The Camera NDK functions follow a consistent pattern: a thin C wrapper that
 delegates to an internal C++ implementation. Here is `ACameraManager_create()`:
 
 ```cpp
-// frameworks/av/camera/ndk/NdkCameraManager.cpp (lines 37-41)
+// frameworks/av/camera/ndk/NdkCameraManager.cpp (lines 37-42)
 EXPORT
 ACameraManager* ACameraManager_create() {
     ATRACE_CALL();
@@ -1850,7 +1859,7 @@ ACameraManager* ACameraManager_create() {
 And `ACameraDevice_close()`:
 
 ```cpp
-// frameworks/av/camera/ndk/NdkCameraDevice.cpp (lines 30-39)
+// frameworks/av/camera/ndk/NdkCameraDevice.cpp (lines 30-40)
 EXPORT
 camera_status_t ACameraDevice_close(ACameraDevice* device) {
     ATRACE_CALL();
@@ -1870,12 +1879,9 @@ functions explicitly marked with `EXPORT` appear in the shared library's dynamic
 symbol table:
 
 ```
-// frameworks/av/camera/ndk/Android.bp (lines 102-109)
+// frameworks/av/camera/ndk/Android.bp (lines 102-105)
 cflags: [
     "-DEXPORT=__attribute__((visibility(\"default\")))",
-    "-Wall",
-    "-Werror",
-    "-Wextra",
     "-fvisibility=hidden",
 ],
 ```
@@ -1982,11 +1988,10 @@ ndk_headers {
 ```
 
 The Media NDK is one of the most widely used NDK libraries. It was introduced
-at API 21 and has been expanded significantly over the years. The library is
-also marked as LL-NDK, making it accessible to vendor code:
+at API 21 and has been expanded significantly over the years. The Media NDK is also marked as LL-NDK, making it accessible to vendor code:
 
 ```
-// frameworks/av/media/ndk/Android.bp (lines 87-91)
+// frameworks/av/media/ndk/Android.bp (lines 88-92)
 cc_library_shared {
     name: "libmediandk",
     llndk: {
@@ -2302,7 +2307,7 @@ attach without ever creating an `Application`*:
 
 ```rust
 // Source: frameworks/base/libs/native_activity_thread/src/
-//   native_activity_thread.rs:316
+//   native_activity_thread.rs:317
 fn handle_bind_application_request(&mut self, req: BindApplicationRequest) -> Result<()> {
     // ... reset_time_zone(); load_system_font_map(req.system_font_map_fd) ...
     // We don't support calling Application.onCreate in native processes.
@@ -2418,7 +2423,7 @@ own isolated linker namespace, wrapped in a safe `LinkerNamespace::create`
 helper over bionic's `android_create_namespace`:
 
 ```rust
-// Source: frameworks/base/libs/native_activity_thread/src/library_loader.rs:333
+// Source: frameworks/base/libs/native_activity_thread/src/library_loader.rs:220-237
 let mut ns_flags = ANDROID_NAMESPACE_TYPE_ISOLATED as u64;
 if is_shared {
     ns_flags |= ANDROID_NAMESPACE_TYPE_SHARED as u64;
@@ -2463,7 +2468,7 @@ participating in the same lifecycle the rest of the system uses:
 
 ```rust
 // Source: frameworks/base/libs/native_activity_thread/src/
-//   native_activity_thread.rs:299
+//   native_activity_thread.rs:300
 fn handle_trim_memory_request(&mut self, level: i32) -> Result<()> {
     if self.process_state <= ProcessStateEnum::IMPORTANT_FOREGROUND.0
         && level >= ANATIVE_SERVICE_TRIM_MEMORY_BACKGROUND
@@ -2844,7 +2849,7 @@ Android 17 finalizes NDK **API level 37**. The level is defined in
 37 (just past `Baklava` = 36, which was Android 16's level):
 
 ```go
-// build/soong/android/api_levels.go (lines 507-508)
+// build/soong/android/api_levels.go (lines 504-505)
 "Baklava":     36,
 "CinnamonBun": 37,
 ```
@@ -2928,15 +2933,22 @@ LIBBINDER_NDK37 { # introduced=37
 The `# systemapi` annotations are important. Symbols so marked (Section 11.2.5)
 are available to system apps and LL-NDK consumers but excluded from the
 third-party app sysroot. So `AServiceManager_checkServiceAccess` and
-`AIBinder_setMinRpcThreads` do not widen the public NDK for ordinary apps.
+`AIBinder_setMinRpcThreads` do not widen the public NDK for ordinary apps. By
+contrast, `AIBinder_FrozenStateChangeCallback_new()` and its companion functions
+carry no `# systemapi` or `# llndk` tag, so any app targeting API 37 can use
+them (`frameworks/native/libs/binder/ndk/ibinder.cpp:674-680, 1009-1019`). Note
+that `AIBinder_FrozenStateChangeCallback_new()` requires a non-null
+`onStateChanged` callback, and `AIBinder_addFrozenStateChangeCallback()` requires
+a non-null `onUnlinked` callback.
 
 **`free_sized` / `free_aligned_sized` in bionic.** These match the C23 standard
 library additions. A caller that knows the original allocation size (or size and
 alignment) can pass it back to the allocator. This lets bionic's `malloc`
-implementation skip a size lookup:
+implementation skip a size lookup (full allocator dispatch landed in Android 17
+QPR2, covered in Section 11.9.3):
 
 ```c
-// bionic/libc/include/stdlib.h:197
+// bionic/libc/include/stdlib.h:184, 191
 void free_sized(void* _Nullable __ptr, size_t __size) __INTRODUCED_IN(37);
 void free_aligned_sized(void* _Nullable __ptr, size_t __alignment,
                         size_t __size) __INTRODUCED_IN(37);
@@ -2969,9 +2981,10 @@ func RegisterBuildComponents(ctx android.RegistrationContext) {
 var genNativeStubSrc = pctx.AndroidStaticRule("genNativeStubSrc",
     blueprint.RuleParams{
         Command: "$ndkStubGenerator --arch $arch --api current " +
-            "--api-map $apiMap --artless-denylist $flags $in $out",
+            "--api-map $apiMap --artless-denylist --library-name $libraryName " +
+            "$flags $in $out",
         // ...
-    }, "arch", "apiMap", "flags")
+    }, "arch", "apiMap", "libraryName", "flags")
 ```
 
 The `--artless-denylist` flag is the new `ndkstubgen` switch. For a library's
@@ -3003,12 +3016,16 @@ the OpenGL ES libraries, and `libnativewindow` (none of which touch the Android
 Runtime) set it:
 
 ```go
-// build/soong/cc/ndk_library.go (lines 629-639)
+// build/soong/cc/ndk_library.go (lines 633-645)
 if proptools.Bool(stub.properties.Bypass_artless_denylist) {
     // Create an empty denylist to satisfy all_artless_denylists, which
     // unconditionally adds dependencies for all NDK libraries.
-    props := &struct{ Name *string }{
-        Name: proptools.StringPtr(libName + "_denylist"),
+    props := &struct {
+        Name                    *string
+        Native_bridge_supported *bool
+    }{
+        Name:                    proptools.StringPtr(libName + "_denylist"),
+        Native_bridge_supported: proptools.BoolPtr(true),
     }
     ctx.CreateModule(ArtlessDenylistFactory, props)
     return
@@ -3017,7 +3034,8 @@ if proptools.Bool(stub.properties.Bypass_artless_denylist) {
 
 The denylist stubs are compiled with `-fvisibility=default`, because the denylist
 must expose every symbol it blocks. This is the inverse of the visibility regime
-that the framework bindings of Section 11.6 use.
+that the framework bindings of Section 11.6 use. In Android 17 QPR2, these stubs
+also support NativeBridge guest architectures (Section 11.9.4).
 
 ### 11.8.3 Where API 37 Lands in the Layers
 
@@ -3033,8 +3051,8 @@ graph TD
     NDK37 --> SYS["systemapi / LL-NDK<br/>(system apps + vendor)"]
     NDK37 --> ART["Artless build gate<br/>(native-only processes)"]
 
-    APP --> APPLIST["ANativeWindow throttling<br/>AAudio playback params<br/>AImageReader defaults<br/>free_sized, sched_*attr"]
-    SYS --> SYSLIST["AServiceManager_checkServiceAccess<br/>AIBinder_setMinRpcThreads<br/>FrozenStateChange callbacks"]
+    APP --> APPLIST["ANativeWindow throttling<br/>AAudio playback params<br/>AImageReader defaults<br/>FrozenStateChange callbacks<br/>free_sized, sched_*attr"]
+    SYS --> SYSLIST["AServiceManager_checkServiceAccess<br/>AIBinder_setMinRpcThreads"]
     ART --> ARTLIST["artless tag + --artless-denylist<br/>bypass_artless_denylist<br/>per-library denylist stub"]
 
     style NDK37 fill:#333,color:white
@@ -3054,13 +3072,192 @@ Section 11.6.5.
 
 ---
 
-## 11.9 Try It: Write a Native NDK App
+## 11.9 NDK Updates in Android 17 QPR2
+
+Android 17 QPR2 (`CP4A.261205.010`, SDK `37.2`) keeps API level 37 (`CinnamonBun`)
+as the highest finalized NDK level in `build/soong/android/api_levels.go:505`.
+Several new subsystems and symbols nevertheless land in this release with
+`__INTRODUCED_IN(38)` or `# introduced=38` annotations. These future-level
+additions build into the `"current"` (`10000`) stubs until API level 38
+finalizes.
+
+### 11.9.1 Platform OpenXR Loader (`libopenxr`)
+
+Android 17 QPR2 adds a platform OpenXR loader at
+`frameworks/native/libs/openxr/`. It exposes `libopenxr` as a new `ndk_library`
+with `first_version: "38"` (`frameworks/native/libs/openxr/Android.bp:102-106`).
+Public OpenXR headers install into the sysroot through `ndk_openxr_headers`
+(`external/openxr-sdk/Android.bp:21-28`), with `skip_verification: true`.
+
+The loader adapts the Khronos OpenXR loader for Android and strips non-Android
+and broker paths. Its symbol map (`frameworks/native/libs/openxr/libopenxr.map.txt:1-68`)
+exports OpenXR 1.0 and 1.1 entry points plus `xrInitializeLoaderKHR` and
+`xrNegotiateLoaderRuntimeInterface`. A default `prebuilt_etc` manifest
+(`active_runtime.json:1-9`) installs at `etc/openxr/1/active_runtime.json` and
+points to `/system/lib64/libopenxr.so`.
+
+Runtime discovery runs inside `android::GetXrRuntimeEnvironment()`
+(`frameworks/native/libs/openxr/src/loader/xr_environment.cpp:52-267`). Using
+the `JavaVM*` and `jobject` context saved by `xrInitializeLoaderKHR()` in
+`LoaderInitData` (`loader_init_data.cpp:62-108`), it performs three steps:
+
+1. It queries `Settings.Global.getString(..., "openxr_runtime_package")` over
+   JNI and opens that package's context with `CONTEXT_IGNORE_SECURITY`.
+2. It reads `openxr/<major>/active_runtime.json` from the package's
+   `AAssetManager` to obtain `runtime.library_path`.
+3. It creates an isolated shared linker namespace named `"openxr"` via
+   `android_create_namespace()` (`ANDROID_NAMESPACE_TYPE_SHARED_ISOLATED`) over
+   the package's `nativeLibraryDir` and `<sourceDir>!/lib/<ABI>`.
+
+`RuntimeInterface::LoadRuntime()` (`runtime_interface.cpp:225-253`) then calls
+`TryLoadingSingleRuntime()` (`lines 36-43`) to open the runtime with
+`android_dlopen_ext()` inside that namespace. It forwards `xrInitializeLoaderKHR`
+and calls `xrNegotiateLoaderRuntimeInterface`. API layer discovery in
+`api_layer_interface.cpp:260-349` and `manifest_file.cpp:153-220` continues to
+load `openxr/1/api_layers/{implicit,explicit}.d/*.json` via `AAssetManager`.
+
+#### Platform OpenXR Runtime Discovery Flow
+
+```mermaid
+flowchart LR
+    APP["App calls xrInitializeLoaderKHR"] --> LID["LoaderInitData<br/>(JavaVM + Context)"]
+    LID --> XRE["GetXrRuntimeEnvironment<br/>(xr_environment.cpp)"]
+    XRE -->|"JNI Settings.Global"| PKG["openxr_runtime_package"]
+    PKG -->|"AAssetManager"| JSON["active_runtime.json"]
+    XRE -->|"android_create_namespace"| NS["Isolated 'openxr' namespace"]
+    JSON --> RT["RuntimeInterface::LoadRuntime<br/>(android_dlopen_ext)"]
+    NS --> RT
+```
+
+The module declares `android.openxr.flags.openxr_loader_flag` in
+`frameworks/native/libs/openxr/openxr_flags.aconfig:4-9`. In this tree, that
+flag is `ENABLED` only in `trunk_staging`
+(`build/release/aconfig/trunk_staging/android.openxr.flags/openxr_loader_flag_flag_values.textproto`).
+It is absent from `cp4a` release overrides, so flag-gated loader features are
+not yet enabled by default in QPR2 release configurations.
+
+### 11.9.2 Native Memory Budget Manager NDK (`memory_budget_manager.h`)
+
+`frameworks/native/include/android/memory_budget_manager.h` introduces native
+APIs for querying and enforcing per-package and per-process memory budgets.
+`libandroid` exports all 14 symbols at `# introduced=38`
+(`frameworks/base/native/android/libandroid.map.txt:340-353`). The companion
+flags `android.app.memory_budgets_enabled` and
+`com.android.server.am.memory_limiter_sets_memory_budget` are both `ENABLED`
+(`READ_ONLY`) in `cp4a` (`build/release/aconfig/cp4a/`).
+
+C wrappers in `frameworks/base/native/android/memory_budget_manager.cpp:20-85`
+forward every call to the Rust `libmemorybudgetmanager` crate
+(`frameworks/base/native/android/rust/src/lib.rs`). The APIs split into three
+groups:
+
+- **Direct usage and event FDs (`memory_budget_manager.h:39, 49, 85, 120`)**:
+  `AMemoryBudgetManager_getPackageCurrentUsageBytes()`,
+  `AMemoryBudgetManager_getProcessCurrentUsageBytes()`,
+  `AMemoryBudgetManager_getPackageMemoryEventsFd()`, and
+  `AMemoryBudgetManager_getProcessMemoryEventsFd()`. These read cgroup v2
+  `MemCurrent`, `MemEvents`, and `MemEventsLocal` attributes via
+  `libprocessgroup` (`rust/src/lib.rs:461-559`). Callers can poll the returned
+  FDs with `epoll` and parse counters using `AMemoryBudgetEvent_parseEvents()`
+  (`memory_budget_manager.h:265-268`). Package-level calls return `-EPERM` from
+  isolated processes.
+- **Looper watcher helpers (`memory_budget_manager.h:227-246`)**:
+  `AMemoryBudgetWatcher_create()` and `AMemoryBudgetWatcher_destroy()`. The
+  watcher attaches an `inotify` descriptor to an `ALooper`
+  (`rust/src/lib.rs:843-996`), watches `AMEMORY_BUDGET_MANAGER_EVENT_PACKAGE`
+  and `AMEMORY_BUDGET_MANAGER_EVENT_PROCESS`, and debounces callbacks by
+  `debounce_millis`.
+- **Dynamic budget control (`memory_budget_manager.h:310-399`)**:
+  `AMemoryBudgetManager_setPackageBudgetBytes()`,
+  `AMemoryBudgetManager_setProcessBudgetBytes()`,
+  `AMemoryBudgetManager_getPackageBudgetBytes()`,
+  `AMemoryBudgetManager_getProcessBudgetBytes()`,
+  `AMemoryBudgetManager_clearPackageBudget()`,
+  `AMemoryBudgetManager_clearProcessBudget()`, and
+  `AMemoryBudgetManager_resultToString()`. Set and clear calls invoke
+  `IMemoryBudgetService` (`"memory_budget"`) over Binder
+  (`rust/src/lib.rs:303-363`), while getters read cgroup `MemHigh`
+  (`lines 365-422`).
+
+### 11.9.3 Bionic API 38 Symbols, C23 Allocator, and Linker Hardening
+
+Bionic expands its future NDK surface and hardens static initialization and
+dynamic linking in QPR2:
+
+- **API 38 `libc` and `libm` entry points**: `membarrier()` is added at
+  `bionic/libc/include/sys/membarrier.h:53` (`bionic/libc/libc.map.txt:641`).
+  `execveat()` is added at `bionic/libc/include/unistd.h:185`
+  (`libc.map.txt:333`), and `fexecve()` now routes through it. `clone3()` is
+  exposed at `bionic/libc/include/sched.h:190` (`libc.map.txt:278`). On the math
+  side, `bionic/libc/include/math.h:137` adds C23 `exp10f()`
+  (`bionic/libm/libm.map.txt:99`).
+- **Full `free_sized` and `free_aligned_sized` dispatch**: While API 37
+  declared both functions (`bionic/libc/include/stdlib.h:184, 191`), QPR2
+  completes runtime allocator dispatch in `bionic/libc/bionic/malloc_common.cpp:89-107`
+  and `malloc_common_dynamic.cpp:177-182`. Calls route to Scudo's
+  `scudo_free_sized` and `scudo_free_aligned_sized` (`bionic/libc/bionic/scudo.h:42-43`,
+  `external/scudo/standalone/wrappers_c.cpp:100`), as well as `jemalloc`,
+  `gwp_asan`, and sanitizer shims.
+- **Linux UAPI `v7.1` headers**: `bionic/libc/kernel/uapi/linux/version.h:9-10`
+  updates the sysroot kernel UAPI headers (`libc_uapi` in
+  `bionic/libc/Android.bp:2378-2396`) to Linux `7.1`.
+- **Linker and MTE hardening**: Static binary startup now seals `PT_GNU_RELRO`
+  mappings with `mseal()` on 64-bit targets
+  (`bionic/libc/bionic/libc_init_static.cpp:121-126`), ignoring `ENOSYS` on
+  older kernels. Under `RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING`, `soinfo` adds
+  `alias_sonames_` (`bionic/linker/linker_soinfo.h:332-335`) to resolve bundled
+  system library names while skipping alias matches in vendor lookups. MTE
+  initialization adds `no_track_malloc_stacks`
+  (`bionic/libc/bionic/libc_init_mte.cpp:168-169`). The linker also drops
+  `DT_TEXTREL` and pre-API-23 `DT_SONAME`/`DT_NEEDED` workarounds, while 32-bit
+  ARM `libc` removes `ifunc`s, `memcpy.S`, and `kuser_helper`.
+
+Outside Bionic and `libandroid`, `libaaudio` adds Ambisonics ACN channel-mask
+APIs (`AAudioStreamBuilder_setChannelAcnMask` and `AAudioStream_getChannelAcnMask`
+in `frameworks/av/media/libaaudio/src/libaaudio.map.txt:35, 88`, `# introduced=38`).
+`libadbd_auth` adds `adbd_auth_send_message`
+(`frameworks/native/libs/adbd_auth/libadbd_auth.map.txt:18`, `# systemapi introduced=38`).
+
+### 11.9.4 MediaMetrics Stubs Restoration and NativeBridge Guest Denylist
+
+Two cross-boundary stability updates complete the QPR2 NDK picture:
+
+- **`libmediametrics` stubs restored**: `frameworks/av/media/libmediametrics/Android.bp:75-90`
+  restores a versioned `stubs:` block (`symbol_file: "libmediametrics.map.txt"`,
+  `versions: ["1"]`) and restricts `apex_available` to
+  `["//apex_available:platform"]`. All 24 `mediametrics_*` symbols in
+  `libmediametrics.map.txt:3-26` carry `# systemapi`. Updatable modules such as
+  `libmediaparser-jni` inside `com.android.media`
+  (`packages/modules/Media/apex/framework/Android.bp:171`) therefore link against
+  platform stubs instead of bundling a private copy. This prevents Binder
+  payload mismatches with `/system/bin/mediametrics` on older OS trains.
+- **`libandroid_native_denylist` for translated guest services**: To enforce the
+  artless NDK restrictions on NativeBridge-translated native services,
+  `build/soong/cc/Android.bp:170-176` sets `native_bridge_supported: true` on
+  `libandroid_native_denylist`. Each generated `<libName>_denylist` module
+  likewise sets `Native_bridge_supported: true` (`build/soong/cc/ndk_library.go:633-657`),
+  and `build/soong/cc/artless_denylist.go:36-41` passes `--library-name $libraryName`
+  to `ndkstubgen`. `frameworks/libs/native_bridge_support/native_bridge_support.mk:63-65`
+  adds `libandroid_native_denylist` to `NATIVE_BRIDGE_ORIG_GUEST_LIBS`. At runtime,
+  `NamespaceFactory::load_denylist_once()`
+  (`frameworks/base/libs/native_activity_thread/src/library_loader.rs:131-165`)
+  checks `native_bridge_initialized()` and preloads `libandroid_native_denylist.so`
+  via `NativeBridgeLoadLibraryExt()` with `RTLD_GLOBAL | RTLD_NOW` into the
+  default guest namespace.
+
+In Soong's stub tooling, `build/soong/cc/symbolfile/__init__.py:108, 155, 325`
+also adds `llndk-deprecated=<api>` tag filtering so deprecated LL-NDK symbols
+can be excluded from generated stubs by target API level.
+
+---
+
+## 11.10 Try It: Write a Native NDK App
 
 This section walks through creating a minimal native Android application that
 uses several NDK APIs. We will build a native activity that initializes a
 window, logs messages, and queries sensor information.
 
-### 11.9.1 Project Structure
+### 11.10.1 Project Structure
 
 ```
 native-demo/
@@ -3070,7 +3267,7 @@ native-demo/
         main.cpp
 ```
 
-### 11.9.2 The Manifest
+### 11.10.2 The Manifest
 
 A native activity requires a specific manifest configuration:
 
@@ -3112,7 +3309,7 @@ Key points:
 - `android.app.lib_name` -- the name of the shared library (without `lib`
   prefix and `.so` suffix)
 
-### 11.9.3 The Build File
+### 11.10.3 The Build File
 
 For an AOSP tree build using Soong:
 
@@ -3162,7 +3359,7 @@ target_include_directories(app-glue PUBLIC ${APP_GLUE_DIR})
 target_link_libraries(native-demo app-glue)
 ```
 
-### 11.9.4 The Application Code
+### 11.10.4 The Application Code
 
 ```cpp
 // src/main.cpp -- Minimal NDK native activity
@@ -3400,7 +3597,7 @@ void android_main(struct android_app* app) {
 }
 ```
 
-### 11.9.5 Code Walkthrough
+### 11.10.5 Code Walkthrough
 
 #### Entry Point and Threading Model
 
@@ -3456,7 +3653,7 @@ sequenceDiagram
     Note over App: Sensor events start<br/>arriving on LOOPER_ID_USER
 ```
 
-### 11.9.6 Building and Running
+### 11.10.6 Building and Running
 
 #### Building within AOSP
 
@@ -3525,7 +3722,7 @@ I NativeDemo: Touch DOWN at (540.0, 1170.0)
 I NativeDemo: Touch UP at (540.0, 1170.0)
 ```
 
-### 11.9.7 Extension Points
+### 11.10.7 Extension Points
 
 From this minimal example, a real application would add:
 
@@ -3545,7 +3742,7 @@ From this minimal example, a real application would add:
 5. **Neural Networks** -- add `libneuralnetworks` for on-device ML inference
    using the NNAPI.
 
-### 11.9.8 Debugging NDK Applications
+### 11.10.8 Debugging NDK Applications
 
 #### Logcat Filtering
 
@@ -3621,7 +3818,7 @@ adb pull /data/local/tmp/perf.data
 simpleperf report -i perf.data
 ```
 
-### 11.9.9 Common Pitfalls
+### 11.10.9 Common Pitfalls
 
 1. **Missing `sdk_version`** -- if you forget to set `sdk_version: "current"`,
    your module links against platform libraries instead of NDK stubs. This means
@@ -3683,6 +3880,10 @@ pattern to expose complex C++ services through stable C APIs. The pattern uses
 opaque pointer types and version scripts throughout. The Camera and Media NDKs
 add `EXPORT`-marked wrapper functions, and the Camera NDK adds
 `-fvisibility=hidden`. `libbinder_ndk` relies on its version script alone.
+Android 17 QPR2 extends this NDK surface with `libopenxr`, the Memory Budget
+Manager APIs in `libandroid`, and Bionic API 38 syscalls and C23 helpers. It also
+restores `libmediametrics` stubs and extends artless denylist enforcement to
+NativeBridge guest services.
 
 Key source files for further exploration:
 
@@ -3696,8 +3897,12 @@ Key source files for further exploration:
 | `build/soong/cc/vndk.go` | VNDK properties |
 | `build/soong/cc/vndk_prebuilt.go` | VNDK snapshots |
 | `build/soong/cc/ndk_translation_package.go` | Translation packaging |
+| `build/soong/cc/artless_denylist.go` | Native-only NDK denylist stubs |
 | `frameworks/av/camera/ndk/` | Camera NDK implementation |
 | `frameworks/av/media/ndk/` | Media NDK implementation |
+| `frameworks/av/media/libmediametrics/` | MediaMetrics stubs and service client |
 | `frameworks/native/libs/binder/ndk/` | Binder NDK implementation |
+| `frameworks/native/libs/openxr/` | Platform OpenXR loader (`libopenxr`) |
+| `frameworks/native/include/android/memory_budget_manager.h` | Memory Budget Manager NDK |
 | `system/linkerconfig/` | Linker namespace configuration |
 | `prebuilts/ndk/current/sources/android/` | App glue and CPU features |

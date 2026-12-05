@@ -20,11 +20,10 @@ This chapter examines the Android kernel in depth. It covers these topics:
 
 Throughout this chapter, we reference real files in the AOSP source tree. Every
 path, config fragment, and module name cited here can be found in that tree. The
-chapter is current as of Android 17, whose Android Common Kernel branch is
-`android17-6.18` (upstream LTS 6.18). Section 5.8 collects the kernel-layer
-changes that landed with Android 17. These include the new GKI branch and the
-maturing 16 KB page size story. They also include the relocation of `fs_mgr` and
-its sibling libraries out of `system/core` into the new `system/fs/` tree.
+chapter is current as of Android 17 QPR2 (`android17-qpr2-release`, SDK 37.2),
+whose Android Common Kernel branch is `android17-6.18`. Section 5.8 covers Android 17 kernel updates: LTS `6.18.21`, 16 KB prebuilts,
+`system/fs/`, ION removal, UAPI `7.1` headers, and 6.18+ tests. Section 5.9 covers
+the new eBPF kernel telemetry framework and on-device Wattson.
 
 ---
 
@@ -140,7 +139,8 @@ upstreamed or are in the process:
 - The old in-kernel low memory killer (`CONFIG_ANDROID_LOW_MEMORY_KILLER`) has
   been removed; Android now uses a userspace daemon (lmkd) that reads PSI events
 - `memfd_create()` is gradually replacing `ashmem` for new code
-- ION allocator has been replaced by the upstream DMA-BUF heap framework
+- ION allocator has been replaced by the upstream DMA-BUF heap framework; Android
+  17 removes ION runtime support completely (Section 5.3.2)
 
 **Still Android-specific:**
 
@@ -280,8 +280,9 @@ consists of:
 
 1. **A symbol list** -- the set of kernel functions and variables that vendor
    modules are allowed to call. The size of this list varies by branch as the
-   KMI is curated. For kernel 6.6 it contains about 38,840 entries. The newer
-   6.18 branch ships a tighter list of roughly 22,961 entries.
+   KMI is curated. For kernel 6.6 it contains 37,763 symbol entries (`9,270`
+   unique symbols in `abi_symbollist.raw`). The `6.18` branch ships 32,795
+   symbol entries (`9,398` unique symbols) as of Android 17 QPR2.
 
     **Source**: `kernel/prebuilts/6.6/arm64/abi_symbollist`,
     `kernel/prebuilts/6.18/arm64/abi_symbollist`
@@ -305,11 +306,11 @@ consists of:
 
 2. **An ABI definition** -- a machine-readable description of the types,
    structures, and function signatures exported by the KMI. For kernel 6.6 this
-   file is approximately 7.9 MB; the 6.18 branch's `abi.stg` is comparable in
-   size (roughly 7.7 MB).
+   file is approximately 7.9 MB; the 6.18 branch's `abi.stg` is roughly 8.3 MB
+   in Android 17 QPR2.
 
     **Source**: `kernel/prebuilts/6.6/arm64/abi.stg` (7,908,320 bytes),
-    `kernel/prebuilts/6.18/arm64/abi.stg` (~7.7 MB)
+    `kernel/prebuilts/6.18/arm64/abi.stg` (8,307,739 bytes)
 
 3. **Module versioning** (`CONFIG_MODVERSIONS=y`) -- CRC checksums are computed
    for each exported symbol based on its prototype. A module compiled against
@@ -398,7 +399,7 @@ kernel/prebuilts/
         arm64/
         x86_64/
     6.18/                   # Android 17 GKI prebuilt (LTS 6.18)
-        arm64/              # ~104 .ko modules; includes a 16k/ subtree
+        arm64/              # 105 .ko modules; includes a 16k/ subtree
             16k/            # 16 KB page size variant of the same kernel + modules
         x86_64/
     common-modules/
@@ -411,6 +412,9 @@ kernel/prebuilts/
             6.18/
             mainline/
         trusty/
+            6.6/
+            6.12/
+            6.18/           # Added in Android 17 QPR2 (arm64)
     mainline/
         arm64/
         x86_64/
@@ -419,25 +423,25 @@ kernel/prebuilts/
 The kernel version string for the 6.18 arm64 prebuilt reveals its lineage:
 
 ```
-BOARD_KERNEL_VERSION := 6.18.16-android17-1-gb61cd7ae4209-ab15097451-4k
+BOARD_KERNEL_VERSION := 6.18.32-android17-5-g7db742ad9d16-ab16041044-4k
 ```
 
 **Source**: `kernel/prebuilts/6.18/arm64/kernel_version.mk`
 
 Breaking this down:
 
-- `6.18.16` -- upstream LTS version 6.18, patch level 16
+- `6.18.32` -- upstream LTS version 6.18, patch level 32
 - `android17` -- Android 17 ACK branch
-- `1` -- first release from this branch (the branch is new in Android 17)
-- `gb61cd7ae4209` -- git commit hash
-- `ab15097451` -- Android build ID
+- `5` -- fifth release from this branch
+- `g7db742ad9d16` -- git commit hash
+- `ab16041044` -- Android build ID
 - `4k` -- 4 KB page size variant
 
 The 16 KB page size build under `kernel/prebuilts/6.18/arm64/16k/` carries the
 same lineage without the `-4k` suffix:
 
 ```
-BOARD_KERNEL_VERSION := 6.18.16-android17-1-gb61cd7ae4209-ab15097451
+BOARD_KERNEL_VERSION := 6.18.32-android17-5-g7db742ad9d16-ab16041044
 ```
 
 **Source**: `kernel/prebuilts/6.18/arm64/16k/kernel_version.mk`
@@ -471,11 +475,13 @@ dates. These are tracked in `kernel/configs/kernel-lifetimes.xml`:
         version="6.18"
         launch="2025-11-30"
         eol="2030-07-01">
-    <no-releases reason="branch in pre-release phase"/>
+    <lts-versions>
+        <release version="6.18.21" launch="2026-06-18" eol="2027-10-01"/>
+    </lts-versions>
 </branch>
 ```
 
-**Source**: `kernel/configs/kernel-lifetimes.xml`, lines 157-167
+**Source**: `kernel/configs/kernel-lifetimes.xml`, lines 157-169
 
 Key observations from this file:
 
@@ -500,12 +506,11 @@ The complete lineage of supported kernel versions:
 | android16-6.12 | 6.12 | 16 | 2024-11 | 2029-07 |
 | android17-6.18 | 6.18 | 17 | 2025-11 | 2030-07 |
 
-The `android17-6.18` branch is the newest entry. At the time the Android 17
-source tree was cut it was still in its pre-release phase. Its entry carries a
-`<no-releases reason="branch in pre-release phase"/>` marker rather than a list
-of individual LTS releases. This is because no quarterly GKI release had been
-published for it yet. Note also that the Android 11 (`r/`) kernel config fragments were
-removed in this cycle, retiring the oldest still-tracked config directory.
+The `android17-6.18` branch is the newest entry. In Android 17 QPR2, it has
+graduated out of its pre-release phase. Its entry now lists its first stabilized
+LTS release, `6.18.21` (launched `2026-06-18`, EOL `2027-10-01`). Note also that
+the Android 11 (`r/`) kernel config fragments were removed in Android 17,
+retiring the oldest still-tracked config directory.
 
 ### 5.2.8 How Vendors Extend Without Forking
 
@@ -754,7 +759,7 @@ a DMA-BUF system heap for the virtual device:
 
 **Source**: `prebuilts/qemu-kernel/arm64/6.12/goldfish_modules/system_heap.ko`
 
-#### Configuration
+#### Configuration and Complete ION Removal in Android 17
 
 The GKI base config requires sync file support, which is the userspace-facing
 interface for DMA-BUF synchronization fences:
@@ -764,6 +769,25 @@ CONFIG_SYNC_FILE=y
 ```
 
 **Source**: `kernel/configs/b/android-6.12/android-base.config`, line 238
+
+In Android 17, ION is completely unsupported across userspace. All 13 public
+`ion_*` functions in `system/memory/libion/ion.c` (`lines 22-66`) are
+deprecated no-op stubs. Eleven (`ion_open()` through `ion_query_get_heaps()`,
+`lines 22-60`) return `-1`, while `ion_is_legacy()` (`lines 62-63`) and
+`ion_is_using_modular_heaps()` (`lines 65-66`) return `0`. In
+`system/memory/libdmabufheap/BufferAllocator.cpp`,
+`BufferAllocator::CheckIonSupport()` (`lines 235-238`) unconditionally returns
+`false`. `MapNameToIonHeap()` (`lines 80-85`) is a deprecated no-op, and ION
+compatibility overloads remain solely for GRF binary compatibility
+(`BufferAllocator.h:112-173`).
+
+Android 17 QPR2 also hardens and simplifies DMA-BUF heap access.
+`BufferAllocator::OpenDmabufHeap()` (`BufferAllocator.cpp:62-63`) opens
+`/dev/dma_heap/` devices with `O_RDONLY | O_CLOEXEC`. `Alloc()` and
+`AllocSystem()` (`BufferAllocator.h:51-52, 70-71`) add `buf_name` overloads that
+label new buffers via `DMA_BUF_SET_NAME_B` (`BufferAllocator.cpp:102-106`) in a
+single call. In `system/core/rootdir/ueventd.rc:67`, `/dev/udmabuf` drops write
+bits (`0444`) to match `/dev/dma_heap/*` (`lines 59-61`).
 
 ### 5.3.3 FUSE Passthrough and Storage Access
 
@@ -960,7 +984,10 @@ Ashmem differs from standard POSIX shared memory (`shm_open`) in several ways:
 
 Ashmem remains required for backward compatibility. New code is encouraged to use
 `memfd_create()`. It is the upstream Linux equivalent and provides similar
-functionality through the standard kernel API.
+functionality through the standard kernel API. In Android 17 QPR2,
+`is_memfd_fd()` (`system/core/libcutils/ashmem-dev.cpp:197-218`) requires both
+`F_SEAL_GROW` and `F_SEAL_SHRINK` via `fcntl(fd, F_GET_SEALS)`. It rejects
+unsealed memfds so a caller cannot resize a shared region mid-use.
 
 ### 5.3.6 Wakelocks and Power Management
 
@@ -992,7 +1019,10 @@ The wakelock interface is exposed through:
 
 The userspace PowerManager service (in system_server) uses these interfaces to
 implement Android's opportunistic suspend model. In this model the system
-aggressively tries to enter suspend unless something holds a wakelock.
+aggressively tries to enter suspend unless something holds a wakelock. On Linux
+6.12 and newer kernels, Android 17 QPR2 also enables a BPF wakeup-sources
+iterator (`wakeupsourcesIter.bpf`, Section 5.9.4). `SystemSuspend` can then read
+wakelock stats from `/sys/fs/bpf/wakeupsources/` instead of scanning sysfs.
 
 ### 5.3.7 Low Memory Killer Daemon (lmkd)
 
@@ -1058,7 +1088,7 @@ The PSI monitor configuration in lmkd:
 #define PSI_POLL_PERIOD_LONG_MS 100
 ```
 
-**Source**: `system/memory/lmkd/lmkd.cpp`, lines 122-126
+**Source**: `system/memory/lmkd/lmkd.cpp`, lines 118-122
 
 The PSI interface is initialized through the libpsi library:
 
@@ -1086,11 +1116,19 @@ its importance:
 #define PREVIOUS_APP_ADJ 700     // Previous foreground app
 ```
 
-**Source**: `system/memory/lmkd/lmkd.cpp`, lines 84-85, 103
+**Source**: `system/memory/lmkd/lmkd.cpp`, lines 84-85, 99
 
 When memory pressure is detected, lmkd kills processes starting from the highest
 OOM adjustment score (least important) and works downward until sufficient memory
 is freed.
+
+In Android 17 QPR2, `lmkd` removes all remaining code for the legacy in-kernel
+`/sys/module/lowmemorykiller` driver. It also guards `VMPRESS_LEVEL_CRITICAL`
+complete-PSI-stall kills on `wmark <= WMARK_HIGH`
+(`system/memory/lmkd/lmkd.cpp:2945`) to avoid killing when free memory is above
+the high watermark. `struct kill_stat` (`system/memory/lmkd/statslog.h:90-101`)
+adds the killed `pid` to `LMK_KILL_OCCURRED` packets (`lmkd.cpp:806-820`) so
+`system_server` can resolve process state for statsd logging.
 
 #### Key Source Files
 
@@ -1327,13 +1365,14 @@ graph TB
 ```
 
 The BPF loader (`bpfloader`) is one of the first services started during boot.
-It loads a fixed list of `.bpf` ELF objects from `/system/etc/bpf/`. The list is
-hard-coded in `system/bpf/loader/bpfloader.rs`, with entries like
-`/system/etc/bpf/gpuMem.bpf` and `/system/etc/bpf/cputimeinstate/timeInState.bpf`.
-It also scans `/vendor/etc/bpf/` for vendor-supplied `.o` files
-(`loadAllElfObjects()` in `system/bpf/loader/Loader.cpp`). It pins the results
-into the BPF filesystem at `/sys/fs/bpf/`. Other services like `netd` and the
-tethering service then attach to these pinned programs.
+It loads a core list of `.bpf` ELF objects from `/system/etc/bpf/` defined in
+`FILE_ARR` (`system/bpf/loader/bpfloader.rs:283-388`), including `gpuMem.bpf` and
+`cputimeinstate/timeInState.bpf`. In Android 17 QPR2, `bpfloader.rs` adds flag-gated pipelines for Wattson,
+`/system/etc/bpf/kernelstats/` discovery, wakeup sources, and `cpustats` ring
+buffers (Section 5.9). It then invokes `vendorBpfLoader()`
+(`system/bpf/loader/Loader.cpp:416-438`), which scans `/vendor/etc/bpf/` for
+vendor `.o` files and execs `netbpfload`. Other services like `netd` and the
+tethering service attach to the pinned objects under `/sys/fs/bpf/`.
 
 Key eBPF use cases on Android:
 
@@ -1441,7 +1480,7 @@ on init
     mkdir /dev/cpuctl/rt
 ```
 
-**Source**: `device/generic/goldfish/init/init.ranchu.rc`, lines 49-52
+**Source**: `device/generic/goldfish/init/init.ranchu.rc`, lines 50-53
 
 These cgroup directories correspond to Android's process scheduling groups:
 
@@ -2133,9 +2172,12 @@ Android validates kernel configurations at multiple stages:
 
 The build rules are generated from the config fragments through
 `kernel/configs/build/kernel_config.go`, which processes the `.config` and
-`.xml` files into compatibility matrix format.
+`.xml` files into compatibility matrix format. In Android 17 QPR2,
+`kernel_config.go:31-43` sandboxes the `kconfig_xml_fixup` and `assemble_vintf`
+Soong rules using `Command2` and declared `HostTool` dependencies so they can run
+under remote execution.
 
-**Source**: `kernel/configs/build/kernel_config.go`
+**Source**: `kernel/configs/build/kernel_config.go`, lines 31-43
 
 The `kernel/configs/tools/check_fragments.sh` script checks that the config
 fragments are consistent with the Kconfig files of an Android Common Kernel
@@ -2354,7 +2396,7 @@ BOARD_VENDOR_BOOTIMAGE_PARTITION_SIZE := 0x06000000
 BOARD_RAMDISK_USE_LZ4 := true
 ```
 
-**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`, lines 76-80
+**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`, lines 77-80
 
 Boot image version 4 is the latest format. It supports:
 
@@ -2482,7 +2524,7 @@ BOARD_EMULATOR_DYNAMIC_PARTITIONS_PARTITION_LIST := \
     vendor
 ```
 
-**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`, lines 45-58
+**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`, lines 45-56
 
 The `system_dlkm` partition is specifically for GKI kernel modules:
 
@@ -2999,19 +3041,22 @@ Several kernel features assist with memory debugging:
 
 ## 5.8 Android 17 Kernel Changes
 
-Android 17 carries several changes that touch the kernel layer directly. The most
-visible is a new Generic Kernel Image branch built on a newer upstream LTS. The
-most structural is the relocation of the filesystem-management libraries
-(`fs_mgr`, `liblp`, `libsnapshot`, `libdm`, and friends) out of `system/core`
-into a dedicated `system/fs/` tree. This section gathers those changes in one
-place. So the rest of the chapter can keep the stable Android 16 / kernel 6.12
-fragments as worked examples. Those examples stay accurate for Android 17.
+Android 17 (including Android 17 QPR2, `android17-qpr2-release`, SDK 37.2)
+carries several changes that touch the kernel layer directly. The most visible
+is the `android17-6.18` Generic Kernel Image branch, which has now graduated to
+stabilized LTS releases. Another structural change relocates the
+filesystem-management libraries (`fs_mgr`, `liblp`, `libsnapshot`, `libdm`, and
+friends) out of `system/core` into `system/fs/`. Android 17 QPR2 also confirms
+complete ION removal, updates Bionic UAPI headers to `android-mainline-7.1`, and
+adds Linux 6.18+ and KMI CRC checks in `kernel/tests`. Section 5.9 covers the
+new eBPF kernel telemetry framework and on-device Wattson power modeling.
 
 ### 5.8.1 The android17-6.18 GKI Branch
 
 Each Android release pairs with one or more Android Common Kernel branches.
-Android 17 introduces `android17-6.18`, tracking upstream LTS 6.18. It is
-registered in the kernel lifecycle data alongside the older branches:
+Android 17 introduces `android17-6.18`, tracking upstream LTS 6.18. In Android
+17 QPR2, `kernel-lifetimes.xml` records its first stabilized LTS release
+alongside older branches:
 
 ```xml
 <branch name="android17-6.18"
@@ -3019,49 +3064,52 @@ registered in the kernel lifecycle data alongside the older branches:
         version="6.18"
         launch="2025-11-30"
         eol="2030-07-01">
-    <no-releases reason="branch in pre-release phase"/>
+    <lts-versions>
+        <release version="6.18.21" launch="2026-06-18" eol="2027-10-01"/>
+    </lts-versions>
 </branch>
 ```
 
-**Source**: `kernel/configs/kernel-lifetimes.xml`, lines 165-167
+**Source**: `kernel/configs/kernel-lifetimes.xml`, lines 165-169
 
 Two details are worth calling out:
 
-1. **Pre-release status.** Unlike the older branches, `android17-6.18` carries a
-   `<no-releases reason="branch in pre-release phase"/>` marker instead of a list
-   of quarterly LTS releases. When the Android 17 tree was cut, the
-   branch had no stabilized GKI release yet. So there were no per-release launch
-   and EOL dates to track.
+1. **Graduated LTS tracking.** In initial Android 17 (`r1`), `android17-6.18`
+   carried a `<no-releases reason="branch in pre-release phase"/>` marker. In
+   Android 17 QPR2, it graduates to `<lts-versions>` with `6.18.21` (launched
+   `2026-06-18`, EOL `2027-10-01`).
 
 2. **Minimum LTS.** The matching conditional fragment pins the minimum LTS
    version for the branch:
 
-   ```xml
-   <kernel minlts="6.18.0" />
-   ```
+    ```xml
+    <kernel minlts="6.18.0" />
+    ```
 
-   **Source**: `kernel/configs/c/android-6.18/android-base-conditional.xml`
-   (the Android 17 fragment; `d/android-6.18` is the identical placeholder for
-   the next release letter)
+    **Source**: `kernel/configs/c/android-6.18/android-base-conditional.xml`
+    (the Android 17 fragment; `d/android-6.18` is the identical placeholder for
+    the next release letter)
 
 A GKI prebuilt for the branch ships in the tree. Its version string encodes the
 full lineage:
 
 ```
-BOARD_KERNEL_VERSION := 6.18.16-android17-1-gb61cd7ae4209-ab15097451-4k
+BOARD_KERNEL_VERSION := 6.18.32-android17-5-g7db742ad9d16-ab16041044-4k
 ```
 
 **Source**: `kernel/prebuilts/6.18/arm64/kernel_version.mk`
 
-This is upstream LTS 6.18 patch level 16 on the Android 17 ACK branch. It is
-the first release from that branch. The string also includes a git commit hash,
+This is upstream LTS 6.18 patch level 32 on the Android 17 ACK branch. It is
+the fifth release from that branch. The string also includes a git commit hash,
 an Android build ID, and the 4 KB page size variant. The 6.18 prebuilt ships
-roughly 104 GKI `.ko` modules and a trimmed KMI. Its `abi_symbollist` holds
-about 22,961 entries, noticeably smaller than the ~38,840 of the 6.6 branch.
-This reflects Google's continued curation of the stable symbol surface.
+105 GKI `.ko` modules and a curated KMI. Its `abi_symbollist` holds 32,795
+symbol entries (`9,398` unique symbols in `abi_symbollist.raw`), with an
+`abi.stg` of roughly 8.3 MB. Android 17 QPR2 also adds a dedicated 6.18 Trusty
+module prebuilt repository at `kernel/prebuilts/common-modules/trusty/6.18/arm64/`.
 
 **Source**: `kernel/prebuilts/6.18/arm64/abi_symbollist`,
-`kernel/prebuilts/6.18/arm64/abi.stg`
+`kernel/prebuilts/6.18/arm64/abi.stg`,
+`kernel/prebuilts/common-modules/trusty/6.18/arm64/`
 
 #### New release-letter config directories
 
@@ -3118,11 +3166,11 @@ own kernel image and a full set of `.ko` modules. These are distinct from the
 
 ```
 kernel/prebuilts/6.18/arm64/
-    kernel_version.mk        # 4 KB build: ...-ab15097451-4k
-    *.ko                     # 4 KB modules
+    kernel_version.mk        # 4 KB build: ...-ab16041044-4k
+    *.ko                     # 105 4 KB modules
     16k/
         kernel_version.mk    # 16 KB build (no -4k suffix)
-        *.ko                 # 16 KB modules
+        *.ko                 # 105 16 KB modules
 ```
 
 **Source**: `kernel/prebuilts/6.18/arm64/16k/`
@@ -3131,8 +3179,8 @@ The version strings differ only in the page size suffix. The 4 KB build appends
 `-4k`; the 16 KB build omits it:
 
 ```
-# 4 KB:  6.18.16-android17-1-gb61cd7ae4209-ab15097451-4k
-# 16 KB: 6.18.16-android17-1-gb61cd7ae4209-ab15097451
+# 4 KB:  6.18.32-android17-5-g7db742ad9d16-ab16041044-4k
+# 16 KB: 6.18.32-android17-5-g7db742ad9d16-ab16041044
 ```
 
 **Source**: `kernel/prebuilts/6.18/arm64/16k/kernel_version.mk`
@@ -3204,6 +3252,15 @@ under `system/fs/fs_mgr/`. For example, use `system/fs/fs_mgr/libsnapshot/` for
 the snapshot/OTA logic and `system/fs/fs_mgr/liblp/` for super-partition
 metadata.
 
+Android 17 QPR2 extends both `liblp` and `libsnapshot` under `system/fs/fs_mgr/`.
+`SuperLayoutBuilder` (`liblp/super_layout_builder.cpp:109`) and
+`MetadataBuilder::AddBlockDevice()` (`liblp/include/liblp/builder.h:370`) now
+allow logical partitions to span multiple `super` block devices. In
+`libsnapshot`, `IsUblkEnabled()` (`libsnapshot/capabilities.cpp:39-52`) drops
+the legacy `vabc_with_ublk_support` flag. It gates UBLK on
+`ro.virtual_ab.ublk.enabled` (overridable via `snapuserd.test.ublk.force_mode`)
+and kernel 6.6 or newer.
+
 ### 5.8.4 mmd: Centralized ZRAM and Memory Tuning
 
 Android 17 introduces a new native daemon, **mmd** (the Android Memory Management
@@ -3220,12 +3277,20 @@ mmd takes over two responsibilities that touch the kernel directly:
    (number of devices, compression algorithm, swap priority) is driven by system
    properties such as `mmd.zram.enabled` and `mmd.zram.comp_algorithm`.
 
-   **Source**: `system/memory/mmd/mmd.rc`
+    **Source**: `system/memory/mmd/mmd.rc`
 
 2. **ZRAM maintenance.** Once running, mmd performs ZRAM writeback and
    recompression on its own schedule. It accepts Binder requests from
    `system_server` via an `IMmd` AIDL interface. `system_server` does not poke
    the kernel's zram sysfs files directly.
+
+Android 17 QPR2 adds two robustness features in `system/memory/mmd/src/mmd_setup.rs`.
+When `mmd.zram.writeback.partition_name` is set (`line 197`), `mmd_setup`
+attaches the `vold`-created dm-default-key node `/dev/block/mapper/zram_wb`
+(`line 70`) as the ZRAM writeback device before falling back to a loop device.
+If early setup fails before ZRAM initializes, `mmd_setup` falls back to a simple
+50% memory-size ZRAM configuration (`line 601`) rather than leaving swap
+disabled.
 
 The handoff is visible in the relocated `fs_mgr`. The legacy `swapon_all` path
 is now explicitly deprecated in favor of mmd. It skips zram setup when mmd is
@@ -3237,11 +3302,11 @@ configured to own it.
 // mmd is configured to set up zram.
 ```
 
-**Source**: `system/fs/fs_mgr/fs_mgr.cpp` (swapon_all handling)
+**Source**: `system/fs/fs_mgr/fs_mgr.cpp`, lines 2114-2116 (`ShouldSkipZramSetup`)
 
 For the emulator, the older flow still applies. `init.ranchu.rc` loads `zram.ko`
 via `modprobe` during early init and writes the zram compression algorithm
-directly (the Section 5.9 exercises reference these lines). So the emulator does
+directly (the Section 5.10 exercises reference these lines). So the emulator does
 not yet depend on mmd to bring up swap.
 
 ### 5.8.5 casefolding_remover: A New system/fs Tool
@@ -3285,22 +3350,280 @@ useful reminder that the `system/fs/` consolidation happened late in the cycle.
 
 **Source**: `system/fs/casefolding_remover/Android.bp`
 
-### 5.8.6 Summary of Android 17 Kernel-Layer Changes
+### 5.8.6 UAPI Kernel Headers, Complete ION Removal, and Kernel Test Updates
 
-| Area | Android 16 | Android 17 | Source |
-|------|------------|------------|--------|
-| GKI branch | `android16-6.12` (LTS 6.12) | adds `android17-6.18` (LTS 6.18) | `kernel/configs/kernel-lifetimes.xml` |
-| Kernel prebuilt | `kernel/prebuilts/6.12/` | adds `kernel/prebuilts/6.18/` (~104 modules) | `kernel/prebuilts/6.18/arm64/` |
-| KMI symbol list | ~38,840 (6.6) | ~22,961 (6.18) | `kernel/prebuilts/6.18/arm64/abi_symbollist` |
-| Config dirs | `b/android-6.12` | adds `c/`, `d/android-6.18`; drops `r/` | `kernel/configs/d/android-6.18/` |
-| 16 KB page size | full 16 KB module set in `6.12/arm64/16k/` | full 16 KB module set in `6.18/arm64/16k/` | `kernel/prebuilts/6.18/arm64/16k/` |
-| fs_mgr family | `system/core/{fs_mgr,liblp,libsnapshot,libdm}` | moved to `system/fs/fs_mgr/` | `system/fs/fs_mgr/` |
-| ZRAM/swap setup | `init` + `fs_mgr` `swapon_all` | new `mmd` daemon owns ZRAM | `system/memory/mmd/` |
+Android 17 QPR2 lands three additional kernel-boundary updates across `bionic`,
+`system/memory`, and `kernel/tests`.
+
+#### UAPI Kernel Headers Updated to `android-mainline-7.1`
+
+Bionic's cleaned kernel UAPI headers under `bionic/libc/kernel/uapi/` are
+refreshed from `kernel/common` tag `android-mainline-7.1` (`v7.1`). The
+generated version header reflects the update directly:
+
+```c
+#define LINUX_VERSION_CODE 459008
+#define KERNEL_VERSION(a,b,c) (((a) << 16) + ((b) << 8) + ((c) > 255 ? 255 : (c)))
+#define LINUX_VERSION_MAJOR 7
+#define LINUX_VERSION_PATCHLEVEL 1
+#define LINUX_VERSION_SUBLEVEL 0
+```
+
+**Source**: `bionic/libc/kernel/uapi/linux/version.h`, lines 7-11
+
+The refresh adds UAPI headers such as `linux/io_uring/zcrx.h` (zero-copy receive
+for `io_uring`), `linux/module_signature.h`, and `drm/drm_ras.h`. It also expands
+existing interfaces including `linux/ublk_cmd.h`, `linux/btf.h`, `linux/pidfd.h`,
+and `linux/nl80211.h`. Obsolete legacy headers (`linux/baycom.h`, `linux/caif/`,
+`linux/capi.h`, `linux/hdlcdrv.h`, `linux/rose.h`, and `linux/scc.h`) are
+deleted. Bionic continues to generate these clean headers from
+`external/kernel-headers/original/uapi/` via `tools/generate_uapi_headers.sh` and
+`tools/clean_header.py` (`bionic/libc/kernel/README.md`).
+
+#### Complete Removal of ION Support
+
+Android 17 formally ends all runtime support for the legacy ION allocator,
+because every Android kernel branch with ION reached end of life. In
+`system/memory/libion/ion.c` (`lines 22-66`), all 13 public `ion_*` symbols are
+deprecated no-op stubs. Eleven (`ion_open` through `ion_query_get_heaps`,
+`lines 22-60`) return `-1`, while `ion_is_legacy` (`lines 62-63`) and
+`ion_is_using_modular_heaps` (`lines 65-66`) return `0`. The `libion` unit tests
+were also removed.
+
+In `system/memory/libdmabufheap/BufferAllocator.cpp`, `CheckIonSupport()`
+(`lines 235-238`) always returns `false`, and `MapNameToIonHeap()` (`lines 80-85`)
+is a deprecated no-op. Deprecated ION fields and overloads remain only for GRF
+binary compatibility (`BufferAllocator.h:112-173`). All active buffer
+allocations go through `/dev/dma_heap/` devices.
+
+#### `kernel/tests` Updates for Linux 6.18+ and KMI CRC Checks
+
+The `kernel/tests` repository adapts networking tests, device flashing, and
+bisection workflows for `android17-6.18`:
+
+- **XFRM compat skip on 32-on-64 6.18+**: `kernel/tests/net/test/xfrm_base.py:300-301`
+  skips `XfrmBaseTest` when `net_test.IS_USERSPACE32`, `net_test.IS_KERNEL64`,
+  and `net_test.LINUX_VERSION >= (6, 18, 0)` are true. Using `IS_KERNEL64`
+  avoids `PER_LINUX32` masking `uname()` under TradeFed/atest while Linux 6.18+
+  performs XFRM compat translation.
+- **32-bit net-test target and `CRYPTO_MD5`**: `kernel/tests/net/test/Android.bp:29-44`
+  adds `vts_kernel_net_tests_32` (`compile_multilib: "32"`) for explicit 32-bit
+  ABI coverage in `TEST_MAPPING`. `kernel/tests/net/test/run_net_test.sh:46`
+  enables `CRYPTO_MD5` for 6.18 networking tests.
+- **KMI symbol CRC verification and 16 KB build mixing**:
+  `kernel/tests/tools/flash_device.sh:851,874,934,956,1691-1695` downloads
+  `kernel_aarch64_*Module.symvers` (including 16 KB variants) and passes
+  `--verify_crcs` when mixing ACK and vendor kernels. Mismatched KMI CRCs fail
+  before flashing rather than stalling silently at early boot. Line 1700 also
+  matches `*${PRODUCT}*-img*.zip` so 16 KB platform images mix cleanly.
+- **Cross-project `manifest_diff` bisection**:
+  `kernel/tests/tools/find_change_breakage.sh:450,616-655,842` integrates
+  `manifest_diff` bisection and culprit-commit reporting using
+  `kernel/tests/tools/lib/diff_manifests.py` and `generate_commit_report.py`.
+
+#### Early x86_64 Intel Microcode Loading and Standalone `modprobe`
+
+Two other build and boot integrations touch the kernel boundary in Android 17
+QPR2. `build/make/core/Makefile:1703-1734` adds optional early x86_64 microcode
+loading when `MICROCODE_UPDATE_ENABLED` is `true` and `BOARD_MICROCODE_BLOBS`
+lists blobs from `external/intel-linux-microcode-data-files`. The build packs
+them into `kernel/x86/microcode/GenuineIntel.bin` inside an uncompressed
+`microcode.cpio` archive prepended ahead of the compressed vendor ramdisk.
+Separately, `modprobe` moves out of `toolbox` into `system/core/modprobe/Android.bp`
+with dedicated static ramdisk targets (`modprobe_ramdisk`,
+`modprobe.vendor_ramdisk`, and `modprobe.recovery`).
+
+### 5.8.7 Summary of Android 17 Kernel-Layer Changes
+
+| Area | Android 16 | Android 17 (through QPR2) | Source |
+|------|------------|---------------------------|--------|
+| GKI branch | `android16-6.12` (LTS 6.12) | `android17-6.18` (LTS `6.18.21`, EOL `2027-10-01`) | `kernel/configs/kernel-lifetimes.xml` |
+| Kernel prebuilt | `kernel/prebuilts/6.12/` | `kernel/prebuilts/6.18/` (`6.18.32`, 105 modules) + Trusty 6.18 | `kernel/prebuilts/6.18/arm64/` |
+| KMI symbol list | 37,763 symbol entries / 9,270 unique (6.6) | 32,795 symbol entries / 9,398 unique (6.18) | `kernel/prebuilts/6.18/arm64/abi_symbollist` |
+| Config dirs & build | `b/android-6.12` | adds `c/`, `d/android-6.18`; drops `r/`; sandboxed rules | `kernel/configs/build/kernel_config.go` |
+| 16 KB page size | `6.12/arm64/16k/` | `6.18/arm64/16k/` (105 modules) + `flash_device.sh` mixing | `kernel/prebuilts/6.18/arm64/16k/` |
+| fs_mgr family | `system/core/{fs_mgr,liblp,...}` | moved to `system/fs/fs_mgr/`; multi-device `super`; UBLK cleanup | `system/fs/fs_mgr/` |
+| ZRAM/swap setup | `init` + `fs_mgr` `swapon_all` | `mmd` daemon + DM `zram_wb` writeback + 50% fallback | `system/memory/mmd/` |
 | New fs tool | n/a | `casefolding_remover` (Rust) | `system/fs/casefolding_remover/` |
+| ION support | deprecated | completely unsupported (13 `libion` stubs: 11 return `-1`, 2 return `0`) | `system/memory/libion/ion.c` |
+| UAPI headers | pre-7.1 | updated to `android-mainline-7.1` (`v7.1`) | `bionic/libc/kernel/uapi/linux/version.h` |
+| Kernel tests | 6.12 net-test | 6.18+ XFRM skip, `vts_kernel_net_tests_32`, KMI `--verify_crcs` | `kernel/tests/` |
+| eBPF telemetry | static `FILE_ARR` programs | `kernelstats/` loader, Wattson, wakeup iterator, `cpustats` (Section 5.9) | `system/bpf/loader/bpfloader.rs` |
 
 ---
 
-## 5.9 Try It: Examine the Emulator Kernel
+## 5.9 eBPF Kernel Telemetry Framework and On-Device Wattson
+
+Android 17 QPR2 substantially expands Android's boot-time eBPF loader
+(`system/bpf/loader/bpfloader.rs`) and system program collection
+(`system/bpfprogs/`). Rather than hard-coding every new kernel metric in
+`bpfloader`, QPR2 introduces a generic `/sys/fs/bpf/kernelstats/` telemetry
+pipeline with shared log2 histogram helpers. It also adds on-device Wattson
+power estimation (`wattson.bpf`), a BPF wakeup-sources iterator
+(`wakeupsourcesIter.bpf`), and map-in-map ring-buffer arrays (`cpustats.bpf`).
+
+### 5.9.1 `bpfloader.rs` Pipelines and New Map Types
+
+At boot, `main()` in `system/bpf/loader/bpfloader.rs:948-978` calls
+`load_libbpf_progs()` before delegating to `vendorBpfLoader()`
+(`system/bpf/loader/Loader.cpp:416-438`). `get_file_vec()` (`bpfloader.rs:874-928`)
+starts with the unconditional descriptors in `FILE_ARR` (`lines 283-388`) and
+appends feature-flagged pipelines based on AConfig flags.
+
+#### Boot-time loading of Android 17 QPR2 eBPF telemetry and Wattson pipelines
+
+```mermaid
+flowchart LR
+    BOOT["bpfloader startup<br/>(bpfloader.rs)"]
+    WFLAG{"wattson_on_device<br/>(not disabled)"}
+    SOC["Patch .rodata LUT<br/>from ro.soc.model"]
+    WAT["wattson.bpf<br/>(KVER_6_1, arm64)"]
+    KFLAG{"load_kernel_<br/>telemetry_bpf"}
+    KPROGS["5 kernelstats/*.bpf<br/>(log2 histograms)"]
+    SFLAG{"use_bpf_wakeup_<br/>sources (cp4a)"}
+    WSI["wakeupsourcesIter.bpf<br/>(KVER_6_12)"]
+    CFLAG{"cpu_stats_migration_<br/>infra_enabled"}
+    CPU["cpustats.bpf<br/>(ARRAY_OF_MAPS + RINGBUF)"]
+
+    BOOT --> WFLAG -->|"true"| SOC --> WAT
+    BOOT --> KFLAG -->|"true"| KPROGS
+    BOOT --> SFLAG -->|"true"| WSI
+    BOOT --> CFLAG -->|"true"| CPU
+```
+
+Notice the rollout status of these four flags in Android 17 QPR2:
+
+- `android.bpfprogs.flags.use_bpf_wakeup_sources` is **enabled (`READ_ONLY`) in
+  `cp4a`** (`build/release/aconfig/cp4a/android.bpfprogs.flags/use_bpf_wakeup_sources_flag_values.textproto`)
+  as well as `trunk_staging`.
+- `android.bpfprogs.flags.wattson_on_device`,
+  `android.bpfprogs.flags.load_kernel_telemetry_bpf`, and
+  `com.android.os.cpustats.cpu_stats_migration_infra_enabled` are **enabled in
+  `trunk_staging` only** and remain off by default in `cp4a`.
+
+To support per-CPU event streaming in `cpustats.bpf`
+(`system/bpfprogs/cpustats/cpustats.c:14-80`), `bpfloader.rs` adds support for
+`BPF_MAP_TYPE_ARRAY_OF_MAPS` containing `BPF_MAP_TYPE_RINGBUF` inner maps and
+for `BPF_MAP_TYPE_PERF_EVENT_ARRAY` on x86. `CPUSTATS_FILE` (`bpfloader.rs:246-281`)
+declares the outer `cpu_stat_events_percpu` map, sixteen `cpustats_ringbuf_N`
+inner ring buffers, and `cpustats_x86_perf_map`. `OPTIONAL_SEC` (`line 244`)
+adds `".inner"` so libbpf's inner-map template sections are skipped during pin
+verification.
+
+### 5.9.2 Unified Kernel Telemetry Framework (`/sys/fs/bpf/kernelstats/`)
+
+Previously, adding a single kernel metric required editing both `system/bpfprogs`
+and the descriptor table in `system/bpf/loader/bpfloader.rs`. Android 17 QPR2
+removes that coupling with a generic directory-driven loader gated by
+`android.bpfprogs.flags.load_kernel_telemetry_bpf`
+(`system/bpfprogs/progs.aconfig:32-37`).
+
+When the flag is enabled, `get_file_vec()` (`bpfloader.rs:909-925`) scans
+`/system/etc/bpf/kernelstats/` and queues every `.bpf` object with
+`prefix: "kernelstats/"` and empty map/program lists. Inside `libbpf_worker()` (`bpfloader.rs:744-760, 811-818`), empty descriptors
+under `kernelstats/` match wildcard defaults. Every map is pinned with
+`GID_SYSTEM` and `PERM_GRW`, and every program is auto-attached and pinned under
+`/sys/fs/bpf/kernelstats/`.
+
+All telemetry programs share compact log2 histogram helpers defined in
+`system/bpfprogs/include/bpf_telemetry.h:21-101`:
+
+- `struct accumulator_value` (`lines 31-35`): holds `uint32_t counts[32]`
+  (`BPF_TELEMETRY_NUM_BUCKETS`) at offset 0 for uniform userspace BTF parsing.
+- `log2_bucket(uint64_t val)` (`lines 41-47`): maps a 64-bit duration or size to
+  bucket `0..31` using `__builtin_clzll`.
+- `SAVE_START_TIME` and `GET_LATENCY_BUCKET` (`lines 54-77`): record
+  `bpf_ktime_get_boot_ns()` timestamps in a hash map and convert elapsed
+  microseconds (`delta / 1000`) into a log2 bucket while deleting the start key.
+- `INCREMENT_ACCUMULATOR` (`lines 85-101`): masks the bucket index with an
+  inline-asm barrier for the BPF verifier and updates `counts[_b]` via
+  `__sync_fetch_and_add`.
+
+The `kernel_telemetry_bpfs` phony module (`system/bpfprogs/Android.bp:200-259`,
+required by `bpfloader` in `system/bpf/loader/Android.bp:133`) bundles five
+programs installed under `/system/etc/bpf/kernelstats/`:
+
+| Program | Hooks | Key & Metric | Source |
+|---------|-------|--------------|--------|
+| `cmaAllocation.bpf` | `tp_btf/cma_alloc_start`, `tp_btf/cma_alloc_finish` | Per-CMA-area allocation latency histogram (`cma_alloc_latency_map`) | `system/bpfprogs/cmaAllocation.c:31-57` |
+| `compaction.bpf` | `tp_btf/mm_compaction_begin`, `tp_btf/mm_compaction_end` | Memory compaction duration histogram (`compaction_latency_map`) | `system/bpfprogs/compaction.c:30-55` |
+| `directReclaim.bpf` | `tp_btf/mm_vmscan_direct_reclaim_begin`, `tp_btf/mm_vmscan_direct_reclaim_end` | Direct-reclaim latency by `oom_score_adj` process state (`direct_reclaim_latency_map`) | `system/bpfprogs/directReclaim.c:73-104` |
+| `dmabufStats.bpf` | `kprobe/dma_buf_export` | Log2 buffer-size histogram per heap name (`dmabuf_size_map`) | `system/bpfprogs/dmabufStats.c:37-58` |
+| `kswapdLatency.bpf` | `tp_btf/mm_vmscan_kswapd_wake`, `tp_btf/mm_vmscan_kswapd_sleep` | Per-NUMA-node wake-to-sleep duration histogram (`kswapd_latency_map`) | `system/bpfprogs/kswapdLatency.c:29-51` |
+
+### 5.9.3 On-Device Wattson Power Modeling (`wattson.bpf`)
+
+Wattson originally ran offline in Perfetto trace analysis to estimate per-thread
+CPU subsystem power from trace events. Android 17 QPR2 adds an on-device eBPF version, `wattson.bpf` (`arm64`-only,
+built with `-mcpu=v3` against `vmlinux_h_6_1` in
+`system/bpfprogs/Android.bp:148-170`). It computes live per-process energy
+attribution inside the kernel.
+
+The pipeline spans build time, boot-time `.rodata` injection, and runtime BTF
+tracepoints:
+
+1. **Build-time LUT generation**: `system/bpf/loader/Android.bp:78-93` runs
+   `wattson_lut_generator.py` over Perfetto's `:wattson_power_curves` CSV files
+   (`cpu_1d.csv` and `cpu_2d.csv`) plus layout constants from
+   `system/bpfprogs/include/bpf_wattson.h`. It emits `wattson_luts.rs`
+   containing `#[repr(C)] pub struct SocLut` constants and `get_lut(model)`
+   (`system/bpf/loader/wattson_lut_generator.py:310-355`).
+
+2. **Boot-time `.rodata` LUT injection**: `bpfloader.rs:895-903` queues
+   `WATTSON_FILE` (`lines 466-491`) when `android.bpfprogs.flags.wattson_on_device`
+   is true and `persist.bpf.wattson.disable` is not true. Inside
+   `libbpf_worker()` (`lines 701-740`), `get_sanitized_soc_model()` reads
+   `ro.soc.model`; if no matching `SocLut` exists, loading is skipped cleanly.
+   Otherwise, `populate_wattson_lut()` (`lines 643-689`) locates the `.rodata`
+   map backing `gWattsonLut` (`wattson.c:100-101`). It copies the SoC's
+   active/idle curves into `map.initial_value_mut()` and writes
+   `num_cpus_in_system` from `/sys/devices/system/cpu/possible` before
+   `open_file.load()`.
+
+3. **Runtime BTF tracepoints**: `WATTSON_FILE` auto-attaches four `KVER_6_1`
+   programs in `system/bpfprogs/wattson.c:300-502`:
+   `btf_sched_switch` (`tp_btf/sched_switch`), `btf_cpu_frequency`
+   (`tp_btf/cpu_frequency`), `btf_cpu_idle` (`tp_btf/cpu_idle`), and
+   `btf_devfreq_frequency` (`tp_btf/devfreq_frequency`, tracking DSU frequency).
+
+Whenever a cluster frequency, DSU frequency, or policy active-CPU mask changes,
+`update_rates_and_idxs_split()` (`wattson.c:241-298`) recomputes each CPU's
+micro-watt power rate from `gWattsonLut`. On context switches and idle transitions, `bill_process()`
+(`wattson.c:150-203`) batches energy slices in a four-entry per-CPU
+`processes_cache_map` with a dedicated `swapper` slot. Evicted entries flush
+totals into `process_attribution_map` (`LRU_PERCPU_HASH`, keyed by
+`(tgid, start_time)`). Userspace readers consume the pinned maps under
+`/sys/fs/bpf/wattson/`.
+
+### 5.9.4 Wakeup-Sources BPF Iterator (`wakeupsourcesIter.bpf`)
+
+Reading kernel wakelock statistics traditionally required `SystemSuspend` to
+open and parse hundreds of sysfs files. Android 17 QPR2 replaces that scan on
+Linux 6.12+ kernels with `wakeupsourcesIter.bpf`
+(`system/bpfprogs/Android.bp:129-146`, built against `vmlinux_h_6_12`).
+
+In `bpfloader.rs:458-464, 891-893`, `WAKEUPSOURCES_ITERATOR_FILE` is gated by
+`android.bpfprogs.flags.use_bpf_wakeup_sources` (enabled `READ_ONLY` in `cp4a`)
+and pins `iterate_wakeupsources` (`KVER_6_12`) plus its `rb` ring buffer under
+`/sys/fs/bpf/wakeupsources/`. Unlike tracepoint programs,
+`iterate_wakeupsources` is a `"syscall"` BPF program
+(`system/bpfprogs/wakeupsourcesIter.c:26-110`) invoked on demand. It acquires the wakeup-source list via three kernel kfuncs
+(`bpf_wakeup_sources_get_head()`, `bpf_wakeup_sources_read_lock()`, and
+`bpf_wakeup_sources_read_unlock()`). It then walks up to `MAX_LOOP_ITER` (1,000)
+`struct wakeup_source` entries using CO-RE reads and submits
+`struct wakeup_event_t` records to `rb`.
+
+On the userspace side, `WakeLockEntryList::getKernelWakelockStatsBpf()`
+(`system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp:628-682`)
+checks `use_bpf_wakeup_sources()` and access to
+`/sys/fs/bpf/wakeupsources/prog_wakeupsourcesIter_iterate_wakeupsources` and
+`map_wakeupsourcesIter_rb`. If the pinned objects are absent (such as on
+pre-6.12 kernels) or fail, `getKernelWakelockStats()` (`lines 617-626`) falls
+back to sysfs.
+
+---
+
+## 5.10 Try It: Examine the Emulator Kernel
 
 This section provides hands-on exercises for exploring the Android emulator's
 kernel. These exercises assume that you have a synced AOSP source tree and a
@@ -3450,12 +3773,10 @@ grep -c "<build" kernel/configs/approved-ogki-builds.xml
 - Each branch has a defined EOL years in the future (4-6 years of support)
 - LTS releases within a branch have shorter individual lifetimes (mostly 12-17
   months, with recent entries around 15-16)
-- The android17-6.18 branch is the newest. It is registered but still in the
-  pre-release phase, marked with a `<no-releases .../>` entry. The
-  android16-6.12 branch is the newest branch with published LTS releases,
-  which start in 2025.
-- The approved-ogki-builds.xml file has far more android15-6.6 entries than
-  android16-6.12, reflecting the maturity difference
+- The `android17-6.18` branch is the newest. In Android 17 QPR2 it lists its
+  first stabilized LTS release, `6.18.21` (EOL `2027-10-01`).
+- The `approved-ogki-builds.xml` file has far more `android15-6.6` entries than
+  `android16-6.12`, reflecting the maturity difference.
 
 ### Exercise 6: Extract the Running Emulator's Kernel Config
 
@@ -3538,7 +3859,7 @@ on early-init
     exec u:r:modprobe:s0 -- /system/bin/modprobe -a -d /system/lib/modules zram.ko
 ```
 
-**Source**: `device/generic/goldfish/init/init.ranchu.rc`, lines 39-40
+**Source**: `device/generic/goldfish/init/init.ranchu.rc`, lines 40-41
 
 This shows:
 
@@ -3557,7 +3878,7 @@ on init
     write /proc/sys/vm/page-cluster 0
 ```
 
-**Source**: `device/generic/goldfish/init/init.ranchu.rc`, lines 43-44
+**Source**: `device/generic/goldfish/init/init.ranchu.rc`, lines 44-45
 
 ### Exercise 10: Examine the Emulator's Filesystem Layout
 
@@ -3589,9 +3910,36 @@ Notable observations:
 - Dynamic partitions use Android's `logical` partition system (in the super
   partition)
 
+### Exercise 11: Inspect Android 17 QPR2 eBPF Telemetry and Wattson
+
+Inspect the new kernel telemetry programs and loader flags in your AOSP checkout:
+
+```bash
+# List the five kernelstats telemetry programs and Wattson source
+ls system/bpfprogs/{cmaAllocation,compaction,directReclaim,dmabufStats,kswapdLatency,wattson,wakeupsourcesIter}.c
+
+# Inspect the AConfig flags gating the new pipelines
+cat system/bpfprogs/progs.aconfig
+
+# Check the UAPI kernel header version in Bionic
+cat bionic/libc/kernel/uapi/linux/version.h
+
+# On a running Android 17 QPR2 device (root required), list pinned BPF dirs
+adb root
+adb shell ls -la /sys/fs/bpf/ /sys/fs/bpf/wakeupsources/ 2>/dev/null
+```
+
+**What to look for:**
+
+- `progs.aconfig` declares `use_bpf_wakeup_sources`, `wattson_on_device`, and
+  `load_kernel_telemetry_bpf`.
+- `version.h` reports `LINUX_VERSION_MAJOR 7` and `LINUX_VERSION_PATCHLEVEL 1`.
+- On Linux 6.12+ devices, `/sys/fs/bpf/wakeupsources/` holds the pinned iterator
+  and ring buffer.
+
 ---
 
-## 5.10 Summary
+## 5.11 Summary
 
 The Android kernel is a carefully managed extension of the Linux kernel. Its
 additions support Android's unique requirements for IPC (Binder), memory
@@ -3615,12 +3963,15 @@ compatibility matrix). The lifecycle management system
 (`kernel-lifetimes.xml`) provides transparency about which kernels are supported
 and for how long.
 
-Android 17 advances this picture in a few concrete ways, collected in Section
-5.8. First, a new `android17-6.18` GKI branch (upstream LTS 6.18) has its own
-prebuilt and a trimmed KMI. Second, a fully fledged 16 KB page size build ships
-next to the 4 KB one. Third, the `fs_mgr`/`liblp`/`libsnapshot`/`libdm` family
-moved out of `system/core` into the new `system/fs/` tree. Fourth, the new
-`mmd` daemon takes over ZRAM setup and maintenance from `init` and `fs_mgr`.
+Android 17 (through QPR2) advances this picture in concrete ways, collected in
+Sections 5.8 and 5.9. The `android17-6.18` GKI branch graduates to LTS `6.18.21`
+and ships 105-module 4 KB and 16 KB prebuilts alongside a 6.18 Trusty module
+tree. The `fs_mgr` family moved into `system/fs/`, `mmd` owns ZRAM setup with
+DM writeback support, and ION runtime support is removed completely. Bionic UAPI
+headers update to `android-mainline-7.1`, and `kernel/tests` adds 6.18+ XFRM
+handling and `--verify_crcs` KMI checks. Finally, `bpfloader.rs` introduces the
+`/sys/fs/bpf/kernelstats/` telemetry framework, on-device Wattson power modeling,
+and the `wakeupsourcesIter.bpf` iterator.
 
 For developers working with AOSP, understanding the kernel layer is essential
 for:
@@ -3631,7 +3982,7 @@ for:
   tree changes
 - Maintaining and updating kernels for devices in the field
 
-The exercises in section 5.9 provide a starting point for hands-on kernel
+The exercises in section 5.10 provide a starting point for hands-on kernel
 exploration on the Android emulator. The emulator includes a fully functional
 GKI kernel with the same architecture as production devices.
 
@@ -3668,24 +4019,37 @@ covers Perfetto tracing, CPU scheduling, and memory tuning.
 | `kernel/configs/kernel-lifetimes.xml` | Branch support lifecycle (incl. `android17-6.18`) |
 | `kernel/configs/approved-ogki-builds.xml` | Approved OEM GKI builds |
 | `kernel/prebuilts/6.6/arm64/` | GKI 6.6 prebuilt kernel and modules |
-| `kernel/prebuilts/6.6/arm64/abi_symbollist` | KMI symbol list (38,840 symbols) |
-| `kernel/prebuilts/6.18/arm64/` | Android 17 GKI 6.18 prebuilt (4 KB), ~104 modules |
+| `kernel/prebuilts/6.6/arm64/abi_symbollist` | KMI symbol list (37,763 symbol entries; 9,270 unique) |
+| `kernel/prebuilts/6.18/arm64/` | Android 17 GKI 6.18 prebuilt (4 KB), 105 modules |
 | `kernel/prebuilts/6.18/arm64/16k/` | Android 17 GKI 6.18 prebuilt (16 KB page size) |
-| `kernel/prebuilts/6.18/arm64/kernel_version.mk` | 6.18 kernel version string |
+| `kernel/prebuilts/6.18/arm64/kernel_version.mk` | 6.18 kernel version string (`6.18.32-android17-5-...`) |
+| `kernel/prebuilts/common-modules/trusty/6.18/arm64/` | Android 17 QPR2 Trusty kernel modules for 6.18 |
 | `kernel/prebuilts/common-modules/virtual-device/` | Virtual device kernel modules |
 | `prebuilts/qemu-kernel/arm64/6.12/` | Emulator kernel prebuilts |
 | `device/generic/goldfish/` | Emulator device configuration |
 | `device/generic/goldfish/board/kernel/arm64.mk` | Emulator arm64 kernel config |
 | `device/generic/goldfish/board/BoardConfigCommon.mk` | Emulator board configuration |
 | `device/generic/goldfish/init/init.ranchu.rc` | Emulator init script |
+| `system/bpf/loader/bpfloader.rs` | Rust BPF loader (telemetry, Wattson, wakeup iterator, `cpustats`) |
+| `system/bpf/loader/wattson_lut_generator.py` | Build-time SoC power-curve LUT generator for Wattson |
+| `system/bpfprogs/wattson.c` | On-device Wattson BTF tracepoint power modeling program |
+| `system/bpfprogs/include/bpf_telemetry.h` | Shared log2 histogram helpers for `/sys/fs/bpf/kernelstats/` |
+| `system/bpfprogs/wakeupsourcesIter.c` | Linux 6.12+ wakeup-sources BPF syscall iterator |
+| `system/bpfprogs/cpustats/cpustats.c` | Per-CPU `ARRAY_OF_MAPS` + `RINGBUF` CPU stats BPF program |
+| `system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp` | `SystemSuspend` consumer for `/sys/fs/bpf/wakeupsources/` |
 | `system/memory/lmkd/` | Low Memory Killer Daemon |
 | `system/memory/lmkd/lmkd.cpp` | lmkd main logic |
 | `system/memory/lmkd/libpsi/psi.cpp` | PSI monitor interface |
+| `system/memory/libion/ion.c` | Stubbed legacy ION symbols (11 return `-1`, 2 return `0`; unsupported in Android 17) |
+| `system/memory/libdmabufheap/BufferAllocator.cpp` | DMA-BUF heap allocator (`O_RDONLY` opens, `buf_name` overloads) |
 | `system/incremental_delivery/incfs/` | Incremental FS userspace library |
-| `system/memory/mmd/` | Memory Management Daemon (ZRAM setup/maintenance, Android 17) |
+| `system/memory/mmd/` | Memory Management Daemon (ZRAM setup, DM writeback, fallback) |
 | `system/fs/fs_mgr/` | fs_mgr, liblp, libsnapshot, libdm (moved from `system/core` in Android 17) |
 | `system/fs/casefolding_remover/` | `/data/media` casefolding migration tool (Android 17) |
 | `system/core/debuggerd/` | Crash dump handler |
+| `bionic/libc/kernel/uapi/linux/version.h` | Cleaned UAPI kernel headers (`android-mainline-7.1`) |
+| `kernel/tests/net/test/xfrm_base.py` | Linux 6.18+ 32-on-64 XFRM compat skip check |
+| `kernel/tests/tools/flash_device.sh` | Mixed-build flashing with KMI `--verify_crcs` and 16 KB support |
 | `frameworks/native/libs/binder/IPCThreadState.cpp` | Binder userspace IPC |
 | `external/perfetto/src/traced/probes/ftrace/` | Perfetto kernel trace integration |
 | `build/make/target/board/BoardConfigGsiCommon.mk` | GSI board configuration |

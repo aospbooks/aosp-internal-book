@@ -1919,7 +1919,7 @@ focus and on changing volume from the background. The logic lives in
 
 ```
 Source: frameworks/base/services/core/java/com/android/server/audio/HardeningEnforcer.java
-        frameworks/base/services/core/java/com/android/server/audio/AudioService.java, line 12795
+        frameworks/base/services/core/java/com/android/server/audio/AudioService.java, line 13295
 ```
 
 `AudioService.requestAudioFocus()` calls `mHardeningEnforcer.blockFocusMethod()`
@@ -1940,7 +1940,7 @@ If AppOps denies the op, the enforcer computes an enforcement level
 block, layering several exemptions:
 
 ```java
-// HardeningEnforcer.blockFocusMethod(), frameworks/.../audio/HardeningEnforcer.java, line 425
+// HardeningEnforcer.blockFocusMethod(), frameworks/.../audio/HardeningEnforcer.java, lines 423-453
 boolean isPreCinnamonBun = targetSdk < Build.VERSION_CODES.CINNAMON_BUN;
 // ...
 } else if (isPreCinnamonBun) {
@@ -1959,8 +1959,7 @@ by `SCHEDULE_EXACT_ALARM`/`USE_EXACT_ALARM`, and callers holding
 `BLUETOOTH_CONNECT`.
 
 Two tiers of enforcement are controlled by flags in `com.android.media.audio`:
-`hardeningPartial()` / `hardeningPartialVolume()` for the partial tier and
-`hardeningStrict()` for the strict tier. A per-call override
+`hardeningPartial()` for the partial tier and `hardeningStrict()` for the strict tier. A per-call override
 (`HardeningOverride.ENABLE`/`DISABLE`, plus `AudioManager.HARDENING_THROW` which
 turns a block into an `IllegalStateException` for testing) can force the
 decision either way. Every decision is written to the `AUDIO_HARDENING_REPORTED`
@@ -2726,16 +2725,15 @@ path for AAudio's data transfer.
 ## 15.6 Audio Effects
 
 Android provides a comprehensive audio effects framework with both built-in
-effects and vendor-supplied effects. The source spans:
-
-```
-frameworks/av/media/libeffects/ (314 files)
-```
+effects and vendor-supplied effects. In Android 17 QPR2, default AIDL audio
+effect implementations live under `hardware/interfaces/audio/aidl/default/`.
+Legacy C/HIDL effect libraries, factory loaders, and test suites remain under
+`frameworks/av/media/libeffects/`.
 
 ### 15.6.1 Effects Framework Architecture
 
 ```mermaid
-graph TB
+flowchart LR
     subgraph "AudioFlinger"
         EC[EffectChain]
         EM[EffectModule]
@@ -2746,7 +2744,7 @@ graph TB
         EF[EffectsFactoryHal]
     end
 
-    subgraph "Built-in Effects (libeffects)"
+    subgraph "Default Effects (audio/aidl/default & libeffects)"
         LVM["LVM<br/>Bass/Treble/EQ/Reverb"]
         DP[DynamicsProcessing]
         HG[HapticGenerator]
@@ -2922,11 +2920,8 @@ status_t EffectBase::updatePolicyState()
 ### 15.6.5 LVM (LifeVibes Modules)
 
 LVM is the NXP "LifeVibes" audio module library. Its Music bundle provides
-four effects in one library:
-
-```
-frameworks/av/media/libeffects/lvm/
-```
+four effects in one library. Legacy wrappers stay in
+`frameworks/av/media/libeffects/lvm/wrapper/`.
 
 | Effect | Description |
 |--------|-------------|
@@ -2935,23 +2930,31 @@ frameworks/av/media/libeffects/lvm/
 | Virtualizer | Stereo widening |
 | Volume | Master volume / gain control |
 
-Reverb (PresetReverb and EnvironmentalReverb) is a separate LVM library,
-built from `frameworks/av/media/libeffects/lvm/wrapper/Reverb/` as
-`libreverbwrapper` / `libreverbaidl`, not part of the bundle.
+Reverb (`PresetReverb` and `EnvironmentalReverb`) is a separate LVM library.
+The legacy wrapper builds from `frameworks/av/media/libeffects/lvm/wrapper/Reverb/`
+as `libreverbwrapper`.
 
-The bundle's AIDL wrapper is in:
+In Android 17 QPR2, the AIDL LVM bundle and reverb implementations live under
+`hardware/interfaces/audio/aidl/default/lvmWrapper/`:
+
 ```
-frameworks/av/media/libeffects/lvm/wrapper/Aidl/
+hardware/interfaces/audio/aidl/default/lvmWrapper/
   - BundleContext.cpp
   - EffectBundleAidl.cpp
+  - reverb/
 ```
 
 ### 15.6.6 DynamicsProcessing
 
-The dynamics processing effect provides per-channel multi-band compression:
+The dynamics processing effect provides per-channel multi-band compression.
+In Android 17 QPR2, the default AIDL implementation lives under
+`hardware/interfaces/audio/aidl/default/dynamicProcessing/`. Legacy code stays
+in `frameworks/av/media/libeffects/dynamicsproc/`:
 
 ```
-frameworks/av/media/libeffects/dynamicsproc/
+hardware/interfaces/audio/aidl/default/dynamicProcessing/
+  - DynamicsProcessing.cpp
+  - DynamicsProcessingContext.cpp
   - dsp/DPBase.cpp
   - dsp/DPFrequency.cpp
 ```
@@ -2965,14 +2968,16 @@ It supports:
 
 ### 15.6.7 Haptic Generator
 
-The haptic generator converts audio signals into haptic feedback:
+The haptic generator converts audio signals into haptic feedback. Its AIDL
+implementation moved in Android 17 QPR2 to
+`hardware/interfaces/audio/aidl/default/hapticGenerator/`. Legacy code stays in
+`frameworks/av/media/libeffects/hapticgenerator/`:
 
 ```
-frameworks/av/media/libeffects/hapticgenerator/
+hardware/interfaces/audio/aidl/default/hapticGenerator/
   - Processors.cpp
   - EffectHapticGenerator.cpp
-  - aidl/HapticGeneratorContext.cpp
-  - aidl/EffectHapticGenerator.cpp
+  - HapticGeneratorContext.cpp
 ```
 
 The AudioFlinger integrates haptic generation at the thread level:
@@ -3011,12 +3016,14 @@ mMixer->setParameter(index, AudioMixer::TRACK,
 
 ### 15.6.8 Visualizer
 
-The Visualizer effect captures audio waveform and FFT data for visualization:
+The Visualizer effect captures audio waveform and FFT data for visualization.
+Its AIDL implementation moved in Android 17 QPR2 to
+`hardware/interfaces/audio/aidl/default/visualizer/`:
 
 ```
-frameworks/av/media/libeffects/visualizer/
-  - EffectVisualizer.cpp
-  - aidl/
+hardware/interfaces/audio/aidl/default/visualizer/
+  - Visualizer.cpp
+  - VisualizerContext.cpp
 ```
 
 It is one of the effects checked by AudioFlinger during effect matching:
@@ -3031,7 +3038,7 @@ It is one of the effects checked by AudioFlinger during effect matching:
 Modern Android uses AIDL for the effects HAL interface:
 
 ```
-hardware/interfaces/audio/aidl/ (326 AIDL files total)
+hardware/interfaces/audio/aidl/
 ```
 
 Key effect AIDL interfaces:
@@ -3069,14 +3076,16 @@ Effect types defined in AIDL:
 
 ### 15.6.10 Eraser Effect
 
-The Eraser effect is a newer addition to the effects library:
+The Eraser effect removes specific audio sources from a mixed stream, such as
+separating voice from music. In Android 17 QPR2, its implementation moved from
+`frameworks/av/media/libeffects/eraser/` to the default AIDL HAL tree:
 
 ```
-frameworks/av/media/libeffects/eraser/
+hardware/interfaces/audio/aidl/default/eraser/
 ```
 
-It removes specific audio sources from a mixed stream -- for example, removing
-voice from music. The AIDL interface is defined at:
+It uses LiteRT (`LiteRTInstance.cpp`) with bundled `.tflite` models for
+classification and separation. The AIDL interface is defined at:
 
 ```
 hardware/interfaces/audio/aidl/aidl_api/android.hardware.audio.effect/current/
@@ -3085,16 +3094,19 @@ hardware/interfaces/audio/aidl/aidl_api/android.hardware.audio.effect/current/
 
 ### 15.6.11 Downmix Effect
 
-The Downmix effect converts multichannel audio to stereo:
+The Downmix effect converts multichannel audio to stereo, or remixes Ambisonics
+streams across orders. Its AIDL implementation moved in Android 17 QPR2 to:
 
 ```
-frameworks/av/media/libeffects/downmix/
+hardware/interfaces/audio/aidl/default/downmix/
 ```
 
-The SpatializerThread uses it automatically when no spatializer effect
-is available. The framework uses it when multichannel content needs to play
-on stereo outputs. The downmix algorithm follows standard ITU-R BS.775
-recommendations for channel folding.
+The SpatializerThread uses it automatically when no spatializer effect is
+available. In Android 17 QPR2, `DownmixContext` (`DownmixContext.cpp:151`)
+delegates channel remixing to `android::audio_utils::channels::IChannelMix`. It
+supports positional-to-stereo downmixing and Ambisonics ACN-to-ACN up/downmixing
+(`DownmixContext.cpp:76-102`). ACN-to-stereo downmixing is not yet supported in
+`DownmixContext` and is rejected as an illegal parameter.
 
 ### 15.6.12 Effect Factory and Discovery
 
@@ -3640,8 +3652,8 @@ Android has gone through several HAL interface generations:
 | 2.0 - 7.1 | HIDL | `hardware/interfaces/audio/2.0/` through `7.1/` |
 | Current | AIDL | `hardware/interfaces/audio/aidl/` |
 
-The AIDL HAL is the current standard, with 326 AIDL files across core, effect,
-and common definitions.
+The AIDL HAL is the current standard across `core`, `effect`, and `common`
+definitions under `hardware/interfaces/audio/aidl/`.
 
 ### 15.8.2 AIDL Core Interface: IModule
 
@@ -3897,7 +3909,9 @@ hardware/interfaces/audio/aidl/default/
 
 This implementation serves as both a template for vendors and a functional
 null audio HAL for emulators and CTS testing. It implements all required
-IModule methods with sensible defaults.
+IModule methods with sensible defaults. Starting in Android 17 QPR2, this
+directory also hosts the default AIDL audio effect implementations moved from
+`frameworks/av/media/libeffects/`.
 
 ### 15.8.12 Device Connection Management
 
@@ -3931,6 +3945,42 @@ status_t AudioFlinger::setDeviceConnectedState(
 
 The `PREPARE_TO_DISCONNECT` state allows the HAL to gracefully handle device
 removal (e.g., rerouting audio before the device is gone).
+
+### 15.8.13 System/Vendor AIDL Defaults Split (Android 17 QPR2)
+
+Prior to Android 17 QPR2, both system and vendor audio modules shared `latest_*`
+Soong defaults. That shared pinning forced vendor HAL targets to advance
+whenever the framework unfroze an AIDL interface, causing diamond dependency
+conflicts on host-supported builds.
+
+In Android 17 QPR2, `system/hardware/interfaces/media/Android.bp` and
+`hardware/interfaces/audio/aidl/Android.bp` split audio AIDL defaults into two
+tracks:
+
+- **`system_*` defaults** (`system_android_media_audio_common_types_*`,
+  `system_android_hardware_audio_core_*`,
+  `system_android_hardware_audio_effect_*`) -- Used by framework and `system_ext`
+  components. They always point to the newest unfrozen AIDL interface version
+  (such as `android.hardware.audio.common-V6` and
+  `android.hardware.audio.core-V5`).
+- **`latest_*` vendor defaults** (`vendor_audio_hal_version_*` Soong config
+  module types) -- Used by vendor HAL implementations. Their target version is
+  selected per product via the `audio_hal.fcm_version` Soong config variable.
+
+When `audio_hal.fcm_version` is unset, vendor modules stay pinned to the `202604`
+Framework Compatibility Matrix (`android.hardware.audio.common-V5`,
+`android.hardware.audio.core-V4`, and `android.hardware.audio.effect-V4`).
+Setting `FCM_202704` advances vendor HAL modules to `V6`/`V5`, matching
+`compatibility_matrix.202704.xml`. That matrix accepts versions `1-5` for
+`android.hardware.audio.core` and `android.hardware.audio.effect`.
+
+Setting `audio_hal.fcm_version` to `SYSTEM` restores pre-202704 behavior so
+vendor modules track the system AIDL versions. A companion
+`host_supported_when_fcm_version_is_system_cc_defaults` rule enables
+`host_supported: true` on `vendor_available` dependencies only when `fcm_version`
+equals `SYSTEM`. To keep system-only enums out of vendor builds,
+`system/media/audio/include/system/audio-no-system-decls.h` defines
+`AUDIO_NO_SYSTEM_DECLARATIONS` when `__ANDROID_VENDOR__` is set.
 
 ---
 
@@ -4514,9 +4564,13 @@ an explicit timeout are far more drastic on expiry.
 
 `onTimeout()` signals the
 audio HAL processes to produce tombstones and emits a FATAL log with the timeout
-analysis. Then it aborts the stuck thread. If that fails, it aborts the whole
-audioserver process. The resulting crash and restart is what prevents the
-entire audio system from hanging indefinitely.
+analysis. Then it aborts the stuck thread, or aborts `audioserver` if that
+fails. `TimeCheck::TimeoutBehavior`
+(`frameworks/av/media/utils/include/mediautils/TimeCheck.h:32-42`) defines
+`DO_NOTHING`, `CRASH`, and `KILL_HAL` modes. Production defaults in
+`TimeCheck.cpp:65-79` set a `3'000 ms` timeout plus `2'000 ms` second-chance
+window (5 seconds total). Virtualized targets use relaxed defaults of `6'000 ms`
+plus `4'000 ms`.
 
 ### 15.10.9 Deadlock Detection
 
@@ -4694,9 +4748,16 @@ parcelable OpenMmapResponse {
 }
 ```
 
-On the AudioFlinger side, `openMmapStream()` parses the request and opens or
-reuses a `MmapThread`. Then it wraps that thread in an adapter and puts the
-adapter in the response:
+On the AudioFlinger side, `openMmapStream()` (`AudioFlinger.cpp:512-555`) enforces
+caller authorization via `isAudioServerOrMediaServerOrSystemServerOrRootUid()`
+(lines 531-535). It returns `PERMISSION_DENIED` to untrusted processes.
+Authorized callers such as `AAudioService` parse the request and open or reuse a
+`MmapThread`. Java `AudioTrack` PCM offload also uses this path via `AudioTrackMmap`
+(`frameworks/av/media/libaudioclient/AudioTrackMmap.cpp`). It opens an
+`AudioStreamInternalPlay` through `AAudioBinderClient` rather than calling
+`openMmapStream()` directly. AudioPolicyManager controls that selection via
+`useMmapForPcmOffload()` (`AudioPolicyManager.cpp:10356`) and the
+`persist.media.audio.prefer_mmap_pcm_offload` property.
 
 ```cpp
 // AudioFlinger.cpp, line 512-550 (abridged)
@@ -4718,7 +4779,7 @@ status_t AudioFlinger::openMmapStream(const media::OpenMmapRequest& request,
 `openMmapStreamImpl()` produces the binder object from the chosen thread:
 
 ```cpp
-// AudioFlinger.cpp, line 649
+// AudioFlinger.cpp, line 655
 interface = IAfMmapThread::createMmapStreamInterfaceAdapter(thread);
 ```
 
@@ -4971,7 +5032,210 @@ HAL manage it alongside the speaker, the wired headset, and LE Audio.
 
 ---
 
-## 15.13 Try It
+## 15.13 Ambisonics (ACN) Support Across the Audio Stack (Android 17 QPR2)
+
+Android 17 QPR2 adds end-to-end Ambisonics Channel Number (ACN) channel masks
+and order conversion across the native audio stack. For the API surface,
+`android.media.audio.ambisonics_support_api` is enabled in `cp2a` (inherited by
+`cp4a`), while `com.android.media.aaudio.ambisonics_support_api` is enabled in
+`cp4a` (and `trunk_staging`). Mixer up/downmixing is gated by
+`com.android.media.audioserver.ambisonics_updownmix` (enabled in `cp4a`).
+
+### 15.13.1 ACN Channel Masks and AAudio API
+
+In `system/media/audio/include/system/audio.h:305`,
+`AUDIO_CHANNEL_REPRESENTATION_ACN` (`0x1u`) sits alongside position and index
+representations. The low 8 bits encode channel count under SN3D normalization.
+Full-sphere order `N` (orders 0 through 14, up to 225 channels) uses `(N + 1)^2`
+channels. Horizontal mode sets bit 9 (`AUDIO_ACN_HORIZONTAL` in
+`system/media/audio/include/system/audio-hal-enums.h:247`) for `2 * N + 1`
+channels.
+
+AAudio exposes these masks at API level 38 through `AAudio_ChannelAcnMask`
+(`frameworks/av/media/libaaudio/include/aaudio/AAudio.h:936-1101`). The enum
+defines `AAUDIO_CHANNEL_ACN_ORDER_0` through `AAUDIO_CHANNEL_ACN_ORDER_14` and
+their `_HRZ` horizontal variants. Callers configure and query them with
+`AAudioStreamBuilder_setChannelAcnMask()` and `AAudioStream_getChannelAcnMask()`
+(`AAudioAudio.cpp:317, 779`). When an ACN mask is set,
+`AudioStreamBuilder.cpp:136-139` forces `mmapPolicy` to `AAUDIO_POLICY_NEVER` so
+the stream routes through AudioFlinger instead of MMAP.
+
+### 15.13.2 AmbisonicsChannelMix and Policy Routing
+
+The core remixing engine lives in `AmbisonicsChannelMix`
+(`system/media/audio_utils/ChannelMix.cpp:170-380`), returned by
+`IChannelMix::create()` whenever the output mask uses
+`AUDIO_CHANNEL_REPRESENTATION_ACN`. It maps spherical harmonic degree `l` and
+order `m` via `index_to_lm()` and `lm_to_index()` (`ChannelMix.cpp:65-91`). It
+truncates higher orders on downmix and zero-pads missing components on upmix.
+
+Upstream framework layers wire ACN masks through four points:
+
+- **AudioMixer (`frameworks/av/media/libaudioprocessing/AudioMixer.cpp:200-228`)**
+  -- When `ambisonics_updownmix()` is enabled and both masks are ACN,
+  `AudioMixer::Track` routes audio through `ChannelMixBufferProvider` in float
+  PCM. Any conversion mixing ACN with positional channels logs a warning and
+  returns `INVALID_OPERATION`.
+- **AudioFlinger (`frameworks/av/services/audioflinger/Threads.cpp:328-337`)** --
+  `IAfThreadBase::isValidPcmSinkChannelMask()` accepts supported ACN masks with
+  `1` to `FCC_LIMIT` channels when `ambisonics_updownmix()` is true.
+- **AudioPolicyManager
+  (`frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:2468-2489`)**
+  -- `selectOutput()` matches a playback stream's requested ACN `channelMask`
+  against `SwAudioOutputDescriptor` outputs. It prefers matching horizontal vs.
+  full-sphere layouts.
+- **Downmix Effect
+  (`hardware/interfaces/audio/aidl/default/downmix/DownmixContext.cpp:76-158`)**
+  -- Accepts ACN-to-ACN up/downmixing via `IChannelMix::create()`, while
+  rejecting ACN-to-stereo downmixes.
+
+#### Ambisonics (ACN) Audio Path and Flag Gating
+
+```mermaid
+flowchart LR
+    APP["App / AAudio<br/>(AAudioStreamBuilder_setChannelAcnMask)"] -->|"ambisonics_support_api"| BUILDER["AudioStreamBuilder<br/>(forces AAUDIO_POLICY_NEVER)"]
+    BUILDER -->|"Non-MMAP AudioTrack"| APM["AudioPolicyManager<br/>(matches ACN output layout)"]
+    APM --> MT["AudioFlinger MixerThread<br/>(Threads.cpp)"]
+    MT --> MIX["AudioMixer + ChannelMixBufferProvider<br/>(ambisonics_updownmix)"]
+    MIX --> ACM["AmbisonicsChannelMix<br/>(ACN-to-ACN up/downmix)"]
+    MIX -.->|"Mixed ACN / positional"| ERR["Reject: INVALID_OPERATION"]
+```
+
+---
+
+## 15.14 Offload Playback: Classic flushFromFrame and Batch Capture (Android 17 QPR2)
+
+Android 17 QPR2 extends partial frame flushing (`flushFromFrame`) to classical
+PCM offload tracks. It also adds scaffolded policy and AudioFlinger hooks for
+batch capture of offloaded playback.
+
+### 15.14.1 Classic PCM Offload flushFromFrame
+
+Earlier Android 17 builds supported `AAudioStream_flushFromFrame()` only on MMAP
+offload (`AudioStreamInternalPlay::flushFromFrame_l()`,
+`AudioStreamInternalPlay.cpp:701-752`). In QPR2, `AudioStreamTrack::flushFromFrame_l()`
+(`frameworks/av/media/libaaudio/src/legacy/AudioStreamTrack.cpp:471-560`) brings
+the same contract to classical linear-PCM offload streams
+(`AAUDIO_PERFORMANCE_MODE_POWER_SAVING_OFFLOADED`).
+
+When invoked, `AudioStreamTrack::flushFromFrame_l()` acquires `mTransferMutex`
+(calling `mAudioTrack->interrupt()` if a write is blocked) and reconciles any
+frame-count skew between AAudio and `AudioTrack`:
+
+- If the target frame sits inside the local `FixedBlockReader` buffer,
+  `FixedBlockReader::flushLastBytesInStorage()` drops those frames in-process.
+- If the target frame is already in `AudioTrack`, `AudioStreamTrack` calls
+  `mAudioTrack->flushFromFrame()` (`AudioTrack.cpp:1054-1137`).
+  `AudioTrack::flushFromFrame()` invokes `IAudioTrack::flushFromFrame()`, which
+  routes through `TrackHandle::flushFromFrame()` (`Tracks.cpp:589`) and
+  `Track::flushFromFrame()` (`Tracks.cpp:1736`) to `PlaybackThread::flushFromFrame()`
+  (`Threads.cpp:3644-3670`). `PlaybackThread::flushFromFrame()` posts
+  `CFG_EVENT_FLUSH_FROM_FRAME` to `sendConfigEvent_l()`. `processConfigEvents_l()`
+  handles that event (`Threads.cpp:962-972`) via `Track::doFlushFromFrame()`,
+  which rewinds `mRear` in `ServerProxy::flushFromFrame()`
+  (`AudioTrackShared.cpp:850-891`).
+
+Before opening a stream, `AudioStream::getFlushFromFrameSupport()`
+(`AudioStream.cpp:837-883`) queries `AudioSystem::getFlushFromFrameSupport()`,
+`AudioPolicyService::getFlushFromFrameSupport()`, and
+`AudioPolicyManager::getFlushFromFrameSupport()`
+(`AudioPolicyManager.cpp:10291-10354`). For MMAP offload
+(`AUDIO_OUTPUT_FLAG_MMAP_NOIRQ`), `AudioPolicyManager` returns `SUPPORTED`
+directly (`AudioPolicyManager.cpp:10330-10334`). For classical offload, it calls
+`mpClientInterface->getFlushFromFrameSupport()` through `AudioFlinger`,
+`DeviceHalAidl`, and `IModule.getFlushFromFrameSupport()` (`IModule.aidl:978`).
+If the HAL returns `UNSUPPORTED`, `AudioPolicyManager` falls back to framework
+emulation and returns `SUPPORTED` (`AudioPolicyManager.cpp:10348-10352`).
+
+At the HAL boundary, `StreamDescriptor.Command.flushFromFrame`
+(`StreamDescriptor.aidl:356-364`) encodes a 4-bit `FlushFromFrameAccuracy`
+(`BEST_EFFORT` or `EXACT`) and 28-bit relative frame offset. Java `AudioTrack`
+exposes the same primitive through `flushWrittenFramesFromPosition()`
+(`AudioTrack.java:3375-3386`, gated by `FLAG_PARTIAL_FLUSH_FOR_PCM_OFFLOAD`).
+
+### 15.14.2 Batch Playback Capture (capture_offloaded_audio)
+
+Batch playback capture for offloaded audio is gated by
+`com.android.media.audioserver.capture_offloaded_audio`
+(`frameworks/av/media/audio/aconfig/audioserver.aconfig:18-22`). This `READ_WRITE`
+flag is enabled in `trunk_staging` and remains off by default in `cp4a`
+shipping builds.
+
+When enabled, an audio policy mix tagged with `"BATCH_CAPTURE"` in
+`AudioMixingRule.java:140, 489` sets `AudioMix.isBatchCapture` (`AudioMix.aidl:49`).
+`AudioPolicyMixCollection::registerMix()` (`AudioPolicyMix.cpp:205`) rejects
+`mIsBatchCapture` with `BAD_VALUE` unless `capture_offloaded_audio()` is true.
+
+During routing and secondary-output attachment,
+`AudioPolicyManager::getOutputForAttrInt()` (`AudioPolicyManager.cpp:1494-1500`)
+and `updateSecondaryOutputs()` (`AudioPolicyManager.cpp:8269-8275`) permit
+`AUDIO_OUTPUT_FLAG_COMPRESS_OFFLOAD` tracks to attach secondary capture mixes.
+`AudioFlinger::updateSecondaryOutputs()` (`AudioFlinger.cpp:4308-4317`) then
+omits `AUDIO_OUTPUT_FLAG_COMPRESS_OFFLOAD` from `kIncompatiblePatchTrackFlags`
+so secondary `PatchTrack` / `PatchRecord` tees can tap offloaded PCM playback.
+
+For MMAP offloaded playback, `MmapTrack` (`Tracks.cpp:4045-4051`,
+`MmapTracks.h:71-87`) allocates an ashmem `ControlBlock`
+(`audio_mmap_track_cblk_t` holding atomic `readCounter` and `writeCounter`) when
+`isOffloaded() && com_android_media_audioserver_capture_offloaded_audio()` is
+active. AudioFlinger passes that `SharedFileRegion` back through
+`MmapThread::createTrack()` (`Threads.cpp:10884`) to `AAudioServiceStreamBase`
+(`AAudioServiceStreamBase.cpp:212-216`) and
+`AAudioServiceEndpointMMAP::updateCounterMemory()`
+(`AAudioServiceEndpointMMAP.cpp:474-481`), keeping read/write counter ownership
+in AudioFlinger.
+
+---
+
+## 15.15 CTS Audio RTS Host Rig Testing (Android 17 QPR2)
+
+Android 17 QPR2 introduces **Audio RTS** (`cts/apps/AudioRTS/`), a host-driven
+automation framework that turns manual CTS Verifier (`CtsVerifier`) audio tests
+into repeatable hardware-in-the-loop runs.
+
+### 15.15.1 Host-DUT gRPC Architecture
+
+The contract between the Python host runner and the Android DUT lives in
+`cts/apps/AudioRTS/proto/audio_rts_api.proto`, which defines two gRPC services:
+
+- **`TestSyncService` (`audio_rts_api.proto:14-32`)** -- Hosted on the test
+  runner (`services/test_sync_servicer.py`). The DUT registers discovered tests
+  and `RigCapability` flags via `RegisterRtsTests()`, signals `StartTest()` /
+  `EndTest()`, and pulls `RtsTestResult` payloads via `PullTestResults()`.
+- **`RigControlService` (`audio_rts_api.proto:36-50`)** -- Implemented by
+  `RigControlServicer` (`services/rig_control_servicer.py`). The DUT calls
+  `SetPeripheralConnection()`, `ResetRig()`, `PlaySound()`, and `StopSound()`
+  to toggle physical switches (`RIG_CAPABILITY_USB_LOOPBACK`,
+  `RIG_CAPABILITY_HDMI`, `RIG_CAPABILITY_USB_HEADSET`, `RIG_CAPABILITY_USB_AUX`)
+  and acoustic stimuli (`SoundType`).
+
+On the host, `cts/apps/AudioRTS/runners/run_audio_rts.py` groups devices by
+build fingerprint and CTS-V version (`EquivalenceGroup`) and reads
+`config/rig_capabilities_matrix.yaml`. It drives physical relays through
+`RigDriverBase` (`rig/rig_driver_base.py`) and `TeensyRigDriver`
+(`rig/teensy_rig_driver.py` over Teensy 4.1 UART). On the DUT,
+`RtsExecutionService`
+(`cts/apps/CtsVerifier/src/com/android/cts/verifier/audio/rts/services/RtsExecutionService.java`)
+schedules tests sequentially and wraps `RigControlService` calls in
+`RtsRigController` (`executeWithRetry()` at
+`cts/apps/CtsVerifier/src/com/android/cts/verifier/audio/rts/base/RtsRigController.java:126-189`)
+with exponential backoff.
+
+#### CTS Audio RTS Host-Rig Architecture
+
+```mermaid
+flowchart LR
+    RUNNER["Host Runner<br/>(run_audio_rts.py)"] -->|"dispatches by EquivalenceGroup"| SYNC["TestSyncService<br/>(gRPC on host)"]
+    EXEC["DUT RtsExecutionService<br/>(CtsVerifier)"] <-->|"RegisterRtsTests / StartTest / EndTest"| SYNC
+    EXEC --> CTRL["DUT RtsRigController<br/>(retry + backoff)"]
+    CTRL -->|"SetPeripheralConnection / PlaySound"| RIGSVC["RigControlServicer<br/>(gRPC on host)"]
+    RIGSVC --> DRV["TeensyRigDriver<br/>(UART to Teensy 4.1 relays)"]
+    DRV -->|"USB / HDMI / acoustic rig"| EXEC
+```
+
+---
+
+## 15.16 Try It
 
 ### Exercise 1: Dump the Audio System State
 
@@ -5461,6 +5725,10 @@ with their locations and sizes:
 | Spatializer.java | `frameworks/base/media/java/android/media/Spatializer.java` |
 | SpatializerHelper.java | `frameworks/base/services/core/java/com/android/server/audio/SpatializerHelper.java` |
 | IModule.aidl | `hardware/interfaces/audio/aidl/android/hardware/audio/core/IModule.aidl` |
+| ChannelMix.cpp | `system/media/audio_utils/ChannelMix.cpp` |
+| AudioTrackMmap.cpp | `frameworks/av/media/libaudioclient/AudioTrackMmap.cpp` |
+| DownmixContext.cpp | `hardware/interfaces/audio/aidl/default/downmix/DownmixContext.cpp` |
+| audio_rts_api.proto | `cts/apps/AudioRTS/proto/audio_rts_api.proto` |
 
 ### Key Concepts Glossary
 
@@ -5528,7 +5796,7 @@ frameworks/av/media/libmedia/  -- Media framework utilities
 
 **Audio HAL implementations:**
 ```
-hardware/interfaces/audio/aidl/default/  -- Reference AIDL HAL
+hardware/interfaces/audio/aidl/default/  -- Reference AIDL HAL and default AIDL effects
 hardware/interfaces/audio/common/        -- Common HAL types
 hardware/interfaces/audio/effect/        -- Effect HAL types
 ```
@@ -5538,14 +5806,18 @@ hardware/interfaces/audio/effect/        -- Effect HAL types
 frameworks/av/services/audioflinger/TEST_MAPPING
 frameworks/av/media/libaaudio/tests/
 cts/tests/tests/media/audio/
+cts/apps/AudioRTS/
 ```
 
 The audio system continues to evolve with each Android release. Recent
-additions include AIDL Audio HAL migration and MMAP PCM offload support. They
-also include the move of MMAP stream control onto the stable AIDL `IMmapStream`
-interface in Android 17 (Section 15.11). Other additions are improved spatial
-audio with multiple head tracker support and sound dose monitoring for hearing
-protection compliance. The Eraser effect for audio source separation is also new.
+additions include AIDL Audio HAL migration, the system/vendor AIDL defaults
+split (`audio_hal.fcm_version`), and MMAP PCM offload support. Android 17 moves
+MMAP stream control onto the stable AIDL `IMmapStream` interface (Section
+15.11). Android 17 QPR2 adds Ambisonics ACN channel masks (Section 15.13) and classic PCM
+offload `flushFromFrame` (Section 15.14). It also introduces CTS Audio RTS rig
+testing (Section 15.15). Other additions are improved spatial audio with
+multiple head tracker support, sound dose monitoring, and the Eraser effect
+under `hardware/interfaces/audio/aidl/default/eraser/`.
 
 The core architecture, however, remains remarkably stable. The AudioFlinger mixing
 loop, the shared memory data path, and the policy/mechanism separation have

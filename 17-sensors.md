@@ -421,6 +421,8 @@ rejected.  A separate `MicrophonePrivacyPolicy` handles the microphone
 toggle, which rate-caps motion sensors to 200 Hz (5 ms period) to prevent
 acoustic side-channel attacks.
 
+#### Sensor Privacy and UID Policy Flow
+
 ```mermaid
 flowchart LR
     A[Sensor Event] --> B{"Sensor Privacy<br/>enabled?"}
@@ -808,6 +810,8 @@ It implements an **Extended Kalman Filter (EKF)** with:
   the next orientation.
 - **Correction step** (`handleAcc`, `handleMag`): Uses accelerometer and
   magnetometer measurements to correct drift.
+
+#### Extended Kalman Filter Predict and Update Loop
 
 ```mermaid
 flowchart LR
@@ -1204,6 +1208,8 @@ When events arrive, the Looper wakes the thread and delivers them.
 
 Batching allows sensors to buffer events in hardware and deliver them
 in bursts, dramatically reducing power consumption:
+
+#### Event Batching vs. Unbatched Delivery
 
 ```mermaid
 flowchart LR
@@ -2071,13 +2077,10 @@ library.  The proxy handles:
 
 ## 17.15 Android 17 Sensor Changes
 
-Android 17 adds two notable changes to the architecture described above.
-The first is a `SensorService`-side mechanism that stops streaming events to
-*frozen* processes.  The second is a Context Hub Runtime Environment (CHRE)
-**data-flow** facility.  It lets nanoapps push high-throughput streams through
-shared memory rather than discrete event messages.  Feature flags gate both
-changes, so the legacy paths described in the earlier sections remain the
-fallback.
+Android 17 and its QPR2 update (`android17-qpr2-release`, SDK `37.2`) expand both `SensorService` and the Context Hub Runtime Environment (CHRE).
+In `SensorService`, the frozen-client suspension path graduates to always-on, alongside math optimizations in `Fusion`, `GravitySensor`, and `LimitedAxesImuSensor`.
+In CHRE, API v1.13 adds asynchronous sensor configuration, while Data Flows gain `DataFlowAllocator`, region invalidation, and HAL debug dumps.
+QPR2 also introduces `MessageProxy`, `WakeupStatsManager`, the `IMotionContext` HAL service, ML-DSA-44 nanoapp verification, and `contexthub_cli` plugins.
 
 ### 17.15.1 Suspending Events for Frozen Clients
 
@@ -2088,20 +2091,21 @@ frozen app cannot drain its sensor socket.  So before Android 17,
 This wasted buffer memory.  For wake-up sensors, it also held the service wake
 lock while the service waited for an acknowledgement that never comes.
 
-Android 17 adds an explicit frozen-state path, guarded by the
-`suspend_sensor_event_delivery_on_frozen_pid` flag:
+Android 17 added an explicit frozen-state path behind
+`suspend_sensor_event_delivery_on_frozen_pid`.  Android 17 QPR2 removes that
+flag, making frozen-client suspension unconditional:
 
 ```
-Source: frameworks/base/core/java/android/hardware/flags/sensor_service.aconfig
-        frameworks/native/services/sensorservice/SensorService.cpp (line ~1956)
+Source: frameworks/native/services/sensorservice/SensorService.cpp (line ~1943)
         frameworks/native/services/sensorservice/SensorService.h (line ~348)
 ```
 
-When the flag is enabled, each `SystemSensorManager` registers a lightweight
-listener binder with the service when it is first constructed:
+Each `SystemSensorManager` holds a static process-wide
+`ISensorClientListener` binder and registers it unconditionally during
+construction:
 
 ```
-Source: frameworks/base/core/java/android/hardware/SystemSensorManager.java (line ~153)
+Source: frameworks/base/core/java/android/hardware/SystemSensorManager.java (lines 152-155, 176)
         frameworks/native/libs/sensor/include/android/hardware/sensor/ISensorClientListener.aidl
 ```
 
@@ -2123,23 +2127,32 @@ The Java side wires it up through `nativeRegisterClientListener()`, which calls
 `SensorService::registerClientListener()`:
 
 ```
-Source: frameworks/base/core/jni/android_hardware_SensorManager.cpp (nativeRegisterClientListener)
-        frameworks/native/libs/sensor/include/sensor/ISensorServer.h (line ~62)
-        frameworks/native/services/sensorservice/SensorService.cpp (line ~1978)
+Source: frameworks/base/core/jni/android_hardware_SensorManager.cpp (line 565)
+        frameworks/native/libs/sensor/include/sensor/ISensorServer.h (line 62)
+        frameworks/native/services/sensorservice/SensorService.cpp (line 1959)
 ```
 
-For each registered listener, `SensorService` creates a `ClientStateRecipient`
-that is both an `IBinder::DeathRecipient` and an
-`IBinder::FrozenStateChangeCallback`, then attaches it with `linkToDeath()` and
-`addFrozenStateChangeCallback()`:
+For each unique client binder, `SensorService` creates a `ClientStateRecipient`
+that implements `IBinder::DeathRecipient` and
+`IBinder::FrozenStateChangeCallback`.  It keys `mBinderStateRecipients` by
+`sp<IBinder>` to deduplicate registrations and avoid weak-reference leaks.  It
+also attaches `addFrozenStateChangeCallback()` before `linkToDeath()` to
+prevent death-callback races:
 
 ```cpp
-// SensorService.cpp registerClientListener(), line ~1998
-sp<ClientStateRecipient> recipient = new ClientStateRecipient(this, listener, pid, uid);
-sp<IBinder> binder = IInterface::asBinder(listener);
-binder->linkToDeath(recipient);
-binder->addFrozenStateChangeCallback(recipient);
-mBinderStateRecipients[listener] = recipient;
+// SensorService.cpp registerClientListener(), lines 1973-2002
+sp<ClientStateRecipient> recipient;
+{
+    Mutex::Autolock _l(mBinderStateRecipientsLock);
+    if (mBinderStateRecipients.contains(binder)) {
+        return ALREADY_EXISTS;
+    }
+    recipient = new ClientStateRecipient(this, listener, pid, uid);
+    mBinderStateRecipients[binder] = recipient;
+}
+status_t frozenErr = binder->addFrozenStateChangeCallback(recipient);
+// ... abort and unregister if frozenErr != OK ...
+status_t err = binder->linkToDeath(recipient);
 ```
 
 When the client's frozen state changes, binder invokes
@@ -2150,8 +2163,8 @@ recipient forwards the change to the service's `Looper` via a
 `FrozenStateChangeHandler`:
 
 ```
-Source: frameworks/native/services/sensorservice/SensorService.cpp (line ~1934)
-        frameworks/native/services/sensorservice/SensorService.h (FrozenStateChangeHandler, line ~366)
+Source: frameworks/native/services/sensorservice/SensorService.cpp (line 1924)
+        frameworks/native/services/sensorservice/SensorService.h (FrozenStateChangeHandler, line 366)
 ```
 
 The handler runs `onClientFrozenStateChange()`, which walks the active
@@ -2159,7 +2172,7 @@ connections and toggles the frozen flag on every `SensorEventConnection` that
 belongs to the affected PID:
 
 ```cpp
-// SensorService.cpp onClientFrozenStateChange(), line ~1956
+// SensorService.cpp onClientFrozenStateChange(), lines 1943-1953
 SensorDevice& dev(SensorDevice::getInstance());
 ConnectionSafeAutolock connLock = mConnectionHolder.lock(mLock);
 for (const sp<SensorEventConnection>& conn : connLock.getActiveConnections()) {
@@ -2174,7 +2187,7 @@ layer can stop delivering events to that connection's identity while it is
 frozen, and resume when it thaws:
 
 ```
-Source: frameworks/native/services/sensorservice/SensorDevice.h (line ~108)
+Source: frameworks/native/services/sensorservice/SensorDevice.h (line 108)
 ```
 
 ```mermaid
@@ -2201,10 +2214,19 @@ sequenceDiagram
 
 If the client dies while registered, `binderDied()` (and `onClientDied()`)
 calls `unregisterClientListener()`, which removes the recipient and detaches the
-death and frozen-state callbacks.  Every entry point in this path is a no-op
-when the flag is off.  The functions return `INVALID_OPERATION` /
-`UNKNOWN_TRANSACTION`.  So devices that have not flipped the flag keep the
-pre-17 behavior.
+death and frozen-state callbacks.  Because QPR2 removed
+`suspend_sensor_event_delivery_on_frozen_pid`, this lifecycle tracking is now
+always active.
+
+In the same QPR2 cycle, `sensor_service.aconfig` retains only `update_wmm_2025`
+for updating `GeomagneticField` to World Magnetic Model 2025 coefficients.
+`SensorService` also removes `dynamic_sensor_hal_reconnect_handling` and optimizes
+`Fusion::predict`, `GravitySensor::process`, and `LimitedAxesImuSensor` IMU data
+size caching.
+
+```
+Source: frameworks/base/core/java/android/hardware/flags/sensor_service.aconfig
+```
 
 ### 17.15.2 CHRE Data Flows: High-Throughput Streaming Between Endpoints
 
@@ -2322,12 +2344,217 @@ record carries the waking and non-waking file descriptors used to notify the
 affected endpoints.
 
 CHRE's `DataFlowManager` (built only when `CHRE_DATA_FLOW_SUPPORT_ENABLED` is
-defined) owns this state on the coprocessor.  It allocates blocks on demand,
-builds consumer policies, and routes alerts through the message router.  Data
-flows are the foundation for streaming sensor batches to nanoapps and to the
-host.  They need far fewer wake-ups and copies than the per-message path.  They
-sit alongside -- not in place of -- the `ISensors` FMQ path that `SensorService`
-uses for the standard application sensor API.
+defined) owns this state on the coprocessor.  Framework-side data-flow APIs
+remain gated by `android.chre.flags.fmcq_api`, while QPR2 removed
+`fmcq_share_data_flow_message_fix`.  Data flows sit alongside -- not in place
+of -- the `ISensors` FMQ path that `SensorService` uses for standard app
+sensors.
+
+Android 17 QPR2 hardens data-flow memory management and diagnostics across
+four components:
+
+- **`DataFlowAllocator`**: Routes allocations under `kMetadataSlotSize` (80 bytes)
+  to contiguous 1 KB (`kMetadataBlockSize`) `InlineNonIntrusivePool` slabs.
+  Larger data blocks go directly to a `BitmapBuddyAllocator` (256 bytes to
+  4 MB).  Its static `calculateConfig()` evaluates block counts up to
+  `kMaxBlocksPerDataFlow` (64) using the weighted cost `0.8f * wMin + 0.2f * wMax`
+  to minimize fragmentation.
+- **`PoolRegion`**: Wraps a shared `Region` with a `pw::allocator::Pool`
+  dedicated to fixed-size consumer (`DataFlowSinkMetadata`) descriptors.
+- **`SharedDataRegionManager` invalidation**: `handleRegionInvalidated()` extracts
+  the region's allocator or pool from `mRegions`.  It then defers
+  `SystemCallbackType::SharedDataRegionInvalidated` so `DataFlowManager` cleans
+  up active flows on host reset before destroying the allocator.
+- **HAL and core debug dumpsys**: `ContextHubV4Impl::dump()` calls HAL
+  `DataFlowManager::dump()`, which maps shared regions to print flow metadata,
+  source indices, and sinks.  CHRE core complements this output via
+  `DataFlowManager::logStateToBuffer()`.
+
+```
+Source: system/chre/chre_flags.aconfig (fmcq_api, lines 69-74)
+        system/chre/data_flow/include/data_flow/data_flow_allocator.h (lines 66-218)
+        system/chre/data_flow/data_flow_allocator.cc (lines 142-280)
+        system/chre/data_flow/include/data_flow/queue_defs.h (PoolRegion, lines 125-127)
+        system/chre/core/shared_data_region_manager.cc (lines 223-259)
+        system/chre/host/hal_generic/common/context_hub_v4_impl.cc (lines 778-782)
+        system/chre/host/hal_generic/common/data_flow_manager.cc (lines 1036-1104)
+        system/chre/core/data_flow_manager.cc (line 2200)
+```
+
+### 17.15.3 CHRE API v1.13 and Asynchronous Sensor Configuration
+
+Android 17 QPR2 archives CHRE API v1.12 and advances `CHRE_API_VERSION` to
+`CHRE_API_VERSION_1_13` (`0x010d0000`).  The header marks v1.13 as a preview
+release subject to change before finalization.
+
+```
+Source: system/chre/chre_api/include/chre_api/chre/version.h (lines 194-220)
+```
+
+The headline v1.13 sensor addition is asynchronous sensor configuration.
+Nanoapps previously called synchronous `chreSensorConfigure()`, which could
+stall the nanoapp event loop when a PAL or sensor driver needed bus I/O.  CHRE
+v1.13 adds `chreSensorConfigureAsync()`, inline helpers
+`chreSensorConfigureModeOnlyAsync()` and
+`chreSensorConfigureWithBatchIntervalAsync()`, and capability discovery via
+`chreSensorGetCapabilities()`:
+
+```
+Source: system/chre/chre_api/include/chre_api/chre/sensor.h (lines 422-507, 783-799, 1239-1301)
+        system/chre/core/include/chre/core/sensor_request_manager.h (lines 368-371)
+        system/chre/core/sensor_request_manager.cc (lines 1004-1068)
+        system/chre/variant/include/chre/variant/config.h (lines 133-135)
+```
+
+When `chreSensorGetCapabilities()` includes
+`CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC` (`1 << 0`),
+`SensorRequestManager::configureSensorAsync()` runs the request
+asynchronously.  It posts `CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE` with a
+`chreSensorConfigureCompleteEvent` (`sensorHandle`, `cookie`, `errorCode`)
+within `CHRE_SENSOR_CONFIGURE_COMPLETE_TIMEOUT_NS` (5 seconds).  By default,
+native async configuration is disabled (`CHRE_ASYNC_SENSOR_CONFIG_ENABLED = 0`
+in `config.h:133-135`).  In AOSP, only
+`variant/googletest/include/chre/target_variant/config.h:29` enables it.
+
+When `CHRE_ASYNC_SENSOR_CONFIG_ENABLED` is `0`,
+`SensorRequestManager::getCapabilities()` masks out
+`CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC` (`sensor_request_manager.cc:1004-1011`),
+and `configureSensorAsync()` returns `false` (lines 1060-1068).  On those
+builds and older platforms, `nanoapp_support_lib_dso.cc:642-662` falls back to
+synchronous `chreSensorConfigure()`.  It then posts a synthetic completion
+event so v1.13 nanoapps see uniform async behavior.
+
+### 17.15.4 `MessageProxy`, `WakeupStatsManager`, and CHPP Updates
+
+QPR2 adds `MessageProxy` (`system/chre/util/include/chre/util/message_proxy.h:79-191`)
+and `MessageProxyTransport` (`message_proxy_transport.h:37-195`) to bridge a
+local `MessageRouter` to remote message hubs.  Inbound bytes are decoded via
+`MessageProxyTransport::deserializeAndInject()`
+(`message_proxy_transport.cc:136-195`) using packed little-endian
+`DeviceMessageHeader` frames.  `deserializeAndInject()` switches on
+`MessageProxyTransport::Opcode` (`Data = 1` through `SessionClosed = 5`;
+`message_proxy_transport.h:153-159`).  The file-level `chre::Opcode` enum (`0`
+through `7`; lines 37-46) is unused in `message_proxy_transport.cc`, so opcodes
+`0`, `6`, and `7` log an unknown opcode.
+
+On the outbound path, `MessageProxy::Hub` (`message_proxy.cc:401-459`)
+delegates hub, endpoint, session, and data-flow callbacks to pure-virtual
+`MessageProxyTransport` methods.  `MessageProxyTransport` itself only provides
+wire serializers for `Data`, `RegisterHub`, and `Session*` opcodes (`1`
+through `5`; `message_proxy_transport.h:161-183`).  During
+`onTransportReady()` (`system/chre/util/message_proxy.cc:644-657`), a
+`PeerRole::Primary` proxy proactively announces local hubs, while a
+`PeerRole::Secondary` proxy waits for remote discovery.
+
+To improve power attribution, `WakeupStatsManager` separates host wakeups
+caused by nanoapp messages from framework telemetry wakeups:
+
+```
+Source: system/chre/core/include/chre/core/wakeup_stats_manager.h (lines 31-136)
+        system/chre/core/include/chre/core/wakeup_reason.h (lines 34-50)
+        system/chre/core/wakeup_stats_manager.cc (lines 29-145)
+        system/chre/platform/shared/chre_api_msg.cc (lines 219-244)
+        system/chre/core/telemetry_manager.cc (lines 67-73)
+```
+
+An atomic `mHostWakeupBlamed` latch prevents double-counting within a suspend
+cycle.  When the AP is asleep, `chreMsgSend()` blames the sending nanoapp with
+`WakeupReason::NANOAPP_MESSAGE`, while `sendMetricToHost()` blames
+`FrameworkWakeupReason::METRIC_LOG`.  `WakeupStatsManager` stores boot totals
+(`mWakeupCountSinceBoot`) and a five-bucket (`kNumBuckets = 5`) rolling
+histogram (`mBuckets`) for `FrameworkWakeupReason` wakeups.  By contrast,
+`NANOAPP_MESSAGE` wakeups are recorded on the sending `Nanoapp` via
+`nanoapp->blameHostWakeup(reason)` (`wakeup_stats_manager.cc:33-45`).
+
+In the Context Hub Peripheral Protocol (CHPP), platforms can now disable and
+re-enable transport links dynamically:
+
+- **Dynamic transport control**: `chppTransportDisable()` purges pending TX/RX
+  queues and closes outstanding requests with `CHPP_APP_ERROR_DISABLED`, while
+  `chppTransportEnable()` reinitializes the link and triggers re-discovery
+  (`system/chre/chpp/include/chpp/transport.h:520-530`, `transport.c:1715-1719`).
+  `ChppTransportConfig::startDisabled` (`transport.h:447-453`) skips link
+  initialization at boot until enabled.
+- **Message service publishing**: `chppMsgClientPublishService()`
+  (`system/chre/chpp/clients/message.cc:456`) and
+  `chppMsgServicePublishService()` (`system/chre/chpp/services/message.cc:530`)
+  relay endpoint service advertisements over CHPP, while
+  `chreMsgPublishServices()` enforces invocation inside `nanoappStart`
+  (`system/chre/platform/shared/chre_api_msg.cc:138-140`).
+
+### 17.15.5 Motion Context HAL (`IMotionContext` and `MotionContextService`)
+
+Android 17 QPR2 introduces the `android.hardware.motioncontext` AIDL HAL
+(`IMotionContext`, `IMotionContextClient`, and `IMotionContextCallback`) to
+offload motion-state detection and `dwellTimeMs` filtering from the AP to CHRE.
+
+```
+Source: hardware/interfaces/motioncontext/aidl/android/hardware/motioncontext/IMotionContext.aidl
+        hardware/interfaces/motioncontext/aidl/default/MotionContext.cpp
+        system/chre/host/motioncontext/aidl_service/Android.bp (lines 29-63)
+        system/chre/host/motioncontext/aidl_service/MotionContextService.h (lines 59-135)
+        system/chre/host/motioncontext/aidl_service/MotionContextChreClient.h (lines 36-98)
+        system/chre/host/motioncontext/aidl_service/MotionContextChreClientImpl.h (lines 69-138)
+        frameworks/base/apex/jobscheduler/service/java/com/android/server/MotionContextManager.java (lines 49-140)
+```
+
+In AOSP, these components are currently library and scaffold pieces rather than
+a wired-up production service.  `MotionContextService` implements
+`BnMotionContext` and injects a `MotionContextChreClient` interface so it can
+run standalone or in-process.  Each `registerClient()` call returns a
+`ClientHandler` proxy tracked under `mServiceMutex` with binder death cleanup.
+
+`MotionContextChreClientImpl` is packaged in the `motioncontext_chre_client`
+`cc_library` (`Android.bp:29-63`), with no standalone daemon binary in
+`system/chre`.  It uses `HalClient` to register the
+`android.hardware.motioncontext-service.generic` host endpoint and open a
+session to the Unimoc nanoapp (`com.google.android.motioncontext`).
+Meanwhile, `hardware/interfaces/motioncontext/aidl/default/` provides only a
+stub simulator.  In system server, `MotionContextManager`
+(`MotionContextManager.java:49`) is a package-private class with no production
+callers yet.  Its implementation binds to `IMotionContext`, acknowledges
+sequence numbers, and checks `dwellTimeMs`.
+
+#### Motion Context HAL Architecture over CHRE
+
+```mermaid
+flowchart LR
+    FW["MotionContextManager<br/>(system_server)"] -->|"IMotionContext AIDL"| MCS["MotionContextService<br/>(ClientHandler sessions)"]
+    MCS -->|"MotionContextChreClient"| MCC["MotionContextChreClientImpl<br/>(HalClient)"]
+    MCC -->|"IEndpointCommunication"| HAL["Context Hub HAL"]
+    HAL -->|"com.google.android.motioncontext"| UNI["Unimoc Nanoapp<br/>(CHRE)"]
+```
+
+### 17.15.6 Nanoapp Security, `contexthub_cli` Plugins, and Platform Variants
+
+QPR2 adds post-quantum signature support, ELF loader hardening, CLI plugins, and
+new build targets in `system/chre`:
+
+- **ML-DSA-44 nanoapp verification**: `mldsa44_verify()` wraps BoringSSL's
+  `MLDSA44_parse_public_key()` and `MLDSA44_verify()` for 1,312-byte keys and
+  2,420-byte signatures (`system/chre/platform/shared/include/chre/platform/shared/boringssl/mldsa.h:50-52`,
+  `boringssl/mldsa.cc:70-95`).  `verifyCoseSignatures()` in
+  `system/chre/platform/shared/authentication.cc:542-597` verifies COSE
+  algorithm `-48` (ML-DSA-44) alongside `-7` (ECDSA P-256) in V2 COSE headers.
+- **Nanoapp loader hardening**: `NanoappLoader::MemoryMapping::construct()`
+  enforces `PT_LOAD` overflow, underflow, `memsz`, and `filesz` bounds checks and
+  stores segments in a fixed-size `FixedSizeVector<LoadableSegment, kMaxLoadableSegments> mSegments`
+  (`system/chre/platform/shared/nanoapp_loader.cc:343-404`,
+  `nanoapp_loader.h:282`).
+- **`contexthub_cli` and `.so` plugins**: `chre_aidl_hal_client` is renamed to
+  `contexthub_cli` (`system/chre/host/tools/contexthub_cli/README.md`).
+  `PluginManager` (`plugin_manager.h:34-81`, `plugin_manager.cc:34`) scans
+  `/vendor/lib64/contexthub_cli_plugins/` and routes `IEndpointPlugin`
+  commands through `PluginContext` (`plugin_context.h:36-70`) over legacy or
+  session-based HAL channels.  A new `libnearby_plugin` (`plugins/nearby/README.md`)
+  drives Nearby Presence and tracker BLE scans.
+- **Tinysys BLE socket split and variants**: `initBleSocketManager()` now has a
+  parameterless Tinysys header (`system/chre/platform/tinysys/include/init_ble_socket.h:25`,
+  `platform/tinysys/init.cc:339`) separate from the shared Pigweed
+  `ProxyHost`/`RfcommManager` signature (`platform/shared/include/chre/platform/shared/init_ble_socket.h:31`).
+  New variants `aosp_armv81m_xring.mk` (WASI/WAMR AOT under `platform/xring/`)
+  and `aosp_cm52_chsys.mk` (Cortex-M52 CHSYS targeting v1.12+) also land in
+  `system/chre/build/variant/`.
 
 ---
 
@@ -2516,6 +2743,10 @@ Here is a roadmap for further reading in the AOSP source tree:
 | Java SensorManager | `frameworks/base/core/java/android/hardware/SensorManager.java` |
 | SystemSensorManager | `frameworks/base/core/java/android/hardware/SystemSensorManager.java` |
 | Sensor JNI | `frameworks/base/core/jni/android_hardware_SensorManager.cpp` |
+| CHRE API & Data Flows | `system/chre/chre_api/include/chre_api/chre/`, `system/chre/data_flow/` |
+| CHRE Core & Wakeups | `system/chre/core/wakeup_stats_manager.cc`, `system/chre/util/include/chre/util/message_proxy.h` |
+| Motion Context HAL | `hardware/interfaces/motioncontext/`, `system/chre/host/motioncontext/aidl_service/` |
+| Context Hub CLI | `system/chre/host/tools/contexthub_cli/` |
 | CTS tests | `cts/tests/sensor/src/android/hardware/cts/` |
 | VTS tests | `hardware/interfaces/sensors/aidl/vts/` |
 
@@ -2554,12 +2785,16 @@ correctness and efficiency:
 6. **Head tracking** (`HEAD_TRACKER`) enables spatial audio in headphones
    via Bluetooth dynamic sensors, feeding the audio Spatializer.
 
-7. **Android 17** adds a frozen-client path so `SensorService` stops
-   streaming events to processes the framework has frozen.  These
-   processes are registered via the empty `ISensorClientListener` binder and
-   binder frozen-state callbacks.  It also introduces CHRE **data flows** -- a shared-memory
-   streaming primitive.  It moves high-throughput sensor data between nanoapps
-   and the host with minimal copies and per-sink wake-up policies.
+7. **Android 17** makes the `SensorService` frozen-client path always active in
+   QPR2 (`suspend_sensor_event_delivery_on_frozen_pid` removed) via
+   `ISensorClientListener` and binder frozen-state callbacks.  It also
+   introduces CHRE **data flows** for shared-memory streaming between nanoapps
+   and the host.
+
+8. **Android 17 QPR2** adds CHRE API v1.13 (`chreSensorConfigureAsync`),
+   `DataFlowAllocator`, `MessageProxy`, `WakeupStatsManager`, the
+   `IMotionContext` HAL over CHRE, ML-DSA-44 verification, and `contexthub_cli`
+   plugins.
 
 The key design principle throughout is that sensor data flows through a
 single, well-audited path.  The path goes from hardware through the HAL,

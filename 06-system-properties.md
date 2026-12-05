@@ -1211,10 +1211,8 @@ if (!CheckMacPerms(name, target_context, source_context.c_str(), cr)) {
     // Info about contexts are available also in the selinux denials in the kernel message,
     // but they may be suppressed by the ratelimiter, in which case this log from init can be
     // helpful.
-    *error = StringPrintf(
-            "SELinux permission check failed "
-            "(source_context=%s, target_context=%s)",
-            source_context.c_str(), target_context ?: "(null)");
+    *error = StrCat("SELinux permission check failed (source_context=", source_context,
+                    ", target_context=", target_context ?: "(null)", ")");
     return PROP_ERROR_PERMISSION_DENIED;
 }
 ```
@@ -1294,8 +1292,8 @@ uint32_t CheckPermissions(const std::string& name, const std::string& value,
 
     if (StartsWith(name, "ctl.")) {
         if (!CheckControlPropertyPerms(name, value, source_context, cr)) {
-            *error = StringPrintf("Invalid permissions to perform '%s' on '%s'",
-                                  name.c_str() + 4, value.c_str());
+            *error = StrCat("Invalid permissions to perform '", name.substr(4),
+                            "' on '", value, "'");
             return PROP_ERROR_HANDLE_CONTROL_MESSAGE;
         }
         return PROP_SUCCESS;
@@ -1306,16 +1304,14 @@ uint32_t CheckPermissions(const std::string& name, const std::string& value,
     property_info_area->GetPropertyInfo(name.c_str(), &target_context, &type);
 
     if (!CheckMacPerms(name, target_context, source_context.c_str(), cr)) {
-        *error = StringPrintf("SELinux permission check failed "
-                              "(source_context=%s, target_context=%s)",
-                              source_context.c_str(), target_context ?: "(null)");
+        *error = StrCat("SELinux permission check failed (source_context=", source_context,
+                        ", target_context=", target_context ?: "(null)", ")");
         return PROP_ERROR_PERMISSION_DENIED;
     }
 
     if (!CheckType(type, value)) {
-        *error = StringPrintf(
-            "Property type check failed, value doesn't match expected type '%s'",
-            (type ?: "(null)"));
+        *error = StrCat("Property type check failed, value doesn't match expected type '",
+                        type ?: "(null)", "'");
         return PROP_ERROR_INVALID_VALUE;
     }
 
@@ -1550,12 +1546,17 @@ static void ExportKernelBootProps() {
         const char* dst_prop;
         const char* default_value;
     } prop_map[] = {
-        { "ro.boot.serialno",   "ro.serialno",   UNSET,     },
-        { "ro.boot.mode",       "ro.bootmode",   "unknown", },
-        { "ro.boot.baseband",   "ro.baseband",   "unknown", },
-        { "ro.boot.bootloader", "ro.bootloader", "unknown", },
-        { "ro.boot.hardware",   "ro.hardware",   "unknown", },
-        { "ro.boot.revision",   "ro.revision",   "0",       },
+        { "ro.boot.serialno",      "ro.serialno",      UNSET,     },
+        { "ro.boot.mode",          "ro.bootmode",      "unknown", },
+        { "ro.boot.baseband",      "ro.baseband",      "unknown", },
+        { "ro.boot.bootloader",    "ro.bootloader",    "unknown", },
+        { "ro.boot.hardware",      "ro.hardware",      "unknown", },
+        { "ro.boot.revision",      "ro.revision",      "0",       },
+        { "ro.boot.product.model", "ro.product.model", UNSET,     },
+        { "ro.boot.product.name",  "ro.product.name",  UNSET,     },
+#ifdef OVERRIDE_FORCE_NORMAL_BOOT
+        { "ro.boot.force_normal_boot", "ro.force_normal_boot", "0", },
+#endif
     };
     for (const auto& prop : prop_map) {
         std::string value = GetProperty(prop.src_prop, prop.default_value);
@@ -1564,8 +1565,12 @@ static void ExportKernelBootProps() {
 }
 ```
 
-The `UNSET` sentinel for `ro.boot.serialno` means init only creates the legacy
-`ro.serialno` alias when a serial number was actually supplied on the kernel command line. An empty serial leaves `ro.serialno` undefined rather than blank.
+The `UNSET` sentinel for `ro.boot.serialno`, `ro.boot.product.model`, and
+`ro.boot.product.name` has a clear purpose. Init creates those target properties
+only when bootconfig or the kernel command line supplies a non-empty value. When
+`ro.product.model` or `ro.product.name` is pre-populated here,
+`property_initialize_ro_product_props()` later leaves it untouched instead of
+reading partition `build.prop` values (Section 6.11.1).
 
 ### 6.4.4 The Socket-Based Write API
 
@@ -2228,12 +2233,18 @@ func syspropLibraryHook(ctx android.LoadHookContext, m *syspropLibrary) {
 }
 ```
 
+In Android 17 QPR2, `syspropLibraryHook` also adds a special case for
+`libPlatformProperties`. Because it is the largest `sysprop_library`, Soong forces
+`libPlatformProperties` to build as a static C++ library via
+`cc.LibraryStaticFactory` (`build/soong/sysprop/sysprop_library.go:485-489`). All
+other `sysprop_library` modules continue using `cc.LibraryFactory`.
+
 ```mermaid
 graph TB
     SYSPROP[".sysprop file<br/>BluetoothProperties.sysprop"]
 
     subgraph "Generated Modules"
-        CC_LIB["C++ Library<br/>libPlatformProperties<br/>(cc_library)"]
+        CC_LIB["C++ Static Library<br/>libPlatformProperties<br/>(cc_library_static)"]
         JAVA_GEN["Java Source Gen<br/>PlatformProperties_java_gen<br/>(syspropJavaGenRule)"]
         JAVA_LIB["Java Library<br/>PlatformProperties<br/>(java_library)"]
         JAVA_PUB["Java Public Stub<br/>PlatformProperties_public<br/>(java_library)"]
@@ -2418,9 +2429,11 @@ constraints in property_contexts match those declared in `.sysprop` files.
 
 A `.sysprop` property is, by definition, "unset" until something writes it.
 Historically, every generated getter returned an `Optional`/`std::optional`, and
-the caller had to unwrap it with its own fallback. Android 17 adds a `default_value`
-field to the property schema. The fallback can then live in the `.sysprop`
-definition itself, and the code generators bake it into the accessor.
+the caller had to unwrap it with its own fallback. Android 17 added a
+`default_value` field to the property schema so the fallback lives in the
+`.sysprop` file itself. Android 17 QPR2 extends `default_value` to list
+properties, validates defaults at compile time, and avoids `Optional` allocation
+in generated Java getters.
 
 The field is `default_value` (field 10) in the `Property` message:
 
@@ -2440,46 +2453,60 @@ message Property {
 }
 ```
 
-When `default_value` is set on a non-list property, the Java generator changes the
-getter's return type from `Optional<T>` to a bare `T`. The getter reads the property.
-If the result is the empty string (the property is unset), it substitutes the
-default before parsing. Then it returns the parsed value directly via `.orElse(null)`:
+`Common.cpp` validates `default_value` against the scalar or list element type at
+compile time (`system/tools/sysprop/Common.cpp:287-342`). When `default_value` is
+set on a scalar property, `JavaGen.cpp` changes the getter's return type from
+`Optional<T>` to a bare `T`. It parses the raw property string and returns a
+literal fallback when parsing returns `null`, avoiding `Optional` allocation. For
+list properties with `default_value`, it emits a `List.of(...)` literal when the
+raw value is empty:
 
 ```cpp
 // Source: system/tools/sysprop/JavaGen.cpp
-if (prop.default_value().empty()) {
-  writer.Write("public static Optional<%s> %s() {\n", prop_type.c_str(),
+if (IsListProp(prop)) {
+  writer.Write("public static %s %s() {\n", prop_type.c_str(),
                prop_id.c_str());
 } else {
-  // With a default, the accessor returns T, not Optional<T>.
-  writer.Write("public static %s %s() {\n", prop_type.c_str(), prop_id.c_str());
+  if (prop.default_value().empty()) {
+    writer.Write("public static Optional<%s> %s() {\n", prop_type.c_str(),
+                 prop_id.c_str());
+  } else {
+    writer.Write("public static %s %s() {\n", prop_type.c_str(),
+                 prop_id.c_str());
+  }
 }
 ...
-writer.Write("String value = SystemProperties.get(\"%s\");\n",
-             prop.prop_name().c_str());
-...
-if (!prop.default_value().empty()) {
-  writer.Write("if (\"\".equals(value)) {\n");
-  writer.Indent();
-  writer.Write("value = \"%s\";\n", prop.default_value().c_str());
-  writer.Dedent();
-  writer.Write("}\n");
+if (IsListProp(prop)) {
+  if (prop.default_value().empty()) {
+    writer.Write("return %s;\n", GetParsingExpression(prop).c_str());
+  } else {
+    writer.Write("return \"\".equals(value) ? %s : %s;\n",
+                 GetJavaLiteralDefaultValue(prop).c_str(),
+                 GetParsingExpression(prop).c_str());
+  }
+} else if (prop.default_value().empty()) {
+  writer.Write("return %s;\n", GetParsingExpression(prop).c_str());
+} else {
+  writer.Write("%s parsed = %s;\n", prop_type.c_str(),
+               GetRawParsingExpression(prop).c_str());
+  writer.Write("return parsed != null ? parsed : %s;\n",
+               GetJavaLiteralDefaultValue(prop).c_str());
 }
 ```
 
-The same `default_value` substitution is wired into the C++ generator
-(`system/tools/sysprop/CppGen.cpp`) and the Rust generator
-(`system/tools/sysprop/RustGen.cpp`). Each generator reads the field directly from
-the parsed schema. (`SetDefaultValues()` in `system/tools/sysprop/Common.cpp`,
-despite its name, only fills in an empty `prop_name` and rewrites the deprecated
-`System` scope to `Public` -- it never touches `default_value`.)
+`CppGen.cpp` (`system/tools/sysprop/CppGen.cpp:554-569`) and `RustGen.cpp`
+(`system/tools/sysprop/RustGen.cpp:356-384`) emit matching literal fallbacks
+(`val.value_or(...)` in C++ and `.unwrap_or(...)` in Rust). (`SetDefaultValues()`
+in `system/tools/sysprop/Common.cpp`, despite its name, only fills in an empty
+`prop_name` and rewrites the deprecated `System` scope to `Public` -- it never
+touches `default_value`.)
 
 As a result, a property declared with `default_value: "true"` exposes a getter
 that simply returns `true` when unset. This removes the per-caller `orElse(...)`
 boilerplate that 6.6.5's example still showed for properties without a default.
 This complements `legacy_prop_name` (Section 6.6.2). A renamed property can fall
 back to its old key. If that key is unset too, the property can fall back to a
-declared default. All of this happens inside the generated accessor.
+declared default inside the generated accessor.
 
 ---
 
@@ -2752,7 +2779,8 @@ static void property_initialize_ro_product_props() {
 }
 ```
 
-The derivation chain for `ro.product.model`:
+The derivation chain for `ro.product.model` (if `ExportKernelBootProps()` did not
+already set it from `ro.boot.product.model`, covered in Section 6.11.1):
 
 ```mermaid
 graph LR
@@ -3026,8 +3054,8 @@ Java APIs that this chapter has covered. It is worth understanding because it is
 
 ### 6.10.1 What the Crate Is
 
-`librustutils` is a roughly 1.75K-line Rust crate of safe wrappers over a
-handful of bionic facilities. Rust components would otherwise have to call these
+`librustutils` is a compact Rust crate of safe wrappers over a handful of bionic
+and libcutils facilities. Rust components would otherwise have to call these
 facilities through raw FFI. Its module map is declared in
 `system/librustutils/rustutils/src/lib.rs` and
 `system/librustutils/rustutils/src/android.rs`:
@@ -3036,21 +3064,22 @@ facilities through raw FFI. Its module map is declared in
   `PropertyWatcher` type. This is the part that concerns this chapter.
 - `sockets` -- `android_get_control_socket()`, returning an `OwnedFd` for a Unix
   domain socket that init created and named (Chapter 4's socket-passing
-  mechanism).
-- `inherited_fd` -- safe `OwnedFd` ownership for file descriptors inherited
-  across `exec`.
+  mechanism). It delegates inherited FD ownership to `command_fds::inherited`.
+- `bump` -- a lightweight, no-`bumpalo` bump allocator (`Bump`, `OwnRef`,
+  `VecRef`, and `BumpMmap`) added in Android 17 QPR2 (Section 6.11.4).
 - smaller helpers: `process`, `rootdev`, `users`, and a `log` module.
 
 The crate is built as `librustutils` in
 `system/librustutils/rustutils/Android.bp`. The system-properties module reaches
-bionic through an auto-generated bindgen wrapper, `libsystem_properties_bindgen`.
-The allowlist of this wrapper (in the same `Android.bp`) pins exactly the five
-bionic symbols that the crate needs: `__system_property_find`,
-`__system_property_foreach`, `__system_property_read_callback`,
-`__system_property_set`, and `__system_property_wait`. Underneath the safe Rust
-surface, every call below is one of those bionic calls. It uses the same
-shared-memory read path and property-service write path that this chapter
-described earlier. It adds no new IPC mechanism of its own.
+bionic through `libsystem_properties_bindgen_sys`, a `rust_library` wrapper
+around the auto-generated `libsystem_properties_bindgen` target. The allowlist of
+this wrapper (in the same `Android.bp`) pins exactly the five bionic symbols
+that the crate needs: `__system_property_find`, `__system_property_foreach`,
+`__system_property_read_callback`, `__system_property_set`, and
+`__system_property_wait`. Underneath the safe Rust surface, every call below is
+one of those bionic calls. It uses the same shared-memory read path and
+property-service write path that this chapter described earlier. It adds no new
+IPC mechanism of its own.
 
 ### 6.10.2 Reading, Writing, and Iterating
 
@@ -3131,8 +3160,8 @@ is exactly how keystore2 blocks on boot milestones. For instance, see
 ### 6.10.4 Where It Fits and Who Uses It
 
 Two things make `librustutils` the natural Rust counterpart to the APIs earlier
-in this chapter. First, many modules depend on it: about 87 build modules across
-the tree list `librustutils` in their `Android.bp`. They include
+in this chapter. First, many modules depend on it: over 100 `Android.bp` entries
+across the tree list `librustutils`. They include
 `system/security/keystore2/Android.bp`, the Rust zygote in
 `system/zygote/zygote/Android.bp`, the KeyMint HAL in
 `system/keymint/hal/Android.bp`, and the eBPF loader in
@@ -3156,13 +3185,191 @@ bionic primitives and property-service path that the C and Java APIs use.
 
 ---
 
-## 6.11 Try It: Exploring System Properties
+## 6.11 Android 17 QPR2 Updates
+
+Android 17 QPR2 (`android-17.0.0_r2`, `CP4A.261205.010`, SDK `37.2` /
+`CINNAMON_BUN_2`) adds targeted updates across the property stack. Changes touch
+init's boot property path, `system/libsysprop` schemas, and `system/librustutils`.
+Two companion system utilities (`system/liburingutils` and `system/libueventd-rs`)
+also gain lifecycle improvements.
+
+### 6.11.1 Dynamic Bootconfig Product Identity
+
+`ExportKernelBootProps()` in `system/core/init/property_service.cpp:1340-1365`
+now maps `ro.boot.product.model` and `ro.boot.product.name` to `ro.product.model`
+and `ro.product.name` (lines 1354-1355). Both entries use the `UNSET` sentinel,
+so init writes the target property only when bootconfig or the kernel command
+line provides a value.
+
+Because `PropertyInit()` calls `ExportKernelBootProps()` before
+`PropertyLoadBootDefaults()`, these values are already present when
+`property_initialize_ro_product_props()` runs (`property_service.cpp:928-931`).
+That function skips any `ro.product.<field>` property that is already non-empty,
+instead of reading `ro.product.<partition>.*`. `property_derive_build_fingerprint()`
+(`property_service.cpp:1004`) then reads the injected `ro.product.name`. This lets
+a bootloader customize device identity and the derived build fingerprint per SKU
+without modifying system or product partition images.
+
+Separately, `ExportKernelBootProps()` maps `ro.boot.force_normal_boot` to
+`ro.force_normal_boot` (`"0"` default) when `OVERRIDE_FORCE_NORMAL_BOOT` is
+defined for lightweight `ota_recovery` builds (`property_service.cpp:1356-1358`).
+
+### 6.11.2 ZAPTS Property Snapshotting and Service setenv Expansion
+
+Zygote-Aware Page Table Sharing (ZAPTS) uses a boot-time property snapshot to
+keep page-table sharing settings consistent across every Zygote-forked process.
+`system/core/rootdir/init.zapts.rc:1-3` is installed under `/system/etc/init/` as
+a `required` dependency of `init.rc` (`system/core/rootdir/Android.bp:27,
+174-178`). It runs during `post-fs-data` before `zygote-start`:
+
+```rc
+# Source: system/core/rootdir/init.zapts.rc
+on post-fs-data
+    # Map ZAPTS primary flags to read-only snapshot flags once before zygote starts.
+    setprop ro.zapts.ptshare ${persist.device_config.memory_management_native_boot.zapts.ptshare:-false}
+```
+
+`ro.zapts.ptshare` is labeled `u:object_r:zapts_prop:s0 exact bool` in
+`system/sepolicy/private/property_contexts:1724`. Because it is prefixed with
+`ro.`, writing it once during `post-fs-data` freezes the setting for the entire
+boot, even if `persist.device_config.*` updates later.
+
+To pass that snapshot to Zygote, QPR2 also extends service `setenv` directives to
+expand system property references. `Service::RunService()`
+(`system/core/init/service.cpp:533-541`) now calls `ExpandProps()` on each
+`environment_vars_` entry before calling `setenv()`:
+
+```cpp
+// Source: system/core/init/service.cpp
+for (const auto& [key, value] : environment_vars_) {
+    if (auto expanded = ExpandProps(value)) {
+        setenv(key.c_str(), expanded.value().c_str(), 1);
+    } else {
+        LOG(ERROR) << "fail to expand environment variable " << value << ": "
+                   << expanded.error() << " Setting it as is.";
+        setenv(key.c_str(), value.c_str(), 1);
+    }
+}
+```
+
+Both `system/core/rootdir/init.zygote64.rc:23` and `init.zygote32.rc:26` use this
+expansion to pass `setenv LD_PTSHARE ${ro.zapts.ptshare:-0}`. Earlier
+`LD_PREPEND_BUNDLES` and `ro.zapts.bundles` wiring was removed before QPR2
+shipped once bundled system libraries switched to linker soname aliases. Note
+that ZAPTS remains gated off by default: `RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING`
+is `false` in
+`build/release/flag_declarations/RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING.textproto:4-6`
+and is enabled only in `trunk_staging`, not in `cp4a`.
+
+### 6.11.3 USB Vendor-Feature and PCC Audit-State Schemas in libsysprop
+
+`system/libsysprop` adds two notable schema updates in QPR2 under
+`PlatformProperties`:
+
+#### Schematized USB Properties (UsbProperties.sysprop)
+
+`system/libsysprop/srcs/android/sysprop/UsbProperties.sysprop:15-241` defines
+`android.sysprop.UsbProperties` (`owner: Platform`). Alongside gadget, MTP, and
+FunctionFS properties, it schematizes five vendor-feature flags and an AoA
+override (`force_disable_userspace_aoa`):
+
+| API Name | Property Key | Access | Purpose |
+|----------|--------------|--------|---------|
+| `uvc_enabled` | `ro.usb.uvc.enabled` | `Readonly` | Vendor UVC / DeviceAsWebcam support |
+| `userspace_aoa_enabled` | `ro.usb.userspace.aoa.enabled` | `Readonly` | Userspace AOA daemon (`aoad`) gate |
+| `isHostAuthorizationEnabled` | `usb.host.authorization.enabled` | `Readonly` | USB host authorization support |
+| `isUsb4PciAuthorizationEnabled` | `usb.usb4.pci_authorization.enabled` | `Readonly` | USB4 PCI authorization support |
+| `isUsb4ModeSelectionEnabled` | `usb.usb4.mode_selection.enabled` | `Readonly` | USB4 mode selection support |
+
+Framework callers gate these features on both aconfig flags and the new schema.
+`UsbAuthManager.isFeatureSupported()`
+(`frameworks/base/services/usb/java/com/android/server/usb/UsbAuthManager.java:309-316`)
+checks `enableUsbHostAuthorization()` or `enableHostAuthorization() &&
+UsbProperties.isHostAuthorizationEnabled().orElse(false)`. Similarly,
+`Usb4Manager.isFeatureSupported()`
+(`frameworks/base/services/usb/java/com/android/server/usb/Usb4Manager.java:120-128`)
+checks `enableUsb4Tbt()` or `enableUsb4Platform() &&
+UsbProperties.isUsb4PciAuthorizationEnabled().orElse(false)`.
+
+#### PCC Audit-State Enum (PccProperties.sysprop)
+
+`system/libsysprop/srcs/android/sysprop/PccProperties.sysprop:28-35` adds
+`audit_mode_status` (`persist.pcc.audit_mode.status`), an `Internal` `ReadWrite`
+`Enum` with values `off|limited|all`. `system/sepolicy/private/property_contexts:81`
+labels it under `pcc_audit_mode_prop`. `PccSandboxManagerServiceImpl`
+(`frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerServiceImpl.java:408-443`)
+reads and writes `PccProperties.audit_mode_status()`. It updates the older
+boolean `audit_mode_enabled` only when `!Flags.enablePccAuditabilityUpdates()`
+(enabled as `READ_ONLY` in `cp4a`).
+
+QPR2 also updates the `sysprop_library` build and codegen pipeline.
+`system/libsysprop/srcs/Android.bp:39` adds `"com.google.android.widevine.*"` to
+`PlatformProperties`'s `apex_available` list, and
+`build/soong/sysprop/sysprop_library.go:485-489` forces `libPlatformProperties`
+to build as a static C++ library. In `system/tools/sysprop`, `default_value` now
+validates at compile time, supports list properties, and generates direct
+literal fallbacks without `Optional` allocation (Section 6.6.10).
+
+### 6.11.4 librustutils Bump Allocator and Public parse_bool
+
+`system/librustutils` adds a simple bump allocator module (`pub mod bump` in
+`system/librustutils/rustutils/src/lib.rs:21`) as an in-tree alternative to the
+banned `bumpalo` crate (`system/librustutils/rustutils/src/bump/mod.rs:1-3`):
+
+- **`Bump<'a>` (`bump/mod.rs:25-117`)**: Allocates aligned slices or typed
+  objects out of a borrowed `&'a mut [MaybeUninit<u8>]` buffer (`new_slice()`) or
+  `Vec<u8>` spare capacity (`new_vec()`). Failures return `AllocError`.
+- **`OwnRef<'a, T>` and `VecRef<'a, T>` (`bump/own.rs:10-46`,
+  `bump/vec.rs:8-61`)**: Behave like `Box<T>` and `Vec<T>` backed by the bump
+  buffer. Both drop initialized values on scope exit without freeing the
+  backing buffer; `VecRef::commit()` converts a populated vector into
+  `OwnRef<'a, [T]>`.
+- **`BumpMmap` (`bump/mmap.rs:26-94`)**: Allocates a `Send`-safe virtual memory
+  buffer with `MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE` (`mmap`) and exposes
+  `madv_free_after()` (`MADV_FREE`) to release unused tail pages under memory
+  pressure.
+
+On the property side, `system/librustutils/rustutils/src/android/system_properties.rs:233`
+exposes `parse_bool(&str) -> Option<bool>` publicly. In `bionic`,
+`SystemProperties::Wait()` (`bionic/libc/system_properties/system_properties.cpp:496-503`)
+fixes an error return bug. Uninitialized property areas or a missing serial area
+now return `false` instead of `-1` (which converted to `true` for `bool`).
+
+### 6.11.5 Companion System Utilities: liburingutils and libueventd-rs
+
+Two companion system utility libraries also land QPR2 improvements:
+
+- **`system/liburingutils` (`eventfd`-based `Stop()`)**:
+  `IOUringSocketHandler::SetupIoUring()`
+  (`system/liburingutils/src/IOUringSocketHandler.cpp:177-184`) now creates a
+  non-blocking `eventfd` and arms an `io_uring_prep_poll_add` SQE tagged with
+  `kShutdownTag` (`0xDEADBEEFCAFE`). Calling `Stop()` (`lines 203-209`) sets
+  `mStopped = true` and writes `1` to `event_fd_`. That write wakes a thread
+  blocked in `io_uring_wait_cqe()` so `ReceiveData()` (`lines 233-238, 273-276`)
+  exits cleanly. `statsd` calls `Stop()` in
+  `StatsSocketListenerIoUring::stopListener()` on `SIGTERM`. `SetupIoUring()`
+  also checks `io_uring_set_iowait()`'s return code (`lines 194-198`), and
+  `IsIouringSupported()` (`lines 48-64`) gates `io_uring` on kernel 6.6+ and
+  `!ro.config.low_ram`.
+- **`system/libueventd-rs` (`InitDone` signal and `Remove` fix)**:
+  `Watcher::with_root_dirs()` (`src/device_node/watcher.rs:76-82`) sends
+  `EventType::InitDone` (`system/libueventd-rs/src/event.rs:31`) right after
+  `enumerate_root_dir().await` finishes. It uses `#[derive(Default)]` on
+  `Device` and `FilesystemAttributeMap` (`src/device.rs:25, 109`) so stream
+  consumers know when the initial `/dev` scan completes. In
+  `SysfsWatcher::handle_uevent()` (`src/sysfs_watcher.rs:99-104`),
+  `EventType::Remove` now pops the `Device` from `tracked_devices` instead of
+  re-reading sysfs after the kernel has removed the entry.
+
+---
+
+## 6.12 Try It: Exploring System Properties
 
 This section provides hands-on exercises to help you understand the system
 properties mechanism. All exercises assume you have an `adb`-connected device or
 emulator that runs a `userdebug` or `eng` build.
 
-### 6.11.1 Exercise: Listing and Inspecting Properties
+### 6.12.1 Exercise: Listing and Inspecting Properties
 
 **List all properties:**
 
@@ -3209,7 +3416,7 @@ adb shell ls -la /dev/__properties__/property_info
 adb shell ls /dev/__properties__/ | wc -l
 ```
 
-### 6.11.2 Exercise: Setting and Observing Properties
+### 6.12.2 Exercise: Setting and Observing Properties
 
 **Set a debug property:**
 
@@ -3243,7 +3450,7 @@ adb shell setprop ro.build.type "eng"
 adb shell getprop ro.build.type
 ```
 
-### 6.11.3 Exercise: Watching Property Changes
+### 6.12.3 Exercise: Watching Property Changes
 
 **Poll for a property with a shell loop:**
 
@@ -3290,7 +3497,7 @@ the same purpose.) Push the binary to the device and run it against
 `debug.mytest.signal`. Then `setprop` the property from another terminal to see
 it wake up.
 
-### 6.11.4 Exercise: Examining Property Contexts
+### 6.12.4 Exercise: Examining Property Contexts
 
 **View the property_contexts files:**
 
@@ -3319,7 +3526,7 @@ adb shell setprop ro.boot.serialno "fake"
 adb shell dmesg | grep "avc.*property_service"
 ```
 
-### 6.11.5 Exercise: Persistent Property Storage
+### 6.12.5 Exercise: Persistent Property Storage
 
 **Examine the persistent property file:**
 
@@ -3344,7 +3551,7 @@ adb shell "
 # The file size and modification time should change
 ```
 
-### 6.11.6 Exercise: Property Derivation Chain
+### 6.12.6 Exercise: Property Derivation Chain
 
 **Trace product property derivation:**
 
@@ -3376,7 +3583,7 @@ echo ""
 echo "Fingerprint: $(adb shell getprop ro.build.fingerprint)"
 ```
 
-### 6.11.7 Exercise: Service Control via Properties
+### 6.12.7 Exercise: Service Control via Properties
 
 **Use ctl.* properties to control services:**
 
@@ -3400,7 +3607,7 @@ adb shell "
 "
 ```
 
-### 6.11.8 Exercise: Building a sysprop_library
+### 6.12.8 Exercise: Building a sysprop_library
 
 **Create a minimal sysprop_library:**
 
@@ -3459,7 +3666,7 @@ MyAppProperties.debug_enabled(true);
 MyAppProperties.max_connections(20);
 ```
 
-### 6.11.9 Exercise: Measuring Property Read Performance
+### 6.12.9 Exercise: Measuring Property Read Performance
 
 **Benchmark property reads:**
 
@@ -3482,7 +3689,7 @@ lookup is much faster (typically under 1 microsecond). A more accurate benchmark
 would use a native program that calls `__system_property_find()` and
 `__system_property_read_callback()` directly.
 
-### 6.11.10 Exercise: Exploring the Property Trie in Memory
+### 6.12.10 Exercise: Exploring the Property Trie in Memory
 
 **Use debuggerd to examine the property memory map:**
 
@@ -3521,20 +3728,30 @@ several subsystems that interact:
 
 4. **Typed properties** through the `sysprop_library` build system module, which
    generates type-safe accessors in Java, C++, and Rust. In Android 17 the old
-   checked-in API text-file compatibility check was removed. Also, `.sysprop`
-   schemas gained `default_value` and `legacy_prop_name` fields that the
-   generators bake into the accessors.
+   checked-in API text-file compatibility check was removed, and `.sysprop`
+   schemas gained `default_value` and `legacy_prop_name` fields. In QPR2,
+   `default_value` adds list support and zero-`Optional` fallbacks, while
+   `system/libsysprop` schematizes USB vendor-feature and PCC audit-state
+   properties.
 
 5. **Partition isolation** through the Treble-aligned ownership model. In this
    model, platform, vendor, and ODM properties have clearly defined boundaries and
-   access rules. Also, init derives `ro.vendor.api_level` with frozen-chipset
-   awareness.
+   access rules. Init derives `ro.vendor.api_level` with frozen-chipset
+   awareness and, in QPR2, maps `ro.boot.product.{name,model}` from bootconfig.
+
+6. **Boot snapshots and companion utilities** added in Android 17 QPR2.
+   `init.zapts.rc` snapshots `ro.zapts.ptshare` before `zygote-start`, while
+   `Service::RunService()` expands property references in `setenv`. `librustutils`
+   adds a no-`bumpalo` bump allocator, `liburingutils` adds `eventfd`-backed
+   `Stop()`, and `libueventd-rs` emits `EventType::InitDone` after initial scan.
 
 The key source files for system properties are:
 
 | Component | Path |
 |-----------|------|
 | Property service (init) | `system/core/init/property_service.cpp` |
+| Service `setenv` expansion | `system/core/init/service.cpp` |
+| ZAPTS property snapshot | `system/core/rootdir/init.zapts.rc` |
 | Persistent properties | `system/core/init/persistent_properties.cpp` |
 | Shared memory trie | `bionic/libc/system_properties/prop_area.cpp` |
 | prop_info structure | `bionic/libc/system_properties/include/system_properties/prop_info.h` |
@@ -3548,4 +3765,8 @@ The key source files for system properties are:
 | .sysprop schema (proto) | `system/tools/sysprop/sysprop.proto` |
 | sysprop Java/C++/Rust codegen | `system/tools/sysprop/JavaGen.cpp`, `system/tools/sysprop/CppGen.cpp`, `system/tools/sysprop/RustGen.cpp` |
 | Platform property contexts | `system/sepolicy/private/property_contexts` |
+| USB & PCC .sysprop schemas | `system/libsysprop/srcs/android/sysprop/UsbProperties.sysprop`, `PccProperties.sysprop` |
 | Example .sysprop file | `system/libsysprop/srcs/android/sysprop/BluetoothProperties.sysprop` |
+| Rust system properties & bump allocator | `system/librustutils/rustutils/src/android/system_properties.rs`, `system/librustutils/rustutils/src/bump/mod.rs` |
+| io_uring socket handler | `system/liburingutils/src/IOUringSocketHandler.cpp` |
+| Rust ueventd watcher | `system/libueventd-rs/src/device_node/watcher.rs` |

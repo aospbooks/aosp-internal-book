@@ -19,7 +19,9 @@ the boot-time `swapon_all` path into a dedicated native Rust daemon, the Memory 
 A companion daemon, the Process Memory Guardian (`pmgd`, `system/memory/guardian/`), adds per-process
 memory enforcement alongside lmkd's system-wide kills. Section 8.10 covers `mmd` in depth and
 cross-references Chapter 29, where `pmgd` is documented as part of the power and process-lifecycle
-story.
+story. In Android 17 QPR2 (SDK 37.2), `ActivityManagerService` also expands `MemoryLimiter`
+(Section 8.12) into a full cgroup v2 and manifest memory-budget enforcer. It pairs this service
+with preview native `AMemoryBudgetManager` NDK APIs.
 
 The platform is also in the middle of a 4 KB to 16 KB page-size transition. Section 8.11
 explains how a larger page size ripples through the memory subsystem. Chapter 7 covers the bionic
@@ -154,7 +156,7 @@ The lmkd daemon parses `/proc/zoneinfo` to understand memory pressure at the zon
 parsing code in `system/memory/lmkd/lmkd.cpp` defines these structures:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (from line 308)
+// system/memory/lmkd/lmkd.cpp (from line 300)
 
 /* Fields to parse in /proc/zoneinfo */
 enum zoneinfo_zone_field {
@@ -243,6 +245,8 @@ This difference is multiplied across the 20-40 processes typically running on an
 
 The kernel employs several mechanisms to reclaim memory when pressure increases:
 
+#### Kernel memory reclaim flow
+
 ```mermaid
 flowchart TD
     Pressure["Memory Pressure<br/>Detected"] --> Watermark{"Below which<br/>watermark?"}
@@ -289,7 +293,7 @@ important because:
    first. lmkd reads these via `/proc/meminfo`:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (enum meminfo_field, from line 399)
+// system/memory/lmkd/lmkd.cpp (enum meminfo_field, from line 391)
 enum meminfo_field {
     MI_NR_FREE_PAGES = 0,
     MI_CACHED,
@@ -349,17 +353,10 @@ The migration to a userspace daemon (lmkd) happened for several reasons:
    better signal for memory pressure than the old vmpressure events.
 4. **Better kill strategies**: Userspace has access to more process metadata.
 
-The code still checks for the legacy in-kernel interface:
-
-```c
-// system/memory/lmkd/lmkd.cpp (lines 86-87, 155)
-#define INKERNEL_MINFREE_PATH "/sys/module/lowmemorykiller/parameters/minfree"
-#define INKERNEL_ADJ_PATH "/sys/module/lowmemorykiller/parameters/adj"
-
-/* default to old in-kernel interface if no memory pressure events */
-static bool use_inkernel_interface = true;
-static bool has_inkernel_module;
-```
+In Android 17 QPR2, lmkd removes all remaining support for the legacy in-kernel
+`/sys/module/lowmemorykiller` driver. It drops the `INKERNEL_MINFREE_PATH` and
+`INKERNEL_ADJ_PATH` sysfs paths and its epoll event slot. Every device now runs the userspace
+daemon exclusively.
 
 ### 8.2.2 lmkd Service Configuration
 
@@ -504,7 +501,7 @@ lmkd maintains a doubly-linked list sorted by OOM score to quickly find the high
 (least important) process:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (struct proc line 530; pidhash/procadjslot_list line 547+)
+// system/memory/lmkd/lmkd.cpp (struct proc line 522; pidhash/procadjslot_list line 539+)
 struct proc {
     struct adjslot_list asl;
     int pid;
@@ -549,7 +546,7 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=0
 lmkd defines three pressure levels, with compile-time default thresholds:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (enum vmpressure_level line 166; psi_thresholds line 231)
+// system/memory/lmkd/lmkd.cpp (enum vmpressure_level line 158; psi_thresholds line 223)
 enum vmpressure_level {
     VMPRESS_LEVEL_LOW = 0,
     VMPRESS_LEVEL_MEDIUM,
@@ -607,6 +604,8 @@ stall time exceeds the threshold within the window, it triggers an `EPOLLPRI` ev
 
 When a PSI event fires, lmkd enters its kill decision loop. The logic considers multiple factors:
 
+#### lmkd PSI kill decision loop
+
 ```mermaid
 flowchart TD
     A[PSI Event Received] --> B["Parse /proc/meminfo<br/>/proc/zoneinfo<br/>/proc/vmstat"]
@@ -662,7 +661,7 @@ The memory available calculation is nuanced. lmkd computes "easy available" memo
 for file cache evictability and swap compression:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (inside meminfo_parse, from line 1980; this block at line 2007)
+// system/memory/lmkd/lmkd.cpp (inside meminfo_parse, from line 1849; this block at line 1875)
 mi->field.easy_available = mi->field.nr_free_pages;
 if (relaxed_available_memory && swap_compression_ratio) {
     mi->field.easy_available += mi->field.active_file
@@ -692,7 +691,7 @@ The complete PSI event handler (`__mp_event_psi`) in `lmkd.cpp` implements a sop
 state machine that evaluates multiple memory conditions before deciding whether to kill:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (__mp_event_psi, from line 2773, abbreviated)
+// system/memory/lmkd/lmkd.cpp (__mp_event_psi, from line 2683, abbreviated)
 static void __mp_event_psi(enum event_source source,
                            union psi_event_data data,
                            uint32_t events,
@@ -744,7 +743,8 @@ static void __mp_event_psi(enum event_source source,
     // Step 7: Determine kill reason based on combined state
     if (cycle_after_kill && wmark < WMARK_LOW) {
         kill_reason = PRESSURE_AFTER_KILL;
-    } else if (level == VMPRESS_LEVEL_CRITICAL) {
+    } else if (level == VMPRESS_LEVEL_CRITICAL && events != 0 &&
+               wmark <= WMARK_HIGH) {
         kill_reason = NOT_RESPONDING;
     } else if (swap_is_low && thrashing > thrashing_limit_pct) {
         kill_reason = LOW_SWAP_AND_THRASHING;
@@ -756,56 +756,65 @@ static void __mp_event_psi(enum event_source source,
 }
 ```
 
-The kill decision tree in full:
+In Android 17 QPR2, lmkd guards the `VMPRESS_LEVEL_CRITICAL` branch on `wmark <= WMARK_HIGH`
+(`system/memory/lmkd/lmkd.cpp:2945`). This guard stops a full PSI stall from triggering a
+`NOT_RESPONDING` kill when the device is not actually low on memory.
+
+#### lmkd full kill decision tree
 
 ```mermaid
-flowchart TD
-    Start[PSI Event] --> ParseState["Parse meminfo,<br/>vmstat, zoneinfo"]
-    ParseState --> KillPending{"Previous kill<br/>still pending?"}
-    KillPending -->|Yes, within timeout| Skip[Skip this event]
-    KillPending -->|No / timeout expired| CalcState["Calculate:<br/>- thrashing %<br/>- swap utilization<br/>- watermark level<br/>- reclaim state"]
+flowchart TB
+    subgraph Prep["1. Event & State"]
+        direction LR
+        Start["PSI Event"] --> ParseState["Parse meminfo,<br/>vmstat, zoneinfo"]
+        ParseState --> KillPending{"Previous kill<br/>still pending?"}
+        KillPending -->|"Yes, within timeout"| Skip["Skip this event"]
+        KillPending -->|"No / timeout expired"| CalcState["Calculate:<br/>thrashing %, swap util,<br/>watermark, reclaim state"]
+    end
 
-    CalcState --> Cond1{"Previous kill<br/>AND watermark<br/>below LOW?"}
-    Cond1 -->|Yes| R1["PRESSURE_AFTER_KILL<br/>min_adj from config"]
-    Cond1 -->|No| Cond2{"Critical PSI<br/>event?"}
+    subgraph P1["2. Critical & Swap Checks (1-5)"]
+        direction LR
+        Cond1{"Previous kill AND<br/>wmark below LOW?"} -->|"No"| Cond2{"Critical PSI AND<br/>wmark <= HIGH?"}
+        Cond2 -->|"No"| Cond3{"Low swap AND<br/>thrashing > limit?"}
+        Cond3 -->|"No"| Cond4{"Low swap AND<br/>low watermark?"}
+        Cond4 -->|"No"| Cond5{"High swap<br/>utilization?"}
 
-    Cond2 -->|Yes| R2["NOT_RESPONDING<br/>min_adj = 0"]
-    Cond2 -->|No| Cond3{"Low swap AND<br/>thrashing > limit?"}
+        Cond1 -->|"Yes"| R1["PRESSURE_AFTER_KILL<br/>min_adj from config"]
+        Cond2 -->|"Yes"| R2["NOT_RESPONDING<br/>min_adj = 0"]
+        Cond3 -->|"Yes"| R3["LOW_SWAP_AND_<br/>THRASHING<br/>min_adj = PERCEPTIBLE_<br/>APP_ADJ+1 (or 0)"]
+        Cond4 -->|"Yes"| R4["LOW_MEM_AND_SWAP<br/>min_adj = PERCEPTIBLE_<br/>APP_ADJ+1 (or 0)"]
+        Cond5 -->|"Yes"| R5["LOW_MEM_AND_<br/>SWAP_UTIL<br/>min_adj = 0"]
 
-    Cond3 -->|Yes| R3["LOW_SWAP_AND_THRASHING<br/>min_adj = PERCEPTIBLE_APP_ADJ+1<br/>(0 if below min wmark or<br/>critical thrashing)"]
-    Cond3 -->|No| Cond4{"Low swap AND<br/>low watermark?"}
+        R1 --> Kill1["find_and_kill_process"]
+        R2 --> Kill1
+        R3 --> Kill1
+        R4 --> Kill1
+        R5 --> Kill1
+    end
 
-    Cond4 -->|Yes| R4["LOW_MEM_AND_SWAP<br/>min_adj = PERCEPTIBLE_APP_ADJ+1<br/>(0 if below min wmark or<br/>critical thrashing)"]
-    Cond4 -->|No| Cond5{"High swap<br/>utilization?"}
+    subgraph P2["3. Thrashing, Reclaim & Fallback Checks (6-10)"]
+        direction LR
+        Cond6{"Thrashing AND<br/>low watermark?"} -->|"No"| Cond7{"Direct reclaim<br/>AND thrashing?"}
+        Cond7 -->|"No"| Cond8{"Direct reclaim<br/>stuck?"}
+        Cond8 -->|"No"| Cond9{"File cache low<br/>after thrashing?"}
+        Cond9 -->|"No"| Cond10{"No reason yet AND<br/>wmark below HIGH?"}
+        Cond10 -->|"No"| NoKill["No kill needed"]
 
-    Cond5 -->|Yes| R5["LOW_MEM_AND_SWAP_UTIL<br/>min_adj = 0"]
-    Cond5 -->|No| Cond6{"Thrashing AND<br/>low watermark?"}
+        Cond6 -->|"Yes"| R6["LOW_MEM_AND_<br/>THRASHING<br/>min_adj = PERCEPTIBLE_<br/>APP_ADJ+1 (unless crit)"]
+        Cond7 -->|"Yes"| R7["DIRECT_RECL_AND_<br/>THRASHING<br/>min_adj = PERCEPTIBLE_<br/>APP_ADJ+1 (unless crit)"]
+        Cond8 -->|"Yes"| R8["DIRECT_RECL_STUCK<br/>min_adj = 0"]
+        Cond9 -->|"Yes"| R9["LOW_FILECACHE_<br/>AFTER_THRASHING<br/>min_adj = PERCEPTIBLE_<br/>APP_ADJ+1"]
+        Cond10 -->|"Yes"| R10["LOW_MEM<br/>min_adj =<br/>lowmem_min_oom_score"]
 
-    Cond6 -->|Yes| R6["LOW_MEM_AND_THRASHING<br/>min_adj = PERCEPTIBLE_APP_ADJ+1<br/>unless thrashing is critical"]
-    Cond6 -->|No| Cond7{"Direct reclaim<br/>AND thrashing?"}
+        R6 --> Kill2["find_and_kill_process"]
+        R7 --> Kill2
+        R8 --> Kill2
+        R9 --> Kill2
+        R10 --> Kill2
+    end
 
-    Cond7 -->|Yes| R7["DIRECT_RECL_AND_THRASHING<br/>min_adj = PERCEPTIBLE_APP_ADJ+1<br/>unless thrashing is critical"]
-    Cond7 -->|No| Cond8{"Direct reclaim<br/>stuck?"}
-
-    Cond8 -->|Yes| R8["DIRECT_RECL_STUCK<br/>min_adj = 0"]
-    Cond8 -->|No| Cond9{"File cache low<br/>after thrashing?"}
-
-    Cond9 -->|Yes| R9["LOW_FILECACHE_AFTER_THRASHING<br/>min_adj = PERCEPTIBLE_APP_ADJ+1"]
-    Cond9 -->|No| Cond10{"No reason yet AND<br/>watermark below HIGH?"}
-
-    Cond10 -->|Yes| R10["LOW_MEM<br/>min_adj = lowmem_min_oom_score"]
-    Cond10 -->|No| NoKill[No kill needed]
-
-    R1 --> Kill[find_and_kill_process]
-    R2 --> Kill
-    R3 --> Kill
-    R4 --> Kill
-    R5 --> Kill
-    R6 --> Kill
-    R7 --> Kill
-    R8 --> Kill
-    R9 --> Kill
-    R10 --> Kill
+    Prep --> P1
+    P1 -->|"No match in checks 1-5"| P2
 
     style R1 fill:#cc4444,color:#fff
     style R2 fill:#cc4444,color:#fff
@@ -826,7 +835,7 @@ flowchart TD
 lmkd calculates zone watermarks to understand how close the system is to OOM:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (get_lowest_watermark / calc_zone_watermarks, from line 2711)
+// system/memory/lmkd/lmkd.cpp (get_lowest_watermark / calc_zone_watermarks, from line 2623)
 enum zone_watermark {
     WMARK_MIN = 0,   // Below min: direct reclaim, risk of OOM
     WMARK_LOW,       // Below low: kswapd is active
@@ -902,7 +911,7 @@ graph TD
 The victim selection algorithm iterates from the highest OOM score downward:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (find_and_kill_process, from line 2602)
+// system/memory/lmkd/lmkd.cpp (find_and_kill_process, from line 2492)
 static int find_and_kill_process(int min_score_adj,
                                  struct kill_info *ki,
                                  union meminfo *mi,
@@ -954,7 +963,7 @@ The dual selection strategy is important:
 The `proc_get_heaviest` function:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (proc_get_heaviest, from line 2294)
+// system/memory/lmkd/lmkd.cpp (proc_get_heaviest, from line 2167)
 static struct proc *proc_get_heaviest(int oomadj) {
     struct adjslot_list *head = &procadjslot_list[ADJTOSLOT(oomadj)];
     struct adjslot_list *curr = head->next;
@@ -991,7 +1000,7 @@ static struct proc *proc_get_heaviest(int oomadj) {
 Once a victim is selected, the kill is performed with extensive safety checks:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (kill_one_process, from line 2466, abbreviated)
+// system/memory/lmkd/lmkd.cpp (kill_one_process, from line 2355, abbreviated)
 static int kill_one_process(struct proc* procp, int min_oom_score,
                             struct kill_info *ki, union meminfo *mi,
                             struct wakeup_info *wi, struct timespec *tm,
@@ -1047,15 +1056,23 @@ static int kill_one_process(struct proc* procp, int min_oom_score,
     killinfo_log(procp, min_oom_score, rss_kb, swap_kb,
                  ki, mi, wi, tm, pd);
 
-    // Notify AMS and statsd
-    ctrl_data_write_lmk_kill_occurred((pid_t)pid, uid, rss_kb);
+    // Notify statsd and AMS (kill_st carries pid since Android 17 QPR2)
+    kill_st.pid = static_cast<int32_t>(pid);
     stats_write_lmk_kill_occurred(&kill_st, mem_st);
+    ctrl_data_write_lmk_kill_occurred((pid_t)pid, uid, rss_kb);
 
 out:
     pid_remove(pid);
     return result;
 }
 ```
+
+In Android 17 QPR2, `LMK_KILL_OCCURRED_PACKET` (`system/memory/lmkd/statslog.h:100`,
+`statslog.cpp:209`) carries the killed process's `pid` alongside its UID and memory counters.
+`LmkdStatsReporter.logKillOccurred()`
+(`frameworks/base/services/core/java/com/android/server/am/LmkdStatsReporter.java:68-100`) reads
+that PID and looks up the victim's `procState` from `ActivityManagerService.mProcessStateInfoMap`
+before writing the `LMK_KILL_OCCURRED` statsd atom.
 
 The `lmkd_free_memory_before_kill_hook` is a vendor hook. It lets OEM-specific code free
 memory (e.g., by compacting specific caches or dropping GPU resources) without actually killing
@@ -1067,7 +1084,7 @@ When lmkd's main event loop hangs (detected by the watchdog timer), the watchdog
 performs its own emergency kill:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (watchdog_callback, from line 2354)
+// system/memory/lmkd/lmkd.cpp (watchdog_callback, from line 2243)
 static void watchdog_callback() {
     int prev_pid = 0;
 
@@ -1105,7 +1122,7 @@ be called from the main thread safely.
 lmkd detects memory thrashing by monitoring `workingset_refault` counters from `/proc/vmstat`:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (enum vmstat_field, from line 479)
+// system/memory/lmkd/lmkd.cpp (enum vmstat_field, from line 471)
 enum vmstat_field {
     VS_FREE_PAGES,
     VS_INACTIVE_FILE,
@@ -1276,15 +1293,14 @@ Key properties:
 The lmkd main event loop uses `epoll` to multiplex between multiple event sources:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (MAX_EPOLL_EVENTS, from line 289)
+// system/memory/lmkd/lmkd.cpp (MAX_EPOLL_EVENTS, from line 281)
 /*
  * 1 ctrl listen socket, 3 ctrl data socket, 3 memory pressure levels,
- * 1 lmk events + 1 fd to wait for process death
- * + 1 fd to receive kill failure notifications
+ * 1 fd to wait for process death + 1 fd to receive kill failure notifications
  * + 1 fd to receive memevent_listener notifications
  */
 #define MAX_EPOLL_EVENTS (1 + MAX_DATA_CONN + VMPRESS_LEVEL_COUNT \
-                          + 1 + 1 + 1 + 1)
+                          + 1 + 1 + 1)
 ```
 
 ```mermaid
@@ -1344,7 +1360,7 @@ Modern lmkd integrates with the kernel's BPF (Berkeley Packet Filter) subsystem 
 more granular memory events. The `memevent_listener` tracks direct reclaim and kswapd activity:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (line 190)
+// system/memory/lmkd/lmkd.cpp (line 182)
 static std::unique_ptr<android::bpf::memevents::MemEventListener>
     memevent_listener(nullptr);
 static struct timespec direct_reclaim_start_tm;
@@ -1371,7 +1387,7 @@ counters, which can miss short bursts of reclaim activity between polling interv
 lmkd calculates swap utilization to detect when the swap subsystem is becoming saturated:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (calc_swap_utilization, from line 2756)
+// system/memory/lmkd/lmkd.cpp (calc_swap_utilization, from line 2666)
 static int calc_swap_utilization(union meminfo *mi) {
     int64_t swap_used = mi->field.total_swap - get_free_swap(mi);
     int64_t total_swappable = mi->field.active_anon
@@ -1431,7 +1447,7 @@ ActivityManagerService through libprocessgroup, and lmkd only looks up the resul
 paths.
 
 ```c
-// system/memory/lmkd/lmkd.cpp (register_oom_adj_proc, from line 1149)
+// system/memory/lmkd/lmkd.cpp (register_oom_adj_proc, from line 1070)
 static void register_oom_adj_proc(const struct lmk_procprio& proc,
                                    struct ucred* cred) {
     char val[20];
@@ -1729,7 +1745,7 @@ lmkd is acutely aware of zRAM's behavior. Several lmkd properties directly affec
 is considered in kill decisions:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (get_free_swap, around line 2027)
+// system/memory/lmkd/lmkd.cpp (get_free_swap, around line 1901)
 // In the case of ZRAM, mi->field.free_swap can't be used directly
 // because swap space is taken from free memory or reclaimed.
 // Use the lowest of free_swap and easily available memory to
@@ -1798,6 +1814,8 @@ adb shell cat /sys/block/zram0/stat
 ### 8.4.7 zRAM and lmkd Interaction Summary
 
 The relationship between zRAM and lmkd's kill decisions is summarized in this diagram:
+
+#### zRAM and lmkd memory pressure response
 
 ```mermaid
 flowchart TD
@@ -1977,16 +1995,32 @@ under `/dev/dma_heap/`. In Android 17 this root is the only allocation path that
 knows (see Section 8.5.9):
 
 ```c
-// system/memory/libdmabufheap/BufferAllocator.cpp (line 36)
+// system/memory/libdmabufheap/BufferAllocator.cpp (line 37)
 static constexpr char kDmaHeapRoot[] = "/dev/dma_heap/";
 ```
 
+`OpenDmabufHeap()` (`system/memory/libdmabufheap/BufferAllocator.cpp:63`) opens `/dev/dma_heap/<name>`
+read-only (`O_RDONLY | O_CLOEXEC`). In Android 17 QPR2, `/dev/udmabuf` also drops write
+permissions to `0444` (`system/core/rootdir/ueventd.rc:67`), matching `/dev/dma_heap/system*`
+(`0444`, lines 59-61).
+
 `BufferAllocator::Alloc` opens the named heap and allocates from it. Earlier releases tried a
 DMA-BUF heap first and fell back to `/dev/ion`. The current code drops that fallback and simply
-fails if the heap does not exist:
+fails if the heap does not exist. Android 17 QPR2 adds `buf_name` overloads to `Alloc()`
+(`system/memory/libdmabufheap/include/BufferAllocator/BufferAllocator.h:51-52`) and `AllocSystem()`
+(`BufferAllocator.h:70-71`), so callers can name buffers inline without a separate
+`DmabufSetName()` ioctl:
 
 ```c
-// system/memory/libdmabufheap/BufferAllocator.cpp (Alloc)
+// system/memory/libdmabufheap/BufferAllocator.cpp (lines 126-139)
+int BufferAllocator::Alloc(const std::string& heap_name, size_t len,
+                           const std::string& buf_name, unsigned int) {
+    int dma_buf_heap_fd = OpenDmabufHeap(heap_name);
+    if (dma_buf_heap_fd < 0) return -1;
+
+    return DmabufAllocInternal(heap_name, len, dma_buf_heap_fd, buf_name);
+}
+
 int BufferAllocator::Alloc(const std::string& heap_name, size_t len, unsigned int) {
     int dma_buf_heap_fd = OpenDmabufHeap(heap_name);
     if (dma_buf_heap_fd < 0) return -1;
@@ -1995,23 +2029,32 @@ int BufferAllocator::Alloc(const std::string& heap_name, size_t len, unsigned in
 }
 ```
 
-The allocation through DMA-BUF heaps uses a simple ioctl:
+The allocation through DMA-BUF heaps uses a simple ioctl, followed by `DMA_BUF_SET_NAME_B` when
+naming the buffer (defaulting to `heap_name` if `buf_name` is empty):
 
 ```c
-// system/memory/libdmabufheap/BufferAllocator.cpp (lines 87-107, abbreviated)
-int BufferAllocator::DmabufAlloc(const std::string& heap_name,
-                                  size_t len, int fd) {
+// system/memory/libdmabufheap/BufferAllocator.cpp (lines 87-109)
+static int DmabufAllocInternal(const std::string& heap_name, size_t len,
+                               int heap_fd, const std::string& buf_name) {
+    if (heap_fd < 0) return heap_fd;
+
     struct dma_heap_allocation_data heap_data{
         .len = len,
         .fd_flags = O_RDWR | O_CLOEXEC,
     };
 
     auto ret = TEMP_FAILURE_RETRY(
-        ioctl(fd, DMA_HEAP_IOCTL_ALLOC, &heap_data));
+        ioctl(heap_fd, DMA_HEAP_IOCTL_ALLOC, &heap_data));
     if (ret < 0) {
         PLOG(ERROR) << "Unable to allocate from DMA-BUF heap: "
                     << heap_name;
         return ret;
+    }
+
+    if (heap_data.fd >= 0) {
+        const std::string& name = buf_name.empty() ? heap_name : buf_name;
+        if (BufferAllocator::DmabufSetName(heap_data.fd, name))
+            PLOG(WARNING) << "Unable to name DMA buffer: " << name;
     }
 
     return heap_data.fd;  // Returns a DMA-BUF file descriptor
@@ -2165,9 +2208,10 @@ Key usage flags that affect allocation:
 The DMA-BUF allocator can route allocations to different heaps based on these flags:
 
 ```c
-// system/memory/libdmabufheap/BufferAllocator.cpp (lines 133-158, abbreviated)
+// system/memory/libdmabufheap/BufferAllocator.cpp (lines 147-173, abbreviated)
 int BufferAllocator::AllocSystem(bool cpu_access_needed, size_t len,
-                                  unsigned int heap_flags) {
+                                 const std::string& buf_name,
+                                 unsigned int heap_flags) {
     if (!cpu_access_needed) {
         // Try uncached heap first for non-CPU buffers
         static bool uncached_support = [this]() -> bool {
@@ -2178,11 +2222,13 @@ int BufferAllocator::AllocSystem(bool cpu_access_needed, size_t len,
 
         if (uncached_support) {
             int fd = OpenDmabufHeap(kDmabufSystemUncachedHeapName);
-            return DmabufAlloc(kDmabufSystemUncachedHeapName, len, fd);
+            return (fd < 0) ? fd
+                            : DmabufAllocInternal(kDmabufSystemUncachedHeapName,
+                                                  len, fd, buf_name);
         }
     }
     // Fall back to cached system heap
-    return Alloc(kDmabufSystemHeapName, len, heap_flags);
+    return Alloc(kDmabufSystemHeapName, len, buf_name, heap_flags);
 }
 ```
 
@@ -2191,7 +2237,7 @@ int BufferAllocator::AllocSystem(bool cpu_access_needed, size_t len,
 When the CPU and hardware accelerators share memory, cache coherency must be managed explicitly:
 
 ```c
-// system/memory/libdmabufheap/BufferAllocator.cpp (lines 165-171)
+// system/memory/libdmabufheap/BufferAllocator.cpp (lines 185-191)
 int BufferAllocator::DoSync(unsigned int dmabuf_fd, bool start,
                             SyncType sync_type) {
     struct dma_buf_sync sync = {
@@ -2244,7 +2290,7 @@ sequenceDiagram
 lmkd tracks GPU memory usage through a BPF map:
 
 ```c
-// system/memory/lmkd/lmkd.cpp (read_gpu_total_kb, from line 1966)
+// system/memory/lmkd/lmkd.cpp (read_gpu_total_kb, from line 1834)
 static int64_t read_gpu_total_kb() {
     static android::base::unique_fd fd(
         android::bpf::mapRetrieveRO(
@@ -2480,6 +2526,11 @@ passes. The check has three conditions. The kernel/sepolicy must support the `me
 capability. The device must have `ro.vendor.api_level >= 202604`. The app must target SDK 37 or
 higher (or memfd is forced via `sys.use_memfd=true`). On anything older, the call still falls back to `/dev/ashmem`.
 
+In Android 17 QPR2, `is_memfd_fd()` (`system/core/libcutils/ashmem-dev.cpp:197-218`) tightens
+validation of incoming memfd descriptors. It calls `fcntl(fd, F_GET_SEALS)` and requires both
+`F_SEAL_GROW` and `F_SEAL_SHRINK` to be set. Unsealed memfds are rejected by `ashmem_valid()` so
+a peer cannot resize a shared region while another process reads it.
+
 ### 8.6.8 Memory Mapping Patterns
 
 The choice of mmap flags significantly affects memory behavior:
@@ -2657,6 +2708,12 @@ The related tools in `system/memory/libmeminfo/tools/`:
 | `procrank.cpp` | Rank processes by memory usage |
 | `librank.cpp` | Rank shared libraries by memory consumption |
 | `wsstop.cpp` | Working set size tracking |
+| `cachestat.rs` | Rust CLI wrapping Linux `cachestat(2)` for per-file page-cache state |
+
+Android 17 QPR2 adds `cachestat` (`system/memory/libmeminfo/tools/cachestat.rs:15-57`, built in
+`system/memory/libmeminfo/tools/Android.bp:120-140`). It invokes `__NR_cachestat` over an entire
+file and prints five page-cache counters: `nr_cache`, `nr_dirty`, `nr_writeback`, `nr_evicted`,
+and `nr_recently_evicted`.
 
 ### 8.7.5 libmemunreachable: Native Leak Detection
 
@@ -2686,6 +2743,8 @@ public:
 ```
 
 The detection process:
+
+#### libmemunreachable heap walk flow
 
 ```mermaid
 flowchart TD
@@ -2744,6 +2803,8 @@ ALOGE("%s", info.ToString(true).c_str());
 ### 8.7.6 Memory Profiling Decision Tree
 
 Choosing the right tool depends on what you are investigating:
+
+#### Memory profiling tool decision tree
 
 ```mermaid
 flowchart TD
@@ -2972,6 +3033,30 @@ mappings (Section 8.9.2). It re-extracts the original page offset and basename, 
 report the real segment and not the anonymized blob. Because `libmeminfo`'s smaps reader sits
 on top of these primitives, every PSS/RSS figure in `dumpsys meminfo` and `showmap` ultimately
 flows through `libprocinfo`.
+
+### 8.7.12 Kernel Memory Telemetry eBPF Programs (kernelstats)
+
+Android 17 QPR2 adds a flag-gated set of eBPF memory-telemetry programs under
+`system/bpfprogs/Android.bp:200-259`. The `kernel_telemetry_bpfs` phony group installs five
+programs into `/system/etc/bpf/kernelstats/`. When `android.bpfprogs.flags.load_kernel_telemetry_bpf`
+(`system/bpfprogs/progs.aconfig:32-37`) is enabled, `bpfloader`
+(`system/bpf/loader/bpfloader.rs:910-925`) scans that directory and pins every `.bpf` object under
+`/sys/fs/bpf/kernelstats/`.
+
+All five programs share 32-bucket `log2` histogram helpers and `struct accumulator_value` from
+`system/bpfprogs/include/bpf_telemetry.h:21-101`. Each program tracks a distinct kernel memory event:
+
+| Program | Hook(s) | Metric recorded |
+|---|---|---|
+| `cmaAllocation.bpf` (`cmaAllocation.c`) | `tp_btf/cma_alloc_start`, `tp_btf/cma_alloc_finish` | CMA allocation latency histograms |
+| `compaction.bpf` (`compaction.c`) | `tp_btf/mm_compaction_begin`, `tp_btf/mm_compaction_end` | Memory compaction latency histograms |
+| `directReclaim.bpf` (`directReclaim.c`) | `tp_btf/mm_vmscan_direct_reclaim_begin`, `tp_btf/mm_vmscan_direct_reclaim_end` | Direct-reclaim latency histograms |
+| `dmabufStats.bpf` (`dmabufStats.c`) | `kprobe/dma_buf_export` | Exported DMA-BUF size histograms |
+| `kswapdLatency.bpf` (`kswapdLatency.c`) | `tp_btf/mm_vmscan_kswapd_wake`, `tp_btf/mm_vmscan_kswapd_sleep` | `kswapd` awake-duration histograms |
+
+This pipeline stays off until `load_kernel_telemetry_bpf` is enabled. Because the histograms
+aggregate in kernel BPF maps, userspace collectors can poll reclaim, compaction, and DMA-BUF
+distributions without high-frequency ftrace overhead.
 
 ---
 
@@ -3550,6 +3635,7 @@ centralize ZRAM configuration and to separate swap management from `system_serve
 | `aidl/android/os/IMmdProcessWritebackCallback.aidl` | Per-process writeback completion callback |
 | `src/service.rs` | `MmdService` Binder implementation and the work queue |
 | `src/zram/setup.rs` | Per-boot ZRAM device configuration, `mkswap`, and `swapon` |
+| `src/mmd_setup.rs` | `mmd_setup` entry point; DM-backed `zram_wb` or loop writeback setup |
 | `src/zram/writeback.rs` | Idle writeback policy |
 | `src/zram/recompression.rs` | Recompression policy |
 | `src/zram/idle.rs` | Idle-page age tracking |
@@ -3579,7 +3665,7 @@ property.
 
 `mmd.rc` defines two init services with distinct privilege levels:
 
-Init service split between mmd and mmd_setup
+#### Init service split between mmd and mmd_setup
 
 ```mermaid
 graph TD
@@ -3587,7 +3673,7 @@ graph TD
     SetProp --> FlagCheck{"mmd.enabled_aconfig<br/>== true?"}
     FlagCheck -->|"no"| Idle["mmd stays disabled"]
     FlagCheck -->|"yes"| StartSetup["start mmd_setup<br/>(user root, oneshot)"]
-    StartSetup --> Setup["Create zram devices,<br/>mkswap, swapon,<br/>set up writeback loop device"]
+    StartSetup --> Setup["Create zram devices,<br/>mkswap, swapon,<br/>attach zram_wb DM or loop dev"]
     Setup --> SetupDone["mmd.setup_complete=true"]
     SetupDone --> EnableMmd["enable mmd<br/>(user mmd, CAP_SYS_NICE)"]
     EnableMmd --> Service["mmd MmdService<br/>handles maintenance"]
@@ -3603,6 +3689,14 @@ graph TD
   algorithm, runs `mkswap`, and calls `swapon`.
 - **`mmd`** runs as the unprivileged `mmd` user with only `CAP_SYS_NICE` (needed for per-process
   writeback). It starts only after `mmd.setup_complete=true` and handles ongoing maintenance.
+
+In Android 17 QPR2, writeback backing storage gains a Device-Mapper path ahead of loopback files.
+When `mmd.zram.writeback.partition_name` is set, `vold` (`setup_zram_writeback_dm_device()` in
+`system/vold/MetadataCrypt.cpp:340-384`) precreates `/dev/block/mapper/zram_wb` using
+`dm-default-key`. It generates an ephemeral key and inherits the `/data` fstab metadata-encryption
+options. During boot, `mmd_setup` (`system/memory/mmd/src/mmd_setup.rs:70, 191-220`) attaches
+`/dev/block/mapper/zram_wb` directly; if that device is missing or unreadable, it falls back to an
+`O_TMPFILE` loop device under `/data/per_boot/zram` (`mmd_setup.rs:75`).
 
 `mmd_setup` packs an optional swap priority into the `swapon` flags using `SWAP_FLAG_PREFER`
 (`system/memory/mmd/src/zram/setup.rs`). Android 17 supports multiple zram devices through
@@ -3642,6 +3736,16 @@ do nothing. It bases this on the `mmd.zram.writeback.*` and `mmd.zram.recompress
 properties and the device's recent memory utilization. Idle-page age is computed dynamically between a
 minimum and maximum bound rather than using a single fixed threshold
 (`system/memory/mmd/src/zram/idle.rs`).
+
+Android 17 QPR2 updates two writeback defaults and controls:
+
+- **Higher daily writeback cap**: `system/memory/mmd/src/zram/writeback.rs:182` raises the default
+  `max_bytes_per_day` limit from 1 GiB to 24 GiB (`24 << 30`). This keeps writeback active on
+  high-RAM devices while staying below UFS endurance thresholds.
+- **Suspend duration as idle age**: `mmd.zram.idle_page.suspend_is_idle`
+  (`system/memory/mmd/src/properties.rs:136`, default `false`) lets devices count suspend time
+  toward idle-page age. When `false`, `mmd` tracks `SuspendHistory` (`src/main.rs:191`) and adds
+  suspend duration to the target age (`writeback.rs:454-460`) so suspended time does not age pages.
 
 A subtle correctness point: idle-page tracking depends on a kernel feature
 (`CONFIG_ZRAM_TRACK_ENTRY_ACTIME` or `CONFIG_ZRAM_MEMORY_TRACKING`). When the kernel lacks it,
@@ -3739,9 +3843,20 @@ period. It kills the process if the process stays over its limit or exceeds a ha
 
 Its target list and limits are vendor-supplied via `/vendor/etc/pmgd/config.json`. It rate-limits
 itself to one kill per target per reboot, using `/data/misc/pmgd/history.json` to avoid boot
-loops. `pmgd` is primarily a process-lifecycle and stability mechanism rather than a swap
-mechanism. So this book documents it in Chapter 29 (Section 29.14). The key file is
-`system/memory/guardian/README.md`.
+loops. In Android 17 QPR2, `pmgd` adds support for vendor targets with application UIDs
+(`uid >= 10000`, `FIRST_APPLICATION_UID` in `system/memory/guardian/src/utils.rs:53`) by watching
+`/sys/fs/cgroup/apps` (`src/watcher.rs:46`, `src/memcg_proc_memory_util.rs:42`). Vendors omit `uid`
+in `config.json` so `pmgd` resolves dynamic app UIDs at runtime while logging a warning.
+
+Android 17 QPR2 also removes the legacy `process_kill_enabled` and
+`memory_guardian_uses_vendor_config` flags from `pmgd`. Two flags remain in
+`system/memory/guardian/flags.aconfig`: `memory_guardian_enabled` (lines 4-9) and
+`heap_dump_enabled` (lines 12-17, allowing `pmgd` to capture heap dumps). They pair with the
+runtime kill switch
+`persist.device_config.memory_management_native_boot.memory_guardian_kill_switch`
+(`system/memory/guardian/src/main.rs:79`). `pmgd` is primarily a process-lifecycle and stability
+mechanism rather than a swap mechanism. So this book documents it in Chapter 29 (Section 29.14),
+and the key reference is `system/memory/guardian/README.md`.
 
 ## 8.11 The 4 KB to 16 KB Page-Size Transition
 
@@ -3819,12 +3934,25 @@ For app developers the practical rule is simple: never assume 4096. Query the pa
 runtime and align `mmap`/`mprotect` arguments to it. Build native code with the toolchain's
 16 KB alignment defaults, so the resulting `.so` files load on either kernel.
 
+Android 17 QPR2 extracts `android::meminfo::kernel_page_size()` into a standalone C++ static
+library, `libmeminfo_page_size` (`system/memory/libmeminfo/Android.bp:76-83`,
+`include/meminfo/kernel_page_size.h:29`, `sdk_version: "current"`). C++ callers including `vold`
+(`system/vold/fs/F2fs.cpp`), bionic tests, and CTS UffdGc tests read the real kernel page size from
+`/proc/self/smaps`. This matters on x86_64 guests that emulate 16 KB userspace pages over a 4 KB
+kernel.
+
 Android 17 adds `amemdiff` (`system/memory/amemdiff/`), a host-side Python tool that measures the
 memory impact of a 4 KB versus 16 KB page-size configuration. It quantifies the trade-off instead
 of leaving it abstract. It connects to two devices over ADB (one booted 4 KB, one 16 KB). It
 applies a fixed set of device configs to suppress variance. It drives a workload such as the
 default `SteadyStateWorkload`. Then it probes each device repeatedly with `/proc/meminfo` and
 `showmap`.
+
+In Android 17 QPR2, `amemdiff` adds a slab-memory probe (`SystemProbeSlab` in
+`system/memory/amemdiff/runnables/run_system_probe/system_probe_slab.py:28-228`) that parses
+`/proc/slabinfo` into a `proc_slabinfo` table. It also executes multi-device data collection in
+parallel with `ThreadPoolExecutor` (`system/memory/amemdiff/amemdiff.py:279-281`), guarding
+database writes with a shared `db_lock` (`system/memory/amemdiff/run_config.py:52`).
 
 It then emits per-device CSVs along with mean and mean-diff files. A developer can read from them
 how much extra RAM the larger page size costs for the same workload, and where the fragmentation
@@ -3835,94 +3963,206 @@ reasoning above with concrete numbers for the validation of a device's move to 1
 
 ---
 
-## 8.12 Memory Limiter
+## 8.12 Memory Limiter and Memory Budgets
 
-Android 17 adds a `system_server` service, `MemoryLimiter`, that caps the memory a single app
-process may use through cgroup v2 (`frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java`).
-It is distinct from the daemons in Section 8.10. `mmd` shapes swap, and `lmkd` decides which process
-dies under global pressure. In contrast, pmgd (Section 29.14) watches a small set of vendor-named
-processes. `MemoryLimiter` instead applies a budget to *every* application process and derives that
-budget from the process's ActivityManager state. The service is owned by `ActivityManagerService`,
-which constructs it with `MemoryLimiter.getDefaultMemoryLimiter()` and calls `onSystemReady()` once
-the system is up.
+Android 17 adds a `system_server` service, `MemoryLimiter`, that caps app memory through cgroup v2
+(`frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java`). In Android 17
+QPR2, `MemoryLimiter` expands from a per-process prototype into a full cgroup and memory-budget
+enforcer in `ActivityManagerService` (AMS). It supports UID-level limits, layered limit stacks,
+manifest memory budgets, `WindowMetrics`-driven recalculation, `pmgd` exemption, and explicit
+`ApplicationExitInfo` kill reasons.
 
-### 8.12.1 Java Service and Native Worker
+It remains distinct from the native daemons in Section 8.10. `mmd` shapes swap, `lmkd` kills
+processes under global pressure, and `pmgd` (Section 29.14) watches a vendor-named target list.
+`MemoryLimiter` instead applies state-derived ceilings and budgets across application UIDs and
+processes. `ActivityManagerService` constructs it with `MemoryLimiter.getDefaultMemoryLimiter()`
+and calls `onSystemReady()` once the system is up.
 
-`MemoryLimiter` splits across two layers. The Java class in the `am` package tracks process state
-and configuration and feeds process information down to a native worker over JNI
+### 8.12.1 Java Service, Native Worker, and Cgroup Events
+
+`MemoryLimiter` splits across two layers. The Java class in the `am` package tracks process and
+UID state, evaluates configuration and budgets, and drives a native worker over JNI
 (`frameworks/base/services/core/jni/com_android_server_am_MemoryLimiter.cpp`). The native layer
-owns the cgroup interaction. It writes the limits into the cgroup v2 files. It uses `inotify`
-(`IN_MODIFY`) on each process's `memory.events` file to learn when a limit fires, then notifies
-the Java layer.
+writes limits into cgroup v2 files and monitors limit breaches with `inotify` (`IN_MODIFY`).
 
-The class is documented as not thread-safe. AMS calls into it while it holds the AMS lock. The
-native side holds the cgroup watch descriptors, so the instance allocates native resources. These
-are released only when the instance is closed. In production, this happens when `system_server`
-exits.
+In Android 17 QPR2, the native worker watches `memory.events.local` instead of `memory.events`
+(`com_android_server_am_MemoryLimiter.cpp:682, 1414`). It resolves `mCgroupRoot` from the
+`MemEvents` task profile attribute (`com_android_server_am_MemoryLimiter.cpp:353, 357`) and
+appends `memory.events.local` directly. Watching `memory.events.local` reports breaches strictly
+at the watched UID or process cgroup without double-counting child events.
 
-The two cgroup v2 attributes it programs are `memory.high` and `memory.swap.max`. The first is a
-soft limit that throttles the process and triggers kernel reclaim when crossed. The second is a cap
-on the process's swap. The source is inconsistent about the swap attribute's name. The native
-worker writes `memory.swap.max` (the file that actually caps swap), while the Java layer's strings
-and comments call it `memory.swap.high`.
+The two cgroup v2 attributes it programs are `memory.high` and `memory.swap.max`. `memory.high` is
+a soft limit that throttles the target and triggers kernel reclaim when crossed. `memory.swap.max`
+unconditionally caps swap for process targets, while UID targets set it to `LIMIT_IS_IGNORED`
+(`MemoryLimiter.java:1441-1446`). Only `mMemWatcher` watches `memory.events.local`
+(`MonitoredLimit::kMemoryHigh`); `kSwapMax` has no watch (`unwatch` is a no-op, and
+`getEventCount(kSwapMax)` returns `0`, `com_android_server_am_MemoryLimiter.cpp:390-419, 453-489, 649`).
+When `memory.events.local` fires, `handle_modify` sets `mMemWatcher.mTriggered = true`, adds
+`mMemHighMargin` (`100 MB`) to `memory.high`, and switches to `RED_POLL_PERIOD_MS` (30 seconds)
+polling (`com_android_server_am_MemoryLimiter.cpp:534-546, 596-604, 1288-1310`). Polling continues
+until `anon + shmem + swap` drops below `mMemoryHighLimit - mMemHighHysteresis` (`10 MB` hysteresis,
+`com_android_server_am_MemoryLimiter.cpp:610-623`).
 
-The native worker adds a margin to the programmed `memory.high` and uses a 10 MB hysteresis band.
-Once both the memory and swap events have fired, the worker stops relying on cgroup events for that
-process and polls instead. It re-enables events only after the process drops back below the
-limit.
+### 8.12.2 UID-Level Limits, Limit Stacks, and Over-Limit Actions
 
-### 8.12.2 Per-State Limits
+`MemoryLimiter` monitors application UIDs (`uid >= FIRST_APPLICATION_UID`, i.e. 10000); system
+UIDs remain exempt by default. To prevent duplicate enforcement, `MemoryLimiter` reads `pmgd`'s
+target list through `PmgdConfigReader` (`MemoryLimiter.java:1563-1566`) and exempts every
+`pmgd`-managed process from `MemoryLimiter` control.
 
-`MemoryLimiter` only watches application processes (`uid >= FIRST_APPLICATION_UID`, i.e. 10000);
-system UIDs are exempt so core services are never throttled. It maps each process's
-`ActivityManager.ProcessState` to one of four limit classes:
+In Android 17 QPR2, two flags extend `MemoryLimiter` beyond flat per-process limits:
+
+- **UID-level cgroup limiting (`com.android.server.am.memory_limiter_uid`)**: Adds package-wide
+  UID limiters driven by a `UidObserver` (`MemoryLimiter.java:841-843, 906-918`) alongside
+  per-process limiters.
+- **Layered limit stack (`com.android.server.am.memory_limiter_limit_stack`)**: Each
+  `LimiterEnabled` instance maintains four ordered layers unconditionally once `ControllerEnabled`
+  is active (`MemoryLimiter.java:1959-1985`). From lowest to highest precedence, these are system
+  baseline (`mBaseline`), manifest budgets (`mManifest`), dynamic runtime budgets (`mDynamic`),
+  and manual shell overrides (`mOverride`). `isMemoryLimiterSupported()` (`MemoryLimiter.java:2640`)
+  checks `com.android.server.am.memory_limiter_limit_stack` to enable `MemoryLimiter` even without
+  `/system/etc/memory-limiter-config.xml`.
+
+System baseline limits map each `ActivityManager.ProcessState` to one of four limit classes:
 
 | Limit class | `memory.high` | `memory.swap.max` |
 |---|---|---|
 | Unrestricted (`PERSISTENT`, `PERSISTENT_UI`) | unlimited | unlimited |
 | Visible (`TOP`, `BOUND_TOP`, `IMPORTANT_FOREGROUND`, `TOP_SLEEPING`) | config `memVisible` | config `swapVisible` |
 | Not-visible (foreground service, `SERVICE`, `RECEIVER`, `HOME`, `BACKUP`, etc.) | config `memNotVisible` | config `swapNotVisible` |
-| Cached (`CACHED_*`) | left unchanged | unlimited |
+| Cached (`CACHED_*`) | unlimited (`"max"`) | unlimited (`"max"`) |
 
-When a process exceeds its `memory.high` or `memory.swap.max`, the native layer reports the breach.
-The Java layer then emits a statsd atom (one per process) and a log line. A third, stronger action
-applies if a process's combined anonymous memory plus swap exceeds the sum of its
-`memory.high` and `memory.swap.max`. In that case `MemoryLimiter` emits a third atom and notifies
-the process through the ProfilingManager service so it can capture diagnostics. It kills the
-process after a 30-second delay (`KILL_DELAY_MS`).
+When a process or UID exceeds `memory.high`, the native layer notifies Java, which emits a statsd
+atom and a log entry. Swap events are not watched and do not trigger notifications. During red-zone
+polling, if combined `anon + shmem + swap` exceeds `memory.high` plus `memory.swap.max`,
+`MemoryLimiter` runs a stronger action. It emits an `anon+swap` statsd atom, triggers
+`ProfilingManager` diagnostics, and schedules a kill after `KILL_DELAY_MS` (30 seconds).
+`killProcess()` (`MemoryLimiter.java:888-896`) records `ApplicationExitInfo.REASON_MEMORY_LIMITER`
+when `android.app.memory_limiter_app_exitinfo` is enabled (otherwise `REASON_OTHER`), with
+subreason `SUBREASON_KILL_UID` or `SUBREASON_KILL_PID`.
 
-### 8.12.3 Configuration and Flags
+### 8.12.3 Manifest Memory Budgets, Configuration, and Flags
 
-The service is configured by an optional vendor XML file, `/vendor/etc/memory-limiter-config.xml`,
-validated against `frameworks/base/services/core/xsd/memory-limiter-config/memory-limiter-config.xsd`.
-If the file is absent, `MemoryLimiter` is disabled; if it is present but invalid, the service throws
-a fatal exception. The file carries a `<version>` (must be 1) and a `<configList>` of `<limitSet>`
-entries.
+Behind `com.android.server.am.memory_limiter_sets_memory_budget`, `MemoryLimiter` enforces
+app-declared budgets parsed into `ManifestMemoryBudgets`
+(`frameworks/base/services/core/java/com/android/server/am/ManifestMemoryBudgets.java`). Manifest
+budgets are always capped at the system ceiling by `budgetLimit()` (`MemoryLimiter.java:2136-2149`)
+via `Limits.asBudget()` (`MemoryLimiter.java:474-478`). For budgets that declare display-scaling
+terms, `MemoryLimiter` passes `WindowMetrics` and registers a `WindowMetricsListener`
+(`MemoryLimiter.java:997-1055, 1227-1254, 2356`) to recalculate active budgets whenever display
+geometry or density changes.
 
-Each `limitSet` has a `minimumRequiredMemTotal` and the four MiB values
-(`memVisible`/`memNotVisible`/`swapVisible`/`swapNotVisible`). At startup `MemoryLimiter` picks the
-entry with the largest `minimumRequiredMemTotal` that is still at or below the device's total RAM.
-So a 14 GB phone and a 10 GB phone get different budgets from one file. If no entry applies, the
-service stays disabled, which is not treated as an error.
+Behind `android.app.memory_budgets_enabled`
+(`frameworks/base/core/java/android/app/performance.aconfig:80`), the framework moves
+`getMemoryBudgets(ApplicationInfo)` from `ApplicationInfo` to `PackageManager`
+(`frameworks/base/core/java/android/content/pm/PackageManager.java:6245`).
+`ApplicationPackageManager.getMemoryBudgets()` (`ApplicationPackageManager.java:551-567`) caches
+the returned `List<MemoryBudgetInfo>` on `ApplicationInfo.memoryBudgets` to avoid repeated Binder
+calls.
 
-The feature is gated by aconfig flags in the `system_performance` namespace
-(`frameworks/base/services/core/java/com/android/server/am/flags.aconfig`, package
-`com.android.server.am`). These flags are `memory_limiter_enable` (master switch),
-`memory_limiter_default_app_limits`, and `memory_limiter_trigger` (the ProfilingManager trigger on
-an over-memory event). The design doc `frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.md`
-also documents a force-on override, `com.android.server.am.memory_limiter_force_on`, which bypasses
-the vendor file. The doc itself prints the package with a `serve` typo. The override is not
-declared in `flags.aconfig`.
+System-wide baseline limits come from an optional XML file,
+`/system/etc/memory-limiter-config.xml` (`MemoryLimiter.java:288`; Android 17 QPR2 removed the
+vendor-override fallback). It is validated against
+`frameworks/base/services/core/xsd/memory-limiter-config/memory-limiter-config.xsd` (schema
+version 2.0). If the file is present but invalid, `getConfiguration()` throws a fatal
+`IllegalArgumentException` (`MemoryLimiter.java:2546-2575`). When `memory_limiter_limit_stack` is
+enabled (`ENABLED` `READ_ONLY` in `cp4a`), `isMemoryLimiterSupported()` returns `true` even without
+the file (`MemoryLimiter.java:2639-2643`). `ControllerEnabled` then sets `mUserAppLimits` to
+`ProcessLimits.sDisabled` (`MemoryLimiter.java:1535-1540`), disabling baseline ceilings while
+keeping manifest, dynamic, and override layers active. Only when `memory_limiter_limit_stack` is
+off does a missing file disable `MemoryLimiter` completely (`MemoryLimiter.java:2645-2648`).
+
+Each `<limitSet>` carries `<minimumRequiredMemTotal>` (inclusive floor), an optional
+`<maximumAllowedMemTotal>` (exclusive ceiling), and four MiB limits (`memVisible`, `memNotVisible`,
+`swapVisible`, `swapNotVisible`). `MemoryLimiter` enforces `<maximumAllowedMemTotal>`
+unconditionally whenever present in XML (`MemoryLimiter.java:2516-2521`), with no flag check. At
+startup, `MemoryLimiter` selects the entry matching the device's total RAM. If none matches, it
+disables baseline limits (or disables `MemoryLimiter` when `memory_limiter_limit_stack` is off)
+without error.
+
+The feature is controlled by aconfig flags in the `system_performance` namespace:
+
+| Flag file | Package | Key flags |
+|---|---|---|
+| `frameworks/base/services/core/java/com/android/server/am/performance_flags.aconfig` | `com.android.server.am` | `memory_limiter_uid`, `memory_limiter_limit_stack`, `memory_limiter_sets_memory_budget` (`ENABLED` `READ_ONLY` in `cp4a`), `memory_limiter_swap` (enabled read-only since `cp2a`, no runtime check), `memory_limiter_trim_signals` (declared at line 57, not yet referenced) |
+| `frameworks/base/core/java/android/app/performance.aconfig` | `android.app` | `memory_budgets_enabled`, `memory_limiter_app_exitinfo` (`ENABLED` `READ_ONLY` in `cp4a`), `memory_limiter_ram_tiers` (declared at line 113, not yet referenced) |
+
+In `cp4a`, `memory_limiter_uid`, `memory_limiter_limit_stack`, `memory_limiter_sets_memory_budget`,
+`memory_budgets_enabled`, and `memory_limiter_app_exitinfo` are all `ENABLED` and `READ_ONLY`. By
+contrast, `memory_limiter_trim_signals` and `memory_limiter_ram_tiers` remain unreferenced, while
+`load_kernel_telemetry_bpf` (Section 8.7.12) and `heap_dump_enabled` (Section 8.10.6) are
+enabled only in `trunk_staging`.
 
 ### 8.12.4 Runtime Inspection
 
 `am memory-limiter` (handled by `ActivityManagerShellCommand.runMemoryLimiter`) exposes the service
-at runtime. `am memory-limiter status` prints whether monitoring is on, the computed visible and
-not-visible memory and swap limits, the number of watched processes, and the event count.
-`am memory-limiter ignore <uid|all|none>` temporarily excludes a UID (or every process) from
-limiting, which is useful when benchmarking. `am memory-limiter manual <pid> <percent|none>`
-overrides a single process's limit with a custom percentage until it next changes state or
-restarts.
+at runtime (`frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.md:212-306`):
+
+- **`am memory-limiter status`**: Prints monitoring state, active visible and not-visible memory
+  and swap limits, watched counts, and breach event counts.
+- **`am memory-limiter ignore <uid|all|none>`**: Temporarily excludes one UID or every process
+  from limiting during benchmarking.
+- **`am memory-limiter manual [-p <pid> | -u <uid>] <bytes|MB|GB|none>`**: Applies or clears a
+  sticky absolute override on a process or UID; values above the active base limit fail with
+  `InvalidLimitsException`.
+
+### 8.12.5 Native Memory Budget Manager (NDK)
+
+Android 17 QPR2 introduces preview native NDK APIs in
+`frameworks/native/include/android/memory_budget_manager.h`, annotated `__INTRODUCED_IN(38)` and
+exported in `frameworks/base/native/android/libandroid.map.txt:340-353` (`# introduced=38`).
+Neither the NDK layer (`frameworks/base/native/android/Android.bp`, `memory_budget_manager.cpp`,
+`lib.rs`) nor `MemoryBudgetService` checks `android.app.memory_budgets_enabled`. That flag is
+`ENABLED` (`READ_ONLY`) in `cp4a`
+(`build/release/aconfig/cp4a/android.app/memory_budgets_enabled_flag_values.textproto`) and gates
+the Java and manifest surface (`PackageManager.getMemoryBudgets()`, `MemoryBudgetInfo`,
+`ParsingPackageUtils`, and `ParsedProcessUtils`). Instead, the native NDK APIs are gated purely by
+`__INTRODUCED_IN(38)` in the header and `libandroid.map.txt`, keeping them preview-only in Android
+17 QPR2 (SDK 37.2).
+
+The C entry points in `frameworks/base/native/android/memory_budget_manager.cpp` bridge to a Rust
+implementation in `frameworks/base/native/android/rust/src/lib.rs:308-1044` and cover three groups:
+
+- **Direct cgroup v2 usage and events**: `AMemoryBudgetManager_getPackageCurrentUsageBytes()`,
+  `AMemoryBudgetManager_getProcessCurrentUsageBytes()`,
+  `AMemoryBudgetManager_getPackageMemoryEventsFd()`, and
+  `AMemoryBudgetManager_getProcessMemoryEventsFd()` (`memory_budget_manager.h:39, 49, 85, 120`).
+  Package scope opens `memory.events` (`MemEvents`, `lib.rs:513`), while process scope opens
+  `memory.events.local` (`MemEventsLocal`, `lib.rs:540`). Apps can read cgroup files directly
+  because `libprocessgroup` chowns `memory.current`, `memory.events`, and `memory.stat` to the app
+  UID (`system/core/libprocessgroup/processgroup.cpp:61-63, 491-496`).
+- **Debounced `ALooper` event watcher**: `AMemoryBudgetWatcher_create()`,
+  `AMemoryBudgetWatcher_destroy()`, and `AMemoryBudgetEvent_parseEvents()`
+  (`memory_budget_manager.h:227-268`) debounce rapid pressure wakeups. They parse `memory.events` or
+  `memory.events.local` into `AMemoryBudgetEvent` (`low`, `high`, `max`, `oom`, `oom_kill`,
+  `oom_group_kill`).
+- **Dynamic budget control**: `AMemoryBudgetManager_setPackageBudgetBytes()`,
+  `setProcessBudgetBytes()`, `clearPackageBudget()`, and `clearProcessBudget()`
+  (`memory_budget_manager.h:325-342, 387-399`) call the `"memory_budget"` Binder service. AMS
+  registers `MemoryBudgetService`
+  (`frameworks/base/services/core/java/com/android/server/am/MemoryBudgetService.java:34-115`) at
+  `ActivityManagerService.java:2268`. That service delegates to `MemoryLimiter` and rejects
+  package-scoped calls from isolated UIDs with `AMEMORY_BUDGET_RESULT_ERROR_PERMISSION_DENIED`. By
+  contrast, `getPackageBudgetBytes()` and `getProcessBudgetBytes()`
+  (`memory_budget_manager.h:357-375`) read cgroup v2 `memory.high` (`MemHigh`) directly without
+  Binder IPC (`lib.rs:365-445`). For package scope, `getPackageBudgetBytes()` checks
+  `is_isolated_process()` locally (`lib.rs:394`) and returns the same permission error for isolated
+  callers.
+
+#### MemoryLimiter and AMemoryBudgetManager architecture
+
+```mermaid
+flowchart TD
+    App["App (Manifest + NDK AMemoryBudgetManager)"] -->|"getUsage / getBudget / events fd"| CGV2["cgroup v2<br/>memory.current, memory.high,<br/>memory.events / memory.events.local"]
+    App -->|"set/clear budget IPC"| MBS["MemoryBudgetService<br/>('memory_budget' Binder)"]
+    MBS --> ML["MemoryLimiter (AMS)<br/>baseline / manifest / dynamic / override"]
+    WM["WindowMetricsListener<br/>+ PackageManager.getMemoryBudgets()"] --> ML
+    PMGD["PmgdConfigReader<br/>(exempt list)"] --> ML
+    ML -->|"JNI writes memory.high,<br/>memory.swap.max"| JNI["Native Worker<br/>(inotify on memory.events.local)"]
+    JNI --> CGV2
+    JNI -->|"breach callback"| ML
+    ML -->|"30s kill"| AEI["ApplicationExitInfo<br/>(REASON_MEMORY_LIMITER)"]
+```
 
 ---
 
@@ -3936,7 +4176,8 @@ restarts.
 | mmd Binder interface | `system/memory/mmd/aidl/android/os/IMmd.aidl` |
 | mmd per-process writeback callback | `system/memory/mmd/aidl/android/os/IMmdProcessWritebackCallback.aidl` |
 | mmd service / work queue | `system/memory/mmd/src/service.rs` |
-| mmd zRAM setup | `system/memory/mmd/src/zram/setup.rs` |
+| mmd zRAM setup | `system/memory/mmd/src/zram/setup.rs`, `system/memory/mmd/src/mmd_setup.rs` |
+| vold DM zRAM writeback setup | `system/vold/MetadataCrypt.cpp` (`setup_zram_writeback_dm_device`) |
 | mmd per-process zRAM ioctls | `system/memory/mmd/src/zram/per_process_ioctls.rs` |
 | mmd init services | `system/memory/mmd/mmd.rc` |
 | mmd design + property reference | `system/memory/mmd/README.md` |
@@ -3944,9 +4185,13 @@ restarts.
 | CachedAppOptimizer (per-process writeback caller) | `frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java` |
 | Process Memory Guardian (pmgd) | `system/memory/guardian/README.md` (covered in Chapter 29) |
 | Memory Limiter service (Java) | `frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java` |
+| Memory Limiter manifest budgets | `frameworks/base/services/core/java/com/android/server/am/ManifestMemoryBudgets.java` |
+| Memory Budget Binder service | `frameworks/base/services/core/java/com/android/server/am/MemoryBudgetService.java` |
+| Native AMemoryBudgetManager NDK | `frameworks/native/include/android/memory_budget_manager.h`, `frameworks/base/native/android/memory_budget_manager.cpp` |
 | Memory Limiter native worker (JNI) | `frameworks/base/services/core/jni/com_android_server_am_MemoryLimiter.cpp` |
 | Memory Limiter config schema | `frameworks/base/services/core/xsd/memory-limiter-config/memory-limiter-config.xsd` |
 | Memory Limiter design doc | `frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.md` |
+| LMKD statsd reporter (AMS) | `frameworks/base/services/core/java/com/android/server/am/LmkdStatsReporter.java` |
 | lmkd protocol definitions | `system/memory/lmkd/include/lmkd.h` |
 | Process reaper | `system/memory/lmkd/reaper.cpp` |
 | Watchdog | `system/memory/lmkd/watchdog.cpp` |
@@ -3971,6 +4216,10 @@ restarts.
 | libmemevents | `system/memory/libmeminfo/libmemevents/` |
 | procmem tool | `system/memory/libmeminfo/tools/procmem.cpp` |
 | wsstop tool | `system/memory/libmeminfo/tools/wsstop.cpp` |
+| cachestat Rust CLI tool | `system/memory/libmeminfo/tools/cachestat.rs` |
+| libmeminfo_page_size SDK header | `system/memory/libmeminfo/include/meminfo/kernel_page_size.h` |
+| amemdiff slab probe & runner | `system/memory/amemdiff/runnables/run_system_probe/system_probe_slab.py`, `system/memory/amemdiff/amemdiff.py` |
+| Kernel telemetry eBPF programs | `system/bpfprogs/Android.bp` (`kernel_telemetry_bpfs`), `system/bpfprogs/include/bpf_telemetry.h` |
 
 ---
 

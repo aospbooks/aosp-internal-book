@@ -1966,27 +1966,27 @@ The Audio HAL VINTF manifest fragment from
 <manifest version="1.0" type="device">
   <hal format="aidl">
     <name>android.hardware.audio.core</name>
-    <version>4</version>
+    <version>5</version>
     <fqname>IModule/default</fqname>
   </hal>
   <hal format="aidl">
     <name>android.hardware.audio.core</name>
-    <version>4</version>
+    <version>5</version>
     <fqname>IModule/r_submix</fqname>
   </hal>
   <hal format="aidl">
     <name>android.hardware.audio.core</name>
-    <version>4</version>
+    <version>5</version>
     <fqname>IModule/bluetooth</fqname>
   </hal>
   <hal format="aidl">
     <name>android.hardware.audio.core</name>
-    <version>4</version>
+    <version>5</version>
     <fqname>IConfig/default</fqname>
   </hal>
   <hal format="aidl">
     <name>android.hardware.audio.effect</name>
-    <version>4</version>
+    <version>5</version>
     <fqname>IFactory/default</fqname>
   </hal>
 </manifest>
@@ -2025,6 +2025,28 @@ Key configuration details:
   audio HAL gets scheduling priority.
 - **Restart cascade**: `onrestart restart audioserver` ensures that if the HAL
   crashes, the audio server also restarts to re-initialize.
+
+**System/vendor version split and effects consolidation (Android 17 QPR2).**
+Starting in Android 17 QPR2, `system/hardware/interfaces/media/Android.bp`
+defines the `fcm_version` variable and `vendor_audio_hal_version_*` module types
+(lines 32-122).  It splits `android.media.audio.common.types` defaults into
+`system_*` and `latest_*` (vendor) variants (lines 280-522).  Likewise,
+`hardware/interfaces/audio/aidl/Android.bp` imports those module types (lines
+27-35) and splits `android.hardware.audio.common` defaults the same way (lines
+121-265).  This split lets system modules unfreeze and advance without creating
+diamond-dependency conflicts on vendor targets.
+
+The Soong configuration variable `audio_hal.fcm_version` controls which version
+vendor audio HAL targets select.  When unset, vendor modules target FCM 202604
+defaults.  Setting `audio_hal.fcm_version` to `FCM_202704` advances vendor
+modules to the 202704 target.  Setting it to `SYSTEM` restores pre-202704
+behavior where vendor targets track the unfrozen system version.
+
+In the same release, the default AIDL audio effects implementations moved from
+`frameworks/av/media/libeffects` into `hardware/interfaces/audio/aidl/default/`.
+That directory now houses `EffectFactory.cpp`, `EffectImpl.cpp`, and the
+default effect plugins (such as `downmix/`, `equalizer/`, and
+`loudnessEnhancer/`) alongside the core audio HAL reference code.
 
 ### 10.4.6 The Power HAL: A Complex Modern Interface
 
@@ -2442,7 +2464,11 @@ zero Binder transactions.  This is exactly the "Binder for setup, FMQ for data"
 pattern that §10.4.7.1 described, now tied to the descriptor that carries it.
 A Rust wrapper (`system/libfmq/libfmq.rs`, built on the type-erased
 `ErasedMessageQueue`) exposes the same queue to Rust HAL implementations and
-clients.
+clients.  In Android 17 QPR2, `MessageQueue<T>` adds `available_to_write()` and
+`available_to_read()` (`system/libfmq/libfmq.rs`, lines 348-359) backed by
+atomic queries on the underlying queue.  The `libfmq_rust_defaults` stanza in
+`system/libfmq/Android.bp` (lines 205-216) also opens Rust FMQ visibility to
+`//frameworks/base:__subpackages__` and `//frameworks/native:__subpackages__`.
 
 ### 10.4.8 Build System Integration: aidl_interface
 
@@ -2577,6 +2603,13 @@ is not inferred only from the `aidl_interface` build flag.  So an
 interface that is wired into the wrong version stanza fails the build instead
 of silently mis-versioning.
 
+**Synthetic module-level version headers (Android 17 QPR2).**
+For stable C++ and NDK `aidl_interface` modules,
+`system/tools/aidl/build/aidl_gen_rule.go` (lines 200-216) generates a
+synthetic `<module>.h` (or `aidl/<module>.h` for NDK) header.  The header
+defines `AIDL_VERSION_<MODULE_NAME>` to the selected interface version.  Native
+callers can test that macro at compile time to guard version-dependent code.
+
 ### 10.4.10 The hardware/interfaces/ Directory
 
 The `hardware/interfaces/` directory contains all AOSP HAL interface
@@ -2610,8 +2643,9 @@ definitions, nested AIDL packages one level down, or non-HAL build artifacts:
 | **Other** | gnss, renderscript, usb, virtualization, apexkey |
 | **Infrastructure** | common, compatibility_matrices, scripts, staging, tests |
 
-The newest additions -- `motioncontext`, `npu`, and the `security/see` Trusted
-HAL family -- are covered in detail in section 10.8.
+The newest additions -- `motioncontext`, `npu`, the `security/see` Trusted HAL
+family, and the Android 17 QPR2 updates -- are covered in detail in section
+10.7.
 
 Each interface directory typically contains:
 
@@ -2770,17 +2804,17 @@ vendor partition implements.  Here is a representative fragment:
     <!-- AIDL HAL with multiple instances -->
     <hal format="aidl">
         <name>android.hardware.audio.core</name>
-        <version>4</version>
+        <version>5</version>
         <fqname>IModule/default</fqname>
     </hal>
     <hal format="aidl">
         <name>android.hardware.audio.core</name>
-        <version>4</version>
+        <version>5</version>
         <fqname>IModule/r_submix</fqname>
     </hal>
     <hal format="aidl">
         <name>android.hardware.audio.core</name>
-        <version>4</version>
+        <version>5</version>
         <fqname>IModule/bluetooth</fqname>
     </hal>
 
@@ -2885,7 +2919,7 @@ The compatibility promise is enforced in two places, and it is worth being
 precise about which check runs where.
 
 The runtime entry point, `VintfObject::checkCompatibility()`
-(`system/libvintf/VintfObject.cpp`, lines 696-745), first null-checks the four
+(`system/libvintf/VintfObject.cpp`, lines 719-775), first null-checks the four
 VINTF documents (device manifest, framework manifest, device matrix, framework
 matrix).  Then it calls `HalManifest::checkCompatibility()` in both directions
 and `RuntimeInfo::checkCompatibility()`.  Those calls
@@ -3149,6 +3183,22 @@ struct CompatibilityMatrix : public HalGroup<MatrixHal>,
 };
 ```
 
+**Cached AIDL accessor lookups (Android 17 QPR2).**
+Resolving whether an AIDL service name uses a VINTF accessor previously
+required scanning manifest entries on every lookup.  Android 17 QPR2 adds
+`VintfObject::GetAidlAccessorName()` and `getAidlAccessorName()`
+(`system/libvintf/include/vintf/VintfObject.h`, lines 282-283;
+`system/libvintf/VintfObject.cpp`, lines 147-167).  The method checks the
+device manifest first and then falls back to the framework manifest.
+
+Inside `HalManifest::getAidlAccessorName()` (`system/libvintf/HalManifest.cpp`,
+lines 693-713), each manifest memoizes results in `mAidlAccessorCache` under
+`mAidlAccessorCacheMutex` (`system/libvintf/include/vintf/HalManifest.h`, lines
+277-278).  Because `VintfObject` reloads manifests whenever APEX modification
+times change, the cache invalidates automatically after APEX updates.  On cache
+hits, lookup latency drops by roughly 50x (from about 165 us to about 3 us in
+Cuttlefish measurements).
+
 ### 10.5.7 VINTF at Boot Time
 
 During boot, `servicemanager` uses libvintf to validate HAL registrations.  From
@@ -3192,14 +3242,14 @@ static bool forEachManifest(
 This code shows that `servicemanager` loads both the device manifest and
 framework manifest at startup, and uses them to validate every HAL
 registration request.  The `isAllowedToUseLibvintf()` function in
-`VintfObject.cpp` (lines 82-100) is a usage-policy check.  When a binary
+`VintfObject.cpp` (lines 82-107) is a usage-policy check.  When a binary
 outside the allowlist pulls in libvintf, `GetInstance()` logs a
 `libvintf-usage-violation` error to discourage the extra memory cost.  But it
 then builds and returns the object anyway.  It does not actually block those
 processes from querying VINTF data:
 
 ```c++
-// system/libvintf/VintfObject.cpp (lines 82-100)
+// system/libvintf/VintfObject.cpp (lines 82-107)
 
 static bool isAllowedToUseLibvintf() {
     if constexpr (!kIsTarget) {
@@ -3213,10 +3263,11 @@ static bool isAllowedToUseLibvintf() {
         "/system/bin/servicemanager",
         "/system/bin/hwservicemanager",
         "/system_ext/bin/hwservicemanager",
+        "/system/system_ext/bin/hwservicemanager",
         "/system/bin/app_process32",
         "/system/bin/app_process64",
         "/system/bin/lshal",
-        // ...
+        "/system/bin/vintf",
     };
     // ...
 }
@@ -4087,10 +4138,12 @@ In the Android 17 matrix it appears as an `aidl` entry pinned to
 ### 10.7.2 The NPU HAL
 
 `android.hardware.npu` standardizes how the platform tells a Neural Processing
-Unit which workloads matter.  It is not an inference API -- that remains
-`android.hardware.neuralnetworks` -- it is a *scheduling* contract.  The
-framework feeds the NPU a set of per-UID priorities so the hardware can run
-high-priority work ahead of background work:
+Unit which workloads matter.  It is a *scheduling* contract, not an inference
+API.  In Android 17 QPR2, `android.hardware.neuralnetworks` (`IDevice`) is
+removed from `compatibility_matrix.202704.xml` as on-device ML shifts toward
+`NpuManager` and standalone runtimes.  Through `android.hardware.npu`, the
+framework feeds the NPU per-UID priorities so high-priority work runs ahead of
+background work:
 
 ```java
 // hardware/interfaces/npu/aidl/android/hardware/npu/IScheduling.aidl (lines 35-67)
@@ -4278,6 +4331,195 @@ flowchart LR
     style C fill:#e8f5e9
     style D fill:#fff3e0
 ```
+
+In Android 17 QPR2, `compatibility_matrix.202704.xml` absorbs several major
+version bumps and new AIDL contracts while dropping the deprecated NNAPI HAL.
+
+### 10.7.6 Android 17 QPR2 Matrix Bumps and New AIDL Contracts
+
+Android 17 QPR2 unfreezes several core HAL packages to stage next-release
+capabilities in `hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml`.
+The table below summarizes the matrix shifts relative to `202604`:
+
+| HAL Package | 202704 Version | Key Addition or Change | Status / Gate |
+|-------------|----------------|------------------------|---------------|
+| `android.hardware.security.keymint` | `1-6` (unfrozen) | ML-KEM post-quantum key encapsulation | Unfrozen (`frozen: false`) |
+| `android.hardware.graphics.composer3` | `4-6` (unfrozen) | `DisplayCommand.vsyncId` for FrameTimeline | Unfrozen (`frozen: false`) |
+| `android.hardware.vibrator` | `1-5` (unfrozen) | `CAP_CONTEXT_AWARE_VIBRATION`, `setVibrationMetadata()` | Flag `context_aware_vibration` (off in `cp4a`) |
+| `android.hardware.wifi.supplicant` | `5-6` (unfrozen) | `ISupplicantNanIface` host-centric Wi-Fi Aware | Sysprop `wifi.aware.use_supplicant` (default `false`) |
+| `android.hardware.drm` | `1-3` (unfrozen) | `IDecryptFactory` and `IDecrypt` direct data plane | Unfrozen (`frozen: false`) |
+| `android.hardware.tv.mediaquality` | `1-3` (optional, unfrozen) | `DisplayPipelineFeature`, `setPanelMute()`, `isPanelMuted()` | Flag `media_quality_fw_d` (off by default) |
+| `android.hardware.gnss` | `2-8` (unfrozen) | `DgnssCorrection` in `gnss_assistance` | Unfrozen (`frozen: false`) |
+| `android.hardware.audio.core` / `effect` | `1-5` (unfrozen) | System/vendor build split (`audio_hal.fcm_version`) | Unfrozen (`frozen: false`) |
+| `android.hardware.neuralnetworks` | Removed | `IDevice` dropped from `202704` matrix | Remains `1-4` in `202604` |
+
+**KeyMint V6 (ML-KEM) and Keystore2 V7.**
+`compatibility_matrix.202704.xml` (lines 344-352) raises
+`android.hardware.security.keymint` (`IKeyMintDevice`) to `1-6`.
+`hardware/interfaces/security/keymint/aidl/Android.bp` (line 20) unfreezes the
+package to add post-quantum ML-KEM support (FIPS 203).  New definitions include
+`MlKemVariant` (`ML_KEM_768 = 1`, `ML_KEM_1024 = 2` in
+`hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/MlKemVariant.aidl`,
+lines 25-29), `Algorithm::ML_KEM` (`Algorithm.aidl:31`),
+`KeyPurpose::DECAPSULATE` (`KeyPurpose.aidl:57`), `Tag::ML_KEM_VARIANT`
+(`Tag.aidl:174`), and `ErrorCode::UNSUPPORTED_ML_KEM_VARIANT`
+(`ErrorCode.aidl:113`).
+
+Dependent AIDL interfaces also update to import KeyMint V6.
+`android.system.keystore2` unfreezes at V7
+(`system/hardware/interfaces/keystore2/aidl/Android.bp`, lines 23 and 72-80).
+Both `confirmationui` (`hardware/interfaces/confirmationui/aidl/Android.bp`,
+lines 23 and 41) and `gatekeeper`
+(`hardware/interfaces/gatekeeper/aidl/Android.bp`, lines 14 and 35) import
+`android.hardware.security.keymint-V6` as well.
+
+**Graphics Composer3 V6 (`vsyncId`).**
+`compatibility_matrix.202704.xml` (lines 264-271) bumps
+`android.hardware.graphics.composer3` (`IComposer`) to `4-6`
+(`hardware/interfaces/graphics/composer/aidl/Android.bp:32`, unfrozen).
+`DisplayCommand` adds `long vsyncId = INVALID_VSYNC_ID`
+(`hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/DisplayCommand.aidl:222`).
+SurfaceFlinger passes its FrameTimeline token through `vsyncId` so the composer
+HAL can correlate frames for end-to-end tracing and synchronization.
+
+**Vibrator V5 (`CAP_CONTEXT_AWARE_VIBRATION`).**
+`compatibility_matrix.202704.xml` (lines 686-701) bumps
+`android.hardware.vibrator` (`IVibrator` and `IVibratorManager`) to `1-5`
+(`hardware/interfaces/vibrator/aidl/Android.bp:71`, unfrozen).
+`IVibratorManager` adds `CAP_CONTEXT_AWARE_VIBRATION = 1 << 10`
+(`hardware/interfaces/vibrator/aidl/android/hardware/vibrator/IVibratorManager.aidl:76`)
+and `setVibrationMetadata(in VibrationMetadata[] metadata)` (line 214).
+
+Each `VibrationMetadata` parcelable
+(`hardware/interfaces/vibrator/aidl/android/hardware/vibrator/VibrationMetadata.aidl`,
+lines 22-54) carries a 32-bit `vibratorMask`, a `VibrationUsage`, and an OEM
+`extension` `ParcelableHolder`.  Framework callers gate metadata dispatch behind
+`android.os.vibrator.context_aware_vibration`
+(`frameworks/base/core/java/android/os/vibrator/flags.aconfig`, lines 93-98).
+That flag is enabled in `trunk_staging` but remains off by default in `cp4a`.
+
+**Wi-Fi Supplicant V6 (`ISupplicantNanIface`).**
+`compatibility_matrix.202704.xml` (lines 743-750) updates
+`android.hardware.wifi.supplicant` (`ISupplicant`) to `5-6`
+(`hardware/interfaces/wifi/supplicant/aidl/Android.bp:87`, unfrozen).  The
+package adds `ISupplicantNanIface`
+(`hardware/interfaces/wifi/supplicant/aidl/android/hardware/wifi/supplicant/ISupplicantNanIface.aidl:41`),
+`ISupplicantNanIfaceEventCallback`, and Neighbor Awareness Networking (NAN)
+parcelables for discovery, datapaths, pairing, and ranging.  This supports
+host-centric Wi-Fi Aware operation.  Runtime selection stays gated off by
+default via the `wifi.aware.use_supplicant` property
+(`hardware/interfaces/wifi/aidl/default/wifi_chip.cpp:1005`).
+
+**Direct data-plane DRM decryption (`IDecrypt` and `IDecryptFactory`).**
+`compatibility_matrix.202704.xml` (lines 221-232) updates
+`android.hardware.drm` to `1-3` (`hardware/interfaces/drm/aidl/Android.bp`,
+lines 26-30, unfrozen) and adds `IDecryptFactory` alongside `IDrmFactory`.
+`IDecryptFactory`
+(`hardware/interfaces/drm/aidl/android/hardware/drm/IDecryptFactory.aidl`,
+lines 32-74) exposes `getDecryptChannel(OpenDecryptChannelArgs)`,
+`initialize()`, `terminate()`, `openSession()`, and `closeSession()`.
+
+Calling `getDecryptChannel()` mints an `IDecrypt` binder channel
+(`hardware/interfaces/drm/aidl/android/hardware/drm/IDecrypt.aidl`, lines
+34-52) with `setSharedBufferBase()` and `decrypt()`.  Each `IDecrypt` instance
+binds permanently to one `keyId`
+(`hardware/interfaces/drm/aidl/android/hardware/drm/OpenDecryptChannelArgs.aidl`,
+lines 26-43).  Video and audio frames can therefore decrypt directly over the
+channel without traversing the CDM process.
+
+**TV MediaQuality (`DisplayPipelineFeature`) and GNSS (`DgnssCorrection`).**
+Optional `android.hardware.tv.mediaquality` advances to `1-3` in
+`compatibility_matrix.202704.xml` (lines 751-758;
+`hardware/interfaces/tv/mediaquality/aidl/Android.bp:37`, unfrozen).
+`DisplayPipelineFeature`
+(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DisplayPipelineFeature.aidl`,
+lines 25-59) defines five panel and SoC features: `PIXEL_SHIFT`,
+`DUAL_LINE_GATE`, `VIEWING_ANGLE_COMPENSATION`, `DIRECT_DRIVE_MODE`, and
+`SUPER_FRAME`.  `IMediaQuality` adds `isDisplayPipelineFeatureSupported()`
+(`IMediaQuality.aidl:392`), `setPanelMute()` (line 372), and `isPanelMuted()`
+(line 384).  Framework adoption is gated off by default behind
+`android.media.tv.flags.media_quality_fw_d`
+(`frameworks/base/media/java/android/media/tv/flags/media_tv.aconfig`, lines
+177-181).
+
+For location services, `android.hardware.gnss` advances to `2-8`
+(`compatibility_matrix.202704.xml`, lines 249-255;
+`hardware/interfaces/gnss/aidl/Android.bp:73`, unfrozen).
+`android.hardware.gnss.gnss_assistance` adds `DgnssCorrection`
+(`hardware/interfaces/gnss/aidl/android/hardware/gnss/gnss_assistance/DgnssCorrection.aidl`,
+lines 28-37) containing `carrierFrequencyHz` and `GnssCorrectionComponent`.
+The nested `GnssAssistance.GnssSatelliteCorrections` parcelable
+(`GnssAssistance.aidl`, lines 46-65) exposes it through the `dgnssCorrections`
+field (line 64).
+
+**NNAPI HAL deprecation and removal from `202704`.**
+`android.hardware.neuralnetworks` (`IDevice`) remains at `1-4` in
+`compatibility_matrix.202604.xml` (line 384) for Android 17 devices, but
+Android 17 QPR2 removes it from `compatibility_matrix.202704.xml`.  This matrix
+removal accompanies the removal of AOSP-bundled vendor NNAPI driver stacks
+(`external/armnn`, `external/android-nn-driver`, and
+`external/ComputeLibrary`).  On-device ML now centers on `NpuManager`
+scheduling and standalone inference SDKs.
+
+### 10.7.7 The Rust Bluetooth HAL and Ranging Algorithm
+
+Android 17 QPR2 adds `libbluetooth_hal_rust`
+(`hardware/interfaces/bluetooth/bluetooth_hal/rust/Android.bp`, lines 45-51),
+an asynchronous Rust (edition 2024) implementation crate (`bluetooth_hal`) for
+the Bluetooth HAL.  Its top-level module exports live in
+`hardware/interfaces/bluetooth/bluetooth_hal/rust/src/lib.rs` (lines 19-41).
+
+The crate structures HCI processing around Tokio tasks and explicit state
+ownership.  Key modules include `OffloadHciProxy` (`hci/offload_proxy.rs`),
+`RouterActor` (`router/actor.rs:43`), `H4Packetizer`
+(`transport/packetizer.rs`), and `HciPacketRescuer`
+(`transport/hci_packet_rescuer.rs:42`).  Timing uses a Linux `timerfd`-backed
+`TimerManager` (`system/timer.rs:231`), and `RootCanalTransport`
+(`transport/root_canal.rs:67`) supports emulated Cuttlefish testing.
+
+The Rust Bluetooth HAL is scaffolded behind the vendor flag
+`com.android.bluetooth.bluetooth_hal.flags.bluetooth_hal_rust`
+(`hardware/interfaces/bluetooth/bluetooth_hal/flags/bluetooth_hal.aconfig`,
+lines 11-16).  That flag stays off by default in Android 17 QPR2 with no
+release-config override enabled yet.
+
+Alongside the Rust crate,
+`hardware/interfaces/bluetooth/ranging/aidl/algorithm/Android.bp` (lines 5-23)
+adds `libbluetooth_ranging_algorithm`.  This standalone, vendor-available C++
+static library provides open-source distance estimation algorithms for
+Bluetooth 6.0 Channel Sounding against `android.hardware.bluetooth.ranging-V2-ndk`.
+
+### 10.7.8 BPF-Backed SystemSuspend Wakelock Reporting
+
+`SystemSuspend` (`system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp`)
+historically collected kernel wakelock statistics by scanning hundreds of sysfs
+files on every query.  In Android 17 QPR2,
+`WakeLockEntryList::getKernelWakelockStats()` (`WakeLockEntryList.cpp`, lines
+617-626) tries a BPF iterator path first via `getKernelWakelockStatsBpf()`
+(lines 628-682).
+
+On first invocation, `getKernelWakelockStatsBpf()` checks
+`android.bpfprogs.flags.use_bpf_wakeup_sources`
+(`system/bpfprogs/progs.aconfig`, lines 18-23).  Release configs enable this
+flag read-only in `cp4a` and read-write in `trunk_staging`.  The function also
+runs `access()` checks on two pinned BPF paths (lines 629-636):
+
+- `/sys/fs/bpf/wakeupsources/prog_wakeupsourcesIter_iterate_wakeupsources`
+  (the BPF wakeup-source iterator program)
+- `/sys/fs/bpf/wakeupsources/map_wakeupsourcesIter_rb` (the BPF ring buffer
+  map)
+
+When both checks pass, `SystemSuspend` invokes the iterator with
+`bpf_prog_test_run_opts()` and drains records via `ring_buffer__consume()`
+(lines 659-681).  `consume_ws_callback()` (lines 68-91) translates each
+`wakeup_event_t` into a `WakeLockInfo` entry and replaces any non-UTF-8 bytes
+in kernel wakelock names via `sanitizeUtf8()` (lines 52-66).
+
+The BPF path is skipped when the flag is off, the pinned paths are missing, or
+the BPF call fails.  In those cases, `getKernelWakelockStats()` trims any
+partial entries and falls back to `getKernelWakelockStatsSysfs()` (lines
+620-625 and 684-707).  This preserves compatibility on older kernels without
+sysfs overhead on supported ones.
 
 ---
 
@@ -5235,7 +5477,7 @@ graph TD
 
 | Metric | Legacy HAL | HIDL | AIDL HAL |
 |--------|-----------|------|----------|
-| Source files (interface definitions) | ~30 headers | ~700 .hal files | ~2,200 current .aidl files (excluding frozen `aidl_api/` snapshots) |
+| Source files (interface definitions) | ~30 headers | ~726 .hal files | ~2,280 current .aidl files (excluding frozen `aidl_api/` snapshots) |
 | Process isolation | No | Yes | Yes |
 | IPC overhead per call | None (in-process) | ~2-5 us (HwBinder) | ~2-5 us (Binder) |
 | Language support | C only | C++, Java | C++, Java, Rust, NDK |
@@ -5316,7 +5558,10 @@ The key files for further exploration:
 | `system/libvintf/include/vintf/VintfObject.h` | VINTF compatibility checking API |
 | `system/libvintf/include/vintf/HalManifest.h` | VINTF manifest data model |
 | `frameworks/native/cmds/servicemanager/ServiceManager.cpp` | Service manager (VINTF integration sits at the top of the file) |
-| `hardware/interfaces/compatibility_matrices/compatibility_matrix.202504.xml` | Framework compatibility matrix |
+| `hardware/interfaces/compatibility_matrices/compatibility_matrix.202604.xml` | Android 17 target framework compatibility matrix |
+| `hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml` | Staged Android 18 framework compatibility matrix (QPR2 bumps) |
+| `hardware/interfaces/bluetooth/bluetooth_hal/rust/src/lib.rs` | Flag-gated async Rust Bluetooth HAL crate (`libbluetooth_hal_rust`) |
+| `system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp` | `SystemSuspend` BPF wakeup-source stats with sysfs fallback |
 
 ### 10.9.5 What Happens When You Press the Power Button: A HAL Trace
 
@@ -5366,8 +5611,9 @@ The HAL architecture continues to evolve:
    The audio HAL already demonstrates this pattern.
 
 2. **Rust HALs.**  Google is encouraging Rust for new HAL implementations.
-   The Light HAL's reference implementation in Rust is the template for
-   memory-safe HAL development.
+   The Light HAL's reference implementation and Android 17 QPR2's flag-gated
+   `libbluetooth_hal_rust` crate show memory-safe Rust expanding from simple
+   HALs into complex async transports.
 
 3. **Virtual HALs.**  For automotive and embedded applications, virtual HALs
    that run in containers or VMs are becoming important.

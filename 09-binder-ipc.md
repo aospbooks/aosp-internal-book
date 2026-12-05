@@ -548,7 +548,7 @@ recent is the binder freeze-notification protocol
 (e.g., a cached app in the freezer cgroup), the driver can notify clients:
 
 ```cpp
-// frameworks/native/libs/binder/IPCThreadState.cpp (line ~1066)
+// frameworks/native/libs/binder/IPCThreadState.cpp (line ~1047)
 status_t IPCThreadState::addFrozenStateChangeCallback(int32_t handle, BpBinder* proxy) {
     static bool isSupported =
             ProcessState::isDriverFeatureEnabled(
@@ -577,6 +577,17 @@ public:
     virtual void onStateChanged(const wp<IBinder>& who, State state) = 0;
 };
 ```
+
+At API level 37, `libbinder_ndk` also exposes a C frozen-state callback API
+(`frameworks/native/libs/binder/ndk/include_ndk/android/binder_ibinder.h:927-1029`).
+The header defines `__ANDROID_BINDER_HAS_FROZEN_CALLBACK__` (line 936) so
+callers can test for compile-time availability. Native and APEX clients create
+a callback handle with `AIBinder_FrozenStateChangeCallback_new()` (lines
+977-980), passing `onStateChanged(void* cookie, bool frozen)` and
+`onBinderUnlinked(void* cookie)` function pointers. They register and remove
+it with `AIBinder_addFrozenStateChangeCallback()` (lines 1012-1014) and
+`AIBinder_removeFrozenStateChangeCallback()` (lines 1027-1029), then free the
+handle with `AIBinder_FrozenStateChangeCallback_delete()` (lines 990-991).
 
 ### 9.2.10 Thread Pool Management
 
@@ -844,7 +855,7 @@ BpBinder includes sophisticated proxy count tracking to prevent binder proxy
 leaks (a common cause of system instability):
 
 ```cpp
-// frameworks/native/libs/binder/BpBinder.cpp (line ~71)
+// frameworks/native/libs/binder/BpBinder.cpp (line ~56)
 uint32_t BpBinder::sBinderProxyCountHighWatermark = 2500;
 uint32_t BpBinder::sBinderProxyCountLowWatermark = 2000;
 uint32_t BpBinder::sBinderProxyCountWarningWatermark = 2250;
@@ -1257,6 +1268,8 @@ system/tools/aidl/
 └── ...
 ```
 
+#### AIDL Compiler Pipeline
+
 ```mermaid
 flowchart LR
     A[".aidl file"] --> B["Lexer<br/>(flex)"]
@@ -1610,7 +1623,13 @@ union MediaContent {
 ```
 
 In C++, this generates a class with a tag enum and accessor methods. Only one
-variant is active at a time.
+variant is active at a time. In Rust, `@FixedSize` unions emit a
+`#[repr(uN, align(A))]` enum and a `binder::WriteTo` implementation
+(`system/tools/aidl/generate_rust.cpp:1241-1251, 1507-1569`). In Android 17
+QPR2, `GenerateWriteToTrait()` upcasts the `i8` union tag to the union's
+alignment width so padding bytes are zero-written. It also computes each
+variant's payload offset directly from `core::ptr::from_ref(payload)` and
+`core::ptr::from_ref(self)` (`generate_rust.cpp:1523-1557`).
 
 ### 9.4.13 Nullable Types
 
@@ -1667,6 +1686,17 @@ The `aidl_checkapi.cpp` tool verifies that new versions are backward-compatible:
 - Method signatures cannot change
 - Parcelable fields can only be appended
 - Enum values can only be added
+
+In Android 17 QPR2, Soong also generates a synthetic module-level header for
+stable C++ and NDK `aidl_interface` modules
+(`system/tools/aidl/build/aidl_gen_rule.go:200-216`). It writes `<module>.h`
+for C++ or `aidl/<module>.h` for NDK with `#define AIDL_VERSION_<MODULE_NAME>
+<version>`, letting native clients check interface versions at compile time.
+Generated C++ (`HASH`) and NDK (`hash`) interface hashes also switch from
+`std::string` to hidden `static inline constexpr std::string_view`
+(`system/tools/aidl/generate_cpp.cpp:1065-1075`,
+`system/tools/aidl/generate_ndk.cpp:1162-1171`), avoiding load-time dynamic
+string initialization.
 
 ### 9.4.16 Transaction ID Assignment
 
@@ -2032,7 +2062,7 @@ immediately (null if not found).
 
 The plain `getService` / `checkService` return only a raw `IBinder`. Modern
 clients call the richer `getService2` / `checkService2` variants. These return
-an `os::Service` union (`frameworks/native/cmds/servicemanager/ServiceManager.cpp:431`):
+an `os::Service` union (`frameworks/native/cmds/servicemanager/ServiceManager.cpp:421`):
 
 ```cpp
 os::Service ServiceManager::tryGetService(const std::string& name,
@@ -2062,7 +2092,11 @@ Android 16 introduced the `os::Service` tagged union along with the
 back *either* a normal local binder *or* an RPC Accessor. The client uses the
 Accessor to establish a socket connection to a service. That service runs where
 kernel binder is unavailable (inside a protected VM, for example). The Accessor
-path is covered in 9.9.10.
+path is covered in 9.9.10. In Android 17 QPR2, `getVintfAccessorName()`
+(`frameworks/native/cmds/servicemanager/ServiceManager.cpp:262-268`) validates
+the AIDL name format before querying `VintfObject::GetAidlAccessorName()`
+(`system/libvintf/include/vintf/VintfObject.h:282`), which caches manifest
+accessor lookups to avoid repeated XML scans.
 
 ### 9.5.6 SELinux Access Control
 
@@ -2728,7 +2762,7 @@ custom scheduling, or recording.
 After sending a transaction, the thread enters a loop waiting for the reply:
 
 ```cpp
-// frameworks/native/libs/binder/IPCThreadState.cpp (line ~1153)
+// frameworks/native/libs/binder/IPCThreadState.cpp (line ~1121)
 status_t IPCThreadState::waitForResponse(Parcel *reply,
                                          status_t *acquireResult)
 {
@@ -2757,7 +2791,7 @@ status_t IPCThreadState::waitForResponse(Parcel *reply,
             goto finish;
 
         case BR_FROZEN_REPLY:
-            err = enableFrozenObjectErrorCode() ? FROZEN_OBJECT : FAILED_TRANSACTION;
+            err = FROZEN_OBJECT;
             goto finish;
 
         case BR_REPLY:
@@ -2800,15 +2834,13 @@ service a synchronous transaction. Historically `libbinder` collapsed this into
 the generic `FAILED_TRANSACTION` status, which callers could not distinguish
 from a real failure. Android 17 separates the two.
 
-When the build-time flag
-`android.os.binder.flags.enable_frozen_object_error` is set, the helper
-`enableFrozenObjectErrorCode()` returns true. Then `waitForResponse()` maps
-`BR_FROZEN_REPLY` to the dedicated `FROZEN_OBJECT` status code instead
-(`frameworks/native/libs/binder/IPCThreadState.cpp:105` and the flag definition
-in `frameworks/native/libs/binder/flags.aconfig`). `FROZEN_OBJECT` is defined as
-`UNKNOWN_ERROR + 9` in `system/core/libutils/include/utils/Errors.h:72`. The flag
-is `is_fixed_read_only`, so it compiles down to a constant and the dead branch is
-optimized away. This lets a caller retry once the target unfreezes rather than
+`waitForResponse()` maps `BR_FROZEN_REPLY` directly to the dedicated
+`FROZEN_OBJECT` status code (`frameworks/native/libs/binder/IPCThreadState.cpp:1160-1162`).
+`FROZEN_OBJECT` is defined as `UNKNOWN_ERROR + 9` in
+`system/core/libutils/include/utils/Errors.h:72`. Android 17 r1 initially gated
+this mapping behind `android.os.binder.flags.enable_frozen_object_error`, and
+Android 17 QPR2 retired that flag so `libbinder` always reports
+`FROZEN_OBJECT`. This lets a caller retry once the target unfreezes rather than
 treating a transient freeze as a hard error.
 
 ### 9.7.6 Nested Transactions
@@ -3021,7 +3053,7 @@ sp<IServiceManager> defaultServiceManager()
 ```
 
 The waiting happens inside `getBackendUnifiedServiceManager()`
-(`frameworks/native/libs/binder/BackendUnifiedServiceManager.cpp:510`). It
+(`frameworks/native/libs/binder/BackendUnifiedServiceManager.cpp:514`). It
 first waits for the `servicemanager.ready` system property. Then it retries
 `interface_cast` on the context object with a 1-second sleep until the
 context object appears. This is why it is safe to call
@@ -3103,15 +3135,20 @@ the transaction completes.
 ### 9.8.1 Binder Observers
 
 The `BinderObserver` infrastructure (enabled via `BINDER_WITH_OBSERVERS`)
-provides telemetry for binder transactions:
+provides telemetry for binder transactions. In Android 17 QPR2, `libbinder`
+retired the `RELEASE_LIBBINDER_BINDER_OBSERVER` build flag so observers are
+compiled in for all non-vendor kernel-binder builds:
 
 ```cpp
-// frameworks/native/libs/binder/include/binder/ProcessState.h
-#if defined(LIBBINDER_BINDER_OBSERVER) && defined(BINDER_WITH_KERNEL_IPC) && \
-        !defined(__ANDROID_VENDOR__)
+// frameworks/native/libs/binder/include/binder/ProcessState.h:34-36
+#if defined(BINDER_WITH_KERNEL_IPC) &&  !defined(__ANDROID_VENDOR__)
 #define BINDER_WITH_OBSERVERS
 #endif
 ```
+
+The v2 aggregation path remains selectable via
+`RELEASE_LIBBINDER_BINDER_OBSERVER_V2` (`-DLIBBINDER_BINDER_OBSERVER_V2` in
+`frameworks/native/libs/binder/Android.bp:316-317`).
 
 When enabled, each `IPCThreadState` has a stats queue:
 
@@ -3447,15 +3484,19 @@ connections.
 
 | Version | Feature |
 |---|---|
-| 0 | Initial protocol |
-| 1 | Explicit parcel size in replies |
-| 2 | Binder positions in transaction headers (current stable) |
-| 3 | Next version (in development) |
+| 0 | Initial protocol (no longer accepted in Android 17 QPR2) |
+| 1 | Explicit parcel size in replies (no longer accepted in Android 17 QPR2) |
+| 2 | Binder positions in transaction headers (current stable and minimum: `RPC_WIRE_PROTOCOL_VERSION_MIN`) |
+| 3 | Next version (`RPC_WIRE_PROTOCOL_VERSION_NEXT`, in development) |
 | 0xF0000000 | Experimental (development only) |
 
 Version negotiation happens during the connection handshake. The client sends
 its maximum supported version. The server responds with the highest version it
-supports that is ≤ the client's maximum.
+supports that is <= the client's maximum. In Android 17 QPR2,
+`RPC_WIRE_PROTOCOL_VERSION_MIN` is raised to `2`
+(`frameworks/native/libs/binder/include/binder/RpcSession.h:41-46`), and both
+`RpcServer` (`RpcServer.cpp:503`) and `RpcState` (`RpcState.cpp:436`) reject
+connections below version 2.
 
 ### 9.9.5 Transport Layers
 
@@ -3780,7 +3821,7 @@ The service manager cooperates from the other side. Section 9.5.5 shows this. Wh
 requested instance has an Accessor declared in VINTF, `tryGetService()` returns
 an `os::Service::Tag::accessor` binder instead of the service itself. The new
 `IServiceManager::checkServiceAccess` AIDL method
-(`frameworks/native/cmds/servicemanager/ServiceManager.cpp:1213`) lets a trusted
+(`frameworks/native/cmds/servicemanager/ServiceManager.cpp:1203`) lets a trusted
 proxy such as `virtmgr` delegate the SELinux `find`/`add`/`list` check for a
 name to `servicemanager`. The proxy does this on behalf of a VM client. As a result, the
 policy decision still happens with the real caller context, even though the
@@ -3864,7 +3905,8 @@ adb shell service call SurfaceFlinger 1
 | Error | Meaning |
 |-------|---------|
 | `DEAD_OBJECT` | The server process died |
-| `FAILED_TRANSACTION` | Transaction failed (buffer overflow, frozen process, etc.) |
+| `FROZEN_OBJECT` | The target process is frozen in the freezer cgroup (Android 17+) |
+| `FAILED_TRANSACTION` | Transaction failed (buffer overflow, malformed call, etc.) |
 | `PERMISSION_DENIED` | SELinux denied the access |
 | `BAD_TYPE` | Interface descriptor mismatch |
 | `UNKNOWN_TRANSACTION` | The server does not recognize the transaction code |
@@ -3920,7 +3962,7 @@ table, not file descriptors. Counting entries under `/proc/<pid>/fd` therefore s
 nothing about proxy counts.
 
 The libbinder default watermarks are 2000 low / 2250 warning / 2500 high
-(`frameworks/native/libs/binder/BpBinder.cpp:71-76`). They are overridden
+(`frameworks/native/libs/binder/BpBinder.cpp:56-61`). They are overridden
 programmatically via `BpBinder::setBinderProxyCountWatermarks()` (exposed to
 Java as `BinderInternal.nSetBinderProxyCountWatermarks`); on a real device
 system_server raises them to 5500 low / 5750 warning / 6000 high.
@@ -3988,41 +4030,46 @@ work against older kernels.
 
 ## 9.11 Android 17 Updates
 
-Binder is mature, so Android 17's changes are incremental rather than
-structural. The kernel driver, the `libbinder` ABI, and the AIDL toolchain are
-unchanged in shape. The work this cycle concentrated on three themes. The first
-is diagnosability (richer error codes and a push-based report channel). The
-second is a freezer interaction that loses less information. The third is
-extending RPC Binder so that binder clients can run where there is no kernel binder at all.
+Binder is mature, so Android 17 and Android 17 QPR2 (`android-17.0.0_r2`, SDK
+`37.2`) deliver incremental rather than structural changes. The kernel driver,
+the `libbinder` ABI, and the AIDL toolchain keep the same overall shape.
 
-The earlier sections fold these into
-the relevant code paths. This section collects them so the 17 delta is visible
-in one place.
+The work concentrated on four themes. First is diagnosability through richer
+error codes, push-based netlink reports, and expanded observer metrics. Second
+is clearer freezer handling in both `libbinder` and `libbinder_ndk`. Third is
+extending RPC Binder for VMs while raising the minimum wire protocol version.
+Fourth is faster permission-cache invalidation and AIDL codegen improvements in
+QPR2.
 
-### 9.11.1 A Distinct Error Code for Frozen Targets
+The earlier sections fold these changes into the relevant code paths. This
+section collects them so the Android 17 and QPR2 delta is visible in one place.
+
+### 9.11.1 A Distinct Error Code for Frozen Targets and NDK Callbacks
 
 A synchronous transaction to a process in the freezer cgroup has always
-failed. But `libbinder` reported the failure as the generic
+failed. Previously, `libbinder` reported the failure as the generic
 `FAILED_TRANSACTION`, which looked the same as a buffer-full or malformed-call
 error. Android 17 adds a dedicated `FROZEN_OBJECT` status
 (`system/core/libutils/include/utils/Errors.h:72`, defined as
 `UNKNOWN_ERROR + 9`).
 
-When the build flag
-`android.os.binder.flags.enable_frozen_object_error`
-(`frameworks/native/libs/binder/flags.aconfig`) is set, `waitForResponse()` maps
-the kernel's `BR_FROZEN_REPLY` to `FROZEN_OBJECT` instead of
-`FAILED_TRANSACTION`. The code is at
-`frameworks/native/libs/binder/IPCThreadState.cpp:1196`. The
-`enableFrozenObjectErrorCode()` helper at line 105 gates it.
+In `waitForResponse()`, `libbinder` maps `BR_FROZEN_REPLY` directly to
+`FROZEN_OBJECT` (`frameworks/native/libs/binder/IPCThreadState.cpp:1160-1162`).
+Android 17 r1 gated this behavior behind
+`android.os.binder.flags.enable_frozen_object_error`, which Android 17 QPR2
+retired so `FROZEN_OBJECT` is reported unconditionally. Callers can now tell
+that a target is temporarily frozen and retry once it unfreezes.
 
-The flag is
-`is_fixed_read_only`, so it is a compile-time constant and the unused branch is
-dead-code-eliminated. The payoff is that a caller can now tell "the callee is
-temporarily frozen, retry when it thaws" apart from a genuine error. This pairs
-with the freeze-notification machinery from 9.2.9: clients that registered a
-`FrozenStateChangeCallback` learn when the target unfreezes and can re-issue the
-call.
+At API level 37, `libbinder_ndk` pairs this error code with a public C
+frozen-state callback API
+(`frameworks/native/libs/binder/ndk/include_ndk/android/binder_ibinder.h:927-1029`).
+Callers create a callback with `AIBinder_FrozenStateChangeCallback_new()`
+(lines 977-980) and register it with
+`AIBinder_addFrozenStateChangeCallback()` (lines 1012-1014). They clean up
+with `AIBinder_removeFrozenStateChangeCallback()` (lines 1027-1029) and
+`AIBinder_FrozenStateChangeCallback_delete()` (lines 990-991). The header also
+defines `__ANDROID_BINDER_HAS_FROZEN_CALLBACK__` (line 936) for compile-time
+detection.
 
 ### 9.11.2 Generic-Netlink Binder Reports
 
@@ -4035,42 +4082,49 @@ diagnostics surface that does not require polling debugfs. Each report names
 both endpoints and the binder context, so a daemon can attribute failures
 system-wide.
 
-### 9.11.3 Binder Observer: Latency Histograms and Spam Detection
+### 9.11.3 Binder Observer: Latency Histograms and QPR2 Metrics
 
-The optional `BinderObserver` infrastructure introduced in 9.8.1 grew a richer
-statistics pipeline this cycle, under
-`frameworks/native/libs/binder/observer/`. `IPCThreadState::doTransactBinder()`
-— which `executeCommand()` calls on the `BR_TRANSACTION` path — now brackets
-each served transaction with
-`BinderObserver::onBeginTransaction()` / `onEndTransaction()`
-(`frameworks/native/libs/binder/IPCThreadState.cpp:1748`), recording the calling
-UID, interface, and method. A `HistogramScale`
-(`frameworks/native/libs/binder/observer/HistogramScale.h`) buckets transaction
-latency on an exponential scale (factor 1.2). `BinderStatsPusher`
+The `BinderObserver` infrastructure introduced in 9.8.1 grew a richer
+statistics pipeline under `frameworks/native/libs/binder/observer/`.
+`IPCThreadState::doTransactBinder()` — called by `executeCommand()` on the
+`BR_TRANSACTION` path — brackets each served transaction with
+`BinderObserver::onBeginTransaction()` and `onEndTransaction()`
+(`frameworks/native/libs/binder/IPCThreadState.cpp:1709-1728`). A
+`HistogramScale` (`frameworks/native/libs/binder/observer/HistogramScale.h`)
+buckets transaction latency on an exponential scale (factor 1.2).
+`BinderStatsPusher`
 (`frameworks/native/libs/binder/observer/BinderStatsPusher.h`) aggregates the
-collected `BinderCallData`. It pushes the data to `statsd` as atoms, including a
+collected `BinderCallData` and pushes atoms to `statsd`, including a
 binder-spam signal.
 
-The per-thread stats queue is allocated lazily so processes
-that never opt in pay nothing. Two read-only flags in
-`frameworks/native/libs/binder/flags.aconfig` gate the new behavior:
-`binder_stats_v3` (latency histogram, main-thread detection, proc-state
-detection) and `enable_frozen_object_error` from 9.11.1.
+In Android 17 QPR2, `libbinder` removed the
+`RELEASE_LIBBINDER_BINDER_OBSERVER` build flag so `BINDER_WITH_OBSERVERS` is
+always compiled in for non-vendor kernel-binder targets
+(`frameworks/native/libs/binder/include/binder/ProcessState.h:34-36`). The
+per-thread stats queue is still allocated lazily, so processes that never opt
+in pay nothing. QPR2 also extends `BinderObserver.cpp` with parcel-size
+tracking (`data.dataSize()` at line 74) and an `ATRACE_TAG_AIDL` instant event
+(lines 76-79). It also counts queue-full drops with
+`incrementDroppedQueueFullCount()` (line 160). Under
+`android.os.binder.flags.binder_stats_v3`
+(`frameworks/native/libs/binder/flags.aconfig:9-15`, enabled in `cp4a`),
+`onEndTransaction()` (lines 104-112) also extracts `STRICT_MODE_BINDER_HINT_MAIN_THREAD`
+and `STRICT_MODE_BINDER_HINT_PROC_STATE_MASK` from the client StrictMode policy.
 
 ### 9.11.4 Lazy Process Identity
 
 `clearCaller()` previously did an eager `getuid()` syscall on every identity
 clear — a measurable cost in `system_server`, since it sits on the hot
 `clearCallingIdentity()` path. Android 17 makes `mCallingUid` a
-`std::optional<uid_t>` (`frameworks/native/libs/binder/include/binder/IPCThreadState.h:259`).
+`std::optional<uid_t>` (`frameworks/native/libs/binder/include/binder/IPCThreadState.h:297`).
 So `clearCaller()` merely does `mCallingUid.reset()`. The `getuid()`
 syscall is deferred until a caller actually asks for the UID with no
 transaction identity in scope. In that case `getCallingUid()`
-(`frameworks/native/libs/binder/IPCThreadState.cpp:463`) returns
+(`frameworks/native/libs/binder/IPCThreadState.cpp:443`) returns
 `mCallingUid.has_value() ? mCallingUid.value() : getuid()`. The PID is not
 affected — `clearCaller()` still calls `getpid()` each time.
 
-### 9.11.5 RPC Binder Accessors Reach the LLNDK
+### 9.11.5 RPC Binder Accessors, Protocol v2 Minimum, and servicemanager Updates
 
 The biggest RPC Binder change is the **Accessor** discovery mechanism detailed
 in 9.9.10 and 9.5.5. A process registers an `RpcAccessorProvider`
@@ -4080,13 +4134,22 @@ the NDK, an `ABinderRpc_AccessorProvider`
 that maps service instance names to Accessor binders. Ordinary `IServiceManager`
 lookups then transparently route through RPC Binder when an instance is declared
 as accessor-backed. The service manager returns an `os::Service::Tag::accessor`
-binder (9.5.5). The new `IServiceManager::checkServiceAccess` AIDL method
-(`frameworks/native/cmds/servicemanager/ServiceManager.cpp:1213`) lets a trusted
+binder (9.5.5). The `IServiceManager::checkServiceAccess` AIDL method
+(`frameworks/native/cmds/servicemanager/ServiceManager.cpp:1203`) lets a trusted
 proxy like `virtmgr` delegate the SELinux check with the real caller's context.
 
-These NDK APIs were promoted to the LLNDK in the 17 cycle. Platform components
-outside the core platform can therefore use them. This lets a client inside a
-protected VM call a host service by name without ever touching `/dev/binder`.
+These NDK Accessor APIs were promoted to the LLNDK in the Android 17 cycle, and
+`libbinder_ndk` also exposes `AIBinder_setMinRpcThreads()` at API level 37
+(`frameworks/native/libs/binder/ndk/include_ndk/android/binder_ibinder.h:920`).
+In Android 17 QPR2, RPC Binder raises `RPC_WIRE_PROTOCOL_VERSION_MIN` to `2`
+(`frameworks/native/libs/binder/include/binder/RpcSession.h:41-46`) and drops
+legacy protocol v0 and v1 branches. On the `servicemanager` side, QPR2 speeds
+up accessor lookups via `VintfObject::GetAidlAccessorName()` caching
+(`frameworks/native/cmds/servicemanager/ServiceManager.cpp:262-268`,
+`system/libvintf/include/vintf/VintfObject.h:282`). It also adds a dedicated
+`servicemanager_ota_recovery` target
+(`frameworks/native/cmds/servicemanager/Android.bp:137-143`) for standalone OTA
+recovery ramdisks.
 
 ### 9.11.6 Private Compute Core Transaction Auditing
 
@@ -4096,17 +4159,90 @@ opt-in outgoing-transaction auditing in `libbinder`. When the framework flag
 `ProcessState::isOutgoingTransactionsAuditable()` is set for PCC/PCS UIDs.
 
 The `BR_TRANSACTION` serving path calls `IPCThreadState::logPccTransaction()`
-(`frameworks/native/libs/binder/IPCThreadState.cpp:1698`). The function handles
-each inbound transaction that the PCC/PCS process serves and whose caller is
-outside the PCC UID range (`AID_PCC_COMPONENT_PROCESS_START`..`END`). It records
-the interface and method name of the transaction into a `PersistableBundle`.
-It then forwards the bundle to the audit log of the `pcc_sandbox_native`
-service.
+(`frameworks/native/libs/binder/IPCThreadState.cpp:1655`). In Android 17 QPR2,
+the function skips only PCC-to-PCC calls where both sender and receiver UIDs
+fall in `AID_PCC_COMPONENT_PROCESS_START`..`END` (lines 1667-1674). For all
+other audited calls, it records the interface and method name into a
+`PersistableBundle`. It then forwards the bundle to the audit log of the
+`pcc_sandbox_native` service.
 
 The lookup is rate-limited so a missing audit service cannot spam the
-log.
-This gives the PCC sandbox an authoritative record of which non-PCC callers
+log. This gives the PCC sandbox an authoritative record of which non-PCC callers
 reach into the sandbox over binder.
+
+### 9.11.7 Lockless PermissionCache Invalidation (QPR2)
+
+Native services use `PermissionCache`
+(`frameworks/native/libs/binder/PermissionCache.cpp`) to cache install-time
+permission results per UID. Historically, the cache lacked an automatic
+cross-process invalidation signal when packages were installed, updated, or
+replaced. Android 17 QPR2 adds a lockless shared-memory invalidation mechanism
+gated by the read-only flag
+`android.os.binder.flags.invalidate_permission_cache_fix`
+(`frameworks/native/libs/binder/flags.aconfig:17-26`). In `android-17.0.0_r2`,
+this flag is enabled in `trunk_staging` and remains off by default in `cp4a`.
+
+On the `system_server` side, `PackageManagerService` allocates a 4-byte
+`SharedMemory` region named `"PermissionInvalidationCacheNative"`
+(`frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java:1090-1102`).
+It maps the buffer read-write locally, writes initial version `0`, and restricts
+client descriptors to `PROT_READ`. Whenever package permissions change,
+`invalidatePermissionInvalidationCacheNative()` (lines 1113-1122) increments
+the 32-bit version word at offset 0. `ActivityManagerService`'s
+`PermissionController` exposes a duplicate descriptor through
+`IPermissionController::getPermissionInvalidationCacheFd()`
+(`frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java:7275-7285`,
+`frameworks/native/libs/binder/include/binder/IPermissionController.h:43`).
+
+When `invalidate_permission_cache_fix` is active,
+`PermissionCache::checkPermission()`
+(`frameworks/native/libs/binder/PermissionCache.cpp:109-171`) lazily queries
+the `"permission"` service once and maps the 4-byte `std::atomic<uint32_t>`
+with `PROT_READ` and `MAP_SHARED`. A dedicated `static std::mutex sInitLock`
+acquired with `std::try_to_lock` (lines 115-117) avoids reentrant deadlocks if
+`checkService("permission")` triggers an IPC back into `system_server`. On
+every subsequent permission check, the process loads the shared version word
+atomically without an IPC and compares it against `mLocalCacheVersion`
+(`frameworks/native/libs/binder/include/binder/PermissionCache.h:60-61`). If
+the version differs, `PermissionCache` purges its local `mCache` and updates
+`mLocalCacheVersion`.
+
+#### Shared-Memory PermissionCache Invalidation Flow
+
+```mermaid
+flowchart LR
+    PMS["PackageManagerService<br/>(system_server)"] -->|"increments 32-bit version word"| SHM["4-byte SharedMemory<br/>(PROT_READ for clients)"]
+    PC["PermissionController<br/>(IPermissionController)"] -->|"getPermissionInvalidationCacheFd()"| NP["Native Process<br/>(PermissionCache)"]
+    PMS -.->|"getFdDup()"| PC
+    SHM -->|"atomic load (no IPC)"| NP
+    NP -->|"on mismatch: purge()"| CACHE["Local mCache<br/>(SortedVector)"]
+```
+
+### 9.11.8 AIDL Toolchain Updates (QPR2)
+
+Android 17 QPR2 delivers three targeted updates in `system/tools/aidl/`:
+
+1. **Synthetic module-level version headers.** For stable C++ and NDK
+   `aidl_interface` modules, Soong generates `<module>.h` (C++) or
+   `aidl/<module>.h` (NDK) defining `#define AIDL_VERSION_<MODULE_NAME>
+   <version>` (`system/tools/aidl/build/aidl_gen_rule.go:200-216`). Dots and
+   hyphens in the module name become underscores. Native clients can include
+   this header for compile-time version guards without writing custom macros.
+
+2. **`std::string_view` interface hashes.** The C++ backend (`HASH` in
+   `system/tools/aidl/generate_cpp.cpp:1065-1075`) and NDK backend (`hash` in
+   `system/tools/aidl/generate_ndk.cpp:1162-1171`) now emit hashes as hidden
+   `static inline constexpr std::string_view` constants instead of
+   `std::string`. This removes load-time dynamic string initialization while
+   keeping prebuilt binary compatibility.
+
+3. **Rust `@FixedSize` union alignment fixes.** `GenerateWriteToTrait()`
+   (`system/tools/aidl/generate_rust.cpp:1507-1569`) now upcasts the `i8` union
+   tag to the union's computed alignment width (`i<alignment * 8>`). This
+   writes zero padding bytes after the tag. It also computes each variant's
+   payload offset from `core::ptr::from_ref(payload)` and
+   `core::ptr::from_ref(self)` (lines 1550-1553) instead of local pointer
+   variable addresses.
 
 ---
 
@@ -4628,7 +4764,11 @@ graph TD
 | Binder observer (17) | `frameworks/native/libs/binder/observer/BinderObserver.cpp` |
 | Binder stats pusher (17) | `frameworks/native/libs/binder/observer/BinderStatsPusher.h` |
 | RPC Accessor (NDK) | `frameworks/native/libs/binder/ndk/include_platform/android/binder_rpc.h` |
+| NDK IBinder & frozen callbacks (17) | `frameworks/native/libs/binder/ndk/include_ndk/android/binder_ibinder.h` |
 | Rust RPC Accessor | `frameworks/native/libs/binder/rust/src/accessor.rs` |
+| PermissionCache (17 QPR2) | `frameworks/native/libs/binder/PermissionCache.cpp` |
+| IPermissionController (17 QPR2) | `frameworks/native/libs/binder/include/binder/IPermissionController.h` |
+| AIDL Soong version headers (17 QPR2) | `system/tools/aidl/build/aidl_gen_rule.go` |
 | Error codes | `system/core/libutils/include/utils/Errors.h` |
 
 ### Architecture Summary
@@ -4716,13 +4856,15 @@ graph TB
 8. **HIDL and hwbinder are deprecated** in favor of AIDL for HAL interfaces
    starting with Android 13.
 
-9. **Android 17 sharpened binder's edges** rather than reshaping it. The
-   changes are a distinct `FROZEN_OBJECT` error for frozen targets and a
-   generic-netlink push channel for driver-side error reports. Other changes
-   are latency-histogram statistics in the binder observer and a lazily-fetched
-   process UID on the hot `clearCallingIdentity()` path. Last, RPC Binder
-   Accessors are promoted to the LLNDK, so binder clients can run inside VMs
-   with no kernel binder at all.
+9. **Android 17 and QPR2 sharpened binder's edges** rather than reshaping it.
+   `FROZEN_OBJECT` is now reported unconditionally, paired with NDK
+   `AIBinder_FrozenStateChangeCallback` APIs and a generic-netlink push channel
+   for driver errors. `BinderObserver` adds latency histograms, parcel-size
+   stats, and main-thread detection, while `clearCallingIdentity()` fetches the
+   UID lazily. RPC Binder promotes Accessors to LLNDK and requires wire
+   protocol version 2. QPR2 also adds flag-gated shared-memory `PermissionCache`
+   invalidation and AIDL version headers, `std::string_view` hashes, and Rust
+   union alignment fixes.
 
 ---
 
