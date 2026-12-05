@@ -95,6 +95,12 @@ throughout AOSP and this book.
   The producer (app) dequeues/queues buffers; the consumer (SurfaceFlinger)
   acquires/releases them. Being superseded by BLASTBufferQueue.
 
+**Catalyst**
+: Android's declarative Kotlin UI architecture in the Settings app, replacing
+  legacy preference XML and `BasePreferenceController` classes. The
+  `settings-api-registry` directory tracks screen and preference migration state
+  through validated golden lists.
+
 **CDM** (CompanionDeviceManager)
 : System service that manages associations between an Android device and
   companion devices (watches, headphones, etc.), providing discovery,
@@ -104,6 +110,17 @@ throughout AOSP and this book.
 : A Java-side coordinator that schedules drawing, animation, and input
   callbacks in sync with the display VSYNC signal. The heartbeat of
   Android's UI rendering loop.
+
+**CINNAMON_BUN_2** (SDK `37.2`)
+: The Android 17 QPR2 (`android-17.0.0_r2`) platform release identifier, encoded as
+  `Build.VERSION_CODES_FULL.CINNAMON_BUN_2` (`3700002`). Build flags in
+  `build/release/` set `RELEASE_PLATFORM_SDK_VERSION` to `"37"` and
+  `RELEASE_PLATFORM_SDK_VERSION_FULL` to `"37.2"`.
+
+**Computer Control**
+: A framework built on `VirtualDeviceManager` that lets authorized AI agents
+  automate UI interactions inside a virtual display. Android 17 QPR2 enforces
+  consent management, session limits, and a system-owned accessibility proxy.
 
 **CTS** (Compatibility Test Suite)
 : A large test suite that device manufacturers must pass to certify Android
@@ -145,6 +162,11 @@ throughout AOSP and this book.
   Operates in the bootloader before the OS boots, providing low-level
   access to partitions.
 
+**GBL** (Generic Bootloader)
+: Android's standard UEFI bootloader, hosted under `bootable/libbootloader/gbl/`.
+  Android 17 QPR2 provides prebuilt `gbl.efi` binaries in `bootable/prebuilts/`
+  for `aarch64`, `x86_64`, and `riscv64` targets.
+
 **GKI** (Generic Kernel Image)
 : A Google-maintained kernel binary that provides a stable ABI (KMI)
   for vendor kernel modules. Part of Project Treble's kernel
@@ -170,10 +192,21 @@ throughout AOSP and this book.
   hardware-specific driver code. HALs isolate vendor implementations
   behind stable interfaces (AIDL or legacy HIDL).
 
+**HAR** (High Availability Renderer)
+: A safety-critical Rust renderer (`harry`) under `packages/services/display_safety/`
+  for automotive instrument clusters in the SDV Media VM. It drives the display
+  directly through DRM/KMS without SurfaceFlinger and pairs with a framebuffer
+  safety monitor for regulated telltales.
+
 **HIDL** (HAL Interface Definition Language)
-: The interface definition language used for HALs introduced with Project
-  Treble (Android 8.0). Being replaced by AIDL for HALs starting in
-  Android 12+.
+: The interface definition language for HALs introduced with Project Treble
+  (Android 8.0). Deprecated since Android 13 in favor of AIDL; devices
+  launching with Android 17 can omit `hwservicemanager` completely.
+
+**Home Organizer** (`Condo Planner`)
+: A Launcher3 subsystem under `packages/apps/Launcher3/` (`organizer/`)
+  introduced in Android 17 QPR2. It lets users reorder or remove home screen
+  pages in an overview grid and generate themed workspace layouts.
 
 **HWC** (Hardware Composer)
 : The HAL that drives display composition. SurfaceFlinger delegates layer
@@ -201,10 +234,11 @@ throughout AOSP and this book.
   Intents can start activities, services, or broadcast events, and are
   resolved by `PackageManagerService` against registered intent filters.
 
-**ION**
-: A legacy Android-specific memory allocator for sharing buffers between
-  hardware components. Replaced by the upstream DMA-BUF heaps framework
-  in modern kernels.
+**ION** (legacy/removed)
+: A former Android-specific memory allocator for sharing buffers between
+  hardware components. Android 17 removes ION runtime support completely (all
+  `libion` functions are non-functional stubs), and upstream DMA-BUF heaps
+  (`libdmabufheap`) replace it.
 
 **JIT** (Just-In-Time compilation)
 : Runtime compilation of frequently executed DEX bytecode into native
@@ -226,6 +260,23 @@ throughout AOSP and this book.
 : The stable ABI between the GKI kernel and vendor-provided kernel
   modules. Allows kernel and vendor modules to be updated independently
   without breaking compatibility.
+
+**LFI** (Lightweight Fault Isolation)
+: An in-process software sandboxing runtime under `system/lfi/` and
+  `external/lfi/` with Soong toolchain support. Android 17 uses LFI to isolate
+  untrusted native code such as in-process software media codecs (`ApexCodecs`).
+
+**libvm_profiles**
+: A Rust library in `packages/modules/Virtualization/libs/libvm_profiles/` that
+  parses `vm_profiles.json` files across APEX and system partitions. It maps
+  virtual machine type names to vendor-overridable scheduling and resource
+  profiles for AVF.
+
+**LiteRT**
+: Google's standalone on-device machine learning inference runtime (formerly
+  TensorFlow Lite), externalized from `external/tensorflow` in Android 17 QPR2.
+  Standalone LiteRT SDKs and `NpuManager` replace AOSP-bundled vendor NNAPI
+  driver stacks.
 
 **LLNDK** (LL-NDK)
 : The set of low-level NDK libraries that are available to both the
@@ -263,9 +314,16 @@ throughout AOSP and this book.
   API surface guaranteed across Android versions.
 
 **NNAPI** (Neural Networks API)
-: Android's hardware-abstraction API for machine learning inference.
-  Delegates computation to accelerators (GPU, DSP, NPU) via the
-  `neuralnetworks` HAL.
+: Android's legacy hardware-abstraction API for machine learning inference via
+  the `neuralnetworks` HAL. Android 17 QPR2 drops `android.hardware.neuralnetworks`
+  from `compatibility_matrix.202704.xml` and removes bundled vendor driver
+  stacks in favor of `NpuManager` and standalone LiteRT SDKs.
+
+**NpuManager**
+: An updatable Mainline module (`packages/modules/NpuManager/`, `com.android.npumanager`)
+  introduced for on-device NPU scheduling and buffer allocation. It exposes a
+  `@SystemApi` service and a Rust NDK (`ANpuBuffer`) over the `android.hardware.npu`
+  AIDL HAL.
 
 **OAT**
 : The file format produced by `dex2oat` containing AOT-compiled native
@@ -275,15 +333,21 @@ throughout AOSP and this book.
   binary loaded by ART at runtime.
 
 **OTA** (Over-The-Air update)
-: The mechanism for delivering system updates wirelessly. Android
-  supports A/B (seamless) and Virtual A/B update strategies. Virtual A/B
-  builds on dm-snapshot. Virtual A/B Compression (VABC) is served by
-  the userspace `snapuserd` daemon over dm-user.
+: The mechanism for delivering system updates wirelessly via `update_engine`.
+  Android supports A/B (seamless) and Virtual A/B update strategies, with Virtual
+  A/B Compression (VABC) served by `snapuserd` over dm-user. Android 17 QPR2
+  removes legacy ChromeOS/Omaha update paths and `brillo_update_payload`.
 
 **Parcel**
 : The serialization container used by Binder to marshal data across
   process boundaries. Supports primitive types, `IBinder` references,
   file descriptors, and `Parcelable` objects.
+
+**PccSandbox** (Private Compute Core Sandbox)
+: A `system_server` subsystem (`PccSandboxManagerService`) that manages isolated
+  Private Compute Core components and native `pcc_sandbox_native` isolation. It
+  starts unconditionally in Android 17 QPR2 and tracks data egress audits and
+  180-day reminders.
 
 **pKVM** (Protected Kernel-based Virtual Machine)
 : A hypervisor integrated into the Android kernel that provides
@@ -316,6 +380,12 @@ throughout AOSP and this book.
   on top of existing packages at runtime without modifying the
   original APK. Used for theming and OEM customization.
 
+**SDV** (Software Defined Vehicle)
+: Android's multi-VM automotive platform (`system/software_defined_vehicle/`,
+  `hardware/sdv/`, `device/google/sdv/`) separating headless Core and Media VMs
+  from AAOS IVI VMs. In Android 17 QPR2, `sdv_gateway` daemon removal shifts
+  IVI clients to `libsdvgatewayclient` and `libsdvgatewayclient_sdk`.
+
 **SELinux** (Security-Enhanced Linux)
 : The mandatory access control (MAC) system enforced on Android.
   Every process and file has a security context; `sepolicy` rules
@@ -326,6 +396,12 @@ throughout AOSP and this book.
   drawing operations, text rendering, image decoding, and PDF
   generation. The legacy Ganesh GPU backend supports both OpenGL and
   Vulkan, with Graphite as its next-generation replacement.
+
+**Slim Profiles**
+: Non-ephemeral `USER_TYPE_FULL_GUEST` passenger profiles with `accept_shared_tokens`
+  for AAOS multi-user multi-display (MUMD) zones. Added in Android 17 QPR2,
+  `CarUserService` auto-starts mapped slim profiles at boot to bypass the User
+  Picker.
 
 **Soong**
 : Android's build system that processes `Android.bp` files (Blueprint
@@ -383,9 +459,10 @@ throughout AOSP and this book.
   a device provides and what the framework requires.
 
 **VNDK** (Vendor NDK)
-: The set of framework shared libraries available to vendor HAL
-  implementations. VNDK snapshots ensure vendor code runs against a
-  known set of library versions.
+: The legacy set of framework shared libraries exposed to vendor HAL
+  implementations through versioned snapshots. Deprecated in modern Android in
+  favor of LLNDK and APEX isolation; Android 17 QPR2 also removes Product VNDK
+  support from `system/linkerconfig`.
 
 **VSYNC** (Vertical Synchronization)
 : The display refresh signal used to synchronize rendering across the
@@ -402,10 +479,22 @@ throughout AOSP and this book.
   Vulkan as an alternative to OpenGL ES, providing explicit control
   over GPU resources, command buffers, and synchronization.
 
+**Wattson**
+: An on-device eBPF power-modeling subsystem (`system/bpfprogs/wattson.c`,
+  `PowerAttributionService`) added in Android 17 QPR2. It uses BTF tracepoints
+  and generated SoC power-curve lookup tables (`gWattsonLut`) to attribute
+  per-thread energy consumption in real time.
+
 **WMS** (WindowManagerService)
 : The system service that manages window placement, z-ordering,
   transitions, and input focus. Works closely with SurfaceFlinger to
   control what is visible on screen.
+
+**ZAPTS** (Zygote-Aware Page Table Sharing)
+: A memory-saving feature introduced in Android 17 QPR2 that bundles core
+  platform shared libraries into `libzygote_bundle` (`cc_library_bundle`).
+  Zygote-forked app processes share page tables for those consolidated libraries
+  using linker alias sonames (`LD_PTSHARE`).
 
 **Zygote**
 : The parent process from which all Android application processes are

@@ -34,6 +34,17 @@ chapter where the files are discussed. Paths are relative to the AOSP root (`$AO
 | `build/blueprint/module_ctx.go` | Module context interface for Blueprint |
 | `device/generic/goldfish/board/BoardConfigCommon.mk` | Emulator board configuration (common) |
 | `device/google/cuttlefish/vsoc_x86_64/BoardConfig.mk` | Cuttlefish virtual device board config (x86_64) |
+| `build/make/tools/sbom/gen_notice_xml.py` | SBOM and notice XML generation tool |
+
+## Feature Flags and aconfig (Chapter 3)
+
+| File Path | Purpose |
+|-----------|---------|
+| `build/release/release_config_map.textproto` | Release configuration selection map (`cp4a` / Android 17 QPR2) |
+| `build/release/release_configs/cp4a.textproto` | Android 17 QPR2 (`cp4a`) release configuration |
+| `packages/modules/ConfigInfrastructure/aconfigd/src/aconfigd.rs` | Platform flag storage daemon (`aconfigd`) and boot-loop detector |
+| `packages/modules/ConfigInfrastructure/aconfigd/src/storage_files.rs` | Flag group cache and runtime override application |
+| `build/make/tools/aconfig/aconfig_storage_file/src/lib.rs` | Binary flag storage file format (`v4`) and types |
 
 ## Boot and Init (Chapter 4)
 
@@ -54,6 +65,10 @@ chapter where the files are discussed. Paths are relative to the AOSP root (`$AO
 | `system/core/rootdir/init.zygote64_32.rc` | Zygote startup configuration (64+32-bit) |
 | `system/core/fastboot/fastboot.cpp` | Fastboot protocol host-side implementation |
 | `bootable/recovery/recovery.cpp` | Recovery mode main entry point |
+| `bootable/prebuilts/Android.bp` | Generic Bootloader (GBL) EFI prebuilts (`gbl_efi_esp`) |
+| `system/core/rootdir/init.zapts.rc` | ZAPTS `ro.zapts.ptshare` property snapshot before Zygote starts |
+| `system/core/init/ota_utils.cpp` | Init OTA state and metadata utilities |
+| `system/bpf/loader/bpfloader.rs` | Rust eBPF program loader run at boot |
 
 ## Kernel (Chapter 5)
 
@@ -95,6 +110,17 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `system/core/rootdir/etc/ld.config.txt` | Default linker namespace configuration |
 | `bionic/libm/` | Math library implementation |
 | `bionic/libdl/libdl.cpp` | dlopen/dlsym implementation |
+| `bionic/libc/bionic/libc_init_mte.cpp` | Memory Tagging Extension (MTE) runtime initialization in libc |
+
+## Memory Management (Chapter 8)
+
+| File Path | Purpose |
+|-----------|---------|
+| `frameworks/native/include/android/memory_budget_manager.h` | Native `AMemoryBudgetManager` NDK cgroup v2 memory API |
+| `frameworks/base/native/android/memory_budget_manager.cpp` | NDK wrapper bridging to the `memory_budget` Binder service |
+| `frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java` | Cgroup v2 process and UID memory budget limiter in `ActivityManagerService` |
+| `system/memory/mmd/src/zram/setup.rs` | Memory management daemon (`mmd`) zram setup |
+| `system/memory/libmeminfo/tools/cachestat.rs` | Rust `cachestat` syscall page-cache inspection tool |
 
 ## Binder IPC (Chapter 9)
 
@@ -113,6 +139,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/core/java/android/os/Parcel.java` | Java-side Parcel |
 | `frameworks/base/core/java/android/os/ServiceManager.java` | Java service manager client |
 | `frameworks/base/core/jni/android_util_Binder.cpp` | Binder JNI bridge |
+| `frameworks/native/libs/binder/PermissionCache.cpp` | Native Binder permission-check cache |
 
 ## HAL -- Hardware Abstraction Layer (Chapter 10)
 
@@ -136,6 +163,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `system/libhidl/transport/HidlTransportSupport.cpp` | HIDL transport initialization |
 | `system/tools/hidl/` | HIDL compiler (hidl-gen) |
 | `system/tools/aidl/` | AIDL compiler for HAL interfaces |
+| `hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml` | Framework Compatibility Matrix for Android 17 QPR2 (`202704`) |
+| `hardware/interfaces/npu/aidl/android/hardware/npu/IScheduling.aidl` | NPU scheduling HAL AIDL interface |
 
 ## NDK -- Native Development Kit (Chapter 11)
 
@@ -146,9 +175,13 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/native/include/android/native_activity.h` | NativeActivity API |
 | `frameworks/native/include/android/sensor.h` | Sensor NDK API |
 | `frameworks/native/include/android/asset_manager.h` | Asset manager NDK API |
+| `frameworks/native/include/android/memory_budget_manager.h` | Memory Budget Manager NDK API (`AMemoryBudgetManager`) |
 | `frameworks/av/media/ndk/` | Media NDK implementation (AMediaCodec, etc.) |
 | `packages/modules/NeuralNetworks/runtime/` | NNAPI runtime implementation |
 | `frameworks/native/libs/nativewindow/` | ANativeWindow implementation |
+| `frameworks/native/libs/openxr/Android.bp` | Platform OpenXR loader (`libopenxr`, first API level 38) |
+| `frameworks/native/libs/openxr/openxr_flags.aconfig` | OpenXR loader feature flags |
+| `frameworks/native/libs/openxr/active_runtime.json` | Default OpenXR active runtime manifest |
 
 ## Native Services (Chapter 12)
 
@@ -164,6 +197,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `system/memory/lmkd/` | Modern LMKD implementation |
 | `system/core/healthd/` | Battery/health daemon |
 | `system/netd/server/NetdNativeService.cpp` | Network daemon native service |
+| `frameworks/native/services/cpustats/Android.bp` | Rust `cpustatsd` CPU telemetry service |
+| `frameworks/native/services/cpustats/cpustats.rc` | `cpustats` native service init configuration |
 
 ## Graphics and Render Pipeline (Chapter 13)
 
@@ -207,6 +242,10 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/core/java/android/view/Choreographer.java` | VSYNC-based callback scheduler |
 | `frameworks/base/core/java/android/view/ViewRootImpl.java` | View hierarchy root; drives measure/layout/draw |
 | `frameworks/base/core/java/android/view/ThreadedRenderer.java` | Java bridge to HWUI RenderThread |
+| `packages/modules/Graphics/apex/Android.bp` | Graphics Mainline APEX (`com.android.graphics`) build rules |
+| `packages/modules/Graphics/apex/manifest.json` | Graphics Mainline APEX manifest |
+| `frameworks/native/libs/gui/LayerStatePermissions.cpp` | SurfaceFlinger layer-state permission checks |
+| `frameworks/native/vulkan/libvulkan/layers/DiscoveredLayerLibrary.cpp` | Vulkan discovered layer library support |
 
 ## Animation System (Chapter 14)
 
@@ -219,6 +258,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/core/java/android/transition/TransitionManager.java` | Scene transition framework |
 | `frameworks/base/core/java/android/window/TransitionInfo.java` | Shell transition metadata |
 | `frameworks/libs/systemui/animationlib/src/` | SystemUI shared animation library |
+| `frameworks/libs/systemui/tunable/src/main/kotlin/TunableValue.kt` | Runtime motion and spring tuning (`tunable`) |
 
 ## Audio System (Chapter 15)
 
@@ -253,6 +293,9 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/av/drm/mediadrm/plugins/clearkey/` | ClearKey DRM reference implementation |
 | `frameworks/base/media/java/android/media/MediaCodec.java` | Java MediaCodec API |
 | `frameworks/base/media/java/android/media/MediaPlayer.java` | Java MediaPlayer API |
+| `frameworks/av/media/module/libapexcodecs/ApexCodecsStoreImpl.cpp` | APEX-packaged Codec2 media codec store |
+| `frameworks/av/media/codec2/components/xhe_aac/C2SoftXheAacEnc.cpp` | Software xHE-AAC Codec2 encoder |
+| `frameworks/av/camera/cameraserver/cameraserver_lazy.rc` | Lazy-start camera server init configuration |
 
 ## ART Runtime (Chapter 18)
 
@@ -276,6 +319,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `art/dex2oat/dex2oat_options.cc` | DEX-to-OAT compilation options |
 | `art/libdexfile/dex/dex_file.h` | DEX file format definitions |
 | `art/runtime/native_bridge_art_interface.cc` | ART-side native bridge integration |
+| `art/build/flags/art-rw-flags.aconfig` | ART read-write runtime feature flags |
+| `art/runtime/read_barrier_config.h` | ART garbage collector read-barrier configuration |
 
 ## Native Bridge and Binary Translation (Chapter 19)
 
@@ -312,6 +357,12 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/core/java/com/android/internal/os/ZygoteConnection.java` | Zygote fork request handling |
 | `frameworks/base/core/java/com/android/internal/os/Zygote.java` | Zygote fork mechanics |
 | `frameworks/base/core/java/com/android/internal/os/RuntimeInit.java` | App process runtime initialization |
+| `system/zygote/Android.bp` | Rust Zygote (`zygote-rs`) workspace build rules |
+| `system/zygote/zygote/src/server.rs` | Rust Zygote socket server and fork loop |
+| `system/zygote/zygote/src/species.rs` | Rust Zygote process-species specialization |
+| `frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java` | Cgroup v2 process and UID memory budget limiter |
+| `frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java` | Data leak prevention system service |
+| `frameworks/base/services/appinteraction/java/com/android/server/appinteraction/AppInteractionManagerService.java` | App interaction session access control service |
 
 ## Activity and Window Management (Chapter 22)
 
@@ -343,6 +394,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/core/java/android/view/View.java` | Base UI component (measure/layout/draw) |
 | `frameworks/base/core/java/android/view/ViewGroup.java` | Container for child views |
 | `frameworks/base/core/java/android/view/SurfaceView.java` | Separate-surface view component |
+| `frameworks/base/services/core/java/com/android/server/wm/WindowManagerNativeService.java` | Native-friendly Window Manager Binder service |
 
 ## Display System (Chapter 24)
 
@@ -369,6 +421,15 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/services/core/java/com/android/server/pm/dex/ArtManagerService.java` | ART profile and DEX optimization service |
 | `frameworks/base/core/java/android/content/pm/PackageManager.java` | Public PackageManager API |
 
+## USB, ADB, and MTP (Chapter 39)
+
+| File Path | Purpose |
+|-----------|---------|
+| `system/usb/aoa/daemon/main.rs` | Rust USB Android Open Accessory daemon (`aoad`) |
+| `system/usb/aoa/daemon/aoad.rc` | Init configuration for the `aoad` service |
+| `packages/modules/adb/daemon/mdnsd_client.h` | ADB wireless mDNS discovery client interface |
+| `packages/modules/adb/docs/dev/adb_wifi_2.md` | ADB over Wi-Fi v2 architecture reference |
+
 ## Security (Chapter 40)
 
 | File Path | Purpose |
@@ -378,6 +439,9 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `system/sepolicy/vendor/` | Vendor SELinux policy |
 | `system/security/keystore2/` | Keystore2 service (Rust) |
 | `system/security/identity/` | Identity credential service |
+| `system/security/security_telemetry/flatbuffer/security_telemetry.fbs` | Security telemetry FlatBuffer schema |
+| `system/see/authmgr/authmgr-be/src/authorization.rs` | AuthMgr backend authorization logic |
+| `system/keymint/common/src/crypto/mlkem.rs` | Post-quantum ML-KEM support in KeyMint |
 | `external/selinux/` | SELinux userspace tools |
 | `system/extras/verity/` | dm-verity tools |
 | `system/fs/fs_mgr/libfs_avb/` | AVB (Android Verified Boot) integration |
@@ -396,6 +460,11 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/views/NavigationBar.java` | Navigation bar |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/volume/VolumeDialogControllerImpl.java` | Volume dialog logic |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/shade/NotificationPanelViewController.java` | Notification panel controller |
+| `packages/apps/SystemUIAuxiliary/ScreenRecordingMarkup/Android.bp` | Out-of-process screen-recording markup app build rules |
+| `packages/apps/SystemUIAuxiliary/ScreenRecordingMarkup/src/main/com/android/systemui/screenrecord/markup/MarkupService.kt` | Jetpack Ink screen-recording markup service |
+| `frameworks/libs/systemui/tunable/Android.bp` | Runtime parameter-tuning (`tunable`) library build rules |
+| `frameworks/libs/systemui/cuebarlib/src/com/android/cuebar/domain/interactor/AmbientCueInteractor.kt` | Proactive Assistance cue bar interactor (`cuebarlib`) |
+| `frameworks/libs/systemui/ondeviceintelligencelib/` | Shared SystemUI on-device intelligence library |
 
 ## Launcher3 (Chapter 49)
 
@@ -408,6 +477,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/apps/Launcher3/src/com/android/launcher3/dragndrop/DragController.java` | Drag-and-drop coordinator |
 | `packages/apps/Launcher3/quickstep/src/com/android/quickstep/RecentsActivity.java` | Recents (overview) activity |
 | `packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.kt` | Gesture navigation service |
+| `packages/apps/Launcher3/quickstep/src/com/android/launcher3/overlay/OverlayHost.kt` | Launcher overlay host contract |
+| `packages/apps/Launcher3/src/com/android/launcher3/homescreenfiles/FileOperationServiceProxy.kt` | Home screen file-operation service proxy |
 
 ## Settings App (Chapter 50)
 
@@ -417,6 +488,17 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/apps/Settings/src/com/android/settings/dashboard/DashboardFragment.java` | Preference dashboard base |
 | `packages/apps/Settings/src/com/android/settings/search/SearchFeatureProvider.java` | Settings search |
 | `packages/apps/Settings/src/com/android/settings/biometrics/` | Biometrics enrollment |
+| `packages/apps/Settings/settings-api-registry/README.md` | Settings API migration registry and golden validation lists |
+| `packages/apps/Settings/generate_settings_api_json.sh` | Settings API registry JSON generator |
+
+## AI, AppFunctions, and Computer Control (Chapter 51)
+
+| File Path | Purpose |
+|-----------|---------|
+| `frameworks/base/services/appfunctions/java/com/android/server/appfunctions/safety/AppFunctionSafetyEvaluationHelper.java` | AppFunctions safety evaluation helper |
+| `frameworks/base/core/java/android/aiseal/AiSealManager.java` | Sealed on-device AI compute API (`AiSealManager`) |
+| `packages/modules/AppSearch/service/java/com/android/server/appsearch/appsindexer/appsearchtypes/AppFunctionStaticMetadata.java` | Indexed AppFunction static metadata type |
+| `packages/modules/AppSearch/service/java/com/android/server/appsearch/isolated_storage_service/VmBackend.java` | AppSearch isolated storage pVM backend |
 
 ## CompanionDeviceManager and Virtual Devices (Chapter 52)
 
@@ -424,6 +506,17 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 |-----------|---------|
 | `frameworks/base/services/companion/java/com/android/server/companion/CompanionDeviceManagerService.java` | CDM service |
 | `frameworks/base/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java` | VDM service |
+| `frameworks/base/core/java/android/hardware/input/VirtualTouchpad.java` | Virtual touchpad input device API |
+
+## NPU Manager (Chapter 53)
+
+| File Path | Purpose |
+|-----------|---------|
+| `packages/modules/NpuManager/service/jni/npu_allocator.rs` | Rust `INpuAllocator` Binder service and JNI factory |
+| `packages/modules/NpuManager/service/java/com/android/server/npumanager/NpuMemoryManager.java` | JNI bridge to Rust `INpuAllocator` service |
+| `packages/modules/NpuManager/service/java/com/android/server/npumanager/PriorityManager.java` | NPU UID priority mapping and `USE_NPU` gating |
+| `packages/modules/NpuManager/ndk/include/android/npumanager/buffer.h` | Native NPU buffer NDK header |
+| `system/memory/libwrapfd/rust/lib.rs` | Rust `/dev/wrapfd` secure DMA-buf wrapper |
 
 ## Mainline Modules (Chapter 54)
 
@@ -435,6 +528,10 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/modules/Permission/` | Permission controller module |
 | `packages/providers/MediaProvider/` | Media storage provider module |
 | `packages/modules/adb/` | ADB Mainline module |
+| `packages/modules/Files/Android.bp` | Files Mainline module (`FilesApp`) build rules |
+| `packages/modules/Files/apex/Android.bp` | `com.android.files` Mainline APEX definition |
+| `packages/modules/Graphics/apex/Android.bp` | `com.android.graphics` Mainline APEX definition |
+| `packages/modules/Scheduling/framework/java/android/scheduling/RebootSchedulerManager.java` | Reboot scheduling Mainline API |
 | `packages/modules/common/` | Shared Mainline module infrastructure |
 | `system/apex/apexd/` | APEX daemon (module installer) |
 | `system/apex/apexd/apexd.cpp` | APEX installation and activation |
@@ -447,8 +544,11 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/modules/Virtualization/` | Android Virtualization Framework top-level |
 | `packages/modules/Virtualization/android/virtualizationservice/` | VM lifecycle management |
 | `packages/modules/Virtualization/build/microdroid/` | Minimal guest OS (Microdroid) build files |
+| `packages/modules/Virtualization/build/microdroid/microdroid_gki-android17-6.18.json` | Microdroid GKI 6.18 manifest for Android 17 |
 | `packages/modules/Virtualization/guest/pvmfw/` | Protected VM firmware |
 | `packages/modules/Virtualization/libs/libvm_payload/` | Guest payload interface |
+| `packages/modules/Virtualization/libs/libvm_profiles/src/lib.rs` | VM profile definitions library |
+| `packages/modules/Virtualization/android/TerminalApp/Android.bp` | Linux Terminal app build configuration |
 
 ## Testing (Chapter 57)
 
@@ -458,9 +558,25 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `cts/tests/` | Compatibility Test Suite tests |
 | `tools/tradefederation/core/` | Trade Federation test harness core |
 | `tools/tradefederation/core/src/com/android/tradefed/` | TradeFed framework classes |
+| `tools/libpts/Android.bp` | Profile Tuning Suite (PTS) Bluetooth qualification library build rules |
+| `tools/libpts/libpts/runner.py` | PTS automation runner (Wine, HCI bridge, and PTS IPC) |
+| `tools/libpts/server/main.cc` | Windows C++ PTS `ETSManager` TCP IPC server |
 | `platform_testing/tests/` | Platform integration tests |
 | `frameworks/base/core/tests/` | Framework core unit tests |
 | `frameworks/base/test-runner/` | Android test runner framework |
+
+## Debugging and Profiling Tools (Chapter 58)
+
+| File Path | Purpose |
+|-----------|---------|
+| `system/bpfprogs/Android.bp` | Kernel telemetry eBPF programs (`wattson.bpf`, `kernel_telemetry_bpfs`) |
+| `system/bpfprogs/wattson.c` | Wattson power estimation eBPF program |
+| `packages/modules/Profiling/anomaly-detector/service/java/com/android/os/profiling/anomaly/detector/FlexibleRuleDetector.java` | AST-based anomaly detection rule engine |
+| `packages/modules/UprobeStats/bpf/loader/uprobestatsbpfload.rs` | UprobeStats `libbpf-rs` eBPF loader |
+| `packages/modules/UprobeStats/bpf/progs/GenericInstrumentationV2.c` | UprobeStats generic instrumentation eBPF program |
+| `packages/modules/StatsD/statsd/src/metrics/JourneyMetricProducer.cpp` | StatsD CUJ journey metric producer |
+| `packages/apps/Traceur/src_common/com/android/traceur/PerfettoUtils.java` | System trace capture configuration builder |
+| `development/tools/winscope/src/trace_collection/controller/perfetto_session_moderator.ts` | Winscope Perfetto trace collection moderator |
 
 ## Architecture Support (Chapter 59)
 
@@ -487,8 +603,11 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `external/qemu/android-qemu2-glue/emulation/` | Glue between QEMU and the android-emu emulation layer |
 | `external/qemu/android/android-emu/android/emulation/` | Emulator hardware emulation |
 | `device/generic/goldfish/` | Goldfish virtual device definitions |
+| `device/generic/goldfish/hals/hwc3/Android.bp` | Goldfish Composer3 HAL build configuration |
 | `device/google/cuttlefish/` | Cuttlefish virtual device definitions |
+| `device/google/cuttlefish/shared/BoardConfig.mk` | Shared Cuttlefish board configuration (`android_esp`, `pvmfw`) |
 | `device/google/cuttlefish/host/commands/run_cvd/` | Cuttlefish launcher |
+| `device/google/cuttlefish/host/commands/assemble_cvd/flags_defaults.h` | Cuttlefish launcher flag defaults |
 | `external/crosvm/` | CrosVM virtual machine monitor |
 | `external/qemu/android/android-grpc/` | Emulator gRPC control interface |
 
@@ -498,13 +617,18 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 |-----------|---------|
 | `packages/services/Car/` | Android Automotive service layer |
 | `packages/services/Car/service/src/com/android/car/CarServiceImpl.java` | Automotive car service |
+| `packages/services/Car/service/src/com/android/car/user/CarUserService.java` | Automotive user service including Slim Profiles |
+| `packages/services/Car/car-builtin-lib/src/android/car/builtin/remotecompose/CarRemoteComposePlayer.java` | AAOS RemoteCompose widget player wrapper |
 | `packages/apps/Car/Launcher/` | Automotive launcher |
+| `packages/services/display_safety/framework/graphics/impress/src/lib.rs` | Display safety Impress 3D renderer integration |
+| `system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient/Android.bp` | Direct IVI-to-SDV-agent client library (replaces removed `sdv_gateway` daemon) |
+| `system/software_defined_vehicle/middleware/spiffe_id_resolver/src/main.rs` | SDV SPIFFE identity resolver daemon |
 | `device/google/atv/` | Android TV device configuration |
 | `packages/apps/TvSettings/` | TV settings application |
 | `prebuilts/sdk/opt/wear/` | Wear OS SDK prebuilts |
 
 ---
 
-> **Note**: Paths may shift between AOSP branches. The paths above target AOSP
-> `main` as of early 2026. Use `find` or `cs.android.com` to verify against your
-> checked-out branch.
+> **Note**: Paths may shift between AOSP branches. The paths above target
+> Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2`). Use `find` or
+> `cs.android.com` to verify against your checked-out branch.
