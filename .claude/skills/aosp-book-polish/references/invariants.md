@@ -61,9 +61,8 @@ is the source of truth.
 ## Source citations & privacy
 
 - Every architectural claim cites a real, repo-relative AOSP path that exists in
-  the new tree (e.g. `frameworks/base/services/...`). Cite line numbers where
-  the book already does, but prefer function/symbol anchors over brittle line
-  ranges when the tree has drifted.
+  the new tree (e.g. `frameworks/base/services/...`). Cite function, class, or
+  method symbol anchors and omit brittle line numbers.
 - **Never** write a local absolute or home-relative path (`/home/...`,
   `/Users/...`, `~/...`) or a username into chapter text — cite repo-relative
   AOSP paths only. The AOSP source root is supplied to the skill as a parameter;

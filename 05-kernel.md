@@ -86,7 +86,6 @@ instead enabled by the GKI defconfig itself.
 
 The following diagram illustrates how the Android kernel differs from an upstream
 Linux kernel in terms of its layered architecture:
-
 ```mermaid
 graph TB
     subgraph "Android Kernel"
@@ -152,12 +151,11 @@ upstreamed or are in the process:
 
 The explicit disabling of the old in-kernel low memory killer is visible in the
 base config fragments. In the Android 16 (branch `b`) config for kernel 6.12:
-
 ```
 # CONFIG_ANDROID_LOW_MEMORY_KILLER is not set
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, line 2.
+**Source**: `kernel/configs/b/android-6.12/android-base.config`.
 
 This single line tells the story of a multi-year migration. The kernel's in-process OOM killer
 has been replaced by a sophisticated userspace daemon. The daemon uses
@@ -179,7 +177,6 @@ ecosystem:
 - Each device had a unique kernel binary that could not be updated independently
 - Kernel bugs required fixes to propagate through multiple vendor trees
 - Testing at scale was impossible because no two devices ran the same kernel
-
 ```mermaid
 graph TD
     subgraph "Pre-GKI: Fragmented Kernel Ecosystem"
@@ -227,7 +224,6 @@ GKI solves this by splitting the kernel into two parts:
 2. **Vendor modules** -- loadable kernel modules (`.ko` files) that contain all
    SoC-specific and device-specific code. These are built by vendors against a
    stable Kernel Module Interface (KMI).
-
 ```mermaid
 graph TB
     subgraph "GKI 2.0 Architecture"
@@ -289,7 +285,6 @@ consists of:
 
     The symbol list begins with commonly used symbols and is organized into
     sections:
-
     ```
     [abi_symbol_list]
     # commonly used symbols
@@ -330,7 +325,6 @@ fragment through `b/android-6.12`. The Android 17 fragments under `c/` and `d/`
 are deliberately empty (see Section 5.5.2). When a module is
 loaded, the kernel checks that the CRCs in the module match the CRCs in the
 running kernel. If they do not match, the module load fails with an error like:
-
 ```
 disagrees about version of symbol <name>
 ```
@@ -352,12 +346,11 @@ hooks** -- lightweight tracepoints that vendors can register callbacks for:
   be registered only once at boot, and can never be detached.
 
 The KMI symbol list includes vendor hook registration functions:
-
 ```
 android_rvh_probe_register
 ```
 
-**Source**: `kernel/prebuilts/6.6/arm64/abi_symbollist`, line 26
+**Source**: `kernel/prebuilts/6.6/arm64/abi_symbollist`
 
 Vendor hooks allow SoC vendors to:
 
@@ -370,7 +363,6 @@ Vendor hooks allow SoC vendors to:
 
 The AOSP tree ships prebuilt GKI kernels for use by the emulator and reference
 devices. These prebuilts include:
-
 ```
 kernel/prebuilts/
     6.1/
@@ -421,7 +413,6 @@ kernel/prebuilts/
 ```
 
 The kernel version string for the 6.18 arm64 prebuilt reveals its lineage:
-
 ```
 BOARD_KERNEL_VERSION := 6.18.32-android17-5-g7db742ad9d16-ab16041044-4k
 ```
@@ -439,7 +430,6 @@ Breaking this down:
 
 The 16 KB page size build under `kernel/prebuilts/6.18/arm64/16k/` carries the
 same lineage without the `-4k` suffix:
-
 ```
 BOARD_KERNEL_VERSION := 6.18.32-android17-5-g7db742ad9d16-ab16041044
 ```
@@ -456,7 +446,6 @@ For comparison, the older Android 15 / kernel 6.6 prebuilt reads
 
 Each GKI kernel branch has a defined lifecycle with launch and end-of-life (EOL)
 dates. These are tracked in `kernel/configs/kernel-lifetimes.xml`:
-
 ```xml
 <branch name="android16-6.12"
         min_android_release="16"
@@ -481,7 +470,7 @@ dates. These are tracked in `kernel/configs/kernel-lifetimes.xml`:
 </branch>
 ```
 
-**Source**: `kernel/configs/kernel-lifetimes.xml`, lines 157-169
+**Source**: `kernel/configs/kernel-lifetimes.xml`
 
 Key observations from this file:
 
@@ -515,7 +504,6 @@ retiring the oldest still-tracked config directory.
 ### 5.2.8 How Vendors Extend Without Forking
 
 Under GKI, the vendor extension model works as follows:
-
 ```mermaid
 sequenceDiagram
     participant G as Google
@@ -561,13 +549,12 @@ The Binder driver is the kernel component that makes this possible.
 #### Kernel Configuration
 
 Binder requires two config options in the Android base config:
-
 ```
 CONFIG_ANDROID_BINDER_IPC=y
 CONFIG_ANDROID_BINDERFS=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, lines 18-19
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 The `CONFIG_ANDROID_BINDERFS` option enables `binderfs`, a special filesystem
 that allows dynamic creation of Binder device nodes. This replaced the
@@ -578,7 +565,6 @@ traditional approach of creating `/dev/binder`, `/dev/hwbinder`, and
 
 The Binder driver implements a synchronous RPC mechanism with the following
 characteristics:
-
 ```mermaid
 sequenceDiagram
     participant CA as Client Process (App)
@@ -622,7 +608,6 @@ Key aspects of the transaction model:
 
 Each process that opens the Binder device maps a region of memory using `mmap()`.
 This region is used by the driver to deliver transaction data:
-
 ```mermaid
 graph LR
     subgraph "Client Process"
@@ -663,7 +648,6 @@ The Binder driver manages a thread pool for each process:
 
 The userspace side of Binder thread management is implemented in
 `frameworks/native/libs/binder/IPCThreadState.cpp`:
-
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp
 #include <binder/IPCThreadState.h>
@@ -704,7 +688,6 @@ Starting with kernel 5.10, ION has been replaced by the upstream **DMA-BUF heap
 framework**. This framework provides the same functionality -- allocating
 DMA-capable buffers that can be shared between hardware devices and userspace --
 but through a standard, upstream kernel interface.
-
 ```mermaid
 graph TB
     subgraph "Old: ION Allocator (Deprecated)"
@@ -763,31 +746,29 @@ a DMA-BUF system heap for the virtual device:
 
 The GKI base config requires sync file support, which is the userspace-facing
 interface for DMA-BUF synchronization fences:
-
 ```
 CONFIG_SYNC_FILE=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, line 238
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 In Android 17, ION is completely unsupported across userspace. All 13 public
-`ion_*` functions in `system/memory/libion/ion.c` (`lines 22-66`) are
-deprecated no-op stubs. Eleven (`ion_open()` through `ion_query_get_heaps()`,
-`lines 22-60`) return `-1`, while `ion_is_legacy()` (`lines 62-63`) and
-`ion_is_using_modular_heaps()` (`lines 65-66`) return `0`. In
+`ion_*` functions in `system/memory/libion/ion.c` are
+deprecated no-op stubs. Eleven (`ion_open()` through `ion_query_get_heaps()`) return `-1`, while `ion_is_legacy()` and
+`ion_is_using_modular_heaps()` return `0`. In
 `system/memory/libdmabufheap/BufferAllocator.cpp`,
-`BufferAllocator::CheckIonSupport()` (`lines 235-238`) unconditionally returns
-`false`. `MapNameToIonHeap()` (`lines 80-85`) is a deprecated no-op, and ION
+`BufferAllocator::CheckIonSupport()` unconditionally returns
+`false`. `MapNameToIonHeap()` is a deprecated no-op, and ION
 compatibility overloads remain solely for GRF binary compatibility
-(`BufferAllocator.h:112-173`).
+(`BufferAllocator.h`).
 
 Android 17 QPR2 also hardens and simplifies DMA-BUF heap access.
-`BufferAllocator::OpenDmabufHeap()` (`BufferAllocator.cpp:62-63`) opens
+`BufferAllocator::OpenDmabufHeap()` (`BufferAllocator.cpp`) opens
 `/dev/dma_heap/` devices with `O_RDONLY | O_CLOEXEC`. `Alloc()` and
-`AllocSystem()` (`BufferAllocator.h:51-52, 70-71`) add `buf_name` overloads that
-label new buffers via `DMA_BUF_SET_NAME_B` (`BufferAllocator.cpp:102-106`) in a
-single call. In `system/core/rootdir/ueventd.rc:67`, `/dev/udmabuf` drops write
-bits (`0444`) to match `/dev/dma_heap/*` (`lines 59-61`).
+`AllocSystem()` (`BufferAllocator.h`) add `buf_name` overloads that
+label new buffers via `DMA_BUF_SET_NAME_B` (`BufferAllocator.cpp`) in a
+single call. In `system/core/rootdir/ueventd.rc`, `/dev/udmabuf` drops write
+bits (`0444`) to match `/dev/dma_heap/*`.
 
 ### 5.3.3 FUSE Passthrough and Storage Access
 
@@ -801,7 +782,6 @@ Android's storage model has undergone several revisions:
    entirely in userspace via the MediaProvider process.
 3. **Android 12+**: FUSE passthrough was introduced to recover the performance
    lost by routing all I/O through a userspace daemon.
-
 ```mermaid
 graph TB
     subgraph "App Storage Access Flow"
@@ -850,12 +830,11 @@ recovering nearly native filesystem performance for actual data I/O.
 #### Configuration
 
 FUSE filesystem support is mandatory in the Android base config:
-
 ```
 CONFIG_FUSE_FS=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, line 69
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 ### 5.3.4 Incremental FS
 
@@ -865,7 +844,6 @@ Incremental FS (`incfs`) enables Android to start using an APK before all of its
 data has been downloaded. This is the kernel component that supports Android's
 "Incremental APK Installation" feature, which allows large apps (especially
 games) to launch while still streaming their data.
-
 ```mermaid
 sequenceDiagram
     participant PM as Package Manager
@@ -893,7 +871,6 @@ sequenceDiagram
 The Incremental FS kernel module exposes its interface through ioctl commands
 defined in the userspace header at
 `system/incremental_delivery/incfs/kernel-headers/linux/incrementalfs.h`:
-
 ```c
 #define INCFS_NAME "incremental-fs"
 #define INCFS_MAGIC_NUMBER (0x5346434e49ul & ULONG_MAX)
@@ -943,7 +920,6 @@ Key design characteristics:
 #### Userspace Integration
 
 The userspace component lives in `system/incremental_delivery/incfs/`:
-
 ```
 system/incremental_delivery/
     incfs/
@@ -965,12 +941,11 @@ system/incremental_delivery/
 
 Android shared memory (ashmem) provides named, reference-counted shared memory
 regions. It is required by the base config:
-
 ```
 CONFIG_ASHMEM=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, line 20
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 Ashmem differs from standard POSIX shared memory (`shm_open`) in several ways:
 
@@ -985,7 +960,7 @@ Ashmem differs from standard POSIX shared memory (`shm_open`) in several ways:
 Ashmem remains required for backward compatibility. New code is encouraged to use
 `memfd_create()`. It is the upstream Linux equivalent and provides similar
 functionality through the standard kernel API. In Android 17 QPR2,
-`is_memfd_fd()` (`system/core/libcutils/ashmem-dev.cpp:197-218`) requires both
+`is_memfd_fd()` (`system/core/libcutils/ashmem-dev.cpp`) requires both
 `F_SEAL_GROW` and `F_SEAL_SHRINK` via `fcntl(fd, F_GET_SEALS)`. It rejects
 unsealed memfds so a caller cannot resize a shared region mid-use.
 
@@ -993,20 +968,18 @@ unsealed memfds so a caller cannot resize a shared region mid-use.
 
 Android's wakelock mechanism prevents the system from entering suspend while
 critical operations are in progress. The kernel component is:
-
 ```
 CONFIG_PM_WAKELOCKS=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, line 210
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 Note that `CONFIG_PM_AUTOSLEEP` is explicitly disabled:
-
 ```
 # CONFIG_PM_AUTOSLEEP is not set
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, line 12
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 This is because Android manages the sleep/wake cycle from userspace (through
 the PowerManager service) rather than relying on the kernel's autosleep
@@ -1032,7 +1005,6 @@ removed from modern Android kernels. It is replaced by a userspace daemon,
 under memory pressure.
 
 #### Architecture
-
 ```mermaid
 graph TB
     subgraph "Kernel"
@@ -1081,17 +1053,15 @@ memory pressure. PSI was developed in close collaboration between Google and the
 kernel community and is now a standard kernel feature.
 
 The PSI monitor configuration in lmkd:
-
 ```c
 #define DEFAULT_PSI_WINDOW_SIZE_MS 1000
 #define PSI_POLL_PERIOD_SHORT_MS 10
 #define PSI_POLL_PERIOD_LONG_MS 100
 ```
 
-**Source**: `system/memory/lmkd/lmkd.cpp`, lines 118-122
+**Source**: `system/memory/lmkd/lmkd.cpp`
 
 The PSI interface is initialized through the libpsi library:
-
 ```c
 // system/memory/lmkd/libpsi/psi.cpp
 int init_psi_monitor(enum psi_stall_type stall_type,
@@ -1109,14 +1079,13 @@ int init_psi_monitor(enum psi_stall_type stall_type,
 lmkd receives process priority information from ActivityManager in
 system_server. Each process is assigned an OOM adjustment score that reflects
 its importance:
-
 ```c
 #define SYSTEM_ADJ (-900)        // System processes (never kill)
 #define PERCEPTIBLE_APP_ADJ 200  // Perceptible but not foreground
 #define PREVIOUS_APP_ADJ 700     // Previous foreground app
 ```
 
-**Source**: `system/memory/lmkd/lmkd.cpp`, lines 84-85, 99
+**Source**: `system/memory/lmkd/lmkd.cpp`
 
 When memory pressure is detected, lmkd kills processes starting from the highest
 OOM adjustment score (least important) and works downward until sufficient memory
@@ -1125,13 +1094,12 @@ is freed.
 In Android 17 QPR2, `lmkd` removes all remaining code for the legacy in-kernel
 `/sys/module/lowmemorykiller` driver. It also guards `VMPRESS_LEVEL_CRITICAL`
 complete-PSI-stall kills on `wmark <= WMARK_HIGH`
-(`system/memory/lmkd/lmkd.cpp:2945`) to avoid killing when free memory is above
-the high watermark. `struct kill_stat` (`system/memory/lmkd/statslog.h:90-101`)
-adds the killed `pid` to `LMK_KILL_OCCURRED` packets (`lmkd.cpp:806-820`) so
+(`system/memory/lmkd/lmkd.cpp`) to avoid killing when free memory is above
+the high watermark. `struct kill_stat` (`system/memory/lmkd/statslog.h`)
+adds the killed `pid` to `LMK_KILL_OCCURRED` packets (`lmkd.cpp`) so
 `system_server` can resolve process state for statsd logging.
 
 #### Key Source Files
-
 ```
 system/memory/lmkd/
     lmkd.cpp            # Main daemon logic
@@ -1156,12 +1124,11 @@ system/memory/lmkd/
 dm-verity is a device-mapper target that provides transparent integrity checking
 of block devices. Android uses it to verify the integrity of system partitions
 during boot:
-
 ```
 CONFIG_DM_VERITY=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, line 60
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 dm-verity works by maintaining a hash tree (Merkle tree) of the entire
 partition. On every read, the driver computes the hash of the data block and
@@ -1169,7 +1136,6 @@ verifies it against the hash tree. If verification fails, the read returns an
 I/O error.
 
 #### How dm-verity's Merkle Tree Works
-
 ```mermaid
 graph TB
     subgraph "Partition Data"
@@ -1234,7 +1200,6 @@ mapped to the kernel's dm-verity error-handling modes by
   *enforcing* (`restart_on_corruption`), not EIO.
 
 The verified boot chain in Android combines several kernel subsystems:
-
 ```mermaid
 graph LR
     BL["Bootloader<br/>(verifies boot.img)"]
@@ -1250,7 +1215,6 @@ graph LR
 ```
 
 Related config options for the full verified boot chain:
-
 ```
 CONFIG_DM_DEFAULT_KEY=y          # Default key for dm-crypt
 CONFIG_DM_SNAPSHOT=y             # Snapshot support for OTA
@@ -1268,7 +1232,6 @@ Direct Boot possible. With Direct Boot, the device can show the lock screen and
 receive phone calls before the user unlocks the device.
 
 The encryption configuration is visible in the emulator's fstab:
-
 ```
 /dev/block/vdc  /data  ext4  ...  fileencryption=aes-256-xts:aes-256-cts,...
 ```
@@ -1297,7 +1260,6 @@ contents will be detected as a hash mismatch on the next read.
 
 Android uses eBPF (extended Berkeley Packet Filter) extensively for networking,
 monitoring, and security:
-
 ```
 CONFIG_BPF_JIT=y
 CONFIG_BPF_SYSCALL=y
@@ -1310,7 +1272,6 @@ CONFIG_NET_CLS_BPF=y
 **Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 The 6.12 config additionally requires:
-
 ```
 CONFIG_BPF_JIT_ALWAYS_ON=y
 ```
@@ -1323,7 +1284,6 @@ eBPF programs are loaded during boot from `/system/etc/bpf/` and are used for:
 - Tracing and profiling
 
 #### eBPF Architecture on Android
-
 ```mermaid
 graph TB
     subgraph "Userspace"
@@ -1366,11 +1326,11 @@ graph TB
 
 The BPF loader (`bpfloader`) is one of the first services started during boot.
 It loads a core list of `.bpf` ELF objects from `/system/etc/bpf/` defined in
-`FILE_ARR` (`system/bpf/loader/bpfloader.rs:283-388`), including `gpuMem.bpf` and
+`FILE_ARR` (`system/bpf/loader/bpfloader.rs`), including `gpuMem.bpf` and
 `cputimeinstate/timeInState.bpf`. In Android 17 QPR2, `bpfloader.rs` adds flag-gated pipelines for Wattson,
 `/system/etc/bpf/kernelstats/` discovery, wakeup sources, and `cpustats` ring
 buffers (Section 5.9). It then invokes `vendorBpfLoader()`
-(`system/bpf/loader/Loader.cpp:416-438`), which scans `/vendor/etc/bpf/` for
+(`system/bpf/loader/Loader.cpp`), which scans `/vendor/etc/bpf/` for
 vendor `.o` files and execs `netbpfload`. Other services like `netd` and the
 tethering service attach to the pinned objects under `/sys/fs/bpf/`.
 
@@ -1396,7 +1356,6 @@ Key eBPF use cases on Android:
 
 SELinux (Security-Enhanced Linux) is mandatory on Android and is configured at
 the kernel level:
-
 ```
 CONFIG_SECURITY=y
 CONFIG_SECURITY_NETWORK=y
@@ -1404,7 +1363,7 @@ CONFIG_SECURITY_SELINUX=y
 CONFIG_DEFAULT_SECURITY_SELINUX=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, lines 224-226, 57
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 Android runs SELinux in enforcing mode on production devices. Every process,
 file, socket, and kernel object is assigned a security label. The SELinux
@@ -1426,13 +1385,12 @@ privilege escalation, and limits the impact of compromised system services.
 
 Beyond SELinux, Android uses seccomp-BPF filters to restrict the system calls
 available to each process:
-
 ```
 CONFIG_SECCOMP=y
 CONFIG_SECCOMP_FILTER=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, lines 222-223
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 Seccomp filters use BPF programs (not eBPF -- these are classic BPF) to examine
 each system call and its arguments. If a system call is not on the allowlist, the
@@ -1449,7 +1407,6 @@ filter based on the new process's UID.
 ### 5.3.12 Cgroups and Resource Control
 
 Android uses Linux cgroups (control groups) extensively for resource management:
-
 ```
 CONFIG_CGROUPS=y
 CONFIG_CGROUP_BPF=y
@@ -1458,7 +1415,7 @@ CONFIG_CGROUP_FREEZER=y
 CONFIG_CGROUP_SCHED=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, lines 34-38
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 These cgroups serve specific Android purposes:
 
@@ -1471,7 +1428,6 @@ These cgroups serve specific Android purposes:
 
 The cgroup hierarchy on Android is managed by `init` and the `system_server`
 process. The init script for the emulator shows the top-level cgroup setup:
-
 ```
 on init
     mkdir /dev/cpuctl/foreground
@@ -1480,7 +1436,7 @@ on init
     mkdir /dev/cpuctl/rt
 ```
 
-**Source**: `device/generic/goldfish/init/init.ranchu.rc`, lines 50-53
+**Source**: `device/generic/goldfish/init/init.ranchu.rc`
 
 These cgroup directories correspond to Android's process scheduling groups:
 
@@ -1505,7 +1461,6 @@ because they use ACPI for hardware discovery. The device tree fills this gap.
 
 The Android base config enforces that at least one hardware description mechanism
 is present:
-
 ```xml
 <!-- CONFIG_ACPI || CONFIG_OF -->
 <group>
@@ -1522,7 +1477,7 @@ is present:
 </group>
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base-conditional.xml`, lines 148-172
+**Source**: `kernel/configs/b/android-6.12/android-base-conditional.xml`
 
 This conditional requirement means: if ACPI is disabled, then Device Tree
 (`CONFIG_OF`) must be enabled, and vice versa. ARM devices use OF (Open
@@ -1531,7 +1486,6 @@ Firmware / Device Tree); x86 devices typically use ACPI.
 ### 5.4.2 DTS, DTB, and DTBO
 
 Device tree data flows through several formats:
-
 ```mermaid
 graph LR
     DTS[".dts<br/>Device Tree Source<br/>(human-readable)"]
@@ -1574,7 +1528,6 @@ graph LR
 
 Android uses device tree overlays extensively to separate SoC-level and
 board-level hardware descriptions:
-
 ```mermaid
 graph TB
     subgraph "SoC Vendor"
@@ -1621,12 +1574,11 @@ distributed together with FVP-specific modules such as `vexpress-config.ko` and
 
 The emulator board configuration in `device/generic/goldfish/` explicitly states
 that it does not include a DTB in the boot image:
-
 ```makefile
 BOARD_INCLUDE_DTB_IN_BOOTIMG := false
 ```
 
-**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`, line 76
+**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`
 
 Instead, the emulator's QEMU host provides device information through a
 combination of:
@@ -1637,7 +1589,6 @@ combination of:
 
 The emulator's goldfish virtual platform includes these device-specific kernel
 modules:
-
 ```
 goldfish_address_space.ko  # Virtual address space for host communication
 goldfish_battery.ko        # Virtual battery with host-controlled state
@@ -1652,7 +1603,6 @@ goldfish_sync.ko           # Synchronization primitives for GPU emulation
 Beyond the goldfish-specific modules, the emulator loads a substantial set of
 GKI and virtual device modules. The virtual device common modules for kernel 6.6
 arm64 include 54 modules:
-
 ```
 kernel/prebuilts/common-modules/virtual-device/6.6/arm64/
     virtio_dma_buf.ko       # DMA buffer sharing via virtio
@@ -1675,7 +1625,6 @@ kernel/prebuilts/common-modules/virtual-device/6.6/arm64/
 ### 5.4.6 Device Tree Syntax Reference
 
 A simplified example of what a goldfish-style device tree might look like:
-
 ```dts
 /dts-v1/;
 
@@ -1729,7 +1678,6 @@ The kernel uses the `compatible` property to match device tree nodes to drivers.
 When the kernel encounters a device tree node, it searches through all registered
 platform drivers for one whose `of_match_table` contains a matching `compatible`
 string.
-
 ```mermaid
 sequenceDiagram
     participant BL as Bootloader
@@ -1774,7 +1722,6 @@ Common device tree properties used in Android device trees:
 ### 5.4.9 DTBO Partition Format
 
 The DTBO partition uses a specific binary format defined by Android:
-
 ```mermaid
 graph TB
     subgraph "DTBO Partition Layout"
@@ -1838,7 +1785,6 @@ Android's kernel configuration management is a layered system built on top of
 Linux's standard Kconfig infrastructure. Rather than maintaining a single
 monolithic `defconfig` file, Android uses a set of **configuration fragments**
 that are combined to produce the final kernel configuration.
-
 ```mermaid
 graph TB
     subgraph "Configuration Layers"
@@ -1876,7 +1822,6 @@ graph TB
 
 The kernel configuration fragments are stored in `kernel/configs/` with the
 following structure:
-
 ```
 kernel/configs/
     README.md                    # Comprehensive documentation
@@ -1955,7 +1900,7 @@ Examining the Android 16 / kernel 6.12 base config
 (`kernel/configs/b/android-6.12/android-base.config`), we find a few hundred
 config lines organized into:
 
-**Explicitly disabled options** (lines 1-15):
+**Explicitly disabled options**:
 ```
 # CONFIG_ANDROID_LOW_MEMORY_KILLER is not set
 # CONFIG_ANDROID_PARANOID_NETWORK is not set
@@ -1981,7 +1926,7 @@ Notable disablements:
 - `CONFIG_SYSVIPC` -- SysV IPC is not used on Android (Binder replaces it)
 - `CONFIG_USELIB` -- legacy syscall disabled for security
 
-**Core Android requirements** (lines 16-261):
+**Core Android requirements**:
 
 - IPC: `CONFIG_ANDROID_BINDER_IPC`, `CONFIG_ANDROID_BINDERFS`
 - Memory: `CONFIG_ASHMEM`, `CONFIG_SHMEM`
@@ -2024,8 +1969,7 @@ For ARM64:
 </group>
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base-conditional.xml`,
-lines 27-90
+**Source**: `kernel/configs/b/android-6.12/android-base-conditional.xml`
 
 These ARM64-specific requirements include important security features:
 
@@ -2077,7 +2021,6 @@ kernel branch. It serves as the authoritative source for:
    support ends
 3. **LTS release tracking** -- individual GKI releases with their own launch and
    EOL dates
-
 ```xml
 <branch name="android15-6.6"
         min_android_release="15"
@@ -2095,7 +2038,7 @@ kernel branch. It serves as the authoritative source for:
 </branch>
 ```
 
-**Source**: `kernel/configs/kernel-lifetimes.xml`, lines 137-155
+**Source**: `kernel/configs/kernel-lifetimes.xml`
 
 This data is consumed by VTS tests, the framework compatibility matrix checker,
 and the build system to enforce that devices ship with supported kernel versions.
@@ -2111,7 +2054,6 @@ Each entry contains:
 
 - A SHA-256 hash (`id`) that uniquely identifies the build
 - A bug number (`bug`) that links to the approval tracking
-
 ```xml
 <ogki-approved version="1">
     <branch name="android14-6.1">
@@ -2137,7 +2079,6 @@ on production devices.
 
 Android TV devices have additional kernel configuration requirements. For
 Android 16 / kernel 6.12, there are dedicated TV config fragments:
-
 ```
 kernel/configs/b/android-6.12/
     android-tv-base.config
@@ -2173,11 +2114,11 @@ Android validates kernel configurations at multiple stages:
 The build rules are generated from the config fragments through
 `kernel/configs/build/kernel_config.go`, which processes the `.config` and
 `.xml` files into compatibility matrix format. In Android 17 QPR2,
-`kernel_config.go:31-43` sandboxes the `kconfig_xml_fixup` and `assemble_vintf`
+`kernel_config.go` sandboxes the `kconfig_xml_fixup` and `assemble_vintf`
 Soong rules using `Command2` and declared `HostTool` dependencies so they can run
 under remote execution.
 
-**Source**: `kernel/configs/build/kernel_config.go`, lines 31-43
+**Source**: `kernel/configs/build/kernel_config.go`
 
 The `kernel/configs/tools/check_fragments.sh` script checks that the config
 fragments are consistent with the Kconfig files of an Android Common Kernel
@@ -2195,7 +2136,6 @@ each fragment survives in the resulting `.config`. It does not check the conditi
 ### 5.6.1 Two Paths: Prebuilt vs Source
 
 The AOSP build system supports two approaches for including the kernel:
-
 ```mermaid
 graph TB
     subgraph "Path 1: Prebuilt Kernels (Default)"
@@ -2232,14 +2172,13 @@ For the emulator and reference builds, AOSP uses prebuilt kernels stored in:
 3. **QEMU-specific prebuilts**: `prebuilts/qemu-kernel/{arm64,x86_64}/`
 
 The emulator board config selects the kernel version:
-
 ```makefile
 TARGET_KERNEL_USE ?= 6.12
 KERNEL_ARTIFACTS_PATH := prebuilts/qemu-kernel/arm64/$(TARGET_KERNEL_USE)
 EMULATOR_KERNEL_FILE := $(KERNEL_ARTIFACTS_PATH)/kernel-$(TARGET_KERNEL_USE)-gz
 ```
 
-**Source**: `device/generic/goldfish/board/kernel/arm64.mk`, lines 20-21, 65
+**Source**: `device/generic/goldfish/board/kernel/arm64.mk`
 
 Note the `?=` assignment: `TARGET_KERNEL_USE` defaults to 6.12 and can in
 principle be overridden on the command line to select a different kernel
@@ -2261,7 +2200,6 @@ System), but its key integration points with the AOSP build are:
 
 The `prebuilts/qemu-kernel/update_emu_kernels.sh` script documents the process
 for updating the emulator's prebuilt kernels:
-
 ```bash
 #!/bin/bash
 KERNEL_VERSION="6.12"
@@ -2283,7 +2221,6 @@ The script:
 
 GKI modules are organized into several categories, each delivered through a
 different partition:
-
 ```mermaid
 graph TB
     subgraph "Module Categories"
@@ -2330,7 +2267,6 @@ ramdisk lists ship in the vendor ramdisk. They are loaded during first-stage
 init, so that boot can reach second-stage init. The two lists differ only in
 where the `.ko` files come from (the goldfish device modules or the GKI modules
 directory):
-
 ```makefile
 # Boot-critical modules taken from the goldfish device modules directory
 RAMDISK_KERNEL_MODULES := \
@@ -2363,13 +2299,12 @@ BOARD_VENDOR_KERNEL_MODULES := \
                  $(wildcard $(VIRTUAL_DEVICE_KERNEL_MODULES_PATH)/*.ko))
 ```
 
-**Source**: `device/generic/goldfish/board/kernel/arm64.mk`, lines 27-58
+**Source**: `device/generic/goldfish/board/kernel/arm64.mk`
 
 ### 5.6.4 Module Blocklisting
 
 Some modules are included in the prebuilt set but should not be loaded at
 runtime. The emulator maintains a blocklist:
-
 ```
 blocklist vkms.ko
 # When enabled, hijacks the first audio device that's expected to be backed by
@@ -2388,7 +2323,6 @@ blocklist snd-aloop.ko
 
 The boot image (`boot.img`) contains the kernel image, ramdisk, and boot
 parameters. The emulator's board config specifies:
-
 ```makefile
 BOARD_BOOT_HEADER_VERSION := 4
 BOARD_MKBOOTIMG_ARGS += --header_version $(BOARD_BOOT_HEADER_VERSION)
@@ -2396,7 +2330,7 @@ BOARD_VENDOR_BOOTIMAGE_PARTITION_SIZE := 0x06000000
 BOARD_RAMDISK_USE_LZ4 := true
 ```
 
-**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`, lines 77-80
+**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`
 
 Boot image version 4 is the latest format. It supports:
 
@@ -2406,14 +2340,13 @@ Boot image version 4 is the latest format. It supports:
 - Boot configuration in a separate `bootconfig` section
 
 The kernel command line is passed via a file rather than the boot image header:
-
 ```makefile
 # BOARD_KERNEL_CMDLINE is not supported (b/361341981), use the file below
 PRODUCT_COPY_FILES += \
     device/generic/goldfish/board/kernel/arm64_cmdline.txt:kernel_cmdline.txt
 ```
 
-**Source**: `device/generic/goldfish/board/kernel/arm64.mk`, lines 67-69
+**Source**: `device/generic/goldfish/board/kernel/arm64.mk`
 
 The arm64 kernel command line is minimal:
 ```
@@ -2435,7 +2368,6 @@ Modern Android (16+) supports 16K page size kernels, which provide better TLB
 (Translation Lookaside Buffer) utilization and improved performance for
 memory-intensive workloads. The emulator includes dedicated 16K page size
 configurations:
-
 ```
 device/generic/goldfish/board/kernel/
     arm64.mk             # Standard 4K page size
@@ -2449,13 +2381,12 @@ device/generic/goldfish/board/kernel/
 **Source**: `device/generic/goldfish/board/kernel/`
 
 The 16K page size variant uses a separate set of prebuilt kernels:
-
 ```makefile
 TARGET_KERNEL_USE := 6.12
 KERNEL_ARTIFACTS_PATH := prebuilts/qemu-kernel/arm64_16k/$(TARGET_KERNEL_USE)
 ```
 
-**Source**: `device/generic/goldfish/board/kernel/arm64_16k.mk`, lines 20-21
+**Source**: `device/generic/goldfish/board/kernel/arm64_16k.mk`
 
 The kernel version string for 4K page size builds includes a `-4k` suffix; the
 16K builds carry no page-size suffix at all.
@@ -2465,7 +2396,6 @@ The kernel version string for 4K page size builds includes a `-4k` suffix; the
 The Generic System Image is Google's reference AOSP build that should work on
 any GKI-compliant device. The GSI board configuration reveals how the kernel
 is handled in this context:
-
 ```makefile
 # build/make/target/board/BoardConfigGsiCommon.mk
 TARGET_NO_KERNEL := true
@@ -2480,7 +2410,6 @@ separation is what makes it possible to run a GSI on any GKI-compliant device
 without replacing its kernel.
 
 The GSI also enables system_dlkm for module compatibility:
-
 ```makefile
 BOARD_USES_SYSTEM_DLKMIMAGE := true
 BOARD_SYSTEM_DLKMIMAGE_FILE_SYSTEM_TYPE := ext4
@@ -2493,7 +2422,6 @@ TARGET_COPY_OUT_SYSTEM_DLKM := system_dlkm
 
 The build system needs to know the kernel version for compatibility checking. For
 prebuilt kernels, this is provided by `kernel_version.mk`:
-
 ```makefile
 BOARD_KERNEL_VERSION := 6.6.119-android15-8-gf79a8f9ddb6e-ab14880967-4k
 ```
@@ -2510,7 +2438,6 @@ The version string components are used by:
 ### 5.6.9 Super Partition and Dynamic Partitions
 
 The emulator uses Android's dynamic partitioning system with a super partition:
-
 ```makefile
 BOARD_BUILD_SUPER_IMAGE_BY_DEFAULT := true
 BOARD_SUPER_PARTITION_SIZE ?= 8598323200  # 8G + 8M
@@ -2524,17 +2451,16 @@ BOARD_EMULATOR_DYNAMIC_PARTITIONS_PARTITION_LIST := \
     vendor
 ```
 
-**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`, lines 45-56
+**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`
 
 The `system_dlkm` partition is specifically for GKI kernel modules:
-
 ```makefile
 BOARD_USES_SYSTEM_DLKMIMAGE := true
 BOARD_SYSTEM_DLKMIMAGE_FILE_SYSTEM_TYPE := erofs  # we never write here
 TARGET_COPY_OUT_SYSTEM_DLKM := system_dlkm
 ```
 
-**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`, lines 68-70
+**Source**: `device/generic/goldfish/board/BoardConfigCommon.mk`
 
 The comment "we never write here" confirms that `system_dlkm` is a read-only
 partition -- kernel modules are loaded from it but never modified at runtime.
@@ -2549,7 +2475,6 @@ immutability.
 
 The Linux kernel provides several powerful tracing mechanisms that Android
 integrates with its tooling:
-
 ```mermaid
 graph TB
     subgraph "Kernel Tracing Mechanisms"
@@ -2590,12 +2515,11 @@ graph TB
 
 ftrace is the kernel's built-in tracing framework. Android requires profiling
 support in the base config:
-
 ```
 CONFIG_PROFILING=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, line 214
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 ftrace provides:
 
@@ -2607,7 +2531,6 @@ ftrace provides:
   to inject events into the kernel trace
 
 Key ftrace virtual files:
-
 ```
 /sys/kernel/tracing/
     available_tracers       # List of available tracers
@@ -2631,7 +2554,6 @@ Key ftrace virtual files:
 #### Using ftrace on Android
 
 To enable function tracing on a running device:
-
 ```bash
 # Enable tracing
 adb shell "echo 1 > /sys/kernel/tracing/tracing_on"
@@ -2664,12 +2586,11 @@ uses tracepoints extensively for:
 
 The `CONFIG_TRACE_GPU_MEM=y` requirement in the Android base config enables
 GPU memory tracking tracepoints:
-
 ```
 CONFIG_TRACE_GPU_MEM=y
 ```
 
-**Source**: `kernel/configs/b/android-6.12/android-base.config`, line 244
+**Source**: `kernel/configs/b/android-6.12/android-base.config`
 
 ### 5.7.4 Integration with Perfetto
 
@@ -2678,7 +2599,6 @@ chapter). Its kernel integration works through the `traced_probes` daemon, which
 reads ftrace events from the kernel tracing ring buffers.
 
 The Perfetto ftrace integration code is at:
-
 ```
 external/perfetto/src/traced/probes/ftrace/
     cpu_reader.cc           # Reads ftrace per-CPU ring buffers
@@ -2702,7 +2622,6 @@ Perfetto's ftrace integration:
 5. Writes the trace to a file or streams it to the Perfetto trace viewer
 
 #### Capturing a Kernel Trace with Perfetto
-
 ```bash
 # Record a 10-second trace with scheduler and binder events
 # (--txt is required because the heredoc supplies a text-format config)
@@ -2750,7 +2669,6 @@ for custom kernel instrumentation.
 #### eBPF-Based Kernel Tracing
 
 Android's extensive eBPF configuration enables kernel tracing programs:
-
 ```bash
 # List loaded BPF programs
 adb shell bpftool prog list
@@ -2772,7 +2690,6 @@ captures a tombstone. A tombstone is a detailed crash report that contains
 register state, stack traces, memory maps, and signal information.
 
 The crash dump mechanism is implemented at:
-
 ```
 system/core/debuggerd/
     crash_dump.cpp          # Main crash handler
@@ -2790,7 +2707,6 @@ system/core/debuggerd/
 **Source**: `system/core/debuggerd/`
 
 #### How debuggerd Works
-
 ```mermaid
 sequenceDiagram
     participant P as Crashing Process
@@ -2832,7 +2748,6 @@ The kernel ring buffer (`dmesg`) is one of the most important debugging tools.
 On Android, kernel messages are also forwarded into a dedicated `kernel` log
 buffer (available on userdebug and eng builds), readable with
 `adb logcat -b kernel`.
-
 ```bash
 # Read kernel ring buffer
 adb shell dmesg
@@ -2866,7 +2781,6 @@ adb shell dmesg | grep -i "oom"
 
 The pstore (persistent store) subsystem saves kernel logs across reboots, which
 is essential for diagnosing kernel panics:
-
 ```mermaid
 graph LR
     subgraph "Before Crash"
@@ -2891,7 +2805,6 @@ graph LR
 On devices with pstore configured, the last kernel messages before a panic are
 preserved in a reserved memory region. After the device reboots, these messages
 appear as files under `/sys/fs/pstore/`:
-
 ```bash
 # Check for pstore data after a crash
 adb shell ls /sys/fs/pstore/
@@ -2920,7 +2833,6 @@ mechanisms apply:
 3. **SysRq**: The base config enables the Magic SysRq key (`CONFIG_MAGIC_SYSRQ=y`),
    which allows triggering kernel debugging actions even when the system appears
    hung:
-
    ```bash
    # Trigger a kernel panic (for testing ramdump capture)
    adb shell "echo c > /proc/sysrq-trigger"
@@ -2935,7 +2847,6 @@ mechanisms apply:
 ### 5.7.9 Debugging the Binder Subsystem
 
 Binder has its own set of debug interfaces exposed through `debugfs`:
-
 ```
 /sys/kernel/debug/binder/
     state                   # Global binder state (all processes)
@@ -2949,7 +2860,6 @@ Binder has its own set of debug interfaces exposed through `debugfs`:
 ```
 
 Reading binder state:
-
 ```bash
 # Show binder statistics
 adb shell cat /sys/kernel/debug/binder/stats
@@ -2961,7 +2871,6 @@ adb shell cat /sys/kernel/debug/binder/proc/$(adb shell pidof system_server)
 #### Interpreting Binder Debug Output
 
 The binder stats file provides valuable information about system IPC health:
-
 ```
 # Example binder stats output structure
 binder stats:
@@ -2992,7 +2901,6 @@ Key metrics to monitor:
 
 Android's kernel-level power management can be debugged through several
 interfaces:
-
 ```bash
 # CPU frequency information
 adb shell cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq
@@ -3057,7 +2965,6 @@ Each Android release pairs with one or more Android Common Kernel branches.
 Android 17 introduces `android17-6.18`, tracking upstream LTS 6.18. In Android
 17 QPR2, `kernel-lifetimes.xml` records its first stabilized LTS release
 alongside older branches:
-
 ```xml
 <branch name="android17-6.18"
         min_android_release="17"
@@ -3070,7 +2977,7 @@ alongside older branches:
 </branch>
 ```
 
-**Source**: `kernel/configs/kernel-lifetimes.xml`, lines 165-169
+**Source**: `kernel/configs/kernel-lifetimes.xml`
 
 Two details are worth calling out:
 
@@ -3081,7 +2988,6 @@ Two details are worth calling out:
 
 2. **Minimum LTS.** The matching conditional fragment pins the minimum LTS
    version for the branch:
-
     ```xml
     <kernel minlts="6.18.0" />
     ```
@@ -3092,7 +2998,6 @@ Two details are worth calling out:
 
 A GKI prebuilt for the branch ships in the tree. Its version string encodes the
 full lineage:
-
 ```
 BOARD_KERNEL_VERSION := 6.18.32-android17-5-g7db742ad9d16-ab16041044-4k
 ```
@@ -3115,7 +3020,6 @@ module prebuilt repository at `kernel/prebuilts/common-modules/trusty/6.18/arm64
 
 The kernel config fragments are organized into per-release-letter directories
 (Section 5.5.2). Android 17 adds two new ones for kernel 6.18:
-
 ```
 kernel/configs/
     c/
@@ -3163,7 +3067,6 @@ Under
 `kernel/prebuilts/6.18/arm64/` there is a `16k/` subtree. The subtree holds its
 own kernel image and a full set of `.ko` modules. These are distinct from the
 4 KB modules in the parent directory.
-
 ```
 kernel/prebuilts/6.18/arm64/
     kernel_version.mk        # 4 KB build: ...-ab16041044-4k
@@ -3177,7 +3080,6 @@ kernel/prebuilts/6.18/arm64/
 
 The version strings differ only in the page size suffix. The 4 KB build appends
 `-4k`; the 16 KB build omits it:
-
 ```
 # 4 KB:  6.18.32-android17-5-g7db742ad9d16-ab16041044-4k
 # 16 KB: 6.18.32-android17-5-g7db742ad9d16-ab16041044
@@ -3202,7 +3104,6 @@ Historically the partition- and filesystem-management code lived under
 A/B" OTA), and `libdm` (a device-mapper wrapper). Supporting libraries such as
 `libfiemap`, `libfs_avb`, `libfstab`, and `libvbmeta` lived there too. Android 17 relocates this entire family
 into a new top-level tree, `system/fs/`.
-
 ```
 system/fs/
     fs_mgr/
@@ -3253,10 +3154,10 @@ the snapshot/OTA logic and `system/fs/fs_mgr/liblp/` for super-partition
 metadata.
 
 Android 17 QPR2 extends both `liblp` and `libsnapshot` under `system/fs/fs_mgr/`.
-`SuperLayoutBuilder` (`liblp/super_layout_builder.cpp:109`) and
-`MetadataBuilder::AddBlockDevice()` (`liblp/include/liblp/builder.h:370`) now
+`SuperLayoutBuilder` (`liblp/super_layout_builder.cpp`) and
+`MetadataBuilder::AddBlockDevice()` (`liblp/include/liblp/builder.h`) now
 allow logical partitions to span multiple `super` block devices. In
-`libsnapshot`, `IsUblkEnabled()` (`libsnapshot/capabilities.cpp:39-52`) drops
+`libsnapshot`, `IsUblkEnabled()` (`libsnapshot/capabilities.cpp`) drops
 the legacy `vabc_with_ublk_support` flag. It gates UBLK on
 `ro.virtual_ab.ublk.enabled` (overridable via `snapuserd.test.ublk.force_mode`)
 and kernel 6.6 or newer.
@@ -3285,24 +3186,22 @@ mmd takes over two responsibilities that touch the kernel directly:
    the kernel's zram sysfs files directly.
 
 Android 17 QPR2 adds two robustness features in `system/memory/mmd/src/mmd_setup.rs`.
-When `mmd.zram.writeback.partition_name` is set (`line 197`), `mmd_setup`
-attaches the `vold`-created dm-default-key node `/dev/block/mapper/zram_wb`
-(`line 70`) as the ZRAM writeback device before falling back to a loop device.
+When `mmd.zram.writeback.partition_name` is set, `mmd_setup`
+attaches the `vold`-created dm-default-key node `/dev/block/mapper/zram_wb` as the ZRAM writeback device before falling back to a loop device.
 If early setup fails before ZRAM initializes, `mmd_setup` falls back to a simple
-50% memory-size ZRAM configuration (`line 601`) rather than leaving swap
+50% memory-size ZRAM configuration rather than leaving swap
 disabled.
 
 The handoff is visible in the relocated `fs_mgr`. The legacy `swapon_all` path
 is now explicitly deprecated in favor of mmd. It skips zram setup when mmd is
 configured to own it.
-
 ```cpp
 // swapon_all is deprecated to setup zram after mmd is launched. swapon_all
 // command should skip setting up zram if mmd is enabled by AConfig flag and
 // mmd is configured to set up zram.
 ```
 
-**Source**: `system/fs/fs_mgr/fs_mgr.cpp`, lines 2114-2116 (`ShouldSkipZramSetup`)
+**Source**: `system/fs/fs_mgr/fs_mgr.cpp` (`ShouldSkipZramSetup`)
 
 For the emulator, the older flow still applies. `init.ranchu.rc` loads `zram.ko`
 via `modprobe` during early init and writes the zram compression algorithm
@@ -3331,7 +3230,6 @@ state no longer matches what is on disk, is to:
 
 It is implemented as a Rust binary plus an `android.os.casefoldingremover` AIDL
 interface, and runs as a one-shot init service:
-
 ```
 service casefolding_remover /system/bin/casefolding_remover
     user media_rw
@@ -3360,7 +3258,6 @@ Android 17 QPR2 lands three additional kernel-boundary updates across `bionic`,
 Bionic's cleaned kernel UAPI headers under `bionic/libc/kernel/uapi/` are
 refreshed from `kernel/common` tag `android-mainline-7.1` (`v7.1`). The
 generated version header reflects the update directly:
-
 ```c
 #define LINUX_VERSION_CODE 459008
 #define KERNEL_VERSION(a,b,c) (((a) << 16) + ((b) << 8) + ((c) > 255 ? 255 : (c)))
@@ -3369,7 +3266,7 @@ generated version header reflects the update directly:
 #define LINUX_VERSION_SUBLEVEL 0
 ```
 
-**Source**: `bionic/libc/kernel/uapi/linux/version.h`, lines 7-11
+**Source**: `bionic/libc/kernel/uapi/linux/version.h`
 
 The refresh adds UAPI headers such as `linux/io_uring/zcrx.h` (zero-copy receive
 for `io_uring`), `linux/module_signature.h`, and `drm/drm_ras.h`. It also expands
@@ -3384,16 +3281,14 @@ deleted. Bionic continues to generate these clean headers from
 
 Android 17 formally ends all runtime support for the legacy ION allocator,
 because every Android kernel branch with ION reached end of life. In
-`system/memory/libion/ion.c` (`lines 22-66`), all 13 public `ion_*` symbols are
-deprecated no-op stubs. Eleven (`ion_open` through `ion_query_get_heaps`,
-`lines 22-60`) return `-1`, while `ion_is_legacy` (`lines 62-63`) and
-`ion_is_using_modular_heaps` (`lines 65-66`) return `0`. The `libion` unit tests
+`system/memory/libion/ion.c`, all 13 public `ion_*` symbols are
+deprecated no-op stubs. Eleven (`ion_open` through `ion_query_get_heaps`) return `-1`, while `ion_is_legacy` and
+`ion_is_using_modular_heaps` return `0`. The `libion` unit tests
 were also removed.
 
-In `system/memory/libdmabufheap/BufferAllocator.cpp`, `CheckIonSupport()`
-(`lines 235-238`) always returns `false`, and `MapNameToIonHeap()` (`lines 80-85`)
+In `system/memory/libdmabufheap/BufferAllocator.cpp`, `CheckIonSupport()` always returns `false`, and `MapNameToIonHeap()`
 is a deprecated no-op. Deprecated ION fields and overloads remain only for GRF
-binary compatibility (`BufferAllocator.h:112-173`). All active buffer
+binary compatibility (`BufferAllocator.h`). All active buffer
 allocations go through `/dev/dma_heap/` devices.
 
 #### `kernel/tests` Updates for Linux 6.18+ and KMI CRC Checks
@@ -3401,30 +3296,30 @@ allocations go through `/dev/dma_heap/` devices.
 The `kernel/tests` repository adapts networking tests, device flashing, and
 bisection workflows for `android17-6.18`:
 
-- **XFRM compat skip on 32-on-64 6.18+**: `kernel/tests/net/test/xfrm_base.py:300-301`
+- **XFRM compat skip on 32-on-64 6.18+**: `kernel/tests/net/test/xfrm_base.py`
   skips `XfrmBaseTest` when `net_test.IS_USERSPACE32`, `net_test.IS_KERNEL64`,
   and `net_test.LINUX_VERSION >= (6, 18, 0)` are true. Using `IS_KERNEL64`
   avoids `PER_LINUX32` masking `uname()` under TradeFed/atest while Linux 6.18+
   performs XFRM compat translation.
-- **32-bit net-test target and `CRYPTO_MD5`**: `kernel/tests/net/test/Android.bp:29-44`
+- **32-bit net-test target and `CRYPTO_MD5`**: `kernel/tests/net/test/Android.bp`
   adds `vts_kernel_net_tests_32` (`compile_multilib: "32"`) for explicit 32-bit
-  ABI coverage in `TEST_MAPPING`. `kernel/tests/net/test/run_net_test.sh:46`
+  ABI coverage in `TEST_MAPPING`. `kernel/tests/net/test/run_net_test.sh`
   enables `CRYPTO_MD5` for 6.18 networking tests.
 - **KMI symbol CRC verification and 16 KB build mixing**:
-  `kernel/tests/tools/flash_device.sh:851,874,934,956,1691-1695` downloads
+  `kernel/tests/tools/flash_device.sh` downloads
   `kernel_aarch64_*Module.symvers` (including 16 KB variants) and passes
   `--verify_crcs` when mixing ACK and vendor kernels. Mismatched KMI CRCs fail
-  before flashing rather than stalling silently at early boot. Line 1700 also
+  before flashing rather than stalling silently at early boot.  also
   matches `*${PRODUCT}*-img*.zip` so 16 KB platform images mix cleanly.
 - **Cross-project `manifest_diff` bisection**:
-  `kernel/tests/tools/find_change_breakage.sh:450,616-655,842` integrates
+  `kernel/tests/tools/find_change_breakage.sh` integrates
   `manifest_diff` bisection and culprit-commit reporting using
   `kernel/tests/tools/lib/diff_manifests.py` and `generate_commit_report.py`.
 
 #### Early x86_64 Intel Microcode Loading and Standalone `modprobe`
 
 Two other build and boot integrations touch the kernel boundary in Android 17
-QPR2. `build/make/core/Makefile:1703-1734` adds optional early x86_64 microcode
+QPR2. `build/make/core/Makefile` adds optional early x86_64 microcode
 loading when `MICROCODE_UPDATE_ENABLED` is `true` and `BOARD_MICROCODE_BLOBS`
 lists blobs from `external/intel-linux-microcode-data-files`. The build packs
 them into `kernel/x86/microcode/GenuineIntel.bin` inside an uncompressed
@@ -3464,14 +3359,13 @@ power estimation (`wattson.bpf`), a BPF wakeup-sources iterator
 
 ### 5.9.1 `bpfloader.rs` Pipelines and New Map Types
 
-At boot, `main()` in `system/bpf/loader/bpfloader.rs:948-978` calls
+At boot, `main()` in `system/bpf/loader/bpfloader.rs` calls
 `load_libbpf_progs()` before delegating to `vendorBpfLoader()`
-(`system/bpf/loader/Loader.cpp:416-438`). `get_file_vec()` (`bpfloader.rs:874-928`)
-starts with the unconditional descriptors in `FILE_ARR` (`lines 283-388`) and
+(`system/bpf/loader/Loader.cpp`). `get_file_vec` (`bpfloader.rs`)
+starts with the unconditional descriptors in `FILE_ARR` and
 appends feature-flagged pipelines based on AConfig flags.
 
 #### Boot-time loading of Android 17 QPR2 eBPF telemetry and Wattson pipelines
-
 ```mermaid
 flowchart LR
     BOOT["bpfloader startup<br/>(bpfloader.rs)"]
@@ -3502,11 +3396,11 @@ Notice the rollout status of these four flags in Android 17 QPR2:
   `trunk_staging` only** and remain off by default in `cp4a`.
 
 To support per-CPU event streaming in `cpustats.bpf`
-(`system/bpfprogs/cpustats/cpustats.c:14-80`), `bpfloader.rs` adds support for
+(`system/bpfprogs/cpustats/cpustats.c`), `bpfloader.rs` adds support for
 `BPF_MAP_TYPE_ARRAY_OF_MAPS` containing `BPF_MAP_TYPE_RINGBUF` inner maps and
-for `BPF_MAP_TYPE_PERF_EVENT_ARRAY` on x86. `CPUSTATS_FILE` (`bpfloader.rs:246-281`)
+for `BPF_MAP_TYPE_PERF_EVENT_ARRAY` on x86. `CPUSTATS_FILE` (`bpfloader.rs`)
 declares the outer `cpu_stat_events_percpu` map, sixteen `cpustats_ringbuf_N`
-inner ring buffers, and `cpustats_x86_perf_map`. `OPTIONAL_SEC` (`line 244`)
+inner ring buffers, and `cpustats_x86_perf_map`. `OPTIONAL_SEC`
 adds `".inner"` so libbpf's inner-map template sections are skipped during pin
 verification.
 
@@ -3516,80 +3410,80 @@ Previously, adding a single kernel metric required editing both `system/bpfprogs
 and the descriptor table in `system/bpf/loader/bpfloader.rs`. Android 17 QPR2
 removes that coupling with a generic directory-driven loader gated by
 `android.bpfprogs.flags.load_kernel_telemetry_bpf`
-(`system/bpfprogs/progs.aconfig:32-37`).
+(`system/bpfprogs/progs.aconfig`).
 
-When the flag is enabled, `get_file_vec()` (`bpfloader.rs:909-925`) scans
+When the flag is enabled, `get_file_vec()` (`bpfloader.rs`) scans
 `/system/etc/bpf/kernelstats/` and queues every `.bpf` object with
-`prefix: "kernelstats/"` and empty map/program lists. Inside `libbpf_worker()` (`bpfloader.rs:744-760, 811-818`), empty descriptors
+`prefix: "kernelstats/"` and empty map/program lists. Inside `libbpf_worker()` (`bpfloader.rs`), empty descriptors
 under `kernelstats/` match wildcard defaults. Every map is pinned with
 `GID_SYSTEM` and `PERM_GRW`, and every program is auto-attached and pinned under
 `/sys/fs/bpf/kernelstats/`.
 
 All telemetry programs share compact log2 histogram helpers defined in
-`system/bpfprogs/include/bpf_telemetry.h:21-101`:
+`system/bpfprogs/include/bpf_telemetry.h`:
 
-- `struct accumulator_value` (`lines 31-35`): holds `uint32_t counts[32]`
+- `struct accumulator_value`: holds `uint32_t counts[32]`
   (`BPF_TELEMETRY_NUM_BUCKETS`) at offset 0 for uniform userspace BTF parsing.
-- `log2_bucket(uint64_t val)` (`lines 41-47`): maps a 64-bit duration or size to
+- `log2_bucket(uint64_t val)`: maps a 64-bit duration or size to
   bucket `0..31` using `__builtin_clzll`.
-- `SAVE_START_TIME` and `GET_LATENCY_BUCKET` (`lines 54-77`): record
+- `SAVE_START_TIME` and `GET_LATENCY_BUCKET`: record
   `bpf_ktime_get_boot_ns()` timestamps in a hash map and convert elapsed
   microseconds (`delta / 1000`) into a log2 bucket while deleting the start key.
-- `INCREMENT_ACCUMULATOR` (`lines 85-101`): masks the bucket index with an
+- `INCREMENT_ACCUMULATOR`: masks the bucket index with an
   inline-asm barrier for the BPF verifier and updates `counts[_b]` via
   `__sync_fetch_and_add`.
 
-The `kernel_telemetry_bpfs` phony module (`system/bpfprogs/Android.bp:200-259`,
-required by `bpfloader` in `system/bpf/loader/Android.bp:133`) bundles five
+The `kernel_telemetry_bpfs` phony module (`system/bpfprogs/Android.bp`,
+required by `bpfloader` in `system/bpf/loader/Android.bp`) bundles five
 programs installed under `/system/etc/bpf/kernelstats/`:
 
 | Program | Hooks | Key & Metric | Source |
 |---------|-------|--------------|--------|
-| `cmaAllocation.bpf` | `tp_btf/cma_alloc_start`, `tp_btf/cma_alloc_finish` | Per-CMA-area allocation latency histogram (`cma_alloc_latency_map`) | `system/bpfprogs/cmaAllocation.c:31-57` |
-| `compaction.bpf` | `tp_btf/mm_compaction_begin`, `tp_btf/mm_compaction_end` | Memory compaction duration histogram (`compaction_latency_map`) | `system/bpfprogs/compaction.c:30-55` |
-| `directReclaim.bpf` | `tp_btf/mm_vmscan_direct_reclaim_begin`, `tp_btf/mm_vmscan_direct_reclaim_end` | Direct-reclaim latency by `oom_score_adj` process state (`direct_reclaim_latency_map`) | `system/bpfprogs/directReclaim.c:73-104` |
-| `dmabufStats.bpf` | `kprobe/dma_buf_export` | Log2 buffer-size histogram per heap name (`dmabuf_size_map`) | `system/bpfprogs/dmabufStats.c:37-58` |
-| `kswapdLatency.bpf` | `tp_btf/mm_vmscan_kswapd_wake`, `tp_btf/mm_vmscan_kswapd_sleep` | Per-NUMA-node wake-to-sleep duration histogram (`kswapd_latency_map`) | `system/bpfprogs/kswapdLatency.c:29-51` |
+| `cmaAllocation.bpf` | `tp_btf/cma_alloc_start`, `tp_btf/cma_alloc_finish` | Per-CMA-area allocation latency histogram (`cma_alloc_latency_map`) | `system/bpfprogs/cmaAllocation.c` |
+| `compaction.bpf` | `tp_btf/mm_compaction_begin`, `tp_btf/mm_compaction_end` | Memory compaction duration histogram (`compaction_latency_map`) | `system/bpfprogs/compaction.c` |
+| `directReclaim.bpf` | `tp_btf/mm_vmscan_direct_reclaim_begin`, `tp_btf/mm_vmscan_direct_reclaim_end` | Direct-reclaim latency by `oom_score_adj` process state (`direct_reclaim_latency_map`) | `system/bpfprogs/directReclaim.c` |
+| `dmabufStats.bpf` | `kprobe/dma_buf_export` | Log2 buffer-size histogram per heap name (`dmabuf_size_map`) | `system/bpfprogs/dmabufStats.c` |
+| `kswapdLatency.bpf` | `tp_btf/mm_vmscan_kswapd_wake`, `tp_btf/mm_vmscan_kswapd_sleep` | Per-NUMA-node wake-to-sleep duration histogram (`kswapd_latency_map`) | `system/bpfprogs/kswapdLatency.c` |
 
 ### 5.9.3 On-Device Wattson Power Modeling (`wattson.bpf`)
 
 Wattson originally ran offline in Perfetto trace analysis to estimate per-thread
 CPU subsystem power from trace events. Android 17 QPR2 adds an on-device eBPF version, `wattson.bpf` (`arm64`-only,
 built with `-mcpu=v3` against `vmlinux_h_6_1` in
-`system/bpfprogs/Android.bp:148-170`). It computes live per-process energy
+`system/bpfprogs/Android.bp`). It computes live per-process energy
 attribution inside the kernel.
 
 The pipeline spans build time, boot-time `.rodata` injection, and runtime BTF
 tracepoints:
 
-1. **Build-time LUT generation**: `system/bpf/loader/Android.bp:78-93` runs
+1. **Build-time LUT generation**: `system/bpf/loader/Android.bp` runs
    `wattson_lut_generator.py` over Perfetto's `:wattson_power_curves` CSV files
    (`cpu_1d.csv` and `cpu_2d.csv`) plus layout constants from
    `system/bpfprogs/include/bpf_wattson.h`. It emits `wattson_luts.rs`
    containing `#[repr(C)] pub struct SocLut` constants and `get_lut(model)`
-   (`system/bpf/loader/wattson_lut_generator.py:310-355`).
+   (`system/bpf/loader/wattson_lut_generator.py`).
 
-2. **Boot-time `.rodata` LUT injection**: `bpfloader.rs:895-903` queues
-   `WATTSON_FILE` (`lines 466-491`) when `android.bpfprogs.flags.wattson_on_device`
+2. **Boot-time `.rodata` LUT injection**: `bpfloader.rs` queues
+   `WATTSON_FILE` when `android.bpfprogs.flags.wattson_on_device`
    is true and `persist.bpf.wattson.disable` is not true. Inside
-   `libbpf_worker()` (`lines 701-740`), `get_sanitized_soc_model()` reads
+   `libbpf_worker()`, `get_sanitized_soc_model()` reads
    `ro.soc.model`; if no matching `SocLut` exists, loading is skipped cleanly.
-   Otherwise, `populate_wattson_lut()` (`lines 643-689`) locates the `.rodata`
-   map backing `gWattsonLut` (`wattson.c:100-101`). It copies the SoC's
+   Otherwise, `populate_wattson_lut()` locates the `.rodata`
+   map backing `gWattsonLut` (`wattson.c`). It copies the SoC's
    active/idle curves into `map.initial_value_mut()` and writes
    `num_cpus_in_system` from `/sys/devices/system/cpu/possible` before
    `open_file.load()`.
 
 3. **Runtime BTF tracepoints**: `WATTSON_FILE` auto-attaches four `KVER_6_1`
-   programs in `system/bpfprogs/wattson.c:300-502`:
+   programs in `system/bpfprogs/wattson.c`:
    `btf_sched_switch` (`tp_btf/sched_switch`), `btf_cpu_frequency`
    (`tp_btf/cpu_frequency`), `btf_cpu_idle` (`tp_btf/cpu_idle`), and
    `btf_devfreq_frequency` (`tp_btf/devfreq_frequency`, tracking DSU frequency).
 
 Whenever a cluster frequency, DSU frequency, or policy active-CPU mask changes,
-`update_rates_and_idxs_split()` (`wattson.c:241-298`) recomputes each CPU's
+`update_rates_and_idxs_split()` (`wattson.c`) recomputes each CPU's
 micro-watt power rate from `gWattsonLut`. On context switches and idle transitions, `bill_process()`
-(`wattson.c:150-203`) batches energy slices in a four-entry per-CPU
+(`wattson.c`) batches energy slices in a four-entry per-CPU
 `processes_cache_map` with a dedicated `swapper` slot. Evicted entries flush
 totals into `process_attribution_map` (`LRU_PERCPU_HASH`, keyed by
 `(tgid, start_time)`). Userspace readers consume the pinned maps under
@@ -3600,25 +3494,25 @@ totals into `process_attribution_map` (`LRU_PERCPU_HASH`, keyed by
 Reading kernel wakelock statistics traditionally required `SystemSuspend` to
 open and parse hundreds of sysfs files. Android 17 QPR2 replaces that scan on
 Linux 6.12+ kernels with `wakeupsourcesIter.bpf`
-(`system/bpfprogs/Android.bp:129-146`, built against `vmlinux_h_6_12`).
+(`system/bpfprogs/Android.bp`, built against `vmlinux_h_6_12`).
 
-In `bpfloader.rs:458-464, 891-893`, `WAKEUPSOURCES_ITERATOR_FILE` is gated by
+In `bpfloader.rs`, `WAKEUPSOURCES_ITERATOR_FILE` is gated by
 `android.bpfprogs.flags.use_bpf_wakeup_sources` (enabled `READ_ONLY` in `cp4a`)
 and pins `iterate_wakeupsources` (`KVER_6_12`) plus its `rb` ring buffer under
 `/sys/fs/bpf/wakeupsources/`. Unlike tracepoint programs,
 `iterate_wakeupsources` is a `"syscall"` BPF program
-(`system/bpfprogs/wakeupsourcesIter.c:26-110`) invoked on demand. It acquires the wakeup-source list via three kernel kfuncs
+(`system/bpfprogs/wakeupsourcesIter.c`) invoked on demand. It acquires the wakeup-source list via three kernel kfuncs
 (`bpf_wakeup_sources_get_head()`, `bpf_wakeup_sources_read_lock()`, and
 `bpf_wakeup_sources_read_unlock()`). It then walks up to `MAX_LOOP_ITER` (1,000)
 `struct wakeup_source` entries using CO-RE reads and submits
 `struct wakeup_event_t` records to `rb`.
 
 On the userspace side, `WakeLockEntryList::getKernelWakelockStatsBpf()`
-(`system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp:628-682`)
+(`system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp`)
 checks `use_bpf_wakeup_sources()` and access to
 `/sys/fs/bpf/wakeupsources/prog_wakeupsourcesIter_iterate_wakeupsources` and
 `map_wakeupsourcesIter_rb`. If the pinned objects are absent (such as on
-pre-6.12 kernels) or fail, `getKernelWakelockStats()` (`lines 617-626`) falls
+pre-6.12 kernels) or fail, `getKernelWakelockStats()` falls
 back to sysfs.
 
 ---
@@ -3632,7 +3526,6 @@ built emulator image. You can use prebuilt images instead.
 ### Exercise 1: Inspect the Prebuilt Kernel
 
 Start by examining the kernel prebuilts in the AOSP tree:
-
 ```bash
 # List the available prebuilt kernel versions
 ls kernel/prebuilts/
@@ -3664,7 +3557,6 @@ ls kernel/prebuilts/6.6/arm64/*.ko | head -20
 
 The KMI symbol list defines the contract between the GKI kernel and vendor
 modules:
-
 ```bash
 # Count total KMI symbols
 wc -l kernel/prebuilts/6.6/arm64/abi_symbollist
@@ -3697,7 +3589,6 @@ head -10 kernel/prebuilts/6.6/arm64/abi_symbollist.raw
 ### Exercise 3: Explore the Virtual Device Modules
 
 The emulator uses a combination of GKI modules and device-specific modules:
-
 ```bash
 # List goldfish-specific modules
 ls prebuilts/qemu-kernel/arm64/6.12/goldfish_modules/
@@ -3726,7 +3617,6 @@ cat device/generic/goldfish/board/kernel/kernel_modules.blocklist
 ### Exercise 4: Read the Kernel Configuration
 
 Examine the Android base configuration to understand what the kernel requires:
-
 ```bash
 # Read the Android 16 base config for kernel 6.12
 cat kernel/configs/b/android-6.12/android-base.config
@@ -3756,7 +3646,6 @@ diff kernel/configs/v/android-6.6/android-base.config \
   KFENCE)
 
 ### Exercise 5: Examine the Kernel Lifecycle Data
-
 ```bash
 # View kernel branch lifecycles
 cat kernel/configs/kernel-lifetimes.xml
@@ -3782,7 +3671,6 @@ grep -c "<build" kernel/configs/approved-ogki-builds.xml
 
 If you have a running emulator, you can extract the kernel's compiled-in
 configuration:
-
 ```bash
 # Start the emulator
 emulator -avd <your_avd> &
@@ -3813,7 +3701,6 @@ make the kernel's configuration always accessible at runtime through
 `/proc/config.gz`. This is invaluable for debugging configuration-related issues.
 
 ### Exercise 7: Explore Binder on the Emulator
-
 ```bash
 # Check binder devices
 adb shell ls -la /dev/binderfs/
@@ -3830,7 +3717,6 @@ adb shell cat /sys/kernel/tracing/trace_pipe
 ```
 
 ### Exercise 8: Trace Kernel Activity with atrace
-
 ```bash
 # List available trace categories
 adb shell atrace --list_categories
@@ -3845,21 +3731,19 @@ adb pull /data/local/tmp/trace.txt
 ### Exercise 9: Examine Module Loading at Boot
 
 The emulator's init script shows how modules are loaded during boot:
-
 ```bash
 # Read the emulator's init script
 cat device/generic/goldfish/init/init.ranchu.rc
 ```
 
 Key lines from `init.ranchu.rc`:
-
 ```
 on early-init
     start vendor.dlkm_loader
     exec u:r:modprobe:s0 -- /system/bin/modprobe -a -d /system/lib/modules zram.ko
 ```
 
-**Source**: `device/generic/goldfish/init/init.ranchu.rc`, lines 40-41
+**Source**: `device/generic/goldfish/init/init.ranchu.rc`
 
 This shows:
 
@@ -3871,25 +3755,22 @@ This shows:
 3. The modprobe command runs in the `modprobe` SELinux domain (`u:r:modprobe:s0`)
 
 The init script also configures zram for swap:
-
 ```
 on init
     write /sys/block/zram0/comp_algorithm lz4
     write /proc/sys/vm/page-cluster 0
 ```
 
-**Source**: `device/generic/goldfish/init/init.ranchu.rc`, lines 44-45
+**Source**: `device/generic/goldfish/init/init.ranchu.rc`
 
 ### Exercise 10: Examine the Emulator's Filesystem Layout
 
 The emulator's fstab reveals the partition layout:
-
 ```bash
 cat device/generic/goldfish/board/fstab/arm
 ```
 
 Key entries:
-
 ```
 system       /system       erofs   ro    wait,logical,first_stage_mount
 system       /system       ext4    ro    wait,logical,first_stage_mount
@@ -3913,7 +3794,6 @@ Notable observations:
 ### Exercise 11: Inspect Android 17 QPR2 eBPF Telemetry and Wattson
 
 Inspect the new kernel telemetry programs and loader flags in your AOSP checkout:
-
 ```bash
 # List the five kernelstats telemetry programs and Wattson source
 ls system/bpfprogs/{cmaAllocation,compaction,directReclaim,dmabufStats,kswapdLatency,wattson,wakeupsourcesIter}.c

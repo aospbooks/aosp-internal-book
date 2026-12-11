@@ -32,7 +32,7 @@ endorsed by, or sponsored by Google LLC or the Android Open Source Project.
 All source code references in this book match Android 17 QPR2
 (`android17-qpr2-release`, `android-17.0.0_r2`, build `CP4A.261205.010`) as of
 late 2026. This baseline targets API level 37, SDK `37.2`, and codename
-`CINNAMON_BUN_2` on the AOSP `main` tree. File paths, line numbers, and code
+`CINNAMON_BUN_2` on the AOSP `main` tree. File paths, symbol names, and code
 excerpts may differ in past or future revisions of the source tree. The reader is
 encouraged to verify references against their own checked-out source.
 
@@ -92,8 +92,8 @@ process in response to an application launch request. When I say this, I cite th
 and function where that fork happens. When I describe how `SurfaceFlinger`
 composits layers, I point to the specific composition strategy implementations.
 
-File paths are absolute, referencing a standard AOSP checkout. Line numbers
-are included where precision matters.
+File paths are relative to a standard AOSP checkout. Function, class, and
+method names identify exact locations across revisions.
 
 **It covers the full stack.** Most Android resources focus on either the
 application framework (for app developers) or the kernel and HAL (for
@@ -166,7 +166,7 @@ version-specific behaviors where they matter.
 The architectural patterns described in this book, however, tend to
 be far more stable than individual implementation details. A reader working
 with a slightly different version of the source should find the conceptual
-framework fully applicable, even where specific line numbers have shifted.
+framework fully applicable, even as implementation details evolve.
 
 ### Acknowledgments
 
@@ -391,7 +391,6 @@ fork differs from upstream.
 The dependency chain looks like this:
 
 Layer dependencies across the book's foundational chapters:
-
 ```mermaid
 graph TD
     A["Ch 2: Source and Build System"] --> B["Ch 4: Boot and Init"]
@@ -456,7 +455,6 @@ This book assumes you have an AOSP source tree checked out and built. All
 file paths in the book are given relative to the root of the AOSP source tree.
 
 For example, when the book references:
-
 ```
 frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 ```
@@ -519,7 +517,6 @@ system properties (`ro.build.type`).
 **Code blocks** are used for source code excerpts, shell sessions, and
 configuration files. Every code block extracted from AOSP includes a header
 comment indicating the source file:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
 
@@ -538,7 +535,6 @@ public final int startActivity(IApplicationThread caller, String callingPackage,
 When a code excerpt has been simplified for clarity -- for example, by
 removing error checking or logging statements -- the header includes the
 notation `(simplified)`:
-
 ```java
 // frameworks/base/core/java/android/app/ActivityThread.java (simplified)
 
@@ -555,15 +551,12 @@ They are formatted as inline code when referenced in running text:
 > The window layout logic is implemented in
 > `frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java`.
 
-When a specific line number is relevant, it is appended after a colon:
-
-> See `frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java:1561`
+> See `frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java`
 > for the `layoutWindowLw()` frame computation logic.
 
-Line numbers correspond to the source tree baseline stated in the copyright
-section. They are included only when the specific line is important for
-understanding; most references omit line numbers because they shift with
-every commit.
+References follow the source tree baseline in the copyright section. They cite
+file paths with class, method, or flag names instead of line numbers, which
+shift with every commit.
 
 ### Diagrams
 
@@ -572,7 +565,6 @@ data flow, and runtime behavior. Three diagram types are used:
 
 **Block diagrams** (`graph TD` or `graph LR`) for architectural overviews
 showing component relationships:
-
 ```mermaid
 graph TD
     App[Application Process] -->|Binder Transaction| SS[system_server]
@@ -583,7 +575,6 @@ graph TD
 
 **Sequence diagrams** (`sequenceDiagram`) for runtime interactions showing
 the order of operations across components:
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -606,7 +597,6 @@ sequenceDiagram
 
 **State diagrams** (`stateDiagram-v2`) for lifecycle and state machine
 descriptions:
-
 ```mermaid
 stateDiagram-v2
     [*] --> INITIALIZING
@@ -713,7 +703,6 @@ Throughout the text, certain passages are highlighted for special attention:
 
 Shell commands are shown with a `$` prompt for user commands and `#` for
 root commands. Output is shown without a prompt:
-
 ```bash
 $ adb shell dumpsys window displays
 Display: mDisplayId=0
@@ -721,7 +710,6 @@ Display: mDisplayId=0
 ```
 
 Multi-line commands use backslash continuation:
-
 ```bash
 $ source build/envsetup.sh && \
     lunch aosp_cf_x86_64_phone-trunk_staging-userdebug && \
@@ -732,7 +720,6 @@ $ source build/envsetup.sh && \
 
 Unless otherwise noted, build examples target the Cuttlefish x86_64
 virtual device:
-
 ```bash
 $ lunch aosp_cf_x86_64_phone-trunk_staging-userdebug
 ```
@@ -789,8 +776,8 @@ have moved. New subsystems have been added and old ones deprecated.
 
 This is the nature of the endeavor. A book about a living codebase is, in
 some sense, a snapshot -- a detailed photograph of a moving target. But the
-value of this book is not in the specific line numbers or the exact method
-signatures. It is in the *architectural understanding*: the patterns, the
+value of this book is not in ephemeral method signatures or file offsets.
+It is in the *architectural understanding*: the patterns, the
 design decisions, the structural relationships that remain stable even as
 the implementation details evolve.
 

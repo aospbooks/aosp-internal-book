@@ -33,7 +33,6 @@ AOSP.  From top to bottom the layers are:
    interface; older devices used HIDL 1.0 / 2.0 / 2.1.
 
 ### 17.1.2 End-to-End Data Path
-
 ```mermaid
 sequenceDiagram
     participant App as Application (Java)
@@ -80,7 +79,6 @@ sequenceDiagram
 | HAL device singleton | `SensorDevice` | `SensorDevice.h` |
 
 ### 17.1.4 Component Diagram
-
 ```mermaid
 graph TB
     subgraph "Application Process"
@@ -139,7 +137,6 @@ graph TB
 `SensorService` is the heart of the sensor subsystem.  It is both a
 `BinderService` (so it publishes itself to `servicemanager` as `"sensorservice"`)
 and a `Thread` (so it has its own polling loop).
-
 ```
 Source file: frameworks/native/services/sensorservice/SensorService.cpp
 Header:      frameworks/native/services/sensorservice/SensorService.h
@@ -150,7 +147,6 @@ Entry point: frameworks/native/services/sensorservice/main_sensorservice.cpp
 
 When `SensorService` is first referenced (typically at system-server boot),
 `onFirstRef()` performs the full initialization sequence:
-
 ```mermaid
 flowchart TD
     A[onFirstRef called] --> B["SensorDevice::getInstance<br/>connects to HAL"]
@@ -190,7 +186,6 @@ Key implementation details from the source:
 **Sensor Registration.** Each hardware sensor from the HAL is wrapped in
 a `HardwareSensor` object (except proximity, which uses `ProximitySensor`
 for active-state tracking).  The call chain is:
-
 ```cpp
 // SensorService.cpp onFirstRef(), line ~365
 registerSensor(std::make_shared<HardwareSensor>(list[i]));
@@ -198,7 +193,6 @@ registerSensor(std::make_shared<HardwareSensor>(list[i]));
 
 `registerSensor()` adds the sensor to the `SensorList` and creates a
 `RecentEventLogger`:
-
 ```cpp
 // SensorService.cpp, line ~538
 bool SensorService::registerSensor(std::shared_ptr<SensorInterface> s,
@@ -225,7 +219,6 @@ bit back.  If the HAL supplies `SENSOR_TYPE_GRAVITY` natively (e.g. via a sensor
 hub), `SensorService` still constructs and registers its own `GravitySensor`.
 It passes `isDebug = true`, so the software copy stays out of the normal sensor
 list and only the HAL's sensor is user-visible:
-
 ```cpp
 // SensorService.cpp onFirstRef(), line ~390
 bool needGravitySensor = (virtualSensorsNeeds & (1<<SENSOR_TYPE_GRAVITY)) != 0;
@@ -247,13 +240,11 @@ clamped to the kernel's `wmem_max`.
 
 `SensorService` extends `Thread` and its `threadLoop()` is the critical
 data path.  It runs at `SCHED_FIFO` priority 10 to minimize jitter.
-
 ```
 Source: SensorService.cpp, line ~1174
 ```
 
 The loop structure is:
-
 ```mermaid
 flowchart TD
     A["threadLoop() entry"] --> B["device.poll(mSensorEventBuffer, numEventMax)"]
@@ -293,7 +284,6 @@ receipt (via the `SensorEventAckReceiver` thread).  A 5-second timeout on
 the `Looper` prevents permanent wake-lock leaks.
 
 ### 17.2.3 Event Dispatch: `sendEventsToAllClients()`
-
 ```cpp
 // SensorService.cpp, line ~1112
 void SensorService::sendEventsToAllClients(
@@ -322,7 +312,6 @@ sensors it has registered for, then writes to its `BitTube` socket.  The
 
 Each client that calls `SensorManager.registerListener()` in Java gets a
 corresponding `SensorEventConnection` in native code.
-
 ```
 Source: frameworks/native/services/sensorservice/SensorEventConnection.h
 ```
@@ -351,11 +340,9 @@ The `sendEvents()` method is the hot path.  It:
 For latency-critical applications (games, VR), `SensorDirectConnection`
 bypasses the `BitTube` socket entirely.  Events are written directly into
 a shared memory region (ashmem or gralloc) by the HAL.
-
 ```
 Source: frameworks/native/services/sensorservice/SensorDirectConnection.h
 ```
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -422,7 +409,6 @@ toggle, which rate-caps motion sensors to 200 Hz (5 ms period) to prevent
 acoustic side-channel attacks.
 
 #### Sensor Privacy and UID Policy Flow
-
 ```mermaid
 flowchart LR
     A[Sensor Event] --> B{"Sensor Privacy<br/>enabled?"}
@@ -443,7 +429,6 @@ Apps targeting Android S+ that lack the `HIGH_SAMPLING_RATE_SENSORS`
 permission are capped at 200 Hz (`SENSOR_SERVICE_CAPPED_SAMPLING_PERIOD_NS`
 = 5,000,000 ns).  For direct channels, the cap is `SENSOR_DIRECT_RATE_NORMAL`
 (up to 110 Hz).
-
 ```
 Source: SensorService.h, lines ~67-74
 #define SENSOR_SERVICE_CAPPED_SAMPLING_PERIOD_NS (5 * 1000 * 1000)
@@ -454,25 +439,25 @@ Source: SensorService.h, lines ~67-74
 
 Under Android's Treble and VINTF rules (see Chapter 10, Sections 10.5 and 10.7), vendor binaries cannot link framework libraries such as `libsensor`.
 They also cannot bind directly to the non-VINTF `"sensorservice"` (`ISensorServer`) interface inside `system_server`.
-Instead, `frameworks/hardware/interfaces/sensorservice/aidl/Android.bp` (`lines 5-33`) defines `android.frameworks.sensorservice`, a frozen v1 `@VintfStability` AIDL package (`vendor_available: true`).
+Instead, `frameworks/hardware/interfaces/sensorservice/aidl/Android.bp` defines `android.frameworks.sensorservice`, a frozen v1 `@VintfStability` AIDL package (`vendor_available: true`).
 It supersedes the deprecated HIDL `1.0` interface under `frameworks/hardware/interfaces/sensorservice/1.0/`.
 
 Four AIDL interfaces under `frameworks/hardware/interfaces/sensorservice/aidl/android/frameworks/sensorservice/` expose framework sensors across the VINTF boundary:
 
-- **`ISensorManager`** (`ISensorManager.aidl:17-111`): Queries sensors via `getSensorList()` and `getDefaultSensor()`, creates push queues via `createEventQueue()`, and allocates direct channels via `createAshmemDirectChannel()` or `createGrallocDirectChannel()`.
-- **`IEventQueue`** (`IEventQueue.aidl:8-40`): Enables or disables sensor handles with `enableSensor()` and `disableSensor()`.
-- **`IEventQueueCallback`** (`IEventQueueCallback.aidl:10-22`): Delivers sensor samples over a `oneway` `onEvent(in Event event)` callback so the server never blocks on vendor clients.
-- **`IDirectReportChannel`** (`IDirectReportChannel.aidl:11-41`): Configures direct-report rate levels (`configure(sensorHandle, RateLevel)`) into ashmem or gralloc shared memory.
+- **`ISensorManager`** (`ISensorManager.aidl`): Queries sensors via `getSensorList()` and `getDefaultSensor()`, creates push queues via `createEventQueue()`, and allocates direct channels via `createAshmemDirectChannel()` or `createGrallocDirectChannel()`.
+- **`IEventQueue`** (`IEventQueue.aidl`): Enables or disables sensor handles with `enableSensor()` and `disableSensor()`.
+- **`IEventQueueCallback`** (`IEventQueueCallback.aidl`): Delivers sensor samples over a `oneway` `onEvent(in Event event)` callback so the server never blocks on vendor clients.
+- **`IDirectReportChannel`** (`IDirectReportChannel.aidl`): Configures direct-report rate levels (`configure(sensorHandle, RateLevel)`) into ashmem or gralloc shared memory.
 
-In `system_server`, `SystemServer.java:1803` calls `startISensorManagerService()`, whose JNI entry point (`frameworks/base/services/core/jni/com_android_server_SystemServer.cpp:59-72, 103-107`) registers `SensorManagerAidl` (`frameworks/native/services/sensorservice/aidl/SensorManager.cpp:49-261`) as `android.frameworks.sensorservice.ISensorManager/default`.
-`SensorManagerAidl` (`libsensorserviceaidl`) connects back to `SensorService` via `::android::SensorManager::getInstanceForPackage()` (`SensorManager.cpp:190-201`) using the package string `android.frameworks.sensorservice.ISensorManager@<version>`.
-`SensorService::getTargetSdkVersion()` (`frameworks/native/services/sensorservice/SensorService.cpp:2545-2553`) detects that prefix, skips `IPackageManagerNative` lookup, and returns `-1`.
-For event queues, `SensorManagerAidl::getLooper()` (`SensorManager.cpp:204-261`) starts a `SCHED_FIFO` (priority 10) `"aidl_ssvc_poll"` thread.
-`EventQueueLooperCallback::handleEvent()` (`frameworks/native/services/sensorservice/aidl/EventQueue.cpp:40-58`) reads `ASensorEvent` records from the `BitTube` socket, sends acknowledgements, converts each sample, and invokes `IEventQueueCallback.onEvent()`.
+In `system_server`, `SystemServer.java` calls `startISensorManagerService()`, whose JNI entry point (`frameworks/base/services/core/jni/com_android_server_SystemServer.cpp`) registers `SensorManagerAidl` (`frameworks/native/services/sensorservice/aidl/SensorManager.cpp`) as `android.frameworks.sensorservice.ISensorManager/default`.
+`SensorManagerAidl` (`libsensorserviceaidl`) connects back to `SensorService` via `::android::SensorManager::getInstanceForPackage()` (`SensorManager.cpp`) using the package string `android.frameworks.sensorservice.ISensorManager@<version>`.
+`SensorService::getTargetSdkVersion()` (`frameworks/native/services/sensorservice/SensorService.cpp`) detects that prefix, skips `IPackageManagerNative` lookup, and returns `-1`.
+For event queues, `SensorManagerAidl::getLooper()` (`SensorManager.cpp`) starts a `SCHED_FIFO` (priority 10) `"aidl_ssvc_poll"` thread.
+`EventQueueLooperCallback::handleEvent()` (`frameworks/native/services/sensorservice/aidl/EventQueue.cpp`) reads `ASensorEvent` records from the `BitTube` socket, sends acknowledgements, converts each sample, and invokes `IEventQueueCallback.onEvent()`.
 
-On the vendor partition, `libsensorndkbridge` (`frameworks/hardware/interfaces/sensorservice/libsensorndkbridge/Android.bp:19-56`, marked `proprietary: true`) implements the `<android/sensor.h>` C NDK API (`ASensorManager_*` and `ASensorEventQueue_*`) over `ISensorManager`.
-`ASensorManager` (`ASensorManager.cpp:68-92`) starts a binder threadpool if needed, waits for `android.frameworks.sensorservice.ISensorManager/default`, and links a death recipient.
-`ASensorEventQueue` (`ASensorEventQueue.cpp:30-161`) implements `BnEventQueueCallback::onEvent()`, buffers converted `sensors_event_t` samples, and signals the vendor caller's `ALooper`.
+On the vendor partition, `libsensorndkbridge` (`frameworks/hardware/interfaces/sensorservice/libsensorndkbridge/Android.bp`, marked `proprietary: true`) implements the `<android/sensor.h>` C NDK API (`ASensorManager_*` and `ASensorEventQueue_*`) over `ISensorManager`.
+`ASensorManager` (`ASensorManager.cpp`) starts a binder threadpool if needed, waits for `android.frameworks.sensorservice.ISensorManager/default`, and links a death recipient.
+`ASensorEventQueue` (`ASensorEventQueue.cpp`) implements `BnEventQueueCallback::onEvent()`, buffers converted `sensors_event_t` samples, and signals the vendor caller's `ALooper`.
 For direct channels, `DirectChannelBufferReader` (`frameworks/hardware/interfaces/sensorservice/utils/direct_channel_buffer_reader.h`) helps native clients read atomic-counter-synchronized samples from shared memory.
 
 ---
@@ -482,7 +467,6 @@ For direct channels, `DirectChannelBufferReader` (`frameworks/hardware/interface
 ### 17.3.1 ISensors AIDL Interface
 
 Modern devices implement the AIDL Sensors HAL, defined in:
-
 ```
 hardware/interfaces/sensors/aidl/android/hardware/sensors/ISensors.aidl
 ```
@@ -506,7 +490,6 @@ The interface exposes these core operations:
 
 The AIDL HAL uses two FMQs (Fast Message Queues) for zero-copy,
 lock-free data transfer:
-
 ```mermaid
 graph LR
     subgraph "HAL Process"
@@ -545,7 +528,6 @@ events.  The HAL reads these to determine when it is safe to release its
 ### 17.3.3 SensorInfo -- Describing a Sensor
 
 Every sensor is described by a `SensorInfo` parcelable:
-
 ```
 Source: hardware/interfaces/sensors/aidl/android/hardware/sensors/SensorInfo.aidl
 ```
@@ -588,14 +570,12 @@ The `flags` field encodes:
 
 `SensorDevice` is a `Singleton` that wraps the HAL connection and manages
 per-sensor activation state.
-
 ```
 Source: frameworks/native/services/sensorservice/SensorDevice.h
         frameworks/native/services/sensorservice/SensorDevice.cpp
 ```
 
 It maintains an `Info` structure per sensor handle:
-
 ```cpp
 struct Info {
     BatchParams bestBatchParams;
@@ -618,7 +598,6 @@ batch-mode clients still receive data.
 
 `SensorDevice` uses an `ISensorHalWrapper` abstraction to support both
 AIDL and HIDL HALs:
-
 ```
 ISensorHalWrapper (abstract)
   |-- AidlSensorHalWrapper  (AIDL ISensors via FMQ)
@@ -633,7 +612,6 @@ The HIDL wrapper uses the legacy blocking `poll()` HAL call only for
 HIDL 1.0 HALs.  For HIDL 2.0/2.1 it too uses FMQ transport via its own
 `pollFmq()`, choosing between the two paths with
 `supportsMessageQueues()`.
-
 ```
 Source: frameworks/native/services/sensorservice/AidlSensorHalWrapper.h
         frameworks/native/services/sensorservice/HidlSensorHalWrapper.h
@@ -644,14 +622,12 @@ Source: frameworks/native/services/sensorservice/AidlSensorHalWrapper.h
 Dynamic sensors are sensors that can be connected and disconnected at
 runtime -- for example, a Bluetooth heart-rate monitor or a USB sensor
 module.
-
 ```
 Source: hardware/interfaces/sensors/aidl/android/hardware/sensors/ISensorsCallback.aidl
 ```
 
 The HAL notifies the framework of dynamic sensor changes via the
 `ISensorsCallback` interface:
-
 ```aidl
 interface ISensorsCallback {
     void onDynamicSensorsConnected(in SensorInfo[] sensorInfos);
@@ -661,7 +637,6 @@ interface ISensorsCallback {
 
 On the framework side, `SensorService::threadLoop()` watches for
 `SENSOR_TYPE_DYNAMIC_SENSOR_META` events in the poll buffer:
-
 ```cpp
 if (mSensorEventBuffer[i].type == SENSOR_TYPE_DYNAMIC_SENSOR_META) {
     if (mSensorEventBuffer[i].dynamic_sensor_meta.connected) {
@@ -678,7 +653,6 @@ if (mSensorEventBuffer[i].type == SENSOR_TYPE_DYNAMIC_SENSOR_META) {
 
 Dynamic sensor handles are generated from a dedicated range and must never
 collide with static sensor handles:
-
 ```
 DYNAMIC_SENSOR_MASK flag set in sensor_t.flags
 Handle must be unique until reboot
@@ -693,7 +667,6 @@ configuration still go through it.  The app's `SensorDirectChannel` calls
 into `SensorService`, whose `SensorDirectConnection` invokes
 `registerDirectChannel` / `configDirectReport` on the HAL via
 `SensorDevice`.
-
 ```mermaid
 graph TB
     subgraph "Shared Memory"
@@ -746,7 +719,6 @@ Rate levels for direct channels:
 For devices with sensors from multiple vendors (e.g. a main sensor hub
 plus a separate barometer chip), AOSP provides the **Sensors Multi-HAL**
 framework:
-
 ```
 Source: hardware/interfaces/sensors/aidl/default/multihal/
         hardware/interfaces/sensors/common/default/2.X/multihal/
@@ -759,7 +731,6 @@ single `ISensors` interface.  It:
 2. Merges sensor lists, ensuring handle uniqueness.
 3. Routes `activate`/`batch`/`flush` calls to the appropriate sub-HAL.
 4. Multiplexes events from all sub-HALs onto a single FMQ.
-
 ```mermaid
 graph TB
     SF[SensorService]
@@ -783,7 +754,6 @@ higher-quality composite measurements.  AOSP implements fusion in software
 as a fallback for HALs that do not natively provide composite sensor types.
 
 ### 17.4.1 SensorFusion Singleton
-
 ```
 Source: frameworks/native/services/sensorservice/SensorFusion.h
         frameworks/native/services/sensorservice/SensorFusion.cpp
@@ -799,7 +769,6 @@ instances:
 | No-gyro | `FUSION_NOGYRO` | Accelerometer + Magnetometer | Geomagnetic rotation vector |
 
 The constructor selects hardware sensors:
-
 ```cpp
 // SensorFusion.cpp, constructor
 // Only use non-wakeup sensors, and always pick the first one
@@ -821,7 +790,6 @@ typically use 100 Hz to save power).
 ### 17.4.2 The Fusion Algorithm (Extended Kalman Filter)
 
 The core algorithm lives in `Fusion.cpp`:
-
 ```
 Source: frameworks/native/services/sensorservice/Fusion.h
         frameworks/native/services/sensorservice/Fusion.cpp
@@ -837,7 +805,6 @@ It implements an **Extended Kalman Filter (EKF)** with:
   magnetometer measurements to correct drift.
 
 #### Extended Kalman Filter Predict and Update Loop
-
 ```mermaid
 flowchart LR
     subgraph "Prediction (Gyro)"
@@ -861,7 +828,6 @@ flowchart LR
 ```
 
 The filter parameters are:
-
 ```cpp
 // Fusion.cpp
 static const float DEFAULT_GYRO_VAR = 1e-7;       // (rad/s)^2 / Hz
@@ -881,7 +847,7 @@ Safety guards:
 - **Magnetic field validation**: Updates are rejected when the field
   magnitude is outside [10, 100] uT, indicating local magnetic disturbance.
 - **Gyro rate estimation**: A low-pass filter (`alpha = 1 / (1 + dT)`)
-  in `SensorFusion::process()` (SensorFusion.cpp, ~line 93) tracks the
+  in `SensorFusion::process()` (SensorFusion.cpp, ~) tracks the
   actual gyro sampling rate for diagnostics.
 
 ### 17.4.3 Virtual Sensor Implementations
@@ -890,7 +856,6 @@ Each virtual sensor wraps `SensorFusion` and transforms the quaternion
 output into the format expected by the sensor type.
 
 **RotationVectorSensor** (9-axis fusion):
-
 ```
 Source: frameworks/native/services/sensorservice/RotationVectorSensor.h
 ```
@@ -910,7 +875,6 @@ Uses `FUSION_NOGYRO` mode.  Lower quality but lower power, suitable for
 devices without a gyroscope.
 
 **GravitySensor**:
-
 ```
 Source: frameworks/native/services/sensorservice/GravitySensor.h
 ```
@@ -919,7 +883,6 @@ Extracts the gravity component from the fusion output.  Uses the rotation
 matrix to determine the direction of gravity in device coordinates.
 
 **LinearAccelerationSensor**:
-
 ```
 Source: frameworks/native/services/sensorservice/LinearAccelerationSensor.h
 ```
@@ -935,7 +898,6 @@ gyroscope output (registered as a debug sensor).
 **OrientationSensor**:
 
 Converts the rotation vector to Euler angles (azimuth, pitch, roll).
-
 ```mermaid
 graph TB
     subgraph "Physical Sensors"
@@ -984,7 +946,6 @@ graph TB
 ## 17.5 Sensor Types Catalog
 
 The full set of `SensorType` values is defined in:
-
 ```
 Source: hardware/interfaces/sensors/aidl/android/hardware/sensors/SensorType.aidl
 ```
@@ -1070,7 +1031,6 @@ Source: hardware/interfaces/sensors/aidl/android/hardware/sensors/SensorType.aid
 This type is discussed in detail in Section 17.8.
 
 ### 17.5.8 Reporting Modes
-
 ```mermaid
 graph TB
     subgraph "Continuous"
@@ -1095,7 +1055,6 @@ graph TB
 ## 17.6 SensorManager Java API
 
 ### 17.6.1 Class Hierarchy
-
 ```
 Source: frameworks/base/core/java/android/hardware/SensorManager.java
         frameworks/base/core/java/android/hardware/SystemSensorManager.java
@@ -1103,7 +1062,6 @@ Source: frameworks/base/core/java/android/hardware/SensorManager.java
         frameworks/base/core/java/android/hardware/SensorEvent.java
         frameworks/base/core/java/android/hardware/SensorEventListener.java
 ```
-
 ```mermaid
 classDiagram
     class SensorManager {
@@ -1166,7 +1124,6 @@ classDiagram
 ### 17.6.2 Registering a Listener
 
 The standard usage pattern:
-
 ```java
 SensorManager sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
 Sensor accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
@@ -1191,7 +1148,6 @@ The constants themselves are the small integers 0--3;
 before the request reaches `SensorService`.
 
 The overload with `maxReportLatencyUs` enables batching:
-
 ```java
 // Register with batching: 50 Hz sampling, up to 5s of batching
 sensorManager.registerListener(this, accelerometer,
@@ -1200,7 +1156,6 @@ sensorManager.registerListener(this, accelerometer,
 ```
 
 ### 17.6.3 Event Delivery Pipeline
-
 ```mermaid
 sequenceDiagram
     participant HAL as Sensor HAL
@@ -1235,7 +1190,6 @@ Batching allows sensors to buffer events in hardware and deliver them
 in bursts, dramatically reducing power consumption:
 
 #### Event Batching vs. Unbatched Delivery
-
 ```mermaid
 flowchart LR
     subgraph "Without Batching"
@@ -1271,7 +1225,6 @@ followed by a `FLUSH_COMPLETE` meta-event.
 ### 17.6.5 Trigger Sensors
 
 One-shot sensors like `SIGNIFICANT_MOTION` use a different API:
-
 ```java
 TriggerEventListener triggerListener = new TriggerEventListener() {
     @Override
@@ -1288,7 +1241,6 @@ sensorManager.requestTriggerSensor(triggerListener,
 ### 17.6.6 Dynamic Sensor Discovery
 
 Applications can discover sensors that connect at runtime:
-
 ```java
 sensorManager.registerDynamicSensorCallback(new DynamicSensorCallback() {
     @Override
@@ -1307,7 +1259,6 @@ sensorManager.registerDynamicSensorCallback(new DynamicSensorCallback() {
 
 Since Android 12 (S), apps must declare `HIGH_SAMPLING_RATE_SENSORS` to
 access sensors at rates above 200 Hz:
-
 ```xml
 <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
 ```
@@ -1317,7 +1268,6 @@ to 5 ms (200 Hz).  For direct channels, the rate is capped to
 `RATE_NORMAL` (~50 Hz).
 
 The capping check in `SystemSensorManager`:
-
 ```java
 private static final int CAPPED_SAMPLING_PERIOD_US = 5000;
 private static final int CAPPED_SAMPLING_RATE_LEVEL = SensorDirectChannel.RATE_NORMAL;
@@ -1340,7 +1290,6 @@ The proximity sensor is the most common wake-up sensor -- it wakes the
 device when the user brings the phone to their ear during a call.
 
 ### 17.7.2 Wake Lock Protocol
-
 ```mermaid
 sequenceDiagram
     participant HAL as Sensor HAL
@@ -1382,7 +1331,6 @@ A 5-second timeout prevents wake-lock leaks if the app fails to read events.
 lock and wakes the Looper. The timeout lives in the ack-receiver thread. This
 thread polls with a 5000 ms deadline whenever the wake lock is held. It drops
 every connection's ref count if nothing acknowledges in time:
-
 ```cpp
 // SensorService.cpp, line ~1420
 bool SensorService::SensorEventAckReceiver::threadLoop() {
@@ -1401,7 +1349,6 @@ bool SensorService::SensorEventAckReceiver::threadLoop() {
 ```
 
 The HAL has its own 1-second timeout:
-
 ```aidl
 // ISensors.aidl
 const int WAKE_LOCK_TIMEOUT_SECONDS = 1;
@@ -1415,7 +1362,6 @@ only when the FIFO is full or the latency expires.
 
 Power savings come from allowing the AP to enter suspend mode between
 batch deliveries:
-
 ```mermaid
 graph LR
     subgraph "No Batching (100 Hz)"
@@ -1436,7 +1382,6 @@ For a 100 Hz sensor with 5-second batching:
 
 When multiple apps request different batch parameters for the same sensor,
 `SensorDevice::Info::selectBatchParams()` computes the optimal setting:
-
 ```cpp
 // SensorDevice.h
 void merge(const BatchParams& other) {
@@ -1456,7 +1401,6 @@ When an app's UID transitions to the `IDLE` state (background), `SensorDevice`
 disables its sensor subscriptions via `DisabledReason::DISABLED_REASON_UID_IDLE`.
 This prevents background apps from keeping sensors active and draining the
 battery.
-
 ```mermaid
 stateDiagram-v2
     [*] --> Active: App in foreground
@@ -1494,7 +1438,6 @@ When deactivated, previously active sensors are re-enabled.
 The `HEAD_TRACKER` sensor type (ID 37) was introduced for spatial audio
 in headphones.  It measures the orientation of the user's head relative
 to an arbitrary (slowly drifting) reference frame.
-
 ```
 Source: hardware/interfaces/sensors/aidl/android/hardware/sensors/SensorType.aidl
         (SensorType::HEAD_TRACKER = 37)
@@ -1509,7 +1452,6 @@ from the standard Android sensor coordinate system:
 | Y | Nose | Positive = forward |
 | Z | Top of head | Positive = up |
 | X/Y plane | Horizontal | Nominally parallel to the ground when the head is upright |
-
 ```mermaid
 graph TB
     subgraph "Head-Centric Coordinate Frame"
@@ -1539,7 +1481,6 @@ rotation axis.
 
 Head tracking feeds into the spatial audio pipeline described in
 **Chapter 15 (Audio System)**.  The data flow is:
-
 ```mermaid
 sequenceDiagram
     participant HT as HEAD_TRACKER Sensor (Bluetooth HID)
@@ -1580,7 +1521,6 @@ the user's physical movements.  `SensorService` restricts access:
 - For testing, the restriction can be lifted via `SensorService`'s shell
   command interface (handled in `SensorService::shellCommand()`, which
   requires the `MANAGE_SENSORS` permission -- note `cmd`, not `dumpsys`):
-
 ```shell
 adb shell cmd sensorservice unrestrict-ht
 # To re-restrict:
@@ -1592,7 +1532,6 @@ adb shell cmd sensorservice restrict-ht
 A related mechanism is the **runtime sensor** -- a sensor that is
 registered programmatically rather than being discovered from the HAL at
 boot time.  Runtime sensors use handle values in the dedicated range:
-
 ```aidl
 // ISensors.aidl
 const int RUNTIME_SENSORS_HANDLE_BASE = 0x5F000000;
@@ -1608,7 +1547,6 @@ implementer of `SensorManagerInternal.RuntimeSensorCallback` is the
 It backs the sensors of a virtual device.  Bluetooth and USB head
 trackers are *not* runtime sensors -- they are exposed as **dynamic
 sensors** over HID (Section 17.3.6):
-
 ```cpp
 // SensorInterface.h
 class RuntimeSensor : public BaseSensor {
@@ -1640,7 +1578,6 @@ sensor types for this case:
 
 Each event includes both the measurement values and a set of "supported"
 flags indicating which axes are valid:
-
 ```aidl
 // Event.aidl -> LimitedAxesImu
 parcelable LimitedAxesImu {
@@ -1655,7 +1592,6 @@ parcelable LimitedAxesImu {
 
 `SensorService` automatically creates `LimitedAxesImuSensor` virtual sensors
 on automotive devices:
-
 ```cpp
 // SensorService.cpp onFirstRef()
 if (isAutomotive()) {
@@ -1670,7 +1606,6 @@ if (isAutomotive()) {
 
 The `isAutomotive()` check queries `PackageManagerNative` for the
 `android.hardware.type.automotive` system feature.
-
 ```
 Source: frameworks/native/services/sensorservice/LimitedAxesImuSensor.h
         frameworks/native/services/sensorservice/LimitedAxesImuSensor.cpp
@@ -1680,7 +1615,6 @@ Source: frameworks/native/services/sensorservice/LimitedAxesImuSensor.h
 
 The `HEADING` sensor type (ID 42) provides the direction the vehicle is
 pointing relative to true north:
-
 ```aidl
 parcelable Heading {
     float heading;    // degrees [0, 360)
@@ -1716,7 +1650,6 @@ deprecated: a HAL sensor that still declares it is accepted, but logs
 
 Wearable devices can reduce fusion power consumption by lowering the
 sensor fusion rate:
-
 ```shell
 # In device.mk for a wearable:
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -1735,7 +1668,6 @@ cutting IMU power roughly in half.
 For most sensor types, Android uses a right-handed coordinate system
 relative to the device's default orientation (typically portrait for
 phones, landscape for tablets):
-
 ```mermaid
 graph TB
     subgraph "Device Default Orientation (Portrait)"
@@ -1777,7 +1709,6 @@ listener's head.
 AOSP rotation vectors use the **Hamilton quaternion convention** where
 the quaternion `q = [x, y, z, w]` represents a rotation of angle `theta`
 around unit axis `[ax, ay, az]` as:
-
 ```
 x = ax * sin(theta/2)
 y = ay * sin(theta/2)
@@ -1787,7 +1718,6 @@ w = cos(theta/2)
 
 The `RotationVectorSensor` outputs this quaternion directly from the
 fusion filter:
-
 ```cpp
 // RotationVectorSensor.cpp, line ~50
 const vec4_t q(mSensorFusion.getAttitude(mMode));
@@ -1813,13 +1743,11 @@ Three sensor types have both calibrated and uncalibrated variants:
 
 Uncalibrated sensors report raw measurements alongside estimated bias
 values.  The relationship is:
-
 ```
 calibrated_value = uncalibrated_value - bias
 ```
 
 The `Uncal` payload carries both:
-
 ```aidl
 parcelable Uncal {
     float x, y, z;           // Uncalibrated measurement
@@ -1854,7 +1782,6 @@ than 1/1000 of the sensor event rate).
 
 Dynamic sensors need unique, stable identifiers.  `SensorService` generates
 these using HMAC-SHA256 with a persistent key:
-
 ```cpp
 // SensorService.cpp
 #define SENSOR_SERVICE_HMAC_KEY_FILE  "/data/system/sensor_service/hmac_key"
@@ -1871,7 +1798,6 @@ that survives process restarts but is not the raw UUID.
 ### 17.12.1 CTS Sensor Tests
 
 The Compatibility Test Suite includes extensive sensor tests:
-
 ```
 Source: cts/tests/sensor/src/android/hardware/cts/
 ```
@@ -1889,7 +1815,6 @@ These tests verify:
 ### 17.12.2 VTS Sensor Tests
 
 Vendor Test Suite tests verify the HAL implementation:
-
 ```
 Source: hardware/interfaces/sensors/aidl/vts/
 ```
@@ -1901,7 +1826,6 @@ channel support.
 ### 17.12.3 Dumpsys Output Format
 
 The `dumpsys sensorservice` output is structured as follows:
-
 ```
 Captured at: HH:MM:SS.mmm
 Sensor Device:
@@ -1930,7 +1854,6 @@ Previous Registrations:
 
 For programmatic analysis, `SensorService` supports protobuf-formatted
 output:
-
 ```shell
 adb shell dumpsys sensorservice --proto > sensor_dump.pb
 ```
@@ -1975,7 +1898,6 @@ Check:
 
 The core C structure for sensor events is `sensors_event_t`, defined in
 the hardware headers:
-
 ```c
 typedef struct sensors_event_t {
     int32_t version;     // sizeof(sensors_event_t)
@@ -2008,7 +1930,6 @@ typedef struct sensors_event_t {
 ### 17.13.2 Java SensorEvent
 
 On the Java side, `SensorEvent` is a simple container:
-
 ```java
 public class SensorEvent {
     public float[] values;     // Sensor-specific data
@@ -2025,7 +1946,6 @@ while rotation vector events have `values[0..4]` = (x, y, z, w, accuracy).
 ### 17.13.3 AIDL Event Parcelable
 
 The HAL-side event uses a typed union for type safety:
-
 ```aidl
 parcelable Event {
     long timestamp;
@@ -2047,7 +1967,6 @@ strongly-typed access to sensor data. `Vec3` is for accelerometer,
 ### 17.14.1 Default Reference Implementation
 
 AOSP provides a reference HAL implementation in:
-
 ```
 Source: hardware/interfaces/sensors/aidl/default/Sensors.cpp
         hardware/interfaces/sensors/aidl/default/include/sensors-impl/Sensors.h
@@ -2066,7 +1985,6 @@ This implementation demonstrates the core patterns:
 ### 17.14.2 Event Writing Pattern
 
 A typical HAL writes events to the FMQ as follows:
-
 ```cpp
 // After collecting sensor data:
 Event event;
@@ -2086,7 +2004,6 @@ if (mEventQueue->write(&event, 1)) {
 
 For devices with sensors from multiple vendor chipsets, the Multi-HAL
 framework (`HalProxyAidl`) aggregates sub-HALs:
-
 ```
 Source: hardware/interfaces/sensors/aidl/default/multihal/HalProxyAidl.cpp
 ```
@@ -2119,7 +2036,6 @@ lock while the service waited for an acknowledgement that never comes.
 Android 17 added an explicit frozen-state path behind
 `suspend_sensor_event_delivery_on_frozen_pid`.  Android 17 QPR2 removes that
 flag, making frozen-client suspension unconditional:
-
 ```
 Source: frameworks/native/services/sensorservice/SensorService.cpp (line ~1943)
         frameworks/native/services/sensorservice/SensorService.h (line ~348)
@@ -2128,9 +2044,8 @@ Source: frameworks/native/services/sensorservice/SensorService.cpp (line ~1943)
 Each `SystemSensorManager` holds a static process-wide
 `ISensorClientListener` binder and registers it unconditionally during
 construction:
-
 ```
-Source: frameworks/base/core/java/android/hardware/SystemSensorManager.java (lines 152-155, 176)
+Source: frameworks/base/core/java/android/hardware/SystemSensorManager.java
         frameworks/native/libs/sensor/include/android/hardware/sensor/ISensorClientListener.aidl
 ```
 
@@ -2138,7 +2053,6 @@ Source: frameworks/base/core/java/android/hardware/SystemSensorManager.java (lin
 methods.  Its only purpose is to give `SensorService` a binder object that
 represents the client process so the service can observe that process's
 lifecycle:
-
 ```aidl
 // ISensorClientListener.aidl
 interface ISensorClientListener {
@@ -2150,11 +2064,10 @@ interface ISensorClientListener {
 The Java side wires it up through `nativeRegisterClientListener()`, which calls
 `SensorManager::registerClientListener()` in `libsensor`, ultimately landing in
 `SensorService::registerClientListener()`:
-
 ```
-Source: frameworks/base/core/jni/android_hardware_SensorManager.cpp (line 565)
-        frameworks/native/libs/sensor/include/sensor/ISensorServer.h (line 62)
-        frameworks/native/services/sensorservice/SensorService.cpp (line 1959)
+Source: frameworks/base/core/jni/android_hardware_SensorManager.cpp
+        frameworks/native/libs/sensor/include/sensor/ISensorServer.h
+        frameworks/native/services/sensorservice/SensorService.cpp
 ```
 
 For each unique client binder, `SensorService` creates a `ClientStateRecipient`
@@ -2163,7 +2076,6 @@ that implements `IBinder::DeathRecipient` and
 `sp<IBinder>` to deduplicate registrations and avoid weak-reference leaks.  It
 also attaches `addFrozenStateChangeCallback()` before `linkToDeath()` to
 prevent death-callback races:
-
 ```cpp
 // SensorService.cpp registerClientListener(), lines 1973-2002
 sp<ClientStateRecipient> recipient;
@@ -2186,16 +2098,14 @@ transition under `mFrozenStateLock`.  Without the lock, two binder threads can
 both observe an unchanged value and post duplicate messages.  Then the
 recipient forwards the change to the service's `Looper` via a
 `FrozenStateChangeHandler`:
-
 ```
-Source: frameworks/native/services/sensorservice/SensorService.cpp (line 1924)
-        frameworks/native/services/sensorservice/SensorService.h (FrozenStateChangeHandler, line 366)
+Source: frameworks/native/services/sensorservice/SensorService.cpp
+        frameworks/native/services/sensorservice/SensorService.h (FrozenStateChangeHandler)
 ```
 
 The handler runs `onClientFrozenStateChange()`, which walks the active
 connections and toggles the frozen flag on every `SensorEventConnection` that
 belongs to the affected PID:
-
 ```cpp
 // SensorService.cpp onClientFrozenStateChange(), lines 1943-1953
 SensorDevice& dev(SensorDevice::getInstance());
@@ -2210,11 +2120,9 @@ for (const sp<SensorEventConnection>& conn : connLock.getActiveConnections()) {
 `SensorDevice::setFrozenStateForConnection()` records the state so the device
 layer can stop delivering events to that connection's identity while it is
 frozen, and resume when it thaws:
-
 ```
-Source: frameworks/native/services/sensorservice/SensorDevice.h (line 108)
+Source: frameworks/native/services/sensorservice/SensorDevice.h
 ```
-
 ```mermaid
 sequenceDiagram
     participant FW as ActivityManager (freezer)
@@ -2248,7 +2156,6 @@ for updating `GeomagneticField` to World Magnetic Model 2025 coefficients.
 `SensorService` also removes `dynamic_sensor_hal_reconnect_handling` and optimizes
 `Fusion::predict`, `GravitySensor::process`, and `LimitedAxesImuSensor` IMU data
 size caching.
-
 ```
 Source: frameworks/base/core/java/android/hardware/flags/sensor_service.aconfig
 ```
@@ -2260,7 +2167,6 @@ a low-power coprocessor (the sensor hub) so the application processor can stay
 asleep.  Historically, a CHRE endpoint moved data by sending discrete *messages*
 to peers.  Android 17 introduces **data flows**: a shared-memory streaming
 primitive purpose-built for one source feeding many sinks with minimal copies.
-
 ```
 Source: system/chre/chre_api/include/chre_api/chre/data_flow.h (@since v1.12)
         system/chre/core/include/chre/core/data_flow_manager.h
@@ -2274,7 +2180,6 @@ Sink nanoapps (or endpoints on other hubs, or on the application processor)
 attach, read elements out of the same backing memory, and release them.  Because
 the payload lives in a shared region, the data is not copied per hop -- only
 small index and metadata updates cross the boundary.
-
 ```mermaid
 sequenceDiagram
     participant SRC as Source Nanoapp
@@ -2301,7 +2206,6 @@ sequenceDiagram
 Each sink configures a **policy** that controls when it is woken, which is the
 key to batching power-sensitive sensor streams.  `chreDataFlowSinkPolicy`
 combines a *new-data alert policy* with an *overwrite policy*:
-
 ```
 Source: system/chre/chre_api/include/chre_api/chre/data_flow.h
         (chreDataFlowSinkNewDataAlertPolicy, chreDataFlowSinkOverwritePolicy)
@@ -2328,7 +2232,6 @@ memory (a mappable file descriptor, size, and required Android permissions).
 This block backs one or more data flows.  Vendors must use the
 `/system/chre/data_flow:contexthub_data_flow` library rather than hand-rolling
 access to the layout:
-
 ```
 Source: hardware/interfaces/contexthub/aidl/android/hardware/contexthub/SharedDataRegion.aidl
         hardware/interfaces/contexthub/aidl/android/hardware/contexthub/DataFlowAlertFds.aidl
@@ -2339,7 +2242,6 @@ The shared region is a set of `@FixedSize` structures.  This layout lets 32-bit
 and 64-bit cores, and endpoints built against different library versions,
 interpret the same bytes.  All references are byte offsets from the region
 base, never raw pointers:
-
 ```mermaid
 graph TB
     subgraph "SharedDataRegion (mmaped FD)"
@@ -2394,16 +2296,15 @@ four components:
   `DataFlowManager::dump()`, which maps shared regions to print flow metadata,
   source indices, and sinks.  CHRE core complements this output via
   `DataFlowManager::logStateToBuffer()`.
-
 ```
-Source: system/chre/chre_flags.aconfig (fmcq_api, lines 69-74)
-        system/chre/data_flow/include/data_flow/data_flow_allocator.h (lines 66-218)
-        system/chre/data_flow/data_flow_allocator.cc (lines 142-280)
-        system/chre/data_flow/include/data_flow/queue_defs.h (PoolRegion, lines 125-127)
-        system/chre/core/shared_data_region_manager.cc (lines 223-259)
-        system/chre/host/hal_generic/common/context_hub_v4_impl.cc (lines 778-782)
-        system/chre/host/hal_generic/common/data_flow_manager.cc (lines 1036-1104)
-        system/chre/core/data_flow_manager.cc (line 2200)
+Source: system/chre/chre_flags.aconfig (fmcq_api)
+        system/chre/data_flow/include/data_flow/data_flow_allocator.h
+        system/chre/data_flow/data_flow_allocator.cc
+        system/chre/data_flow/include/data_flow/queue_defs.h (PoolRegion)
+        system/chre/core/shared_data_region_manager.cc
+        system/chre/host/hal_generic/common/context_hub_v4_impl.cc
+        system/chre/host/hal_generic/common/data_flow_manager.cc
+        system/chre/core/data_flow_manager.cc
 ```
 
 ### 17.15.3 CHRE API v1.13 and Asynchronous Sensor Configuration
@@ -2411,9 +2312,8 @@ Source: system/chre/chre_flags.aconfig (fmcq_api, lines 69-74)
 Android 17 QPR2 archives CHRE API v1.12 and advances `CHRE_API_VERSION` to
 `CHRE_API_VERSION_1_13` (`0x010d0000`).  The header marks v1.13 as a preview
 release subject to change before finalization.
-
 ```
-Source: system/chre/chre_api/include/chre_api/chre/version.h (lines 194-220)
+Source: system/chre/chre_api/include/chre_api/chre/version.h
 ```
 
 The headline v1.13 sensor addition is asynchronous sensor configuration.
@@ -2423,12 +2323,11 @@ v1.13 adds `chreSensorConfigureAsync()`, inline helpers
 `chreSensorConfigureModeOnlyAsync()` and
 `chreSensorConfigureWithBatchIntervalAsync()`, and capability discovery via
 `chreSensorGetCapabilities()`:
-
 ```
-Source: system/chre/chre_api/include/chre_api/chre/sensor.h (lines 422-507, 783-799, 1239-1301)
-        system/chre/core/include/chre/core/sensor_request_manager.h (lines 368-371)
-        system/chre/core/sensor_request_manager.cc (lines 1004-1068)
-        system/chre/variant/include/chre/variant/config.h (lines 133-135)
+Source: system/chre/chre_api/include/chre_api/chre/sensor.h
+        system/chre/core/include/chre/core/sensor_request_manager.h
+        system/chre/core/sensor_request_manager.cc
+        system/chre/variant/include/chre/variant/config.h
 ```
 
 When `chreSensorGetCapabilities()` includes
@@ -2438,48 +2337,47 @@ asynchronously.  It posts `CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE` with a
 `chreSensorConfigureCompleteEvent` (`sensorHandle`, `cookie`, `errorCode`)
 within `CHRE_SENSOR_CONFIGURE_COMPLETE_TIMEOUT_NS` (5 seconds).  By default,
 native async configuration is disabled (`CHRE_ASYNC_SENSOR_CONFIG_ENABLED = 0`
-in `config.h:133-135`).  In AOSP, only
-`variant/googletest/include/chre/target_variant/config.h:29` enables it.
+in `config.h`).  In AOSP, only
+`variant/googletest/include/chre/target_variant/config.h` enables it.
 
 When `CHRE_ASYNC_SENSOR_CONFIG_ENABLED` is `0`,
 `SensorRequestManager::getCapabilities()` masks out
-`CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC` (`sensor_request_manager.cc:1004-1011`),
-and `configureSensorAsync()` returns `false` (lines 1060-1068).  On those
-builds and older platforms, `nanoapp_support_lib_dso.cc:642-662` falls back to
+`CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC` (`sensor_request_manager.cc`),
+and `configureSensorAsync()` returns `false`.  On those
+builds and older platforms, `nanoapp_support_lib_dso.cc` falls back to
 synchronous `chreSensorConfigure()`.  It then posts a synthetic completion
 event so v1.13 nanoapps see uniform async behavior.
 
 ### 17.15.4 `MessageProxy`, `WakeupStatsManager`, and CHPP Updates
 
-QPR2 adds `MessageProxy` (`system/chre/util/include/chre/util/message_proxy.h:79-191`)
-and `MessageProxyTransport` (`message_proxy_transport.h:37-195`) to bridge a
+QPR2 adds `MessageProxy` (`system/chre/util/include/chre/util/message_proxy.h`)
+and `MessageProxyTransport` (`message_proxy_transport.h`) to bridge a
 local `MessageRouter` to remote message hubs.  Inbound bytes are decoded via
 `MessageProxyTransport::deserializeAndInject()`
-(`message_proxy_transport.cc:136-195`) using packed little-endian
+(`message_proxy_transport.cc`) using packed little-endian
 `DeviceMessageHeader` frames.  `deserializeAndInject()` switches on
 `MessageProxyTransport::Opcode` (`Data = 1` through `SessionClosed = 5`;
-`message_proxy_transport.h:153-159`).  The file-level `chre::Opcode` enum (`0`
-through `7`; lines 37-46) is unused in `message_proxy_transport.cc`, so opcodes
+`message_proxy_transport.h`).  The file-level `chre::Opcode` enum (`0`
+through `7`) is unused in `message_proxy_transport.cc`, so opcodes
 `0`, `6`, and `7` log an unknown opcode.
 
-On the outbound path, `MessageProxy::Hub` (`message_proxy.cc:401-459`)
+On the outbound path, `MessageProxy::Hub` (`message_proxy.cc`)
 delegates hub, endpoint, session, and data-flow callbacks to pure-virtual
 `MessageProxyTransport` methods.  `MessageProxyTransport` itself only provides
 wire serializers for `Data`, `RegisterHub`, and `Session*` opcodes (`1`
-through `5`; `message_proxy_transport.h:161-183`).  During
-`onTransportReady()` (`system/chre/util/message_proxy.cc:644-657`), a
+through `5`; `message_proxy_transport.h`).  During
+`onTransportReady()` (`system/chre/util/message_proxy.cc`), a
 `PeerRole::Primary` proxy proactively announces local hubs, while a
 `PeerRole::Secondary` proxy waits for remote discovery.
 
 To improve power attribution, `WakeupStatsManager` separates host wakeups
 caused by nanoapp messages from framework telemetry wakeups:
-
 ```
-Source: system/chre/core/include/chre/core/wakeup_stats_manager.h (lines 31-136)
-        system/chre/core/include/chre/core/wakeup_reason.h (lines 34-50)
-        system/chre/core/wakeup_stats_manager.cc (lines 29-145)
-        system/chre/platform/shared/chre_api_msg.cc (lines 219-244)
-        system/chre/core/telemetry_manager.cc (lines 67-73)
+Source: system/chre/core/include/chre/core/wakeup_stats_manager.h
+        system/chre/core/include/chre/core/wakeup_reason.h
+        system/chre/core/wakeup_stats_manager.cc
+        system/chre/platform/shared/chre_api_msg.cc
+        system/chre/core/telemetry_manager.cc
 ```
 
 An atomic `mHostWakeupBlamed` latch prevents double-counting within a suspend
@@ -2489,7 +2387,7 @@ cycle.  When the AP is asleep, `chreMsgSend()` blames the sending nanoapp with
 (`mWakeupCountSinceBoot`) and a five-bucket (`kNumBuckets = 5`) rolling
 histogram (`mBuckets`) for `FrameworkWakeupReason` wakeups.  By contrast,
 `NANOAPP_MESSAGE` wakeups are recorded on the sending `Nanoapp` via
-`nanoapp->blameHostWakeup(reason)` (`wakeup_stats_manager.cc:33-45`).
+`nanoapp->blameHostWakeup(reason)` (`wakeup_stats_manager.cc`).
 
 In the Context Hub Peripheral Protocol (CHPP), platforms can now disable and
 re-enable transport links dynamically:
@@ -2497,30 +2395,29 @@ re-enable transport links dynamically:
 - **Dynamic transport control**: `chppTransportDisable()` purges pending TX/RX
   queues and closes outstanding requests with `CHPP_APP_ERROR_DISABLED`, while
   `chppTransportEnable()` reinitializes the link and triggers re-discovery
-  (`system/chre/chpp/include/chpp/transport.h:520-530`, `transport.c:1715-1719`).
-  `ChppTransportConfig::startDisabled` (`transport.h:447-453`) skips link
+  (`system/chre/chpp/include/chpp/transport.h`, `transport.c`).
+  `ChppTransportConfig::startDisabled` (`transport.h`) skips link
   initialization at boot until enabled.
 - **Message service publishing**: `chppMsgClientPublishService()`
-  (`system/chre/chpp/clients/message.cc:456`) and
-  `chppMsgServicePublishService()` (`system/chre/chpp/services/message.cc:530`)
+  (`system/chre/chpp/clients/message.cc`) and
+  `chppMsgServicePublishService()` (`system/chre/chpp/services/message.cc`)
   relay endpoint service advertisements over CHPP, while
   `chreMsgPublishServices()` enforces invocation inside `nanoappStart`
-  (`system/chre/platform/shared/chre_api_msg.cc:138-140`).
+  (`system/chre/platform/shared/chre_api_msg.cc`).
 
 ### 17.15.5 Motion Context HAL (`IMotionContext` and `MotionContextService`)
 
 Android 17 QPR2 introduces the `android.hardware.motioncontext` AIDL HAL
 (`IMotionContext`, `IMotionContextClient`, and `IMotionContextCallback`) to
 offload motion-state detection and `dwellTimeMs` filtering from the AP to CHRE.
-
 ```
 Source: hardware/interfaces/motioncontext/aidl/android/hardware/motioncontext/IMotionContext.aidl
         hardware/interfaces/motioncontext/aidl/default/MotionContext.cpp
-        system/chre/host/motioncontext/aidl_service/Android.bp (lines 29-63)
-        system/chre/host/motioncontext/aidl_service/MotionContextService.h (lines 59-135)
-        system/chre/host/motioncontext/aidl_service/MotionContextChreClient.h (lines 36-98)
-        system/chre/host/motioncontext/aidl_service/MotionContextChreClientImpl.h (lines 69-138)
-        frameworks/base/apex/jobscheduler/service/java/com/android/server/MotionContextManager.java (lines 49-140)
+        system/chre/host/motioncontext/aidl_service/Android.bp
+        system/chre/host/motioncontext/aidl_service/MotionContextService.h
+        system/chre/host/motioncontext/aidl_service/MotionContextChreClient.h
+        system/chre/host/motioncontext/aidl_service/MotionContextChreClientImpl.h
+        frameworks/base/apex/jobscheduler/service/java/com/android/server/MotionContextManager.java
 ```
 
 In AOSP, these components are currently library and scaffold pieces rather than
@@ -2530,18 +2427,17 @@ run standalone or in-process.  Each `registerClient()` call returns a
 `ClientHandler` proxy tracked under `mServiceMutex` with binder death cleanup.
 
 `MotionContextChreClientImpl` is packaged in the `motioncontext_chre_client`
-`cc_library` (`Android.bp:29-63`), with no standalone daemon binary in
+`cc_library` (`Android.bp`), with no standalone daemon binary in
 `system/chre`.  It uses `HalClient` to register the
 `android.hardware.motioncontext-service.generic` host endpoint and open a
 session to the Unimoc nanoapp (`com.google.android.motioncontext`).
 Meanwhile, `hardware/interfaces/motioncontext/aidl/default/` provides only a
 stub simulator.  In system server, `MotionContextManager`
-(`MotionContextManager.java:49`) is a package-private class with no production
+(`MotionContextManager.java`) is a package-private class with no production
 callers yet.  Its implementation binds to `IMotionContext`, acknowledges
 sequence numbers, and checks `dwellTimeMs`.
 
 #### Motion Context HAL Architecture over CHRE
-
 ```mermaid
 flowchart LR
     FW["MotionContextManager<br/>(system_server)"] -->|"IMotionContext AIDL"| MCS["MotionContextService<br/>(ClientHandler sessions)"]
@@ -2557,26 +2453,26 @@ new build targets in `system/chre`:
 
 - **ML-DSA-44 nanoapp verification**: `mldsa44_verify()` wraps BoringSSL's
   `MLDSA44_parse_public_key()` and `MLDSA44_verify()` for 1,312-byte keys and
-  2,420-byte signatures (`system/chre/platform/shared/include/chre/platform/shared/boringssl/mldsa.h:50-52`,
-  `boringssl/mldsa.cc:70-95`).  `verifyCoseSignatures()` in
-  `system/chre/platform/shared/authentication.cc:542-597` verifies COSE
+  2,420-byte signatures (`system/chre/platform/shared/include/chre/platform/shared/boringssl/mldsa.h`,
+  `boringssl/mldsa.cc`).  `verifyCoseSignatures()` in
+  `system/chre/platform/shared/authentication.cc` verifies COSE
   algorithm `-48` (ML-DSA-44) alongside `-7` (ECDSA P-256) in V2 COSE headers.
 - **Nanoapp loader hardening**: `NanoappLoader::MemoryMapping::construct()`
   enforces `PT_LOAD` overflow, underflow, `memsz`, and `filesz` bounds checks and
   stores segments in a fixed-size `FixedSizeVector<LoadableSegment, kMaxLoadableSegments> mSegments`
-  (`system/chre/platform/shared/nanoapp_loader.cc:343-404`,
-  `nanoapp_loader.h:282`).
+  (`system/chre/platform/shared/nanoapp_loader.cc`,
+  `nanoapp_loader.h`).
 - **`contexthub_cli` and `.so` plugins**: `chre_aidl_hal_client` is renamed to
   `contexthub_cli` (`system/chre/host/tools/contexthub_cli/README.md`).
-  `PluginManager` (`plugin_manager.h:34-81`, `plugin_manager.cc:34`) scans
+  `PluginManager` (`plugin_manager.h`, `plugin_manager.cc`) scans
   `/vendor/lib64/contexthub_cli_plugins/` and routes `IEndpointPlugin`
-  commands through `PluginContext` (`plugin_context.h:36-70`) over legacy or
+  commands through `PluginContext` (`plugin_context.h`) over legacy or
   session-based HAL channels.  A new `libnearby_plugin` (`plugins/nearby/README.md`)
   drives Nearby Presence and tracker BLE scans.
 - **Tinysys BLE socket split and variants**: `initBleSocketManager()` now has a
-  parameterless Tinysys header (`system/chre/platform/tinysys/include/init_ble_socket.h:25`,
-  `platform/tinysys/init.cc:339`) separate from the shared Pigweed
-  `ProxyHost`/`RfcommManager` signature (`platform/shared/include/chre/platform/shared/init_ble_socket.h:31`).
+  parameterless Tinysys header (`system/chre/platform/tinysys/include/init_ble_socket.h`,
+  `platform/tinysys/init.cc`) separate from the shared Pigweed
+  `ProxyHost`/`RfcommManager` signature (`platform/shared/include/chre/platform/shared/init_ble_socket.h`).
   New variants `aosp_armv81m_xring.mk` (WASI/WAMR AOT under `platform/xring/`)
   and `aosp_cm52_chsys.mk` (Cortex-M52 CHSYS targeting v1.12+) also land in
   `system/chre/build/variant/`.
@@ -2586,7 +2482,6 @@ new build targets in `system/chre`:
 ## 17.16 Try It -- Hands-On Sensor Exercises
 
 ### 17.16.1 List All Sensors on a Device
-
 ```shell
 adb shell dumpsys sensorservice
 ```
@@ -2603,7 +2498,6 @@ This dumps:
 ### 17.16.2 Monitor Sensor Events in Real Time
 
 Using `sensorservice` directly:
-
 ```shell
 # List all sensors
 adb shell dumpsys sensorservice
@@ -2614,7 +2508,6 @@ adb shell test-sensorservice
 ```
 
 Or using a simple app:
-
 ```java
 // Minimal sensor monitor
 SensorManager sm = (SensorManager) getSystemService(SENSOR_SERVICE);
@@ -2636,7 +2529,6 @@ sm.registerListener(new SensorEventListener() {
 ```
 
 ### 17.16.3 Examine Batching Behaviour
-
 ```java
 // Request 100 Hz with 10-second batching
 Sensor accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
@@ -2650,7 +2542,6 @@ sm.flush(listener);
 ```
 
 ### 17.16.4 Use a Direct Channel
-
 ```java
 // Create shared memory
 MemoryFile memFile = new MemoryFile("sensor_direct", 4096);
@@ -2671,7 +2562,6 @@ channel.close();
 ```
 
 ### 17.16.5 Inject Test Data
-
 ```shell
 # Enable data injection mode
 adb shell dumpsys sensorservice data_injection com.example.test
@@ -2679,7 +2569,6 @@ adb shell dumpsys sensorservice data_injection com.example.test
 # From a test app with matching package name:
 # Use SensorManager.injectSensorData() to inject events
 ```
-
 ```java
 // In test code: the app's package must match the one passed to
 // "dumpsys sensorservice data_injection", and sm.initDataInjection(true)
@@ -2692,7 +2581,6 @@ sm.injectSensorData(accel, fakeEvent.values, fakeEvent.accuracy,
 ```
 
 ### 17.16.6 Trace Sensor Performance
-
 ```shell
 # Sensor event tracing is emitted under ATRACE_TAG_SYSTEM_SERVER
 # (see SensorEventQueue.cpp), so enable the "ss" category
@@ -2706,7 +2594,6 @@ adb pull /data/local/tmp/sensors.trace
 ```
 
 ### 17.16.7 Monitor Power Impact
-
 ```shell
 # Battery historian can show wake lock durations
 adb shell dumpsys batterystats --reset
@@ -2716,13 +2603,11 @@ adb bugreport > bugreport.zip
 ```
 
 Check which sensors are active and their power draw:
-
 ```shell
 adb shell dumpsys sensorservice | grep "Active sensors"
 ```
 
 ### 17.16.8 Inspect Sensor Fusion State
-
 ```shell
 adb shell dumpsys sensorservice | grep -A5 "Fusion States"
 ```
@@ -2738,7 +2623,6 @@ This displays for each fusion mode:
 ### 17.16.9 Test Dynamic Sensors
 
 If you have a Bluetooth sensor (e.g., a headset with head tracking):
-
 ```java
 sm.registerDynamicSensorCallback(new DynamicSensorCallback() {
     @Override

@@ -24,7 +24,6 @@ the modern Codec2 path.
 Below that, the HAL (Hardware Abstraction Layer) provides the vendor
 contract. At the bottom sits the hardware itself: DSPs, dedicated video encoders/decoders,
 camera sensors, and ISPs.
-
 ```mermaid
 graph TD
     subgraph "Application Layer"
@@ -118,7 +117,6 @@ in a vendor process to isolate vendor code from the framework.
 
 To ground the architecture, consider the lifecycle of a single video frame during
 playback:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -149,7 +147,6 @@ and typically two Binder/AIDL crossings for the codec alone.
 ### 16.1.4 Source Tree Layout
 
 A summary of the relevant source tree within `frameworks/av/`:
-
 ```
 frameworks/av/
   media/
@@ -204,7 +201,6 @@ asynchronous state machine. This state machine manages the lifecycle of every co
 in the system -- audio and video, encoder and decoder, hardware and software.
 
 The class is defined with the following factory methods:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 1306
 // static
@@ -255,7 +251,6 @@ in use), the system falls back to a software codec.
 #### The State Machine
 
 MediaCodec implements a well-defined state machine with the following states:
-
 ```mermaid
 stateDiagram-v2
     [*] --> UNINITIALIZED
@@ -282,9 +277,7 @@ stateDiagram-v2
     end note
 ```
 
-The state transitions are driven by internal message codes defined at line 920 of
-`MediaCodec.cpp`:
-
+The state transitions are driven by internal message codes defined `MediaCodec.cpp`:
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 920
 enum {
@@ -317,10 +310,9 @@ of the Stagefright framework. These codes make debug logs human-readable: when y
 
 ### 16.2.2 MediaCodec Initialization
 
-The `init()` method (line 2633) performs the crucial step of selecting and instantiating
+The `init()` method performs the crucial step of selecting and instantiating
 the underlying codec implementation. It bridges between the abstract `MediaCodec` API
 and concrete codec backends:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 2633
 status_t MediaCodec::init(const AString &name) {
@@ -384,9 +376,8 @@ There are several important details here:
 
 ### 16.2.3 Configuration and Resource Management
 
-The `configure()` method (line 3024) sets up the codec with format parameters and an
+The `configure()` method sets up the codec with format parameters and an
 output surface:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 3024
 status_t MediaCodec::configure(
@@ -418,7 +409,6 @@ configuration fails due to insufficient resources, MediaCodec will ask the
 ResourceManagerService to reclaim a codec. The codec comes from a lower-priority process.
 Then MediaCodec will retry. One example cause is that all hardware codec instances are in use.
 The code below shows the retry:
-
 ```cpp
     for (int i = 0; i <= kMaxRetry; ++i) {
         sp<AMessage> response;
@@ -435,12 +425,12 @@ The code below shows the retry:
     }
 ```
 
-The `kMaxRetry` constant is set to 2 (line 344), meaning configuration will be attempted
+The `kMaxRetry` constant is set to 2, meaning configuration will be attempted
 up to three times total.
 
 ### 16.2.4 The Resource Manager
 
-The `ResourceManagerServiceProxy` (defined starting at line 422) is a sophisticated
+The `ResourceManagerServiceProxy` (defined starting) is a sophisticated
 wrapper around the system's media resource manager. It handles:
 
 - **Resource registration**: Each codec instance registers its resource consumption
@@ -449,7 +439,6 @@ wrapper around the system's media resource manager. It handles:
   the lowest-priority client and sends it a `reclaimResource()` call.
 - **Binder death handling**: If the ResourceManager process dies, the proxy automatically
   reconnects and re-registers all resources.
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 356
 struct ResourceManagerClient : public BnResourceManagerClient {
@@ -483,24 +472,24 @@ application's visibility and importance to the user.
 
 Android 17 QPR2 adds asynchronous codec reclamation for frozen apps behind
 `android.media.codec.reclaim_resources_on_process_frozen`
-(`frameworks/av/media/aconfig/codec_fwk.aconfig:214-219`). `ResourceManagerServiceNew`
+(`frameworks/av/media/aconfig/codec_fwk.aconfig`). `ResourceManagerServiceNew`
 overrides the no-op `ResourceManagerService::onProcessFrozen()` stub
-(`ResourceManagerService.cpp:834-837`). In
-`frameworks/av/services/mediaresourcemanager/ResourceManagerServiceNew.cpp:740-773`,
+(`ResourceManagerService.cpp`). In
+`frameworks/av/services/mediaresourcemanager/ResourceManagerServiceNew.cpp`,
 `onProcessFrozen()` records the PID in `mFrozenPidsWithTime`, while
 `onProcessUnfrozen()` cancels pending work and queues immediate client-side reclaim.
 
 A `releaseLoop` background thread debounces freeze events for `kQuietTimeThreshold` (1 second,
-`ResourceManagerServiceNew.h:245`) so quick app toggles do not tear down codecs.
+`ResourceManagerServiceNew.h`) so quick app toggles do not tear down codecs.
 After the window expires, `releaseLoop()` reads the client's `IComponent` Binder handle and
-calls `component->release()` on the codec service (`ResourceManagerServiceNew.cpp:856-889`).
-That handle is plumbed from `Codec2Client` through `CCodec` (`CCodec.cpp:1338-1343`) and
-`MediaCodec` (`MediaCodec.cpp:4928-4932`, calling `setClientHandle()`).
+calls `component->release()` on the codec service (`ResourceManagerServiceNew.cpp`).
+That handle is plumbed from `Codec2Client` through `CCodec` (`CCodec.cpp`) and
+`MediaCodec` (`MediaCodec.cpp`, calling `setClientHandle()`).
 
 ### 16.2.5 MediaCodec Metrics and Telemetry
 
 MediaCodec implements extensive telemetry, as evidenced by the roughly 140 metric
-key constants at the top of the file (lines 111-286). These metrics cover:
+key constants at the top of the file. These metrics cover:
 
 - **Codec identity**: name, MIME type, mode (audio/video/image), encoder/decoder,
   hardware/software, secure, tunneled
@@ -515,7 +504,7 @@ detection (when frames are not rendered on time) and judder detection (when fram
 spacing is uneven). These metrics are surfaced to the platform's MediaMetrics system
 for monitoring video playback quality at scale.
 
-For Mainline compatibility, `frameworks/av/media/libmediametrics/Android.bp:74-90` restores
+For Mainline compatibility, `frameworks/av/media/libmediametrics/Android.bp` restores
 NDK `stubs` (`libmediametrics.map.txt`) and removes `com.android.media` and
 `com.android.media.swcodec` from `apex_available`. Keeping `libmediametrics` out of those
 APEX payloads prevents Binder payload mismatches against `/system/bin/mediametrics` on
@@ -525,7 +514,6 @@ Android 14–16 devices.
 
 Once a codec is started, buffers flow through a ping-pong pattern between the client
 and the codec:
-
 ```mermaid
 graph LR
     subgraph "Client Side"
@@ -548,9 +536,8 @@ graph LR
     RO -->|"return to pool"| DTB
 ```
 
-The `BufferCallback` class (line 1053) translates between the codec's internal buffer
+The `BufferCallback` class translates between the codec's internal buffer
 notifications and the `AMessage` events that drive MediaCodec's state machine:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 1069
 void BufferCallback::onInputBufferAvailable(
@@ -581,7 +568,6 @@ ACodec remains important for backward compatibility with older vendor OMX implem
 
 ACodec implements its own nested state machine using the `AHierarchicalStateMachine`
 pattern. Each state is a nested class:
-
 ```cpp
 // frameworks/av/media/libstagefright/ACodec.cpp, line 276
 struct ACodec::BaseState : public AState {
@@ -605,7 +591,6 @@ protected:
 ```
 
 The ACodec state hierarchy is:
-
 ```mermaid
 stateDiagram-v2
     [*] --> UninitializedState
@@ -622,9 +607,8 @@ stateDiagram-v2
     FlushingState --> ExecutingState : flush complete
 ```
 
-The `CodecObserver` class (line 192) receives OMX callback messages and translates them
+The `CodecObserver` class receives OMX callback messages and translates them
 into AMessage events:
-
 ```cpp
 // frameworks/av/media/libstagefright/ACodec.cpp, line 192
 struct CodecObserver : public BnOMXObserver {
@@ -676,7 +660,6 @@ The OMX message types directly map to the OpenMAX IL specification:
 
 ACodec also handles the bitrate control mode translation between Android's API constants
 and OMX's `OMX_VIDEO_CONTROLRATETYPE`:
-
 ```cpp
 // frameworks/av/media/libstagefright/ACodec.cpp, line 147
 static OMX_VIDEO_CONTROLRATETYPE getVideoBitrateMode(const sp<AMessage> &msg) {
@@ -703,8 +686,7 @@ ISO 14496 (MP4/3GP) container format writer. It handles the complex task of inte
 audio and video tracks, writing metadata boxes, and managing the atom tree that makes
 up an MP4 file.
 
-The Track inner class (line 117) manages per-track state:
-
+The Track inner class manages per-track state:
 ```cpp
 // frameworks/av/media/libstagefright/MPEG4Writer.cpp, line 117
 class MPEG4Writer::Track {
@@ -736,7 +718,6 @@ public:
 The Track class supports many codecs: AVC (H.264), HEVC (H.265), AV1,
 APV, HEIC, AVIF, HEIF, Dolby Vision, and traditional MPEG-4 Part 2. Key constants
 define operational limits:
-
 ```cpp
 // frameworks/av/media/libstagefright/MPEG4Writer.cpp, line 74
 static const int64_t kMinStreamableFileSizeInBytes = 5 * 1024 * 1024;
@@ -749,7 +730,7 @@ static const int64_t kMaxCttsOffsetTimeUs = 30 * 60 * 1000000LL;  // 30 minutes
 
 MPEG4Writer also handles HEIF/AVIF image writing and gainmap (HDR) metadata, which
 is critical for the newer Ultra HDR photo format. The track identification system
-uses a `TrackId` struct (line 118). This struct enforces ISO 14496-12 constraints. Track IDs
+uses a `TrackId` struct. This struct enforces ISO 14496-12 constraints. Track IDs
 cannot be zero. When used with `MediaRecorder`, they are limited to 4 bits (values
 1-15).
 
@@ -763,7 +744,6 @@ Throughout the media framework, communication between components uses the `AMess
 - **AMessage**: A typed key-value container that can be posted to a handler
 
 This pattern appears in nearly every method of MediaCodec. For example, `start()`:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 3710
 status_t MediaCodec::start() {
@@ -784,9 +764,9 @@ while `MediaCodec::start()` appears synchronous to the caller, internally it exe
 on the looper thread, ensuring thread-safe access to MediaCodec's state.
 
 In Android 17 QPR2, `AMessage::Item`
-(`frameworks/av/media/module/foundation/include/media/stagefright/foundation/AMessage.h:299-336`)
+(`frameworks/av/media/module/foundation/include/media/stagefright/foundation/AMessage.h`)
 adds Small String Optimization (`kMaxInlineName = 16`, `char mNameLocal[16]`). Key names
-of up to 15 bytes plus a null terminator live inline inside `Item` (`AMessage.cpp:182-194`)
+of up to 15 bytes plus a null terminator live inline inside `Item` (`AMessage.cpp`)
 instead of allocating heap memory.
 
 ---
@@ -799,7 +779,6 @@ Codec2 (often abbreviated C2) is Android's modern codec framework, designed to r
 the aging OMX IL interface. Located in `frameworks/av/media/codec2/`, it comprises 10
 subdirectories. These hold the core API, 21 software codec families, a HAL layer, and
 the `sfplugin` bridge to the Stagefright framework.
-
 ```mermaid
 graph TD
     subgraph "Stagefright Integration (sfplugin/)"
@@ -861,7 +840,6 @@ The key design improvements over OMX include:
 `CCodec` in `frameworks/av/media/codec2/sfplugin/CCodec.cpp` implements the
 `CodecBase` interface, making Codec2 components usable by `MediaCodec`. It
 is the counterpart of `ACodec` for the Codec2 world.
-
 ```cpp
 // frameworks/av/media/codec2/sfplugin/CCodec.cpp, line 18-19
 #define LOG_TAG "CCodec"
@@ -869,7 +847,6 @@ is the counterpart of `ACodec` for the Codec2 world.
 ```
 
 CCodec includes a **watchdog mechanism** to detect hung codecs:
-
 ```cpp
 // frameworks/av/media/codec2/sfplugin/CCodec.cpp, line 90
 class CCodecWatchdog : public AHandler {
@@ -910,12 +887,12 @@ is essential for robustness. If a vendor codec HAL freezes, the watchdog makes s
 system eventually recovers. The MediaCodec does not stay in a permanently stuck state.
 
 In Android 17 QPR2, `CCodec` and `CCodecConfig` track per-frame dynamic HDR parameters behind
-`android.media.codec.agtm_metadata` (`frameworks/av/media/aconfig/codec_fwk.aconfig:14-20`).
+`android.media.codec.agtm_metadata` (`frameworks/av/media/aconfig/codec_fwk.aconfig`).
 `CCodecConfig` registers input and output `C2StreamHdrDynamicMetadataInfo` as local parameters
-(`CCodecConfig.cpp:1188-1196`), and `CCodec` tracks output metadata per frame on
-`CCodecBufferChannel` (`CCodec.cpp:2497-2504, 3040-3044`) for dynamic HDR and AGTM.
+(`CCodecConfig.cpp`), and `CCodec` tracks output metadata per frame on
+`CCodecBufferChannel` (`CCodec.cpp`) for dynamic HDR and AGTM.
 
-`frameworks/av/media/aconfig/codec_fwk.aconfig:7-12, 57-65` also declares two staged flags
+`frameworks/av/media/aconfig/codec_fwk.aconfig` also declares two staged flags
 awaiting full wiring: `adaptive_buffer_batching` (adaptive input and output buffer batching)
 and `codec_onerror_ack` (keeping buffers mapped until error acknowledgment).
 
@@ -932,7 +909,6 @@ manages the buffer pipeline between MediaCodec and Codec2 components. It handles
 
 The flag conversion between MediaCodec and Codec2 buffer flags illustrates the
 translation layer:
-
 ```cpp
 // frameworks/av/media/codec2/sfplugin/CCodecBufferChannel.cpp, line 101
 constexpr static std::initializer_list<std::pair<uint32_t, uint32_t>> flagList = {
@@ -956,8 +932,7 @@ static uint32_t convertFlags(uint32_t flags, bool toC2) {
 }
 ```
 
-The `SurfaceCallbackHandler` (line 203) manages asynchronous surface buffer events:
-
+The `SurfaceCallbackHandler` manages asynchronous surface buffer events:
 ```cpp
 // frameworks/av/media/codec2/sfplugin/CCodecBufferChannel.cpp, line 203
 class SurfaceCallbackHandler {
@@ -979,7 +954,6 @@ public:
 ```
 
 Key operational constants include:
-
 ```cpp
 // frameworks/av/media/codec2/sfplugin/CCodecBufferChannel.cpp, line 88
 constexpr size_t kSmoothnessFactor = 4;
@@ -995,7 +969,6 @@ This gives headroom for smooth operation under varying decode latencies.
 
 For encoding scenarios where the input comes from a `Surface` (e.g., screen recording,
 camera recording), CCodec uses the `C2InputSurfaceWrapper`:
-
 ```cpp
 // frameworks/av/media/codec2/sfplugin/CCodec.cpp, line 164
 class C2InputSurfaceWrapper : public InputSurfaceWrapper {
@@ -1079,22 +1052,21 @@ Notable observations:
   in the codec list) so devices opt in explicitly. Section 16.3.10 covers it.
 
 - **xHE-AAC Encoder API Gate**: `C2SoftXheAacEnc`
-  (`frameworks/av/media/codec2/components/xhe_aac/C2SoftXheAacEnc.cpp:814-853`) gates
+  (`frameworks/av/media/codec2/components/xhe_aac/C2SoftXheAacEnc.cpp`) gates
   factory creation on both `xhe_aac_software_encoder()` and `GetApiLevelFull() > 3700000`
   (`>= 37.1`, parsed from `ro.build.version.sdk_full`). This prevents the updatable
   `com.android.media.swcodec` APEX from exposing the encoder on API 37.0 `/system`
   `libstagefright` builds lacking its container fixes.
 
 - **HEVC 4:0:0, 4:2:2, and 4:4:4 Decoding**: `C2SoftHevcDec`
-  (`frameworks/av/media/codec2/components/hevc/C2SoftHevcDec.cpp:84-98, 439-449`) adds
+  (`frameworks/av/media/codec2/components/hevc/C2SoftHevcDec.cpp`) adds
   monochrome (`4:0:0`, `PROFILE_HEVC_MONO`) behind `android.media.swcodec.flags.hevc_400`.
   On API 37+ with `ro.media.swcodec.hevc.allow_444` set to `true`, `hevc_422` and
-  `hevc_444` (`swcodec_flags.aconfig:36-58`) enable `4:2:2` and `4:4:4` decoding
+  `hevc_444` (`swcodec_flags.aconfig`) enable `4:2:2` and `4:4:4` decoding
   (advertised as `PROFILE_HEVC_MAIN_444`).
 
 Each software codec extends the `SimpleC2Component` base class and implements the
 `IntfImpl` pattern for parameter declaration:
-
 ```cpp
 // frameworks/av/media/codec2/components/avc/C2SoftAvcDec.cpp, line 37
 constexpr char COMPONENT_NAME[] = "c2.android.avc.decoder";
@@ -1143,7 +1115,6 @@ software decoder adds 2 frames of internal delay, which gives a total of 34.
 The Codec2 HAL layer in `frameworks/av/media/codec2/hal/` provides the interface between
 the Android framework and vendor codec implementations. The HAL has evolved through
 two generations:
-
 ```
 hal/
   aidl/          # Modern AIDL HAL (current)
@@ -1169,7 +1140,6 @@ The AIDL HAL defines key interfaces:
 
 The HAL service runs as a separate process (`android.hardware.media.c2-default-service`),
 providing process isolation between vendor codec code and the framework:
-
 ```mermaid
 graph LR
     subgraph "Framework Process"
@@ -1196,7 +1166,6 @@ graph LR
 One of Codec2's most important innovations is its typed parameter system. Unlike OMX's
 flat `OMX_INDEXTYPE` + void pointer approach, Codec2 parameters are C++ structs with
 compile-time type checking:
-
 ```mermaid
 graph TD
     C2P["C2Param<br/>(base class)"]
@@ -1241,7 +1210,6 @@ The translation covers hundreds of parameter mappings, including:
 ### 16.3.9 Codec2 Work Items
 
 The fundamental unit of processing in Codec2 is the `C2Work` structure:
-
 ```mermaid
 graph TD
     W["C2Work"]
@@ -1271,14 +1239,12 @@ and wraps the `external/libopenapv` (`libopenapv`, the `oapv` API) reference lib
 
 Two components ship: a decoder and an encoder, registered against the `video/apv`
 media type.
-
 ```cpp
 // frameworks/av/media/codec2/components/apv/C2SoftApvDec.cpp, line 37 and 55
 const char* MEDIA_MIMETYPE_VIDEO_APV = "video/apv";
 constexpr char COMPONENT_NAME[] = "c2.android.apv.decoder";
 constexpr uint32_t kDefaultOutputDelay = 8;
 ```
-
 ```cpp
 // frameworks/av/media/codec2/components/apv/C2SoftApvEnc.cpp, line 45
 constexpr char COMPONENT_NAME[] = "c2.android.apv.encoder";
@@ -1287,9 +1253,8 @@ constexpr char COMPONENT_NAME[] = "c2.android.apv.encoder";
 The encoder declares a single supported profile, the 4:2:2 10-bit profile
 (`C2Config::PROFILE_APV_422_10`). This reflects APV's positioning as a high-fidelity
 capture format rather than a delivery format. The decoder makes the matching declaration
-as a `C2StreamProfileLevelInfo::input` parameter in `C2SoftApvDec.cpp`, lines 88-92. The
+as a `C2StreamProfileLevelInfo::input` parameter in `C2SoftApvDec.cpp`. The
 encoder's declaration is:
-
 ```cpp
 // frameworks/av/media/codec2/components/apv/C2SoftApvEnc.cpp, line 119
 .withDefault(new C2StreamProfileLevelInfo::output(
@@ -1326,7 +1291,6 @@ APV at all. It gates the `MediaFormat.MIMETYPE_VIDEO_APV` plumbing and the
 `apv_software_codec` flag in `frameworks/av/media/aconfig/swcodec_flags.aconfig` gates the
 software component itself. In the codec list the entries are declared
 `enabled="false" minsdk="36" variant="!slow-cpu"`:
-
 ```xml
 <!-- frameworks/av/media/libstagefright/data/media_codecs_sw.xml, line 305 -->
 <MediaCodec name="c2.android.apv.decoder" type="video/apv"
@@ -1347,7 +1311,7 @@ Those bitrates go up to 240 Mbit/s in the limit above.
 The `minsdk="36"` attribute marks when the codec arrived: APV shipped with Android 16,
 not with 17. By Android 17 QPR2, constant-quality (`CQ`) rate control graduated without
 a separate feature flag (`apv_software_codec_cq` was removed). The encoder's codec-list
-entry (`media_codecs_sw.xml:478-487`) declares `VBR,CQ` bitrate modes and
+entry (`media_codecs_sw.xml`) declares `VBR,CQ` bitrate modes and
 `<Limit name="quality" range="0-100" default="90" />`. Android 16 declared only VBR
 bitrate modes in that entry.
 
@@ -1361,7 +1325,6 @@ Think of Dolby-Atmos-style object/bed mixes, but royalty free. The tree is carri
 OBUs (Open Bitstream Units), the same container concept that AV1 uses. The component lives in
 `frameworks/av/media/codec2/components/iamf/` and is a decoder only: there is no
 software IAMF encoder in the tree.
-
 ```cpp
 // frameworks/av/media/codec2/components/iamf/C2SoftIamfDec.cpp, line 38, 50
 constexpr char COMPONENT_NAME[] = "c2.android.iamf.decoder";
@@ -1382,7 +1345,6 @@ expresses output configurations as standardized layouts (ITU-R BS.2051 sound sys
 IAMF extension layouts) rather than Android `CHANNEL_OUT_*` masks. `GetIamfLayout` maps a
 requested Android channel mask to the nearest IAMF layout, and `GetAndroidChannelMask`
 maps back:
-
 ```cpp
 // frameworks/av/media/codec2/components/iamf/C2SoftIamfDec.cpp, line 187
 std::optional<iamf_tools::api::OutputLayout> C2SoftIamfDec::getTargetOutputLayout() {
@@ -1407,7 +1369,6 @@ channel mask.
 
 The codec list now declares `minsdk="37"` by default and documents the current codec
 support and IAMF profile limits inline:
-
 ```xml
 <!-- frameworks/av/media/libstagefright/data/media_codecs_sw.xml, line 131 -->
 <MediaCodec name="c2.android.iamf.decoder" type="audio/iamf" minsdk="37">
@@ -1422,7 +1383,7 @@ support and IAMF profile limits inline:
 An XML comment notes that OEMs can override `minsdk="36"` in `/vendor/etc/media_codecs_c2.xml`
 if extractor plugins were not overridden. Unlike Android 16, the entry drops
 `variant="!slow-cpu"`, so IAMF decoding is offered regardless of CPU tier.
-In `C2Store.cpp:1314-1316`, `libcodec2_soft_iamfdec.so` is conditionally emplaced under
+In `C2Store.cpp`, `libcodec2_soft_iamfdec.so` is conditionally emplaced under
 `#ifndef EXCLUDE_IAMF_DECODER` so builds without IAMF runtime libraries avoid `dlopen` failures.
 
 The XML comments track real implementation limits. At this stage the decoder handles
@@ -1444,7 +1405,6 @@ programming model.
 
 The module lives in `frameworks/av/media/module/libapexcodecs/`, and its public API is
 `ApexCodecs.h`:
-
 ```cpp
 // frameworks/av/media/module/libapexcodecs/include/apex/ApexCodecs.h
 /**
@@ -1461,9 +1421,9 @@ queries). The same parameter and buffer model therefore carries over without a H
 codec implementations are thin C2-to-ApexCodec adapters wrapping distinct backends:
 
 - **`C2ApexOpusDec`**: Wraps the existing libopus decoder, built as `libopus_lfi`
-  (`external/libopus/Android.bp`, line 426).
+  (`external/libopus/Android.bp`).
 - **`C2ApexAacDec`**: Wraps a Rust AAC decoder (`libaac_ffi` in
-  `frameworks/av/media/module/libapexcodecs/Android.bp:110`).
+  `frameworks/av/media/module/libapexcodecs/Android.bp`).
 - **`C2ApexFlacDec` and `C2ApexMp3Dec`**: Added in Android 17 QPR2 (`C2ApexFlacDec.{h,cpp}`
   for `"c2.android.inproc.flac.decoder"` and `C2ApexMp3Dec.{h,cpp}` for
   `"c2.android.inproc.mp3.decoder"`). Both call Symphonia Rust decoder shims under
@@ -1473,7 +1433,6 @@ codec implementations are thin C2-to-ApexCodec adapters wrapping distinct backen
 
 Which codecs are eligible is decided at runtime in `ApexCodecsStoreImpl.cpp`, gated by
 flags and platform constraints:
-
 ```cpp
 // frameworks/av/media/module/libapexcodecs/ApexCodecsStoreImpl.cpp, line 111
 static std::map<std::string, ComponentDesc> BuildCodecs() {
@@ -1503,13 +1462,13 @@ At API level 37 or higher, `C2ApexAacDec` registers unconditionally (the
 `rust_aac_software_decoder` flag was removed). `C2ApexOpusDec` stays gated to
 64-bit-only `aarch64` devices behind `opus_inproc_software_decoder`. `C2ApexFlacDec`
 and `C2ApexMp3Dec` are gated by `flac_inproc_software_decoder` and
-`mp3_inproc_software_decoder` (`swcodec_flags.aconfig:28-34, 69-75`) and declared in
-`media_codecs_sw.xml:25, 111` with `rank="255" minsdk="37"`.
+`mp3_inproc_software_decoder` (`swcodec_flags.aconfig`) and declared in
+`media_codecs_sw.xml` with `rank="255" minsdk="37"`.
 
 To serve both 32-bit and 64-bit `ApexCodecs` clients, `com.android.media.swcodec`
-(`frameworks/av/apex/Android.bp:198-201`) sets `compile_multilib` to `"both"` when
+(`frameworks/av/apex/Android.bp`) sets `compile_multilib` to `"both"` when
 `RELEASE_APEX_CODECS` is `true` (enabled in `cp2a` via
-`build/release/flag_values/cp2a/RELEASE_APEX_CODECS.textproto:1-4` and `trunk_staging`).
+`build/release/flag_values/cp2a/RELEASE_APEX_CODECS.textproto` and `trunk_staging`).
 The corresponding framework flags
 (`in_process_sw_audio_codec` and `in_process_sw_audio_codec_support` in
 `frameworks/av/media/aconfig/codec_fwk.aconfig`) control the in-process variant in two
@@ -1546,12 +1505,10 @@ or vendor VVC codec can then expose it through the standard `MediaCodec` and
 `MediaExtractor` APIs.
 
 The MIME constant exists on both the native and Java sides:
-
 ```cpp
 // frameworks/av/media/module/foundation/MediaDefs.cpp, line 41
 const char *MEDIA_MIMETYPE_VIDEO_VVC = "video/vvc";
 ```
-
 ```java
 // frameworks/base/media/java/android/media/MediaFormat.java, line 188
 @FlaggedApi(FLAG_VVC_SUPPORT)
@@ -1565,7 +1522,6 @@ behind `@FlaggedApi(FLAG_VVC_SUPPORT)`. On the Codec2 side, `C2Config.h` defines
 the `PROFILE_VVC_*` enum from `_C2_PL_VVC_BASE`. `C2Config.cpp` carries the
 string-to-enum table. This table lets a vendor codec declare profiles like
 `vvc-main-10` and `vvc-main-10-still`:
-
 ```cpp
 // frameworks/av/media/codec2/vndk/C2Config.cpp, line 138
 { "vvc-main-10" , C2Config::PROFILE_VVC_MAIN_10 },
@@ -1575,7 +1531,6 @@ string-to-enum table. This table lets a vendor codec declare profiles like
 
 `VideoCapabilities` validates a declared VVC codec's profile/level against this
 set, gated by the `vvc_support()` flag in `codec_fwk.aconfig`:
-
 ```cpp
 // frameworks/av/media/libmedia/VideoCapabilities.cpp, line 1871
 } else if (android::media::codec::vvc_support()
@@ -1584,7 +1539,6 @@ set, gated by the `vvc_support()` flag in `codec_fwk.aconfig`:
 
 Container support follows in the MP4 extractor. There a VVC track is recognized
 only on Android 17 and later, and only when a second flag is set:
-
 ```cpp
 // frameworks/av/media/module/extractors/mp4/MPEG4Extractor.cpp, line 5714
 mIsVVC = false;
@@ -1610,7 +1564,6 @@ the codec component.
 `MediaPlayerService` in `frameworks/av/media/libmediaplayerservice/MediaPlayerService.cpp`
 is the system service that manages all media playback sessions. It runs in the
 `mediaserver` process and is registered as `"media.player"`.
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/MediaPlayerService.cpp, line 21-22
 #define LOG_TAG "MediaPlayerService"
@@ -1618,7 +1571,6 @@ is the system service that manages all media playback sessions. It runs in the
 ```
 
 The service creates client sessions through its `create()` method:
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/MediaPlayerService.cpp, line 503
 sp<IMediaPlayer> MediaPlayerService::create(
@@ -1645,7 +1597,6 @@ Each client connection receives a unique connection ID (`connId`), and the
 to prevent spoofing.
 
 The service also provides access to the codec list:
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/MediaPlayerService.cpp, line 528
 sp<IMediaCodecList> MediaPlayerService::getCodecList() const {
@@ -1653,7 +1604,7 @@ sp<IMediaCodecList> MediaPlayerService::getCodecList() const {
 }
 ```
 
-The service includes comprehensive dumpsys support (starting at line 609), which is
+The service includes comprehensive dumpsys support (starting), which is
 invaluable for debugging. Running `adb shell dumpsys media.player` produces detailed
 information about all active playback sessions, including:
 
@@ -1664,7 +1615,6 @@ information about all active playback sessions, including:
 - Codec information for each active decoder/encoder
 
 The MediaPlayerService also manages an important MediaRecorderClient list:
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/MediaPlayerService.cpp, line 614
 SortedVector< sp<Client> > clients;
@@ -1695,7 +1645,6 @@ source files:
 | `RTSPSource.cpp` | RTSP streaming |
 | `RTPSource.cpp` | RTP streaming |
 | `StreamingSource.cpp` | MPEG-TS streaming |
-
 ```mermaid
 graph TD
     subgraph "NuPlayer Architecture"
@@ -1740,7 +1689,6 @@ graph TD
 NuPlayer uses the **Action pattern** for deferred operations. This is a queue of
 operations that should execute when certain conditions are met (e.g., after a flush
 completes):
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/nuplayer/NuPlayer.cpp, line 68
 struct NuPlayer::Action : public RefBase {
@@ -1823,7 +1771,6 @@ audio and video playback. It implements:
 `StagefrightRecorder` in `frameworks/av/media/libmediaplayerservice/StagefrightRecorder.cpp`
 implements the `MediaRecorderBase` interface for recording audio and video. It orchestrates
 the recording pipeline by connecting sources (camera, microphone) to encoders to muxers.
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/StagefrightRecorder.cpp, line 128
 StagefrightRecorder::StagefrightRecorder(const AttributionSourceState& client)
@@ -1848,7 +1795,6 @@ StagefrightRecorder::StagefrightRecorder(const AttributionSourceState& client)
 
 StagefrightRecorder supports multiple output formats and employs the corresponding
 writer for each:
-
 ```mermaid
 graph TD
     subgraph "Audio Sources"
@@ -1895,7 +1841,6 @@ graph TD
 ```
 
 The writer includes support for various container formats, visible in the imports:
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/StagefrightRecorder.cpp, line 27+
 #include <webm/WebmWriter.h>
@@ -1911,7 +1856,6 @@ The writer includes support for various container formats, visible in the import
 ```
 
 StagefrightRecorder collects extensive metrics for telemetry:
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/StagefrightRecorder.cpp, line 82
 static const char *kKeyRecorder = "recorder";
@@ -1926,7 +1870,6 @@ static const char *kRecorderVideoBitrate = "android.media.mediarecorder.video-bi
 ```
 
 Battery tracking is integrated into the recording pipeline:
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/StagefrightRecorder.cpp, line 115
 static void addBatteryData(uint32_t params) {
@@ -1948,7 +1891,6 @@ Android 17 adds a constant-quality recording path to `MediaRecorder`. The older
 `setVideoEncodingBitRate()` targets a bitrate. The new
 `setVideoEncodingQuality()` instead asks the encoder to hold a quality level and
 let the bitrate float. This keeps complex scenes from being starved of bits:
-
 ```java
 // frameworks/base/media/java/android/media/MediaRecorder.java, line 1177
 @FlaggedApi(FLAG_QUALITY_SETTING_SUPPORT)
@@ -1964,7 +1906,6 @@ and a bitrate leaves behavior undefined. The parameter travels through
 `StagefrightRecorder::setParamVideoEncodingQuality()` into `mVideoEncodingQuality`,
 and when the recorder builds the encoder format it writes the value under the
 `"quality"` key:
-
 ```cpp
 // frameworks/av/media/libmediaplayerservice/StagefrightRecorder.cpp, line 2108
 if (mVideoEncodingQuality != -1) {
@@ -1977,7 +1918,6 @@ honored or dropped. It checks whether the selected encoder advertises
 `BITRATE_MODE_CQ`. If it does, it sets `KEY_BITRATE_MODE` to `BITRATE_MODE_CQ`.
 If it does not, it logs a warning and removes the `quality` key, so recording
 falls back to bitrate control:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodecSource.cpp, line 520
 int32_t videoEncodingQuality = -1;
@@ -2000,7 +1940,6 @@ recording session into it. The whole path is gated by the
 ### 16.4.6 The MediaPlayer Playback Pipeline
 
 The complete playback pipeline from application to hardware:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2045,25 +1984,25 @@ overlay layer filtering:
 
 - **System screen recorder launch**:
   `MediaProjectionManager.startScreenRecorder(ScreenRecordingConfig)`
-  (`frameworks/base/media/java/android/media/projection/MediaProjectionManager.java:321`)
+  (`frameworks/base/media/java/android/media/projection/MediaProjectionManager.java`)
   starts the device's configurable system screen recorder on behalf of a
   foreground app. Flag
   `com.android.media.projection.flags.screen_recording_as_a_service`
-  (`frameworks/base/media/java/android/media/flags/projection.aconfig:54`,
+  (`frameworks/base/media/java/android/media/flags/projection.aconfig`,
   `ENABLED` and `READ_WRITE` in `trunk_staging`) controls this API. Callers pass a parcelable
   `ScreenRecordingConfig`
-  (`frameworks/base/media/java/android/media/projection/ScreenRecordingConfig.java:36`,
-  `ScreenRecordingConfig.aidl:18`) with an optional save `Uri` and a completion
+  (`frameworks/base/media/java/android/media/projection/ScreenRecordingConfig.java`,
+  `ScreenRecordingConfig.aidl`) with an optional save `Uri` and a completion
   `PendingIntent` that receives the saved `Uri` in `Intent.getData()`.
 
 - **Overlay stop-at-layer filtering**: Behind
   `com.android.media.projection.flags.recording_overlay_stop_at_layer`
-  (`ENABLED`, `READ_ONLY` in `cp4a`; `projection.aconfig:46`),
+  (`ENABLED`, `READ_ONLY` in `cp4a`; `projection.aconfig`),
   `MediaProjection.setCaptureLayersBelow(WindowId)`
-  (`frameworks/base/media/java/android/media/projection/MediaProjection.java:392`)
+  (`frameworks/base/media/java/android/media/projection/MediaProjection.java`)
   specifies the lowest excluded overlay window. During recording setup,
   `ContentRecorder.isRecordingOverlayWindow()`
-  (`frameworks/base/services/core/java/com/android/server/wm/ContentRecorder.java:605`)
+  (`frameworks/base/services/core/java/com/android/server/wm/ContentRecorder.java`)
   matches the `TYPE_APPLICATION_OVERLAY` window whose `IWindowId` binder matches
   `mContentRecordingSession.getLowestExcludedLayer()`, excluding that overlay
   and layers above it from capture.
@@ -2078,7 +2017,6 @@ overlay layer filtering:
 is the central authority for all camera operations in Android. It
 manages camera device discovery, client connections, security, resource allocation,
 and the interface between Java APIs and vendor camera HALs.
-
 ```cpp
 // frameworks/av/services/camera/libcameraservice/CameraService.cpp, line 17-18
 #define LOG_TAG "CameraService"
@@ -2086,7 +2024,6 @@ and the interface between Java APIs and vendor camera HALs.
 ```
 
 The service initializes during system boot:
-
 ```cpp
 // frameworks/av/services/camera/libcameraservice/CameraService.cpp, line 189
 CameraService::CameraService(
@@ -2104,9 +2041,8 @@ CameraService::CameraService(
 
 ### 16.5.2 Provider Enumeration and Device Discovery
 
-On first reference (`onFirstRef`, line 225), CameraService initializes the camera
+On first reference (`onFirstRef`), CameraService initializes the camera
 subsystem:
-
 ```cpp
 // frameworks/av/services/camera/libcameraservice/CameraService.cpp, line 225
 void CameraService::onFirstRef()
@@ -2132,9 +2068,8 @@ void CameraService::onFirstRef()
     mInjectionStatusListener = new InjectionStatusListener(this);
 ```
 
-The `enumerateProviders()` method (line 278) creates the `CameraProviderManager` and
+The `enumerateProviders()` method creates the `CameraProviderManager` and
 discovers all available cameras:
-
 ```cpp
 // frameworks/av/services/camera/libcameraservice/CameraService.cpp, line 278
 status_t CameraService::enumerateProviders() {
@@ -2174,7 +2109,6 @@ The provider enumeration involves:
 5. Registering each discovered camera with the service
 
 The service also registers both HIDL and AIDL VNDK interfaces for vendor access:
-
 ```cpp
     sp<HidlCameraService> hcs = HidlCameraService::getInstance(this);
     if (hcs->registerAsService() != android::OK) {
@@ -2188,16 +2122,15 @@ The service also registers both HIDL and AIDL VNDK interfaces for vendor access:
 ```
 
 For devices with external USB cameras rather than always-present built-in sensors,
-`frameworks/av/camera/cameraserver/Android.bp:30-38, 78-85` adds `TARGET_LAZY_CAMERASERVER`
-to switch the init configuration to `cameraserver_lazy.rc` (lines 1-11). That file marks
+`frameworks/av/camera/cameraserver/Android.bp` adds `TARGET_LAZY_CAMERASERVER`
+to switch the init configuration to `cameraserver_lazy.rc`. That file marks
 the service `disabled` and declares `interface aidl android.frameworks.cameraservice.service.ICameraService/default`,
 allowing `init` to launch `cameraserver` on demand (alongside `lazy_cameraserver` in
-`camera_platform.aconfig:326-333`).
+`camera_platform.aconfig`).
 
 ### 16.5.3 Camera API1 vs API2
 
 Android supports two camera APIs:
-
 ```mermaid
 graph TD
     subgraph "Application APIs"
@@ -2236,9 +2169,9 @@ client implementations:
 
 Android 17 QPR2 accelerates Camera1 retirement in two places. First,
 `platform/packages/apps/LegacyCamera` was removed from the AOSP manifest. Second,
-`com.android.internal.camera.flags.camera1_disable` (`camera_platform.aconfig:305-313`)
+`com.android.internal.camera.flags.camera1_disable` (`camera_platform.aconfig`)
 pairs with `@ChangeId DISABLE_CAMERA1_API` (enabled since `Build.VERSION_CODES.CINNAMON_BUN`)
-in `frameworks/base/core/java/android/hardware/Camera.java:220-222, 311-317, 505-532`.
+in `frameworks/base/core/java/android/hardware/Camera.java`.
 When active for apps targeting SDK 37+, `Camera.open()` and `getNumberOfCameras()` log
 deprecation telemetry and block legacy Camera1 access.
 
@@ -2246,7 +2179,6 @@ deprecation telemetry and block legacy Camera1 access.
 
 The `device3/` directory contains the Camera HAL3 device implementation, which is the
 bridge between CameraService and vendor camera hardware:
-
 ```
 device3/
   Camera3Device.cpp          # Main HAL3 device wrapper
@@ -2265,7 +2197,6 @@ device3/
 ```
 
 The `Camera3Device` implements the core capture request pipeline:
-
 ```mermaid
 sequenceDiagram
     participant App as CameraDeviceClient
@@ -2287,7 +2218,6 @@ sequenceDiagram
 
 CameraService implements a sophisticated permission model defined at the top of the
 file:
-
 ```cpp
 // frameworks/av/services/camera/libcameraservice/CameraService.cpp, line 93-96
 const char* kActivityServiceName = "activity";
@@ -2297,7 +2227,6 @@ const char* kProcessInfoServiceName = "processinfo";
 ```
 
 Permission checking integrates with Android's `AppOpsManager`:
-
 ```cpp
 // frameworks/av/services/camera/libcameraservice/CameraService.cpp, line 102
 android::PermissionChecker::PermissionResult appOpModeToPermissionResult(int32_t res) {
@@ -2322,9 +2251,8 @@ Camera access involves multiple security layers:
 5. **System camera restrictions** (some cameras visible only to system apps)
 6. **Virtual device isolation** (cameras in virtual device contexts)
 
-The virtual device camera ID mapper (line 344) enables Android's multi-device support,
+The virtual device camera ID mapper enables Android's multi-device support,
 where different virtual devices can have different camera mappings:
-
 ```cpp
 auto [deviceId, mappedCameraId] =
     mVirtualDeviceCameraIdMapper.getDeviceIdAndMappedCameraIdPair(cameraId);
@@ -2333,36 +2261,36 @@ auto [deviceId, mappedCameraId] =
 Two additional Android 17 QPR2 capabilities sit in `CameraService` and Camera2 extensions:
 
 - **Freeze-aware listener callbacks**: Behind `camera_freeze_aware`
-  (`frameworks/av/camera/camera_platform.aconfig:315-323`),
-  `CameraService::ServiceListener::initialize()` (`CameraService.cpp:5913-5918`) registers
+  (`frameworks/av/camera/camera_platform.aconfig`),
+  `CameraService::ServiceListener::initialize()` (`CameraService.cpp`) registers
   a `CameraFrozenStateCallback` via `addFrozenStateChangeCallback()` on non-vendor listeners.
-  While `isRemoteFrozen()` (`CameraService.h:1360-1365`) returns true, `CameraService`
-  skips status and torch callbacks (`CameraService.cpp:358, 651, 712`) and replays current
-  state in `onUnfrozen()` (`CameraService.cpp:3489`).
+  While `isRemoteFrozen()` (`CameraService.h`) returns true, `CameraService`
+  skips status and torch callbacks (`CameraService.cpp`) and replays current
+  state in `onUnfrozen()` (`CameraService.cpp`).
 
 - **Green-screen extension path**: Behind `extension_green_screen`
-  (`camera_platform.aconfig:335-344`),
-  `frameworks/base/core/java/android/hardware/camera2/CameraExtensionCharacteristics.java:593, 835`
-  and `frameworks/base/core/java/android/hardware/camera2/CaptureResult.java:6265-6294` expose
+  (`camera_platform.aconfig`),
+  `frameworks/base/core/java/android/hardware/camera2/CameraExtensionCharacteristics.java`
+  and `frameworks/base/core/java/android/hardware/camera2/CaptureResult.java` expose
   `android.extension.subjectSegmentationPath` and `subjectSegmentationPathData` for
   subject-segmentation paths in camera extensions.
 
 - **Injected session-parameter caching**: Behind
   `com.android.internal.camera.flags.cache_injected_session_params` (`ENABLED`,
-  `READ_ONLY` in `cp4a`; `camera_platform.aconfig:369`),
+  `READ_ONLY` in `cp4a`; `camera_platform.aconfig`),
   `CameraService::injectSessionParamsN()`
-  (`frameworks/av/services/camera/libcameraservice/CameraService.cpp:1291,1343`)
+  (`frameworks/av/services/camera/libcameraservice/CameraService.cpp`)
   caches injected parameters per `(userId, cameraId, packageName)` in
   `InjectedSessionParamManager`
-  (`frameworks/av/services/camera/libcameraservice/InjectedSessionParamManager.cpp:51-71`).
+  (`frameworks/av/services/camera/libcameraservice/InjectedSessionParamManager.cpp`).
   When the package later opens that camera, `CameraService` looks up and
-  applies the cached parameters (`CameraService.cpp:2863-2881`).
+  applies the cached parameters (`CameraService.cpp`).
 
 - **Physical camera ID on `OutputConfiguration`**: Flag
   `com.android.internal.camera.flags.output_configuration_get_physical_camera_id`
-  (`ENABLED`, `READ_ONLY` in `cp4a`; `camera_platform.aconfig:296`) enables
+  (`ENABLED`, `READ_ONLY` in `cp4a`; `camera_platform.aconfig`) enables
   physical-sensor lookup. `OutputConfiguration.getPhysicalCameraId()`
-  (`frameworks/base/core/java/android/hardware/camera2/params/OutputConfiguration.java:1893`)
+  (`frameworks/base/core/java/android/hardware/camera2/params/OutputConfiguration.java`)
   returns the target physical camera ID for a logical multi-camera output, or
   `null` otherwise.
 
@@ -2373,7 +2301,6 @@ code, used by game engines and cross-platform frameworks. It is not a JNI wrappe
 around the Java Camera2 API. `libcamera2ndk` (`frameworks/av/camera/ndk/`) is a native
 client. It obtains the `hardware::ICameraService` binder interface directly (the same
 interface the Java API uses). Then it talks to CameraService over Binder:
-
 ```mermaid
 graph LR
     NDK["NDK Camera API<br/>(ACameraManager, ACaptureRequest)"]
@@ -2402,7 +2329,6 @@ The NDK camera APIs include:
 `NuMediaExtractor` in `frameworks/av/media/libstagefright/NuMediaExtractor.cpp` provides
 the native interface for media container demuxing. It wraps the `MediaExtractor`
 interface and adds data source management, track selection, and sample reading.
-
 ```cpp
 // frameworks/av/media/libstagefright/NuMediaExtractor.cpp, line 53
 NuMediaExtractor::NuMediaExtractor(EntryPoint entryPoint)
@@ -2416,7 +2342,6 @@ The `EntryPoint` parameter tracks where the extractor was created from, enabling
 per-API telemetry.
 
 Data sources can be set from URIs, file descriptors, or raw `DataSource` objects:
-
 ```cpp
 // frameworks/av/media/libstagefright/NuMediaExtractor.cpp, line 106
 status_t NuMediaExtractor::setDataSource(
@@ -2447,7 +2372,6 @@ status_t NuMediaExtractor::setDataSource(int fd, off64_t offset, off64_t size) {
 ```
 
 The actual extractor creation is delegated to `MediaExtractorFactory`:
-
 ```cpp
 // frameworks/av/media/libstagefright/NuMediaExtractor.cpp, line 75
 status_t NuMediaExtractor::initMediaExtractor(const sp<DataSource>& dataSource) {
@@ -2470,7 +2394,6 @@ status_t NuMediaExtractor::initMediaExtractor(const sp<DataSource>& dataSource) 
 
 The extractor also supports CAS (Conditional Access System) for DRM-protected
 broadcast content:
-
 ```cpp
 // frameworks/av/media/libstagefright/NuMediaExtractor.cpp, line 181
 status_t NuMediaExtractor::setMediaCas(const HInterfaceToken &casToken) {
@@ -2491,7 +2414,6 @@ status_t NuMediaExtractor::setMediaCas(const HInterfaceToken &casToken) {
 `MediaExtractorFactory` in `frameworks/av/media/libstagefright/MediaExtractorFactory.cpp`
 implements the extractor plugin system. Extractors are loaded as shared libraries from
 specific directories, enabling vendor-provided format support.
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaExtractorFactory.cpp, line 43
 // static
@@ -2528,9 +2450,8 @@ run in the isolated `media.extractor` process. This is a security measure. Media
 container parsing is one of the most common attack surfaces. A sandboxed process
 limits the impact of a parsing vulnerability.
 
-The sniffing mechanism (line 132) iterates through all loaded plugins to find the best
+The sniffing mechanism iterates through all loaded plugins to find the best
 match for a given data source:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaExtractorFactory.cpp, line 132
 void *MediaExtractorFactory::sniff(
@@ -2554,7 +2475,6 @@ multiple plugins to support the same container format, with the most specialized
 taking priority.
 
 The plugin system uses the `ExtractorDef` structure:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaExtractorFactory.cpp, line 106
 struct ExtractorPlugin : public RefBase {
@@ -2597,7 +2517,6 @@ Android supports a wide range of container formats through its extractor plugins
 | MP3 | MP3Extractor | MPEG-1/2 Audio Layer III |
 
 The extraction pipeline for a typical MP4 file:
-
 ```mermaid
 graph LR
     DS["DataSource<br/>(file/network)"]
@@ -2627,14 +2546,12 @@ graph LR
 the infrastructure for querying what a codec can do: supported resolutions, frame rates,
 bitrates, and more. This is the native counterpart of the Java
 `MediaCodecInfo.VideoCapabilities` class.
-
 ```cpp
 // frameworks/av/media/libmedia/VideoCapabilities.cpp, line 18-19
 #define LOG_TAG "VideoCapabilities"
 ```
 
 The class defines fundamental ranges:
-
 ```cpp
 // frameworks/av/media/libmedia/VideoCapabilities.cpp, line 33
 static const Range<int64_t> POSITIVE_INT64 = Range((int64_t)1, INT64_MAX);
@@ -2651,7 +2568,6 @@ their actual limits within these ranges.
 
 The capability query system supports multi-dimensional constraints. For example,
 `getSupportedWidthsFor(height)` computes the valid width range given a specific height:
-
 ```cpp
 // frameworks/av/media/libmedia/VideoCapabilities.cpp, line 67
 std::optional<Range<int32_t>> VideoCapabilities::getSupportedWidthsFor(
@@ -2699,7 +2615,6 @@ supported resolution range is computed from the maximum block count, block aspec
 ratio constraints, alignment requirements, and smaller-dimension limits.
 
 The frame rate capability for a given resolution uses the same block model:
-
 ```cpp
 // frameworks/av/media/libmedia/VideoCapabilities.cpp, line 145
 std::optional<Range<double>> VideoCapabilities::getSupportedFrameRatesFor(
@@ -2722,7 +2637,6 @@ media capability profiles from XML configuration files. These profiles define:
 - File format support
 
 The profile files are searched in a priority order:
-
 ```cpp
 // frameworks/av/media/libmedia/MediaProfiles.cpp, line 45
 std::array<char const*, 5> const& getXmlPaths() {
@@ -2752,7 +2666,6 @@ overrides at each customization layer. The variant property
 SKUs.
 
 The supported encoder/decoder name maps are comprehensive:
-
 ```cpp
 // frameworks/av/media/libmedia/MediaProfiles.cpp, line 89
 const MediaProfiles::NameToTagMap MediaProfiles::sVideoEncoderNameMap[] = {
@@ -2777,7 +2690,6 @@ const MediaProfiles::NameToTagMap MediaProfiles::sAudioEncoderNameMap[] = {
 ```
 
 HDR format support is also declared:
-
 ```cpp
 // frameworks/av/media/libmedia/MediaProfiles.cpp, line 106
 const MediaProfiles::NameToTagMap MediaProfiles::sHdrFormatNameMap[] = {
@@ -2796,7 +2708,6 @@ const MediaProfiles::NameToTagMap MediaProfiles::sChromaSubsamplingNameMap[] = {
 ```
 
 And camcorder quality levels spanning from QCIF to 8K UHD:
-
 ```cpp
 // frameworks/av/media/libmedia/MediaProfiles.cpp, line 136
 const MediaProfiles::NameToTagMap MediaProfiles::sCamcorderQualityNameMap[] = {
@@ -2819,7 +2730,6 @@ const MediaProfiles::NameToTagMap MediaProfiles::sCamcorderQualityNameMap[] = {
 ### 16.7.3 Codec Discovery and Selection
 
 The codec selection process involves multiple components working together:
-
 ```mermaid
 graph TD
     subgraph "Discovery"
@@ -2895,7 +2805,6 @@ them to registered handlers. Key properties:
   (`msg->post(delayUs)`), enabling timer-based operations.
 - **Priority**: Loopers can run at different thread priorities. Video codec
   loopers run at `ANDROID_PRIORITY_AUDIO` for low latency.
-
 ```mermaid
 graph LR
     subgraph "Any Thread"
@@ -2918,7 +2827,6 @@ graph LR
 #### AMessage: The Typed Message
 
 `AMessage` is a key-value container that carries data between components:
-
 ```cpp
 sp<AMessage> msg = new AMessage(kWhatConfigure, targetHandler);
 msg->setMessage("format", format);    // nested AMessage
@@ -2934,15 +2842,14 @@ msg->post();                          // async delivery
 ```
 
 To cut heap churn for frequent format and event keys, `AMessage::Item`
-(`frameworks/av/media/module/foundation/include/media/stagefright/foundation/AMessage.h:299-336`)
+(`frameworks/av/media/module/foundation/include/media/stagefright/foundation/AMessage.h`)
 uses Small String Optimization (`kMaxInlineName = 16`, `char mNameLocal[16]`). Keys of 15
-bytes or fewer (plus null terminator) sit inline in `Item` (`AMessage.cpp:182-194`).
+bytes or fewer (plus null terminator) sit inline in `Item` (`AMessage.cpp`).
 
 #### PostAndAwaitResponse: Synchronous RPC
 
 The `PostAndAwaitResponse` pattern converts asynchronous message passing into
 synchronous function calls:
-
 ```mermaid
 sequenceDiagram
     participant Caller as Calling Thread
@@ -2984,7 +2891,6 @@ call site is null-guarded, so audio and image codecs never report battery activi
 ### 16.8.3 Secure Codec Path (DRM)
 
 The secure codec path for DRM-protected content involves additional components:
-
 ```mermaid
 graph TD
     subgraph "Clear World (accessible)"
@@ -3031,7 +2937,6 @@ secure memory accessible only by the hardware decoder.
 
 Tunneled playback bypasses the standard buffer exchange and renders video
 directly through the hardware:
-
 ```mermaid
 graph LR
     subgraph "Standard Path"
@@ -3066,7 +2971,6 @@ In tunneled mode:
 
 For gaming and video conferencing, low-latency mode reduces the codec's
 internal buffering:
-
 ```
 kCodecNumLowLatencyModeOn    - Times low-latency was enabled
 kCodecNumLowLatencyModeOff   - Times low-latency was disabled
@@ -3084,7 +2988,6 @@ When low-latency mode is active:
 
 Modern audio codecs like IAMF and xHE-AAC can benefit from processing
 multiple audio frames in a single buffer:
-
 ```mermaid
 graph LR
     subgraph "Traditional (one AU per buffer)"
@@ -3121,7 +3024,6 @@ enables more efficient processing pipelines.
 | Status | Maintenance mode | Active development |
 
 ### 16.8.8 Media Framework Process Boundaries
-
 ```mermaid
 graph TD
     subgraph "App Process"
@@ -3247,7 +3149,6 @@ To fully understand MediaCodec, we must trace a buffer through every stage. The
 `queueInputBuffer` and `dequeueOutputBuffer` methods reveal the complete protocol.
 
 #### Input Buffer Queuing
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 3831
 status_t MediaCodec::queueInputBuffer(
@@ -3289,7 +3190,6 @@ The parameters are:
 
 A newer API supports queuing multiple access units in a single buffer, which is
 particularly important for large-frame audio codecs:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 3854
 status_t MediaCodec::queueInputBuffers(
@@ -3331,7 +3231,6 @@ ANY access unit has them (via the OR operation). The expression
 #### Secure Input Buffers (DRM)
 
 For DRM-protected content, the secure queuing path includes encryption metadata:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 3898
 status_t MediaCodec::queueSecureInputBuffer(
@@ -3364,7 +3263,6 @@ encrypted and clear blocks.
 #### Codec2-Native Buffer Queuing
 
 For Codec2 components, there is a direct path that avoids legacy buffer conversion:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 3988
 status_t MediaCodec::queueBuffer(
@@ -3393,7 +3291,6 @@ can change encoder parameters (like bitrate) on a per-frame basis.
 #### Output Buffer Dequeuing
 
 The `dequeueOutputBuffer` method returns decoded data:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 4080
 status_t MediaCodec::dequeueOutputBuffer(
@@ -3434,7 +3331,6 @@ The output returns five pieces of information:
 #### Output Rendering and Release
 
 Decoded buffers can be rendered to a surface or simply released:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 4106
 status_t MediaCodec::renderOutputBufferAndRelease(size_t index) {
@@ -3474,9 +3370,8 @@ frame pacing for smooth video playback.
 
 ### 16.8.12 The onMessageReceived Handler
 
-The central message dispatcher (line 4610) is the heart of MediaCodec's asynchronous
+The central message dispatcher is the heart of MediaCodec's asynchronous
 architecture. It processes all state transitions and buffer flow:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 4610
 void MediaCodec::onMessageReceived(const sp<AMessage> &msg) {
@@ -3511,7 +3406,6 @@ triggering special recovery logic that attempts to reconnect with the codec serv
 ### 16.8.13 Battery and Power Management
 
 MediaCodec integrates with Android's battery tracking system through `BatteryChecker`:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 4397
 BatteryChecker::BatteryChecker(const sp<AMessage> &msg, int64_t timeoutUs)
@@ -3545,7 +3439,6 @@ it records that the codec is idle. This prevents battery statistics from being i
 by codecs that are configured but not actively processing data.
 
 Additionally, HDR content at high resolutions triggers a CPU boost request:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 4371
 void MediaCodec::requestCpuBoostIfNeeded() {
@@ -3583,7 +3476,6 @@ tone-mapping operation required for HDR-to-SDR conversion is computationally exp
 ### 16.8.14 Vendor Parameter Support
 
 MediaCodec exposes vendor-specific parameters through a discovery and subscription API:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 4349
 status_t MediaCodec::querySupportedVendorParameters(
@@ -3617,7 +3509,6 @@ MediaCodec API.
 
 The internal `handleDequeueOutputBuffer` method reveals the complexity of synchronous
 buffer management:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 4512
 MediaCodec::DequeueOutputResult MediaCodec::handleDequeueOutputBuffer(
@@ -3694,7 +3585,6 @@ The dequeue handler implements several important behaviors:
 
 When a codec needs to flush or release while holding buffered frames, MediaCodec
 creates a temporary `ReleaseSurface` to drain those buffers:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 834
 class MediaCodec::ReleaseSurface {
@@ -3737,7 +3627,6 @@ operations without requiring a real display surface.
 MediaCodec includes a **format shaping** feature that can modify encoder parameters
 to improve visual quality. The `FormatShaper` plugin adjusts QP (Quantization Parameter)
 values and other settings based on device capabilities:
-
 ```
 kCodecOriginalVideoQPIMin  - QP I-frame min before shaping
 kCodecOriginalVideoQPIMax  - QP I-frame max before shaping
@@ -3761,7 +3650,6 @@ shaping is disabled, 0 or more indicates the number of adjusted fields.
 ### 16.8.18 Codec2 Error Handling and Recovery
 
 The Codec2 framework implements layered error handling:
-
 ```mermaid
 graph TD
     subgraph "Error Sources"
@@ -3808,7 +3696,6 @@ provides:
 
 The `SimpleInterface` companion class provides the `IntfImpl` pattern for parameter
 declaration:
-
 ```mermaid
 classDiagram
     class SimpleC2Component {
@@ -3850,7 +3737,6 @@ buffer allocation, and error handling.
 ### 16.8.20 StagefrightRecorder Output Format Selection
 
 StagefrightRecorder selects the appropriate writer based on the output format:
-
 ```mermaid
 graph TD
     OF["Output Format"]
@@ -3892,7 +3778,6 @@ Historically, Android supported `PV_PLAYER` (PacketVideo) and `SONIVOX_PLAYER` (
 but NuPlayer has consolidated all non-test playback into a single implementation.
 
 The factory selection is based on the content type and data source:
-
 ```mermaid
 graph TD
     DS["Data Source Type"]
@@ -3915,7 +3800,6 @@ graph TD
 
 NuPlayerRenderer implements a sophisticated frame scheduling algorithm for smooth
 video playback:
-
 ```mermaid
 sequenceDiagram
     participant Dec as NuPlayerDecoder
@@ -3952,7 +3836,6 @@ versa.
 ### 16.8.23 Camera HAL3 Request Pipeline Detail
 
 The Camera3Device implements a sophisticated request pipeline:
-
 ```mermaid
 graph TD
     subgraph "Request Pipeline"
@@ -3993,7 +3876,6 @@ idle, active, and error states.
 ### 16.8.24 Stream Management and Buffer Allocation
 
 The device3 directory includes several specialized stream types:
-
 ```mermaid
 classDiagram
     class Camera3Stream {
@@ -4046,7 +3928,6 @@ The `Camera3BufferManager` handles buffer allocation strategies:
 ### 16.8.25 Camera Torch (Flashlight) Management
 
 CameraService also manages the device flashlight:
-
 ```cpp
 // frameworks/av/services/camera/libcameraservice/CameraService.cpp, line 341
 void CameraService::broadcastTorchModeStatus(
@@ -4080,7 +3961,6 @@ torch status updates are sent with the correct camera ID mapping for virtual dev
 
 The media extractor security model deserves special attention because media parsing
 is one of the most exploited attack surfaces:
-
 ```mermaid
 graph TD
     subgraph "App Process"
@@ -4131,7 +4011,6 @@ to run extractors in-process, but this should never be done in production.
 ### 16.8.27 Extractor Plugin Loading
 
 The extractor plugin loading mechanism uses Linux dynamic linking:
-
 ```mermaid
 sequenceDiagram
     participant Boot as System Boot
@@ -4180,7 +4059,6 @@ an `ExtractorDef` structure containing:
 ### 16.8.28 The Codec Capability Query Pipeline
 
 Applications query codec capabilities through a multi-layered process:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -4234,7 +4112,6 @@ transfer function requirements:
 | Dolby Vision | PQ or HLG | Dynamic (RPU) | MP4 |
 
 MediaCodec tracks HDR information through multiple metric keys:
-
 ```
 kCodecConfigColorStandard    - BT.709, BT.2020, etc.
 kCodecConfigColorRange       - Limited, Full
@@ -4252,8 +4129,8 @@ are what the application requested during `configure()`. The parsed values are
 what the codec actually found in the bitstream. A mismatch may indicate incorrect
 content labeling.
 
-Behind `android.media.codec.agtm_metadata`, `CCodecConfig` (`CCodecConfig.cpp:1188-1196`)
-and `CCodec` (`CCodec.cpp:2497-2504, 3040-3044`) also track `C2StreamHdrDynamicMetadataInfo`
+Behind `android.media.codec.agtm_metadata`, `CCodecConfig` (`CCodecConfig.cpp`)
+and `CCodec` (`CCodec.cpp`) also track `C2StreamHdrDynamicMetadataInfo`
 per frame on `CCodecBufferChannel` to convey dynamic HDR and AGTM tone-mapping metadata.
 
 ---
@@ -4262,7 +4139,6 @@ per frame on `CCodecBufferChannel` to convey dynamic HDR and AGTM tone-mapping m
 
 The `VideoCapabilities::PerformancePoint` class implements the macroblock-based
 performance model:
-
 ```cpp
 // frameworks/av/media/libmedia/VideoCapabilities.cpp, line 260
 void VideoCapabilities::PerformancePoint::init(
@@ -4298,7 +4174,6 @@ macroblocks per second is within the codec's capability.
 
 The `estimateFrameRatesFor` method uses measured data points to estimate performance
 at untested resolutions:
-
 ```cpp
 // frameworks/av/media/libmedia/VideoCapabilities.cpp, line 186
 std::optional<Range<double>> VideoCapabilities::estimateFrameRatesFor(
@@ -4325,7 +4200,6 @@ count, which is a reasonable approximation for most codec implementations.
 ### 16.8.31 MPEG4Writer Internals: Box/Atom Structure
 
 The MPEG4Writer creates the complex box hierarchy required by ISO 14496-12:
-
 ```mermaid
 graph TD
     FTYP["ftyp (file type)"]
@@ -4368,9 +4242,8 @@ graph TD
     STBL1 --> STSS1
 ```
 
-The `ListTableEntries` template class (line 197) provides efficient storage for the
+The `ListTableEntries` template class provides efficient storage for the
 sample tables:
-
 ```cpp
 // frameworks/av/media/libstagefright/MPEG4Writer.cpp, line 367
 ListTableEntries<uint32_t, 1> *mStszTableEntries;  // sample sizes
@@ -4388,7 +4261,6 @@ sample_description_index), matching the MP4 specification for the `stsc` box.
 
 The `ListTableEntries` implementation uses a chunked linked list to handle potentially
 millions of entries efficiently:
-
 ```cpp
 // frameworks/av/media/libstagefright/MPEG4Writer.cpp, line 278
 void add(const TYPE& value) {
@@ -4424,53 +4296,53 @@ across media parsing, session security, storage queries, and Photo Picker workfl
 ### 16.9.1 Media Module: Architecture, Media3 Extractors, and PCC Blocking
 
 The `com.android.media` Mainline module combines Java classes in `packages/modules/Media/` with native components in `frameworks/av/`.
-`frameworks/av/apex/Android.bp` (`lines 90-99, 108-120, 164-168`) assembles `com.android.media-bootclasspath-fragment` and `com.android.media-systemserverclasspath-fragment`.
-The bootclasspath fragment ships `updatable-media` (wrapping `framework-media.impl` from `packages/modules/Media/apex/framework/Android.bp:120-160`), `libmediaparser-jni`, and `libmediaformatshaper`.
-The system-server fragment ships `service-media-s` (`packages/modules/Media/apex/service/Android.bp:28-61`), while the APEX also bundles native extractor plugins, `mediatranscoding`, and conditionally `mediametrics` (behind `RELEASE_MEDIAMETRICS_MODULE`).
-At runtime, `MediaFrameworkInitializer.registerServiceWrappers()` (`packages/modules/Media/apex/framework/java/android/media/MediaFrameworkInitializer.java:77-90`) registers `MediaTranscodingManager` and `MediaCommunicationManager` with `SystemServiceRegistry`.
+`frameworks/av/apex/Android.bp` assembles `com.android.media-bootclasspath-fragment` and `com.android.media-systemserverclasspath-fragment`.
+The bootclasspath fragment ships `updatable-media` (wrapping `framework-media.impl` from `packages/modules/Media/apex/framework/Android.bp`), `libmediaparser-jni`, and `libmediaformatshaper`.
+The system-server fragment ships `service-media-s` (`packages/modules/Media/apex/service/Android.bp`), while the APEX also bundles native extractor plugins, `mediatranscoding`, and conditionally `mediametrics` (behind `RELEASE_MEDIAMETRICS_MODULE`).
+At runtime, `MediaFrameworkInitializer.registerServiceWrappers()` (`packages/modules/Media/apex/framework/java/android/media/MediaFrameworkInitializer.java`) registers `MediaTranscodingManager` and `MediaCommunicationManager` with `SystemServiceRegistry`.
 
 #### MediaCommunicationService and MediaSession2 IPC
 
 Unlike legacy `MediaSession` traffic that proxies commands through `MediaSessionService`, `MediaSession2` (`packages/modules/Media/apex/framework/java/android/media/MediaSession2.java`) communicates directly with `MediaController2` (`MediaController2.java`).
-A `Session2Token` (`Session2Token.java:56-136`) embeds a `Session2Link` binder stub implementing `IMediaSession2` (`packages/modules/Media/apex/aidl/private/android/media/IMediaSession2.aidl:32-38`).
-`MediaController2` connects directly to `Session2Link` (or binds to `MediaSession2Service`) and exposes a `Controller2Link` (`IMediaController2.aidl:31-38`).
+A `Session2Token` (`Session2Token.java`) embeds a `Session2Link` binder stub implementing `IMediaSession2` (`packages/modules/Media/apex/aidl/private/android/media/IMediaSession2.aidl`).
+`MediaController2` connects directly to `Session2Link` (or binds to `MediaSession2Service`) and exposes a `Controller2Link` (`IMediaController2.aidl`).
 Both `IMediaSession2` and `IMediaController2` are `oneway` interfaces so a slow or malicious peer cannot block the caller.
 
-When an app creates a `MediaSession2`, it calls `MediaCommunicationManager.notifySession2Created()` (`MediaSession2.java:638-642`, `MediaCommunicationManager.java:113-123`).
-`MediaCommunicationService` (`packages/modules/Media/apex/service/java/com/android/server/media/MediaCommunicationService.java:73-103`) publishes `Context.MEDIA_COMMUNICATION_SERVICE` in `system_server` and tracks sessions per full user via `SessionPriorityList` (`SessionPriorityList.java:42-198`).
-`SessionPriorityList` moves a session to index `0` when playback becomes active (`onPlaybackStateChanged()`, `SessionPriorityList.java:136-166`).
-By contrast, legacy `MediaSessionService` (`frameworks/base/services/core/java/com/android/server/media/MediaSessionService.java:122, 237-263, 327-330`) stays in `frameworks/base` and owns legacy sessions and audio-focus tracking.
-`MediaCommunicationService.dispatchMediaKeyEvent()` still delegates media-key routing to `MediaSessionManager` (`MediaCommunicationService.java:423-439`), while `MediaSessionService` observes `MediaSession2` tokens via `MediaCommunicationManager.SessionCallback`.
+When an app creates a `MediaSession2`, it calls `MediaCommunicationManager.notifySession2Created()` (`MediaSession2.java`, `MediaCommunicationManager.java`).
+`MediaCommunicationService` (`packages/modules/Media/apex/service/java/com/android/server/media/MediaCommunicationService.java`) publishes `Context.MEDIA_COMMUNICATION_SERVICE` in `system_server` and tracks sessions per full user via `SessionPriorityList` (`SessionPriorityList.java`).
+`SessionPriorityList` moves a session to index `0` when playback becomes active (`onPlaybackStateChanged()`, `SessionPriorityList.java`).
+By contrast, legacy `MediaSessionService` (`frameworks/base/services/core/java/com/android/server/media/MediaSessionService.java`) stays in `frameworks/base` and owns legacy sessions and audio-focus tracking.
+`MediaCommunicationService.dispatchMediaKeyEvent()` still delegates media-key routing to `MediaSessionManager` (`MediaCommunicationService.java`), while `MediaSessionService` observes `MediaSession2` tokens via `MediaCommunicationManager.SessionCallback`.
 
-In Android 17 QPR2, `notifySession2Created()` (`MediaCommunicationService.java:325-333`) blocks Private Compute Core (PCC) callers on `Build.VERSION_CODES.CINNAMON_BUN` or higher.
+In Android 17 QPR2, `notifySession2Created()` (`MediaCommunicationService.java`) blocks Private Compute Core (PCC) callers on `Build.VERSION_CODES.CINNAMON_BUN` or higher.
 When `Process.isPrivateComputeCoreUid(uid)` is true, it logs an SNET event (`0x534e4554`, `"514738597"`) and throws a `SecurityException`.
 
 #### MediaParser, Media3 Extractors, and JNI
 
-`packages/modules/Media/apex/framework/Android.bp:142` drops the legacy ExoPlayer V2 `MediaParser` implementation and `exoplayer-media_apex` dependency, building `framework-media` against `androidx.media3.media3-extractor`.
-`MediaParser.java` (`lines 1654, 1725, 2054, 2337-2351`) maps 14 container names to `androidx.media3.extractor.*` factories and wraps `androidx.media3.common.DrmInitData` behind the public `MediaParser` API.
-Its static initializer loads `libmediaparser-jni` (`MediaParser.java:969, 2331`), and `nativeSubmitMetrics()` (`packages/modules/Media/apex/framework/jni/android_media_MediaParserJNI.cpp:69-96`) records `mediaparser` telemetry through `libmediametrics`.
+`packages/modules/Media/apex/framework/Android.bp` drops the legacy ExoPlayer V2 `MediaParser` implementation and `exoplayer-media_apex` dependency, building `framework-media` against `androidx.media3.media3-extractor`.
+`MediaParser.java` maps 14 container names to `androidx.media3.extractor.*` factories and wraps `androidx.media3.common.DrmInitData` behind the public `MediaParser` API.
+Its static initializer loads `libmediaparser-jni` (`MediaParser.java`), and `nativeSubmitMetrics()` (`packages/modules/Media/apex/framework/jni/android_media_MediaParserJNI.cpp`) records `mediaparser` telemetry through `libmediametrics`.
 
-In QPR2, `MediaParser.SeekMap` adds track-aware seeking behind `com.android.media.mainline.flags.mediaparser_track_aware_seeking` (`ENABLED`, `READ_ONLY` in `cp4a`; `packages/modules/Media/flags/flags.aconfig:22`).
-`trackHasSeekPoints(int)` (`MediaParser.java:258`) checks whether a wrapped `TrackAwareSeekMap` exposes per-track cue points.
-`getSeekPoints(long, int)` (`MediaParser.java:313`) looks up cue points using `mTrackIds[trackIndex]` and falls back to container-level seeking when a track has none.
+In QPR2, `MediaParser.SeekMap` adds track-aware seeking behind `com.android.media.mainline.flags.mediaparser_track_aware_seeking` (`ENABLED`, `READ_ONLY` in `cp4a`; `packages/modules/Media/flags/flags.aconfig`).
+`trackHasSeekPoints(int)` (`MediaParser.java`) checks whether a wrapped `TrackAwareSeekMap` exposes per-track cue points.
+`getSeekPoints(long, int)` (`MediaParser.java`) looks up cue points using `mTrackIds[trackIndex]` and falls back to container-level seeking when a track has none.
 
 #### Compatible Media Transcoding (MediaTranscodingManager)
 
-`ApplicationMediaCapabilities` (`packages/modules/Media/apex/framework/java/android/media/ApplicationMediaCapabilities.java:85-160`) records an app's support for modern video codecs (HEVC, VP9, AV1) and HDR formats (Dolby Vision, HDR10, HDR10+, HLG).
+`ApplicationMediaCapabilities` (`packages/modules/Media/apex/framework/java/android/media/ApplicationMediaCapabilities.java`) records an app's support for modern video codecs (HEVC, VP9, AV1) and HDR formats (Dolby Vision, HDR10, HDR10+, HLG).
 Apps declare these capabilities in `media_capabilities.xml` or construct runtime instances via `ApplicationMediaCapabilities.Builder` for `ContentResolver.openTypedAssetFileDescriptor()`.
-`MediaTranscodingManager` (`packages/modules/Media/apex/framework/java/android/media/MediaTranscodingManager.java:92-226, 393-411`) discovers the native `media.transcoding` service via `MediaFrameworkInitializer.getMediaServiceManager().getMediaTranscodingServiceRegisterer()`.
-It registers an `ITranscodingClient` over `IMediaTranscodingService` and submits `VideoTranscodingRequest` jobs to `MediaTranscodingService` (`frameworks/av/media/module/service.mediatranscoding/MediaTranscodingService.cpp:48, 132-140`, `MediaTranscodingService.h:48`).
+`MediaTranscodingManager` (`packages/modules/Media/apex/framework/java/android/media/MediaTranscodingManager.java`) discovers the native `media.transcoding` service via `MediaFrameworkInitializer.getMediaServiceManager().getMediaTranscodingServiceRegisterer()`.
+It registers an `ITranscodingClient` over `IMediaTranscodingService` and submits `VideoTranscodingRequest` jobs to `MediaTranscodingService` (`frameworks/av/media/module/service.mediatranscoding/MediaTranscodingService.cpp`, `MediaTranscodingService.h`).
 Inside the `com.android.media` APEX, `TranscodingSessionController` schedules those jobs under UID, resource, and thermal policies (`frameworks/av/media/module/libmediatranscoding/`).
 
 #### Stable MediaMetrics AIDL Interfaces
 
-`packages/modules/Media/mediametrics/media_metrics/Android.bp:17-52` defines `media_metrics_aidl_interface`, a stable AIDL interface (`unstable: false`) with Java and NDK (`min_sdk_version: "31"`) backends.
-`IMediaMetricsManager` (`packages/modules/Media/mediametrics/media_metrics/aidl/android/media/metrics/IMediaMetricsManager.aidl:32-118`) defines session lifecycle and reporting calls, including `getPlaybackSessionId()`, `getTranscodingSessionId()`, `reportPlaybackMetrics()`, `reportBundleMetrics()`, `getFirstPackageName()`, and `checkPermission()`.
-`MediaMetricsManagerService` (`frameworks/base/services/core/java/com/android/server/media/metrics/MediaMetricsManagerService.java:62, 148, 202`) implements `IMediaMetricsManager.Stub` in `system_server` under `Context.MEDIA_METRICS_SERVICE`.
-`MediaMetricsManager` (`frameworks/base/media/java/android/media/metrics/MediaMetricsManager.java:36-48`) wraps that binder interface for Java callers.
-The native `mediametrics` daemon (`frameworks/av/services/mediametrics/MediaMetricsService.cpp:180-194`) calls `IMediaMetricsManager` over the NDK backend to resolve UID package names.
-Flag `com.android.media.metrics.flags.mediametrics_to_module` (`packages/modules/Media/flags/mediametrics.aconfig:4-10`) prepares migrating the remaining `android.media.metrics` classes into the module.
+`packages/modules/Media/mediametrics/media_metrics/Android.bp` defines `media_metrics_aidl_interface`, a stable AIDL interface (`unstable: false`) with Java and NDK (`min_sdk_version: "31"`) backends.
+`IMediaMetricsManager` (`packages/modules/Media/mediametrics/media_metrics/aidl/android/media/metrics/IMediaMetricsManager.aidl`) defines session lifecycle and reporting calls, including `getPlaybackSessionId()`, `getTranscodingSessionId()`, `reportPlaybackMetrics()`, `reportBundleMetrics()`, `getFirstPackageName()`, and `checkPermission()`.
+`MediaMetricsManagerService` (`frameworks/base/services/core/java/com/android/server/media/metrics/MediaMetricsManagerService.java`) implements `IMediaMetricsManager.Stub` in `system_server` under `Context.MEDIA_METRICS_SERVICE`.
+`MediaMetricsManager` (`frameworks/base/media/java/android/media/metrics/MediaMetricsManager.java`) wraps that binder interface for Java callers.
+The native `mediametrics` daemon (`frameworks/av/services/mediametrics/MediaMetricsService.cpp`) calls `IMediaMetricsManager` over the NDK backend to resolve UID package names.
+Flag `com.android.media.metrics.flags.mediametrics_to_module` (`packages/modules/Media/flags/mediametrics.aconfig`) prepares migrating the remaining `android.media.metrics` classes into the module.
 
 ### 16.9.2 MediaProvider Storage APIs and Signature Packaging
 
@@ -4478,48 +4350,48 @@ Flag `com.android.media.metrics.flags.mediametrics_to_module` (`packages/modules
 `Signature` app into its APEX:
 
 - **Deleted files API**: `MediaStore.queryDeletedFiles()`
-  (`packages/providers/MediaProvider/apex/framework/java/android/provider/MediaStore.java:3017-3021`,
-  `DeletedFiles` at `lines 3027-3062`) queries a `deleted_files` SQLite table created by
-  `DatabaseHelper.createDeletedFilesTable()` (`DatabaseHelper.java:2291-2299`) behind
+  (`packages/providers/MediaProvider/apex/framework/java/android/provider/MediaStore.java`,
+  `DeletedFiles`) queries a `deleted_files` SQLite table created by
+  `DatabaseHelper.createDeletedFilesTable()` (`DatabaseHelper.java`) behind
   `com.android.providers.media.flags.enable_deleted_files_api`. Direct inserts to
-  `DELETED_FILES` throw `UnsupportedOperationException` (`MediaProvider.java:6353-6355`).
+  `DELETED_FILES` throw `UnsupportedOperationException` (`MediaProvider.java`).
 
 - **Gainmap detection column**: `MediaStore.Images.ImageColumns.HAS_GAIN_MAP`
-  (`MediaStore.java:3786-3788`, gated by `enable_gainmap_detection`) records whether an
-  image contains an HDR gain map. `ModernMediaScanner.java:1816-1824` populates the column
-  via `GainmapUtils.hasGainmap()` (`GainmapUtils.java:89-112`) for JPEG, PNG, HEIF/HEIC,
+  (`MediaStore.java`, gated by `enable_gainmap_detection`) records whether an
+  image contains an HDR gain map. `ModernMediaScanner.java` populates the column
+  via `GainmapUtils.hasGainmap()` (`GainmapUtils.java`) for JPEG, PNG, HEIF/HEIC,
   and AVIF files, and `GainmapBackfill.java` backfills existing rows.
 
-- **Signature in APEX**: `packages/providers/MediaProvider/apex/Android.bp:26-30` bundles
+- **Signature in APEX**: `packages/providers/MediaProvider/apex/Android.bp` bundles
   the `Signature` app inside `com.android.mediaprovider`, gated by
-  `com.android.signature.flags.enable_signature` (`signature/signature_flags.aconfig:6-12`).
+  `com.android.signature.flags.enable_signature` (`signature/signature_flags.aconfig`).
 
 - **Async thumbnails**: Behind
   `com.android.providers.media.flags.enable_async_thumbnails` (`ENABLED`,
-  `READ_ONLY` in `cp3a`; `packages/providers/MediaProvider/mediaprovider_flags.aconfig:557`),
+  `READ_ONLY` in `cp3a`; `packages/providers/MediaProvider/mediaprovider_flags.aconfig`),
   `MediaProvider.Thumbnailer.ensureThumbnail()`
-  (`packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java:9854`)
-  delegates cache misses to `executeAsyncThumbnail()` (`MediaProvider.java:9918`).
+  (`packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java`)
+  delegates cache misses to `executeAsyncThumbnail()` (`MediaProvider.java`).
   It schedules `backgroundThumbnailWorker()` onto
   `ThumbnailBackgroundThread.getExecutor()`
-  (`ThumbnailBackgroundThread.java:29-65`) and immediately returns the read end
+  (`ThumbnailBackgroundThread.java`) and immediately returns the read end
   of a reliable pipe (`ParcelFileDescriptor.createReliablePipe()`).
 
 - **Multi-box XMP location redaction**: Flag
   `com.android.providers.media.flags.enable_multi_box_xmp_redaction` (`ENABLED`,
   `READ_ONLY` in `cp4a`) expands ISO XMP scanning.
   `XmpDataParser.getRedactionRanges(IsoInterface)`
-  (`packages/providers/MediaProvider/src/com/android/providers/media/util/XmpDataParser.java:176`)
+  (`packages/providers/MediaProvider/src/com/android/providers/media/util/XmpDataParser.java`)
   extracts all XMP boxes via `XmpData.extractXmpDataList()` and collects
   sensitive byte ranges across every box in the ISO file.
 
 - **`PdfRenderer` page-object flags**: Flag
   `android.graphics.pdf.flags.enable_render_page_object_flags` (`ENABLED`,
   `READ_ONLY` in `cp4a`;
-  `packages/providers/MediaProvider/pdf/framework/pdf_viewer_flags.aconfig:87`)
+  `packages/providers/MediaProvider/pdf/framework/pdf_viewer_flags.aconfig`)
   adds selective page-object exclusion.
   `RenderParams.Builder.setRenderPageObjectFlags(int)`
-  (`packages/providers/MediaProvider/pdf/framework/java/android/graphics/pdf/RenderParams.java:281`)
+  (`packages/providers/MediaProvider/pdf/framework/java/android/graphics/pdf/RenderParams.java`)
   accepts a bitmask of `RENDER_PAGE_OBJECT_EXCLUDE_PATH`,
   `RENDER_PAGE_OBJECT_EXCLUDE_IMAGE`, and `RENDER_PAGE_OBJECT_EXCLUDE_TEXT`
   (or `RENDER_PAGE_OBJECT_EXCLUDE_NONE`) to skip objects during rendering.
@@ -4530,28 +4402,28 @@ Photo Picker in `packages/providers/MediaProvider/` introduces four flagged capa
 in Android 17 QPR2:
 
 - **On-device HEIF-to-JPEG transcoding**: Behind `enable_photopicker_heif_image_transcoding`,
-  `PhotoPickerTranscodeHelper.ImageTranscoder` (`PhotoPickerTranscodeHelper.java:501-520`)
+  `PhotoPickerTranscodeHelper.ImageTranscoder` (`PhotoPickerTranscodeHelper.java`)
   transcodes HEIF images synchronously to JPEG at quality `85`. It downscales dimensions past
   `MAX_SAFE_IMAGE_SIDE_PX = 6000` and preserves an allowlist of essential EXIF tags.
 
 - **Image editing**: `EditFeature`
-  (`packages/providers/MediaProvider/photopicker/src/com/android/photopicker/features/edit/EditFeature.kt:46-96`,
+  (`packages/providers/MediaProvider/photopicker/src/com/android/photopicker/features/edit/EditFeature.kt`,
   gated by `photopicker_image_editing`) registers the `EDIT_MEDIA` route. Enabling it
   requires `PreviewFeature.Registration.isEnabled()` as its entry point and excludes
   `ACTION_USER_SELECT_IMAGES_FOR_APP`.
 
 - **Location-metadata consent**: Behind `enable_photopicker_location_metadata` (and
-  `enable_photopicker_location_metadata_get_content` / `_api`), `PickerUriResolver.java:342-361`
+  `enable_photopicker_location_metadata_get_content` / `_api`), `PickerUriResolver.java`
   encodes consent in sharing-aware URI segments such as `picker.location-true` or
   `picker_transcoded.location-false`.
 
 - **Embedded Picker V2.1**: `EmbeddedPhotoPickerFeatureInfo`
-  (`photopicker/framework/java/android/widget/photopicker/EmbeddedPhotoPickerFeatureInfo.java:87-94, 737-741`)
+  (`photopicker/framework/java/android/widget/photopicker/EmbeddedPhotoPickerFeatureInfo.java`)
   adds launch-tab selection (`TAB_IMAGES`, `TAB_ALBUMS`) and `setCollapsedModeScrollingEnabled()`.
   `EmbeddedPhotoPickerUiCustomizationParams`
-  (`photopicker/framework/java/android/widget/photopicker/EmbeddedPhotoPickerUiCustomizationParams.java:42-105`)
+  (`photopicker/framework/java/android/widget/photopicker/EmbeddedPhotoPickerUiCustomizationParams.java`)
   adds grid aspect ratios and selection-bar visibility control. At runtime,
-  `photopicker/src/com/android/photopicker/core/configuration/PhotopickerFlags.kt:69-70` pairs
+  `photopicker/src/com/android/photopicker/core/configuration/PhotopickerFlags.kt` pairs
   `enable_embedded_picker_v2_apis` with `enable_embedded_picker_v2`.
 
 ### 16.9.4 MediaMetrics and MediaSession Updates
@@ -4562,25 +4434,25 @@ listener initialization:
 - **Extended bundle metrics and playback UID**:
   `android.media.metrics.enable_extended_bundle_metrics` (`ENABLED`,
   `READ_ONLY` in `cp4a`;
-  `frameworks/av/media/aconfig/media_reliability.aconfig:7`) exposes
+  `frameworks/av/media/aconfig/media_reliability.aconfig`) exposes
   `reportBundleMetrics(PersistableBundle)` on `PlaybackSession`
-  (`frameworks/base/media/java/android/media/metrics/PlaybackSession.java:83-87`),
+  (`frameworks/base/media/java/android/media/metrics/PlaybackSession.java`),
   `EditingSession`, `RecordingSession`, and `TranscodingSession`. Separately,
   flag `com.android.media.playback.flags.add_uid_to_media_metrics_playback`
   (`ENABLED`, `READ_ONLY` in `cp3a`;
-  `frameworks/base/media/java/android/media/flags/playback.aconfig:5`) adds UID
+  `frameworks/base/media/java/android/media/flags/playback.aconfig`) adds UID
   attribution to playback telemetry. `MediaMetricsManagerService`
-  (`frameworks/base/services/core/java/com/android/server/media/metrics/MediaMetricsManagerService.java:407,503,521,554`)
+  (`frameworks/base/services/core/java/com/android/server/media/metrics/MediaMetricsManagerService.java`)
   appends the caller UID (or `0` below `LOGGING_LEVEL_EVERYTHING`) to playback
   state, error, network, and track-change statsd atoms.
 
 - **Media-key session push on listener registration**: Flag
   `com.android.media.mediasession.flags.push_media_key_event_session_from_service_on_add`
   (`ENABLED`, `READ_ONLY` in `cp4a`;
-  `frameworks/base/media/java/android/media/flags/mediasession.aconfig:38`)
+  `frameworks/base/media/java/android/media/flags/mediasession.aconfig`)
   updates listener registration.
   `MediaSessionService.SessionManagerImpl.addOnMediaKeyEventSessionChangedListenerLocked()`
-  (`frameworks/base/services/core/java/com/android/server/media/MediaSessionService.java:1402`)
+  (`frameworks/base/services/core/java/com/android/server/media/MediaSessionService.java`)
   immediately invokes `pushAddressedPlayerChangedLocked(listener)` so new
   listeners receive the current addressed media-key session right away.
 
@@ -4591,7 +4463,6 @@ listener initialization:
 ### 16.10.1 Inspect Available Codecs
 
 Use `dumpsys` to list all registered codecs on a device:
-
 ```bash
 # List all codecs with their capabilities
 adb shell dumpsys media.player
@@ -4605,7 +4476,6 @@ adb shell dumpsys media.player
 
 The dump output categorizes codecs by media type. For example, under
 `Media type 'video/avc'`, you will see entries like:
-
 ```
   Decoder "c2.android.avc.decoder" supports
     aliases: []
@@ -4624,7 +4494,6 @@ codecs often outrank hardware alternatives.
 ### 16.10.2 Trace a Video Decode Session
 
 Use systrace/perfetto to capture a video decode trace:
-
 ```bash
 # Capture a trace with video tag enabled
 adb shell perfetto \
@@ -4664,7 +4533,6 @@ In the trace, look for:
 ### 16.10.3 Monitor Codec Resource Usage
 
 The ResourceManagerService can be queried for current resource usage:
-
 ```bash
 # Show current codec resource allocation
 adb shell dumpsys media.resource_manager
@@ -4678,7 +4546,6 @@ This shows:
 - Whether any clients are marked for pending removal
 
 ### 16.10.4 Inspect Camera Service State
-
 ```bash
 # Full camera service dump
 adb shell dumpsys media.camera
@@ -4693,7 +4560,6 @@ adb shell dumpsys media.camera
 ```
 
 ### 16.10.5 Examine Media Extractor Plugins
-
 ```bash
 # List loaded extractor plugins
 adb shell dumpsys media.extractor
@@ -4705,7 +4571,6 @@ adb shell dumpsys media.extractor
 ### 16.10.6 Query VideoCapabilities from Code
 
 The following code snippet demonstrates querying video capabilities:
-
 ```java
 // Java API to query codec capabilities
 MediaCodecList codecList = new MediaCodecList(MediaCodecList.ALL_CODECS);
@@ -4743,7 +4608,6 @@ for (MediaCodecInfo info : codecList.getCodecInfos()) {
 ### 16.10.7 Build and Run a Codec2 Test
 
 The Codec2 framework includes a command-line codec tool:
-
 ```bash
 # Build the codec2 command-line tool
 cd frameworks/av/media/codec2/components/cmds
@@ -4754,7 +4618,6 @@ mm
 ```
 
 ### 16.10.8 Examine Codec HAL Services
-
 ```bash
 # List running Codec2 HAL services (AIDL)
 adb shell dumpsys -l | grep c2
@@ -4774,7 +4637,6 @@ in the VINTF manifest. So `adb shell lshal | grep c2` shows a
 
 To observe the resource reclamation mechanism, start multiple video decode sessions
 from different apps and observe the logs:
-
 ```bash
 # Filter for resource manager logs
 adb logcat -s ResourceManagerService MediaCodec
@@ -4787,7 +4649,6 @@ adb logcat -s ResourceManagerService MediaCodec
 ### 16.10.10 Read a MediaCodec Metrics Report
 
 After playing a video, extract the codec metrics:
-
 ```bash
 # Dump MediaMetrics
 adb shell dumpsys media.metrics
@@ -4875,7 +4736,6 @@ a supported container.
 ### 16.10.12 Performance Profiling with Perfetto
 
 For detailed media performance analysis, use Perfetto with the following configuration:
-
 ```protobuf
 # media_trace_config.pbtx
 buffers: {
@@ -4925,7 +4785,6 @@ MediaCodec tracks two types of playback quality issues:
 
 **Freeze**: A period where no new frames are rendered. Freezes appear as visible
 pauses in playback.
-
 ```
 freeze-count        - Total number of freeze events
 freeze-score        - Severity score (duration-weighted)
@@ -4936,7 +4795,6 @@ freeze-duration-ms-max  - Longest freeze
 
 **Judder**: Uneven frame spacing that causes visible stutter even when no frames
 are dropped.
-
 ```
 judder-count        - Total number of judder events
 judder-score        - Severity score
@@ -4952,7 +4810,6 @@ a 60Hz display causes a 3:2 pulldown pattern that produces uneven frame spacing.
 ### 16.10.14 Codec ID Generation and Tracking
 
 Each MediaCodec instance receives a globally unique 64-bit ID:
-
 ```cpp
 // frameworks/av/media/libstagefright/MediaCodec.cpp, line 1567
 static uint64_t GenerateCodecId() {

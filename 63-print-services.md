@@ -16,7 +16,6 @@ printer discovery, and the spooler architecture.
 ## 63.1 Architecture Overview
 
 The printing framework is organized into four major layers:
-
 ```mermaid
 graph TB
     subgraph "Application Layer"
@@ -88,7 +87,6 @@ graph TB
 
 `PrintManager` is the system service accessor for printing capabilities. It
 is annotated as a `@SystemService` and requires `PackageManager.FEATURE_PRINTING`:
-
 ```java
 // frameworks/base/core/java/android/print/PrintManager.java
 @SystemService(Context.PRINT_SERVICE)
@@ -101,7 +99,6 @@ public final class PrintManager {
 
 An application initiates printing by calling `PrintManager.print()` from an
 Activity:
-
 ```java
 // Application code
 PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
@@ -123,7 +120,6 @@ The Android 17 implementation hardens this path. `print()` builds an
 launch from the print request. It now catches `ActivityNotFoundException` when
 the dialog activity cannot be resolved. In that case it returns `null` (the
 documented failure mode) instead of leaking the exception to the caller:
-
 ```java
 // frameworks/base/core/java/android/print/PrintManager.java
 try {
@@ -143,7 +139,6 @@ return null;
 ### 63.2.2 Querying Print Jobs
 
 Applications can query their own print jobs (but not those of other apps):
-
 ```java
 // Get all print jobs for this app
 List<PrintJob> jobs = printManager.getPrintJobs();
@@ -160,7 +155,6 @@ for (PrintJob job : jobs) {
 ### 63.2.3 Print Job State Change Listeners
 
 Apps can register for state change notifications:
-
 ```java
 // frameworks/base/core/java/android/print/PrintManager.java
 private static final int MSG_NOTIFY_PRINT_JOB_STATE_CHANGED = 1;
@@ -170,7 +164,6 @@ The listener mechanism uses a handler-based callback to deliver state changes
 on the main thread.
 
 ### 63.2.4 Service Selection Constants
-
 ```java
 // frameworks/base/core/java/android/print/PrintManager.java
 public static final int ENABLED_SERVICES = 1 << 0;
@@ -190,7 +183,6 @@ provide content for printing. It defines a strict lifecycle contract between
 the application and the print framework.
 
 ### 63.3.1 Lifecycle
-
 ```mermaid
 stateDiagram-v2
     [*] --> onStart: Print initiated
@@ -204,7 +196,6 @@ stateDiagram-v2
 ```
 
 The lifecycle callbacks:
-
 ```java
 // frameworks/base/core/java/android/print/PrintDocumentAdapter.java
 public abstract class PrintDocumentAdapter {
@@ -234,7 +225,6 @@ public abstract class PrintDocumentAdapter {
 ### 63.3.2 The Layout-Write Protocol
 
 The interaction between the system and the adapter follows a callback protocol:
-
 ```mermaid
 sequenceDiagram
     participant System as Print System
@@ -269,7 +259,6 @@ Key rules:
 ### 63.3.3 Cancellation
 
 The `CancellationSignal` parameter allows the system to request cancellation:
-
 ```java
 cancellationSignal.setOnCancelListener(new OnCancelListener() {
     @Override
@@ -285,7 +274,6 @@ layout -- the system cancels the current layout and requests a new one.
 ### 63.3.4 PrintDocumentInfo
 
 After layout, the adapter reports document metadata:
-
 ```java
 PrintDocumentInfo info = new PrintDocumentInfo.Builder("document.pdf")
         .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
@@ -304,7 +292,6 @@ previously rendered pages and skip the `onWrite()` call.
 A print job transitions through seven states, tracked by `PrintJobInfo`:
 
 ### 63.4.1 State Constants
-
 ```java
 // frameworks/base/core/java/android/print/PrintJobInfo.java
 public static final int STATE_CREATED = 1;   // Being created in print UI
@@ -317,7 +304,6 @@ public static final int STATE_CANCELED = 7;  // Canceled (terminal)
 ```
 
 ### 63.4.2 State Machine
-
 ```mermaid
 stateDiagram-v2
     [*] --> CREATED: print called
@@ -364,7 +350,6 @@ the name might suggest.
 ### 63.4.4 PrintJob Wrapper
 
 The `PrintJob` class provides a convenient wrapper for applications:
-
 ```java
 // frameworks/base/core/java/android/print/PrintJob.java
 public final class PrintJob {
@@ -395,7 +380,6 @@ those cannot change.
 ### 63.5.1 Media Size
 
 Media sizes define page dimensions using the standard `MediaSize` class:
-
 ```java
 // frameworks/base/core/java/android/print/PrintAttributes.java
 // Standard sizes include:
@@ -408,7 +392,6 @@ MediaSize.JIS_B5       // 182 x 257mm
 Sizes are stored in mils (thousandths of an inch) internally.
 
 ### 63.5.2 Color and Duplex Modes
-
 ```java
 // Color modes
 public static final int COLOR_MODE_MONOCHROME = 1; // Black & white
@@ -431,7 +414,6 @@ public static final int DUPLEX_MODE_SHORT_EDGE = 4;  // Notepad-style
 
 `PrintedPdfDocument` is a helper class that simplifies creating PDF output
 from Android's Canvas-based graphics API:
-
 ```java
 // frameworks/base/core/java/android/print/pdf/PrintedPdfDocument.java
 public class PrintedPdfDocument extends PdfDocument {
@@ -446,7 +428,6 @@ public class PrintedPdfDocument extends PdfDocument {
 ### 63.6.1 Coordinate System
 
 The class converts between three coordinate systems:
-
 ```mermaid
 flowchart LR
     subgraph "Input"
@@ -470,7 +451,6 @@ For an 8.5 x 11 inch letter page:
 - Height: 11000 mils -> 792 points
 
 ### 63.6.2 Usage Pattern
-
 ```java
 // Typical implementation in a PrintDocumentAdapter
 @Override
@@ -500,7 +480,6 @@ public void onWrite(PageRange[] pages, ParcelFileDescriptor destination,
 ### 63.6.3 Content Rect
 
 The content rectangle accounts for margins, giving the drawable area:
-
 ```java
 // frameworks/base/core/java/android/print/pdf/PrintedPdfDocument.java
 Margins minMargins = attributes.getMinMargins();
@@ -517,7 +496,6 @@ mContentRect = new Rect(marginLeft, marginTop,
 
 `PrintManagerService` wraps the `PrintManagerImpl` Binder service and integrates
 with the `SystemService` lifecycle:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/PrintManagerService.java
 public final class PrintManagerService extends SystemService {
@@ -544,7 +522,6 @@ public final class PrintManagerService extends SystemService {
 
 Each user gets an independent `UserState` instance that manages print services,
 the spooler connection, and printer discovery:
-
 ```mermaid
 graph TB
     subgraph "PrintManagerImpl"
@@ -573,7 +550,6 @@ graph TB
 ```
 
 `UserState` is created on user unlock and destroyed on user stop:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/PrintManagerService.java
 class PrintManagerImpl extends IPrintManager.Stub {
@@ -591,7 +567,6 @@ The `print()` method in `PrintManagerImpl` validates:
 
 Printing is gated by the `UserManager.DISALLOW_PRINTING` user restriction,
 which `DevicePolicyManager` sets when an admin disables printing:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/PrintManagerService.java
 private boolean isPrintingEnabled() {
@@ -622,7 +597,6 @@ resources are released. Then it returns `null` without creating a job.
 
 `UserState` is the core per-user coordinator. It implements three callback
 interfaces:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 final class UserState implements
@@ -632,7 +606,6 @@ final class UserState implements
 ```
 
 ### 63.8.1 Internal State
-
 ```java
 // Active (bound) print services
 private final ArrayMap<ComponentName, RemotePrintService> mActiveServices;
@@ -658,7 +631,6 @@ private final RemotePrintSpooler mSpooler;
 When a user is unlocked, `UserState` discovers print services by querying
 `PackageManager` for services with the action
 `android.printservice.PrintService`:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 private final Intent mQueryIntent =
@@ -674,7 +646,6 @@ into `mDisabledServices`, and `writeDisabledPrintServicesLocked()` persists it.
 input. `upgradePersistentStateIfNeeded()` reads any legacy enabled list and
 converts it into the equivalent disabled set. Then it clears
 `ENABLED_PRINT_SERVICES` to `null` so the upgrade never runs again:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 // Pre N we store the enabled services, in N and later we store the disabled services.
@@ -690,7 +661,6 @@ if (enabledSettingValue != null) {
 ### 63.8.3 Service Lifecycle Management
 
 Active services are managed through `RemotePrintService` proxies:
-
 ```mermaid
 flowchart TB
     UNLOCK["User Unlocked"]
@@ -709,7 +679,6 @@ flowchart TB
 
 When a service crashes, `RemotePrintService` receives the death notification
 and schedules a restart after 500ms:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 private static final int SERVICE_RESTART_DELAY_MILLIS = 500;
@@ -727,7 +696,6 @@ specific printers.
 
 A print service must declare itself in the manifest with specific permissions
 and intent filters:
-
 ```xml
 <service android:name=".MyPrintService"
          android:permission="android.permission.BIND_PRINT_SERVICE">
@@ -742,7 +710,6 @@ and intent filters:
 The `BIND_PRINT_SERVICE` permission ensures only the system can bind to it.
 
 ### 63.9.2 Key Callbacks
-
 ```java
 // frameworks/base/core/java/android/printservice/PrintService.java
 public abstract class PrintService extends Service {
@@ -765,7 +732,6 @@ public abstract class PrintService extends Service {
 ```
 
 ### 63.9.3 Print Job Processing Flow
-
 ```mermaid
 sequenceDiagram
     participant User as User
@@ -800,7 +766,6 @@ sequenceDiagram
 ### 63.9.4 Accessing Print Data
 
 The print service accesses the spooled document through `PrintDocument`:
-
 ```java
 // In the PrintService
 @Override
@@ -828,7 +793,6 @@ Printer discovery is managed through `PrinterDiscoverySession`, which has
 its own lifecycle independent of the print service.
 
 ### 63.10.1 Discovery Lifecycle
-
 ```mermaid
 stateDiagram-v2
     [*] --> Created: onCreatePrinterDiscoverySession
@@ -842,7 +806,6 @@ stateDiagram-v2
 ```
 
 ### 63.10.2 Key Methods
-
 ```java
 // frameworks/base/core/java/android/printservice/PrinterDiscoverySession.java
 public abstract class PrinterDiscoverySession {
@@ -874,7 +837,6 @@ public abstract class PrinterDiscoverySession {
 ### 63.10.3 PrinterInfo and Capabilities
 
 Printers are described using `PrinterInfo`:
-
 ```java
 PrinterInfo printer = new PrinterInfo.Builder(printerId, "My Printer",
         PrinterInfo.STATUS_IDLE)
@@ -884,7 +846,6 @@ PrinterInfo printer = new PrinterInfo.Builder(printerId, "My Printer",
 ```
 
 `PrinterCapabilitiesInfo` describes what a printer can do:
-
 ```mermaid
 graph LR
     subgraph "PrinterCapabilitiesInfo"
@@ -921,7 +882,6 @@ that manages the print queue and hosts the print preview UI.
 ### 63.11.1 RemotePrintSpooler
 
 `RemotePrintSpooler` is the system service's proxy to the spooler process:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/RemotePrintSpooler.java
 final class RemotePrintSpooler {
@@ -937,7 +897,6 @@ final class RemotePrintSpooler {
 Spooler calls that need a return value go through `TimedRemoteCaller`
 instances to enforce timeouts. These calls get or set print job info, state,
 and tags, and they include the custom printer icon operations:
-
 ```java
 // Individual timed callers for each operation
 private final GetPrintJobInfosCaller mGetPrintJobInfosCaller;
@@ -954,7 +913,6 @@ The binding timeout is 10 seconds on production builds, 120 seconds on
 engineering builds (to accommodate debugger attachment).
 
 ### 63.11.3 Spooler Binding Lifecycle
-
 ```mermaid
 sequenceDiagram
     participant US as UserState
@@ -982,7 +940,6 @@ sequenceDiagram
 
 The spooler notifies the system service of state changes through
 `PrintSpoolerCallbacks`:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/RemotePrintSpooler.java
 public static interface PrintSpoolerCallbacks {
@@ -997,7 +954,6 @@ public static interface PrintSpoolerCallbacks {
 ## 63.12 RemotePrintService -- Service Process Proxy
 
 `RemotePrintService` manages the lifecycle of a bound print service:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/RemotePrintService.java
 final class RemotePrintService implements DeathRecipient {
@@ -1012,7 +968,6 @@ final class RemotePrintService implements DeathRecipient {
 
 If the service is not yet bound when a command arrives, it is added to
 `mPendingCommands` and executed after binding completes:
-
 ```mermaid
 flowchart TB
     CMD["Command arrives"]
@@ -1034,7 +989,6 @@ flowchart TB
 ### 63.12.2 Death Handling
 
 When a print service process dies:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/RemotePrintService.java
 // implements DeathRecipient
@@ -1047,7 +1001,6 @@ a restart after 500ms.
 ### 63.12.3 Tracked Printers
 
 The proxy tracks which printers are being actively monitored:
-
 ```java
 @GuardedBy("mLock")
 private List<PrinterId> mTrackedPrinterList;
@@ -1062,7 +1015,6 @@ restart, providing seamless recovery from service crashes.
 
 Here is the end-to-end flow from a user pressing "Print" in an application
 to the document arriving at the printer:
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -1125,7 +1077,6 @@ sequenceDiagram
 ## 63.14 The print() Method Internals
 
 The `UserState.print()` method reveals the internal mechanics of job creation:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 public Bundle print(@NonNull String printJobName, @NonNull IPrintDocumentAdapter adapter,
@@ -1194,7 +1145,6 @@ app ID. This serves two purposes:
 
 - **Tag stripping**: Tags and advanced options are stripped when returning
   jobs to apps -- these are only visible to print services
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 public List<PrintJobInfo> getPrintJobInfos(int appId) {
@@ -1210,7 +1160,6 @@ public List<PrintJobInfo> getPrintJobInfos(int appId) {
 ### 63.14.2 Cancel and Restart Flow
 
 Canceling a print job involves both the spooler and the print service:
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -1232,7 +1181,6 @@ sequenceDiagram
 ```
 
 Restarting a failed job simply transitions it back to `QUEUED`:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 public void restartPrintJob(@NonNull PrintJobId printJobId, int appId) {
@@ -1248,7 +1196,6 @@ public void restartPrintJob(@NonNull PrintJobId printJobId, int appId) {
 
 When the spooler notifies that a job is queued, `UserState` routes it to the
 correct print service based on the printer's `ComponentName`:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 @Override
@@ -1280,7 +1227,6 @@ security enforcement:
 ### 63.15.1 User Resolution
 
 Every API call resolves the calling user and validates permissions:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/PrintManagerService.java
 final int resolvedUserId = resolveCallingUserEnforcingPermissions(userId);
@@ -1301,7 +1247,6 @@ synchronized (mLock) {
 
 Custom printer icons from print services undergo user boundary validation
 to prevent cross-user information leakage:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/PrintManagerService.java
 private Icon validateIconUserBoundary(Icon icon, int resolvedCallingId) {
@@ -1322,7 +1267,6 @@ private Icon validateIconUserBoundary(Icon icon, int resolvedCallingId) {
 ### 63.15.3 Print Services Query
 
 The `READ_PRINT_SERVICES` permission is required to enumerate print services:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/PrintManagerService.java
 public List<PrintServiceInfo> getPrintServices(int selectionFlags, int userId) {
@@ -1339,7 +1283,6 @@ public List<PrintServiceInfo> getPrintServices(int selectionFlags, int userId) {
 Android provides a recommendation system for suggesting print services that
 the user might want to install. `RemotePrintServiceRecommendationService`
 handles the connection to recommendation services:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/
 // RemotePrintServiceRecommendationService.java
@@ -1351,29 +1294,29 @@ can communicate with a discovered printer.
 The default recommendation host lives in
 `frameworks/base/packages/PrintRecommendationService/`.
 `RemotePrintServiceRecommendationService` binds `RecommendationServiceImpl`
-(`src/com/android/printservice/recommendation/RecommendationServiceImpl.java:43-165`)
+(`src/com/android/printservice/recommendation/RecommendationServiceImpl.java`)
 via the `android.printservice.recommendation.RecommendationService` action and
-`BIND_PRINT_RECOMMENDATION_SERVICE` (`AndroidManifest.xml:33-41`). On
+`BIND_PRINT_RECOMMENDATION_SERVICE` (`AndroidManifest.xml`). On
 `onConnected()`, `RecommendationServiceImpl` acquires a `WifiManager.MulticastLock`
-and starts `RemotePrintServicePlugin` wrappers (`RemotePrintServicePlugin.java:33-119`).
+and starts `RemotePrintServicePlugin` wrappers (`RemotePrintServicePlugin.java`).
 These wrappers run XML-driven `MDNSFilterPlugin` rules
-(`res/xml/vendorconfigs.xml:19-69`) alongside vendor plugins for HP, Mopria,
+(`res/xml/vendorconfigs.xml`) alongside vendor plugins for HP, Mopria,
 Samsung, and Xerox.
 
 Each plugin runs `MDNSFilteredDiscovery`
-(`util/MDNSFilteredDiscovery.java:38-120`) over `NsdManager` (`Context.NSD_SERVICE`)
-and `NsdResolveQueue` (`util/NsdResolveQueue.java:31-89`) to match `_ipp._tcp` and
+(`util/MDNSFilteredDiscovery.java`) over `NsdManager` (`Context.NSD_SERVICE`)
+and `NsdResolveQueue` (`util/NsdResolveQueue.java`) to match `_ipp._tcp` and
 vendor mDNS advertisements. When discovered printers change,
-`RecommendationServiceImpl.onChanged()` (`RecommendationServiceImpl.java:144-164`)
+`RecommendationServiceImpl.onChanged()` (`RecommendationServiceImpl.java`)
 pushes `RecommendationInfo` lists through `IRecommendationServiceCallbacks` to
 `UserState.onPrintServiceRecommendationsUpdated()`
-(`frameworks/base/services/print/java/com/android/server/print/UserState.java:824-828`).
+(`frameworks/base/services/print/java/com/android/server/print/UserState.java`).
 `PrintSpooler`'s `AddPrinterActivity` loads these via
 `PrintServiceRecommendationsLoader`
-(`frameworks/base/packages/PrintSpooler/src/com/android/printspooler/ui/AddPrinterActivity.java:240-262,761-830`),
+(`frameworks/base/packages/PrintSpooler/src/com/android/printspooler/ui/AddPrinterActivity.java`),
 filtering out already-installed packages. It surfaces vendor plugins alongside
 Print Settings' service management
-(`packages/apps/Settings/src/com/android/settings/print/PrintSettingsFragment.java:284-317`).
+(`packages/apps/Settings/src/com/android/settings/print/PrintSettingsFragment.java`).
 
 ---
 
@@ -1401,7 +1344,6 @@ communication:
 ### 63.17.1 Listener Interfaces
 
 The `PrintManager` client API exposes three listener interfaces:
-
 ```java
 // frameworks/base/core/java/android/print/PrintManager.java
 
@@ -1425,7 +1367,6 @@ public interface PrintServiceRecommendationsChangeListener {
 
 State change listeners are wrapped in Binder-compatible wrappers and delivered
 through the main looper handler:
-
 ```java
 // frameworks/base/core/java/android/print/PrintManager.java
 mHandler = new Handler(context.getMainLooper(), null, false) {
@@ -1452,7 +1393,6 @@ mHandler = new Handler(context.getMainLooper(), null, false) {
 
 The `PrintManager` uses several hidden extras for communication with the
 print dialog activity:
-
 ```java
 // frameworks/base/core/java/android/print/PrintManager.java
 public static final String ACTION_PRINT_DIALOG = "android.print.PRINT_DIALOG";
@@ -1474,7 +1414,6 @@ a `PrintManager` instance that can access all print jobs regardless of app ID.
 
 For the common case of printing an existing file, Android provides
 `PrintFileDocumentAdapter`:
-
 ```java
 // frameworks/base/core/java/android/print/PrintFileDocumentAdapter.java
 ```
@@ -1523,7 +1462,6 @@ The print framework enforces several security boundaries:
 
 Applications can only see their own print jobs. The `PrintJobForAppCache`
 in `UserState` maintains per-app caches:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 private final PrintJobForAppCache mPrintJobForAppCache = new PrintJobForAppCache();
@@ -1536,7 +1474,6 @@ Enterprise management disables printing by setting the
 that restriction for the calling user. When it is set, `print()` and
 `restartPrintJob()` refuse to proceed. Also, `print()` surfaces the admin's
 reason string via `DevicePolicyManagerInternal`:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/PrintManagerService.java
 if (!isPrintingEnabled()) {
@@ -1560,7 +1497,6 @@ if (!isPrintingEnabled()) {
 The `PrintShellCommand` class implements two `cmd print` subcommands, both of
 which control whether the system may bind to print services published by instant
 apps:
-
 ```bash
 # Read the instant-app binding policy for a user (default: USER_SYSTEM)
 $ adb shell cmd print get-bind-instant-service-allowed [--user <USER_ID>]
@@ -1572,7 +1508,6 @@ $ adb shell cmd print set-bind-instant-service-allowed [--user <USER_ID>] true|f
 The richest view of live print state comes from `dumpsys`, which prints every
 `UserState`'s installed services, active services, spooler binding, and cached
 print jobs:
-
 ```bash
 # Dump print manager state (text)
 $ adb shell dumpsys print
@@ -1594,7 +1529,6 @@ verbose output is gated on compile-time constants instead. `PrintManager`,
 `RemotePrintSpooler`, `RemotePrintService`, and `UserState` each declare a
 `DEBUG` flag that ships as `false`. `PrintManagerService` has no debug gate
 at all:
-
 ```java
 // frameworks/base/core/java/android/print/PrintManager.java
 private static final boolean DEBUG = false;
@@ -1609,7 +1543,6 @@ warnings).
 ### 63.21.3 Proto Dump
 
 The print framework supports protobuf-based dumps for structured analysis:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/UserState.java
 // Uses PrintUserStateProto, CachedPrintJobProto, InstalledPrintServiceProto,
@@ -1654,7 +1587,6 @@ enabled, while `enable_setup_activity` remains declared in
 `PrinterInfo` carries a nullable `mSetupIntent` (`PendingIntent`) alongside the
 existing `mInfoIntent`. A print service attaches it from
 `PrinterInfo.Builder.setSetupIntent()`:
-
 ```java
 // frameworks/base/core/java/android/print/PrinterInfo.java
 public @NonNull Builder setSetupIntent(@NonNull PendingIntent setupIntent) {
@@ -1674,7 +1606,6 @@ print UI is meant to launch the setup screen. A third-party app that gets a
 The print dialog (`PrintActivity` in the spooler) treats a printer with a setup
 intent as not-yet-printable. `needsSetup()` returns true whenever the selected
 printer carries a non-null setup intent:
-
 ```java
 // frameworks/base/packages/PrintSpooler/src/com/android/printspooler/ui/PrintActivity.java
 private static boolean needsSetup(PrinterInfo printer) {
@@ -1687,7 +1618,6 @@ setup is required, it launches the service's setup `PendingIntent` for a result
 (rather than confirming the print job). This lets the activity launch from the spooler
 via `MODE_BACKGROUND_ACTIVITY_START_ALLOWED`. Only when setup is not
 required (or has completed) does the spooler fall through to `confirmPrint()`:
-
 ```mermaid
 flowchart TB
     PRESS["User presses Print"]
@@ -1731,7 +1661,6 @@ unconditionally.
 
 The atoms live in a dedicated extension file and are emitted by the
 `printspooler` and `builtinprintservice` modules:
-
 ```text
 # frameworks/proto_logging/stats/atoms/printing/printing_extension_atoms.proto
 FrameworkPrintJob              (1071) - final job state + attributes
@@ -1758,8 +1687,7 @@ more `Bips*` atoms (1075-1078) come from the built-in print service
 `PrintSpoolerService.logPrintJobFinalState()` emits a `FrameworkPrintJob` when a
 job reaches a final spooler state. In Android 17 QPR2, it also accepts an
 `isAbandoned` flag so dismissing the print preview (`STATE_CREATED` to
-`STATE_CANCELED`) logs `ABANDONED` (`StatsAsyncLogger.kt:276, 844-847`):
-
+`STATE_CANCELED`) logs `ABANDONED` (`StatsAsyncLogger.kt`):
 ```java
 // frameworks/base/packages/PrintSpooler/src/com/android/printspooler/model/PrintSpoolerService.java
 private void logPrintJobFinalState(PrinterId printerId, PrintJobInfo printJob,
@@ -1777,7 +1705,7 @@ from `PrinterDiscoverySession.java`. The two UI-launch atoms are logged from
 
 In Android 17 QPR2, `com.android.printspooler.flags.enable_additional_printing_telemetry`
 (enabled in `cp3a` and `cp4a`) populates `calling_package_uid` on
-`FrameworkMainPrintUiLaunched` (`PrintActivity.java:2348-2359`). Small accessors
+`FrameworkMainPrintUiLaunched` (`PrintActivity.java`). Small accessors
 on `PrintAttributes` and `PrintDocumentInfo` supply the media-size and
 document-type fields read by the logger.
 
@@ -1790,7 +1718,6 @@ Android 17 turns the preinstall into an explicit `install-in-user-type`
 allowlist. The spooler ships only for the listed user types (full users plus the
 clone, managed, and private profiles). It does not ship unconditionally for
 every user.
-
 ```xml
 <!-- build/make/target/product/sysconfig/preinstalled-packages-platform-handheld-system.xml -->
 <install-in-user-type package="com.android.printspooler">
@@ -1806,7 +1733,6 @@ must tolerate that. The `dumpsys print` path is the visible example. A stale
 implementation called into `RemotePrintSpooler.dump()` for every user state.
 That call failed when the spooler package was not installed. Android 17 adds an
 install check that short-circuits the dump:
-
 ```java
 // frameworks/base/services/print/java/com/android/server/print/RemotePrintSpooler.java
 public void dump(@NonNull DualDumpOutputStream dumpStream) {
@@ -1847,24 +1773,24 @@ of these paths are still staged behind release flags.
 ### 63.26.1 Idle Spooler Auto-Unbind and Boot-Cleanup Skip
 
 Two `android.print.flags` bugfix flags reduce unnecessary `PrintSpooler`
-process bindings (`frameworks/base/core/java/android/print/flags/flags.aconfig:12-30`).
+process bindings (`frameworks/base/core/java/android/print/flags/flags.aconfig`).
 Both flags are enabled in `trunk_staging`, but neither is enabled in `cp4a`:
 
 - **Boot cleanup skip (`skip_unneeded_print_cleanup`)**: `PrintUserStateStore`
-  (`frameworks/base/services/print/java/com/android/server/print/PrintUserStateStore.java:42-161`)
+  (`frameworks/base/services/print/java/com/android/server/print/PrintUserStateStore.java`)
   persists a boolean flag in `print/print_user_state.xml` under the user's
   `system_ce` directory. When `hasPrintJobsToPrune()` is false,
   `UserState.removeObsoletePrintJobs()` and
   `failScheduledPrintJobsForServiceInternal()` return early without binding the
-  spooler (`UserState.java:256-258, 1212-1214`). `UserState` tracks active jobs
+  spooler (`UserState.java`). `UserState` tracks active jobs
   in `mActivePrintJobs`, treating `STATE_COMPLETED` and `STATE_CANCELED` as
-  terminal while retaining `STATE_FAILED` for user restarts (`UserState.java:285-300`).
+  terminal while retaining `STATE_FAILED` for user restarts (`UserState.java`).
 - **Idle auto-unbind (`enable_print_spooler_auto_unbind`)**: After each IPC
   operation completes, `RemotePrintSpooler.onOperationEndLocked()` checks
   `mActiveOperationCount == 0` and schedules `mUnbindRunnable` after
-  `UNBIND_SPOOLER_DELAY_TIMEOUT` (15,000 ms, `RemotePrintSpooler.java:87, 221-232`).
+  `UNBIND_SPOOLER_DELAY_TIMEOUT` (15,000 ms, `RemotePrintSpooler.java`).
   If no operations or active print jobs remain (`!mHasActivePrintJobs`), the
-  proxy calls `unbindLocked()` so the spooler process can exit (`RemotePrintSpooler.java:107-127`).
+  proxy calls `unbindLocked()` so the spooler process can exit (`RemotePrintSpooler.java`).
 
 ### 63.26.2 Live Update Notifications and Job Failure Importance
 
@@ -1874,23 +1800,23 @@ modernizes print notifications in Android 17 QPR2:
 - **Live Update progress (`com.android.printspooler.flags.enable_live_update_notifications`)**:
   Enabled in `cp4a`, this flag switches active print notifications from
   legacy progress bars to `Notification.ProgressStyle`
-  (`NotificationController.java:324-330`). It also shows custom printer large
+  (`NotificationController.java`). It also shows custom printer large
   icons and posts dismissible notifications when jobs complete
-  (`NotificationController.java:132-160`). For canceled jobs,
+  (`NotificationController.java`). For canceled jobs,
   `PrintSpoolerService` notifies only when `oldState` is not `STATE_CREATED` or
-  `STATE_FAILED`, after queuing or starting (`PrintSpoolerService.java:629-639`,
-  `NotificationController.java:167-195`).
+  `STATE_FAILED`, after queuing or starting (`PrintSpoolerService.java`,
+  `NotificationController.java`).
 - **Failure importance (`com.android.printspooler.flags.raise_notification_importance`)**:
   Enabled in `cp3a` and `cp4a`, this flag elevates failure notifications and
   removes `setOngoing(true)` on failed jobs so users can dismiss them
-  (`NotificationController.java:94, 313-315, 525-541`). When
+  (`NotificationController.java`). When
   `enable_print_spooler_auto_unbind` is active, dismissing a failed notification
-  triggers `createCancelIntent()` to clear the failed job (`NotificationController.java:309-311`).
+  triggers `createCancelIntent()` to clear the failed job (`NotificationController.java`).
 
 ### 63.26.3 Landscape PDF Scaling and Compose Preview Scaffolding
 
 `PdfManipulationService.applyPrintAttributes()`
-(`frameworks/base/packages/PrintSpooler/src/com/android/printspooler/renderer/PdfManipulationService.java:317-366`)
+(`frameworks/base/packages/PrintSpooler/src/com/android/printspooler/renderer/PdfManipulationService.java`)
 adds a fix behind `com.android.printspooler.flags.fix_printing_to_pdf`
 (`trunk_staging` only). It updates both media box and crop box to the target
 points and computes uniform scaling. Then it aligns content to the top edge
@@ -1899,10 +1825,10 @@ points and computes uniform scaling. Then it aligns content to the top edge
 Android 17 QPR2 also scaffolds a Jetpack Compose replacement for
 `PrintActivity`: `PrintPreviewActivity.kt` and `PrintPreviewViewModel.kt`
 (`frameworks/base/packages/PrintSpooler/src/com/android/printspooler/ui/`).
-In `AndroidManifest.xml:74, 90`, `PrintPreviewActivity` is gated off by
+In `AndroidManifest.xml`, `PrintPreviewActivity` is gated off by
 default behind `com.android.printspooler.flags.new_print_preview`. A separate
 `RELEASE_INTEGRATED_PRINTSERVICE_ENABLED` build flag
-(`build/release/flag_declarations/RELEASE_INTEGRATED_PRINTSERVICE_ENABLED.textproto:1-7`)
+(`build/release/flag_declarations/RELEASE_INTEGRATED_PRINTSERVICE_ENABLED.textproto`)
 also defaults to `false`.
 
 ---
@@ -1916,11 +1842,10 @@ in Android 17 QPR2.
 ### 63.27.1 Network Security Configuration Migration
 
 To align with Android 17's deprecation of `android:usesCleartextTraffic`,
-`packages/services/BuiltInPrintService/AndroidManifest.xml:43` replaces
+`packages/services/BuiltInPrintService/AndroidManifest.xml` replaces
 `android:usesCleartextTraffic="true"` with
 `android:networkSecurityConfig="@xml/network_security_config"`. The referenced
 file permits cleartext traffic for local network IPP printers:
-
 ```xml
 <!-- packages/services/BuiltInPrintService/res/xml/network_security_config.xml -->
 <network-security-config>
@@ -1931,31 +1856,31 @@ file permits cleartext traffic for local network IPP printers:
 ### 63.27.2 Photo Media-Type Selection via `media-col-ready`
 
 Behind `com.android.bips.flags.use_media_col_ready`
-(`packages/services/BuiltInPrintService/flags/flags.aconfig:4-9`, enabled as
+(`packages/services/BuiltInPrintService/flags/flags.aconfig`, enabled as
 `READ_ONLY` in `cp4a`), `BuiltInPrintService` inspects loaded printer trays
 before printing photos:
 
-1. **Native IPP parsing**: `ippstatus_capabilities.c:72` requests
+1. **Native IPP parsing**: `ippstatus_capabilities.c` requests
    `media-col-ready`, and `parse_getMediaSupported()`
-   (`jni/ipphelper/ipphelper.c:1037-1149`) extracts `(mediaSize, mediaType)`
+   (`jni/ipphelper/ipphelper.c`) extracts `(mediaSize, mediaType)`
    pairs across sheet and roll sources into `printer_capabilities_t`.
 2. **JNI marshaling**: `_convertPrinterCaps_to_Java()`
-   (`jni/lib/wprintJNI.c:1006-1036`) populates
+   (`jni/lib/wprintJNI.c`) populates
    `LocalPrinterCapabilities.mMediaColReadySizeTypePairs`
-   (`MediaColReadySizeTypePair[]`, `LocalPrinterCapabilities.java:57`).
+   (`MediaColReadySizeTypePair[]`, `LocalPrinterCapabilities.java`).
 3. **Photo selection**: `StartJobTask.getMediaTypeNew()`
-   (`StartJobTask.java:368-392`) first checks `supportedMediaTypes` for
+   (`StartJobTask.java`) first checks `supportedMediaTypes` for
    `MEDIA_TYPE_AUTO` and returns `"auto"` when supported. Otherwise, when
    `mDocInfo.getContentType()` is `PrintDocumentInfo.CONTENT_TYPE_PHOTO`
-   (`StartJobTask.java:351-358`), it calls
+   (`StartJobTask.java`), it calls
    `MediaTypeUtil.getMediaTypeForPhoto()`
-   (`src/com/android/bips/util/MediaTypeUtil.kt:164-181`). That helper filters
+   (`src/com/android/bips/util/MediaTypeUtil.kt`). That helper filters
    loaded pairs by `mediaSize` and delegates multi-type choices to
-   `getPreferredMediaType()` (`MediaTypeUtil.kt:150-162`).
+   `getPreferredMediaType()` (`MediaTypeUtil.kt`).
    `getPreferredMediaType()` checks `preferredPhotoOrder` first, then falls
    back through cardstock, stationery, labels, envelope, and transparency lists.
    If no pair matches, `getMediaTypeNew()` falls back to `getMediaTypeOld()`
-   (`StartJobTask.java:395-412`).
+   (`StartJobTask.java`).
 
 ### 63.27.3 Graduated Flags
 
@@ -1973,27 +1898,27 @@ Android 17 QPR2 introduces the `@SystemApi` surface for checking print jobs
 against Data Leak Prevention (DLP) policies, though enforcement remains
 scaffolded and off by default. Everything sits behind
 `android.app.dataleakprevention.flags.enable_data_leak_prevention`
-(`frameworks/base/core/java/android/app/dataleakprevention/flags.aconfig:4-10`),
+(`frameworks/base/core/java/android/app/dataleakprevention/flags.aconfig`),
 which is absent from `cp4a` and `trunk_staging` and defaults to disabled.
 
 The API and system-server plumbing span four components:
 
 - **`TransferAction.ACTION_TYPE_PRINT`**: Defined with value `3`
-  (`frameworks/base/core/java/android/app/admin/dataleakprevention/TransferAction.java:72`).
+  (`frameworks/base/core/java/android/app/admin/dataleakprevention/TransferAction.java`).
   Its documentation specifies that DLP printing rules match a `SourceMatcher`
   and `EnforcementAction`, while `DestinationMatcher` rules are ignored.
 - **`DataLeakPreventionManager.checkPrintingAction()`**: A `@SystemApi`,
   `@UserHandleAware` method requiring `Manifest.permission.CHECK_DATA_LEAK_PREVENTION`
-  (`DataLeakPreventionManager.java:196-206`). It forwards `PrintJobInfo` and
+  (`DataLeakPreventionManager.java`). It forwards `PrintJobInfo` and
   the context user ID over `IDataLeakPreventionManager.checkPrintingAction()`
-  (`IDataLeakPreventionManager.aidl:40-41`).
+  (`IDataLeakPreventionManager.aidl`).
 - **`DataLeakPreventionService.checkPrintingAction()`**: Enforces
-  `CHECK_DATA_LEAK_PREVENTION` (`DataLeakPreventionService.java:255-260`) and
+  `CHECK_DATA_LEAK_PREVENTION` (`DataLeakPreventionService.java`) and
   delegates to `DataLeakPreventionManagerInternal.checkPrintingAction()`
-  (`DataLeakPreventionManagerInternal.java:270-271`).
+  (`DataLeakPreventionManagerInternal.java`).
 - **Scaffolded stub status**: In Android 17 QPR2,
   `DataLeakPreventionManagerInternalImpl.checkPrintingAction()`
-  (`DataLeakPreventionService.java:715-719`) returns
+  (`DataLeakPreventionService.java`) returns
   `new DataLeakPreventionVerdictAllow()` unconditionally (`TODO` stub). Neither
   `PrintManagerService` nor `PrintSpooler` calls it yet. Enterprise print
   blocking in production still relies on `UserManager.DISALLOW_PRINTING`
@@ -2008,7 +1933,6 @@ in action.
 
 1. **Inspect live print state.** Open any app with print support (Chrome, Files,
    Photos), start a print, then dump the framework state:
-
    ```bash
    adb shell dumpsys print
    adb shell dumpsys print --proto > print_state.pb
@@ -2020,7 +1944,6 @@ in action.
 
 2. **Watch the disabled-services model.** List the print services, then toggle
    one in Settings and re-read the secure setting that persists the choice:
-
    ```bash
    adb shell settings get secure disabled_print_services
    ```
@@ -2034,7 +1957,6 @@ in action.
    `setprop log.tag.*` does not help. Instead, poll `dumpsys print` while the
    job progresses. Watch the state field of the cached job change. Also watch
    messages that reach logcat unconditionally:
-
    ```bash
    adb shell dumpsys print | grep -A3 "print jobs"
    adb logcat | grep -i print
@@ -2045,7 +1967,6 @@ in action.
 
 4. **Inspect Android 17 QPR2 print flags.** Check which printing aconfig flags
    are enabled on the running build:
-
    ```bash
    adb shell aflags list | grep printing
    ```

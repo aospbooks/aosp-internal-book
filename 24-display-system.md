@@ -31,7 +31,6 @@ display-specific domain.
 
 Android's display subsystem has three distinct layers. Each layer runs
 in a different process and address space:
-
 ```mermaid
 graph TB
     subgraph "Application Process"
@@ -105,7 +104,6 @@ DMS uses the `DisplayThread` (a shared `HandlerThread` running at
 `THREAD_PRIORITY_DISPLAY + 1`) for its main handler. A single `SyncRoot` lock
 protects all internal state. All display adapters and logical display objects
 use the same lock:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 private final SyncRoot mSyncRoot = new SyncRoot();
@@ -120,7 +118,6 @@ out-calls are dispatched asynchronously through the handler.
 ### 24.1.3 Display Adapter Architecture
 
 DMS discovers displays through a set of `DisplayAdapter` implementations:
-
 ```mermaid
 classDiagram
     class DisplayAdapter {
@@ -190,7 +187,6 @@ The separation between `LogicalDisplay` and `DisplayDevice` is fundamental.
 A `LogicalDisplay` represents a display as seen by the rest of the system
 (window manager, applications). A `DisplayDevice` represents the underlying
 physical or virtual hardware.
-
 ```mermaid
 classDiagram
     class LogicalDisplay {
@@ -248,7 +244,6 @@ during fold/unfold transitions. `LogicalDisplayMapper` manages this swapping.
 
 When a display is first connected, the configuration flows through multiple
 components:
-
 ```mermaid
 sequenceDiagram
     participant HW as Hardware / SurfaceFlinger
@@ -270,7 +265,6 @@ sequenceDiagram
 ```
 
 DMS maintains two critical data structures for event delivery:
-
 ```java
 // All callback records indexed by calling process id
 private final SparseArray<CallbackRecord> mCallbacks = new SparseArray<>();
@@ -290,7 +284,6 @@ Virtual displays may create their own groups using
 `VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP`. They may also be part of the device
 display group using `VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP`. The
 `DisplayGroupAllocator` assigns group IDs:
-
 ```java
 // LogicalDisplayMapper events related to groups
 public static final int DISPLAY_GROUP_EVENT_ADDED = 1;
@@ -324,7 +317,6 @@ The `DisplayBlanker` interface provides the bridge between
 `DisplayPowerController` and SurfaceFlinger for display power state
 changes. DMS implements an anonymous `DisplayBlanker` that coordinates
 state changes across multiple displays:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 private final DisplayBlanker mDisplayBlanker = new DisplayBlanker() {
@@ -363,7 +355,6 @@ hints, proximity, and skin temperature. It is built on a *vote* abstraction. Eve
 `Vote` at a fixed priority in `VotesStorage`. Then `VoteSummary` collapses the
 votes for a display into a single resolved set of size and refresh-rate
 constraints.
-
 ```mermaid
 graph TD
     subgraph "Vote Sources"
@@ -426,7 +417,7 @@ DMS uses a handler-based message protocol for asynchronous operations:
 
 The `MSG_DELIVER_DISPLAY_SNAPSHOT` message (added so a freshly registered
 listener receives the complete current display set in one batch) is defined at
-`frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java:348`.
+`frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java`.
 
 The `MSG_REQUEST_TRAVERSAL` message is particularly important. When
 display configuration changes, DMS must schedule a traversal in
@@ -443,7 +434,6 @@ Below `DisplayContent` (the `WindowContainer` that represents a full logical
 display), Android arranges windows into a tree of `DisplayArea` containers.
 Each `DisplayArea` groups windows that share a common feature or Z-order
 region. The class hierarchy is:
-
 ```mermaid
 classDiagram
     class WindowContainer~T~ {
@@ -490,7 +480,6 @@ classDiagram
 
 The Javadoc for `DisplayArea` explains the three flavors that enforce
 Z-order correctness:
-
 ```
 DisplayAreas come in three flavors:
 - BELOW_TASKS: Can only contain BELOW_TASK DisplayAreas and WindowTokens
@@ -531,7 +520,6 @@ of `Feature` definitions and building the necessary intermediate
 
 The default hierarchy, built by `DisplayAreaPolicy.DefaultProvider` (in
 `DisplayAreaPolicy.java`), looks like this:
-
 ```mermaid
 graph TD
     DC["DisplayContent<br/>(RootDisplayArea, FEATURE_ROOT)"]
@@ -569,7 +557,6 @@ The builder supports multiple root hierarchies through
 `DisplayAreaGroup`, which is critical for automotive and foldable devices.
 The code example in `DisplayAreaPolicyBuilder` shows how to create
 separate roots for front and rear displays:
-
 ```java
 // Example from DisplayAreaPolicyBuilder Javadoc:
 RootDisplayArea firstRoot = new RootDisplayArea(wmService, "FirstRoot",
@@ -608,7 +595,6 @@ constraints on the hierarchy:
    layer (`FEATURE_TOP_LEVEL_ZOOM` or `FEATURE_WINDOWING_LAYER`)
    at the top level. If absent, the builder automatically inserts a
    `FEATURE_WINDOWING_LAYER`.
-
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/DisplayAreaPolicyBuilder.java
 if (!mRootHierarchyBuilder.hasValidWindowingLayer()) {
@@ -623,7 +609,6 @@ if (!mRootHierarchyBuilder.hasValidWindowingLayer()) {
 
 Each `Feature` targets a set of window types using a builder pattern
 that supports ranges and exceptions:
-
 ```java
 // Example: WindowedMagnification targets everything below
 // the accessibility magnification overlay
@@ -650,7 +635,6 @@ The `Feature.Builder` methods:
 
 The `HierarchyBuilder.build()` method implements the core algorithm for
 generating the DisplayArea tree:
-
 ```mermaid
 flowchart TD
     A["Collect all Features"] --> B["Sort by Z-order precedence"]
@@ -682,7 +666,6 @@ The algorithm ensures that:
 
 When multiple roots exist (e.g., automotive front/rear displays), the
 `DefaultSelectRootForWindowFunction` routes window tokens:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/DisplayAreaPolicyBuilder.java
 public RootDisplayArea apply(@NonNull Integer windowType, @Nullable Bundle options) {
@@ -733,7 +716,6 @@ The `DisplayAreaOrganizerController` manages the registration and dispatches
 `mSetIgnoreOrientationRequest` flag. When set, the DisplayArea ignores
 fixed-orientation requests from apps below it, showing them in letterbox
 instead of rotating the entire display:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/DisplayArea.java
 boolean setIgnoreOrientationRequest(boolean ignoreOrientationRequest) {
@@ -761,7 +743,6 @@ VSYNC (Vertical Synchronization) is the heartbeat of the display system.
 Every frame displayed on screen begins with a VSYNC signal from the
 display hardware. Android's VSYNC pipeline transforms raw hardware interrupts
 into precisely timed callbacks at multiple points in the rendering chain.
-
 ```mermaid
 graph LR
     subgraph "Hardware"
@@ -797,7 +778,6 @@ graph LR
 It does not rely only on the latest hardware timestamp. It collects a
 history of timestamps and fits a line (slope + intercept) to predict future
 VSYNC events:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/Scheduler/VSyncPredictor.h
 struct Model {
@@ -821,7 +801,6 @@ schedule callbacks precisely.
 `VSyncDispatchTimerQueue` translates predicted VSYNC times into actual
 timer-based wakeups. Each registered callback is represented by a
 `VSyncDispatchTimerQueueEntry` with three states:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Disarmed
@@ -856,7 +835,6 @@ Two `EventThread` instances run in SurfaceFlinger:
 `EventThreadConnection` wraps a `BitTube` (a socket pair) for zero-copy
 VSYNC event delivery to the client. The connection supports three request
 modes:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/Scheduler/EventThread.h
 enum class VSyncRequest {
@@ -890,7 +868,6 @@ VSYNC before executing the traversal.
 `RefreshRateSelector` is the policy engine that selects the optimal display
 refresh rate from the modes supported by the hardware. It considers
 multiple inputs:
-
 ```mermaid
 graph TD
     subgraph "Layer Votes"
@@ -955,7 +932,6 @@ visibly choppy. Frame rate categories define thresholds: Normal starts at
 The `Scheduler` class is the top-level coordinator that ties together VSYNC
 prediction, event threading, and mode selection. It inherits from both
 `IEventThreadCallback` and `MessageQueue`:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/Scheduler/Scheduler.h
 class Scheduler : public IEventThreadCallback, android::impl::MessageQueue {
@@ -981,7 +957,6 @@ Key concepts:
 
 `VsyncConfiguration` maps refresh rates to VSYNC offset configurations.
 Each configuration defines timing for three scenarios:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/Scheduler/include/scheduler/VsyncConfig.h
 struct VsyncConfigSet {
@@ -1017,7 +992,6 @@ that adapts better to different refresh rates.
 
 `VsyncModulator` switches between Early, EarlyGpu, and Late VSYNC
 configurations based on runtime conditions:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/Scheduler/VsyncModulator.h
 class VsyncModulator : public IBinder::DeathRecipient {
@@ -1038,7 +1012,6 @@ The modulator maintains frame counters:
   against alternating composition strategies.
 
 The state transitions:
-
 ```mermaid
 stateDiagram-v2
     Late --> Early : setTransactionSchedule
@@ -1079,7 +1052,7 @@ of every frame through the system, recording:
 This data powers the `dumpsys SurfaceFlinger --frametimeline` debugging
 output and feeds into `perfetto` traces for performance analysis. In Android 17
 r2, Graphics Composer3 V6 adds `vsyncId` to `DisplayCommand`
-(`hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/DisplayCommand.aidl:222`).
+(`hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/DisplayCommand.aidl`).
 SurfaceFlinger passes the `FrameTimeline` token into the HAL so frame sequences
 stay traceable end to end.
 
@@ -1087,7 +1060,6 @@ stay traceable end to end.
 
 The `RefreshRateSelector` supports an idle screen configuration that
 reduces refresh rate when the display content is static:
-
 ```cpp
 // RefreshRateSelector.h
 struct Policy {
@@ -1123,7 +1095,6 @@ high refresh rate. The `SmallAreaDetectionController` in
 orientation (from the topmost Activity) and the actual physical rotation
 of the display. It resides in `WindowManagerService` and is instantiated
 per-`DisplayContent`:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/DisplayRotation.java
 public class DisplayRotation {
@@ -1138,7 +1109,6 @@ public class DisplayRotation {
 ```
 
 The rotation decision pipeline:
-
 ```mermaid
 flowchart TD
     A["Activity requests orientation<br/>(screenOrientation attribute)"] --> B["DisplayRotation.updateOrientation()"]
@@ -1159,7 +1129,6 @@ flowchart TD
 ### 24.4.2 Rotation Lifecycle
 
 When a rotation occurs, the system must coordinate multiple subsystems:
-
 ```mermaid
 sequenceDiagram
     participant Sensor as OrientationListener
@@ -1190,7 +1159,6 @@ As a result, from the user's perspective, the content appears stationary while t
 display orientation changes underneath.
 
 The constructor computes the transform matrix:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/SeamlessRotator.java
 public SeamlessRotator(@Rotation int oldRotation, @Rotation int newRotation,
@@ -1206,7 +1174,6 @@ public SeamlessRotator(@Rotation int oldRotation, @Rotation int newRotation,
 
 The `unrotate()` method applies this transform to each window's
 `SurfaceControl`:
-
 ```java
 public void unrotate(Transaction transaction, WindowContainer win) {
     applyTransform(transaction, win.getSurfaceControl());
@@ -1228,7 +1195,6 @@ While activities can redraw in the new orientation, non-activity windows
 (status bar, navigation bar, screen decor overlays) may take additional
 frames to update. `AsyncRotationController` manages their appearance during
 the transition:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/AsyncRotationController.java
 class AsyncRotationController extends FadeAnimationController
@@ -1269,7 +1235,6 @@ so they can coordinate their own rotation responses.
 every rotation change with timestamp, source (sensor, user, policy), old
 rotation, and new rotation. This is invaluable for debugging rotation
 issues:
-
 ```
 dumpsys window | grep -A 20 "RotationHistory"
 ```
@@ -1321,7 +1286,6 @@ to Shell, which can apply more sophisticated animations.
 `DeviceStateManagerService` manages the physical configuration of
 variable-state devices like foldables. It is the central authority for
 answering "what posture is the device in right now?"
-
 ```java
 // frameworks/base/services/core/java/com/android/server/devicestate/
 //     DeviceStateManagerService.java
@@ -1351,13 +1315,13 @@ in the service itself:
 | `PROPERTY_POWER_CONFIGURATION_TRIGGER_WAKE` | This state triggers wake |
 
 When VINTF declares `IDeviceStateService.DESCRIPTOR + "/default"`,
-`DeviceStateManagerService.onStart()` (`DeviceStateManagerService.java:286-289`)
-also publishes `HalService` (`IDeviceStateService.Stub`, `:1330-1446`). This
-vendor-facing AIDL HAL (`frameworks/hardware/interfaces/devicestate/aidl/android/frameworks/devicestate/IDeviceStateService.aidl:21-45`)
+`DeviceStateManagerService.onStart()` (`DeviceStateManagerService.java`)
+also publishes `HalService` (`IDeviceStateService.Stub`). This
+vendor-facing AIDL HAL (`frameworks/hardware/interfaces/devicestate/aidl/android/frameworks/devicestate/IDeviceStateService.aidl`)
 lets native vendor clients call `registerListener()` with an
-`IDeviceStateListener` (`IDeviceStateListener.aidl:22-30`). `HalService` maps
+`IDeviceStateListener` (`IDeviceStateListener.aidl`). `HalService` maps
 active foldable properties into `DeviceStateConfiguration.deviceProperties`
-bitflags (`DeviceStateConfiguration.aidl:28-80`) and pushes updates over
+bitflags (`DeviceStateConfiguration.aidl`) and pushes updates over
 `oneway` Binder callbacks. See Chapter 10 (Section 10.7) for the framework HAL
 surface.
 
@@ -1373,7 +1337,6 @@ system response. The foldable provider and policy ship in the dedicated
 (`FoldableDeviceStateProvider.java`, `BookStyleDeviceStatePolicy.java`), while
 the abstract `DeviceStatePolicy` base class lives in
 `frameworks/base/services/core/java/com/android/server/devicestate/`.
-
 ```mermaid
 graph TD
     subgraph "Hardware"
@@ -1420,7 +1383,6 @@ CLOSED to OPEN), the mapper must:
 3. **Manage the transition** with `mIsInTransition` flags and a timeout
    (`TIMEOUT_STATE_TRANSITION_MILLIS = 500ms`) to handle cases where the
    transition takes too long.
-
 ```mermaid
 sequenceDiagram
     participant DSM as DeviceStateManagerService
@@ -1445,7 +1407,6 @@ event bits is defined in
 `frameworks/base/services/core/java/com/android/server/display/LogicalDisplayEvent.java`
 (extracted from `LogicalDisplayMapper.java` in Android 17 r2);
 the ones relevant to display swapping are:
-
 ```java
 public static final int LOGICAL_DISPLAY_EVENT_SWAPPED = 1 << 3;
 public static final int LOGICAL_DISPLAY_EVENT_DEVICE_STATE_TRANSITION = 1 << 5;
@@ -1463,16 +1424,16 @@ physically connected (and reported to apps that opted in) before the system
 decides to enable a `LogicalDisplay` for it.
 
 To centralize this event diffing, Android adds `LogicalDisplayEventController`
-(`frameworks/base/services/core/java/com/android/server/display/LogicalDisplayEventController.java:53-410`),
+(`frameworks/base/services/core/java/com/android/server/display/LogicalDisplayEventController.java`),
 gated by `logical_display_event_controller_enabled`
-(`display_flags.aconfig:280`, enabled read-only in `cp3a`).
+(`display_flags.aconfig`, enabled read-only in `cp3a`).
 `LogicalDisplayMapper.updateLogicalDisplaysLocked()`
-(`LogicalDisplayMapper.java:910-915,1131-1183`) delegates display state diffing
+(`LogicalDisplayMapper.java`) delegates display state diffing
 to `updateLogicalDisplayStateLocked()`
-(`LogicalDisplayEventController.java:222-304`) and group diffing to
-`updateDisplayGroupStateLocked()` (`:307-323`). The controller tracks
+(`LogicalDisplayEventController.java`) and group diffing to
+`updateDisplayGroupStateLocked()`. The controller tracks
 `UPDATE_STATE_NEW`, `UPDATE_STATE_TRANSITION`, and `UPDATE_STATE_UPDATED` per
-display. Then `sendPendingEventsLocked()` (`:326-353`) fires
+display. Then `sendPendingEventsLocked()` fires
 `onDisplaysChangedLocked()` for `DISPLAYS_CHANGED_LISTENER_EVENT_MASK` changes
 and orders logical-display and group callbacks sequentially.
 
@@ -1522,7 +1483,6 @@ with a single default display. Each layout specifies:
 - The position of each display (front, rear, unknown)
 - The `DisplayGroup` name for each display
 - Lead/follower relationships between displays (for brightness)
-
 ```mermaid
 graph TD
     subgraph "Device State: CLOSED (0)"
@@ -1550,7 +1510,6 @@ graph TD
 
 During a display swap, the `LogicalDisplayMapper` emits a carefully
 ordered sequence of events:
-
 ```mermaid
 sequenceDiagram
     participant LDM3 as LogicalDisplayMapper
@@ -1596,7 +1555,6 @@ to decide whether folding should send the device to sleep.
 for displaying content -- typically a notch, hole-punch camera, or dynamic
 island. It is immutable and carried through the system as part of
 `DisplayInfo` and `WindowInsets`.
-
 ```java
 // frameworks/base/core/java/android/view/DisplayCutout.java
 public final class DisplayCutout {
@@ -1622,7 +1580,6 @@ The cutout defines:
 The cutout shape is defined in the device overlay resource
 `R.string.config_mainBuiltInDisplayCutout` using a custom specification
 language parsed by `CutoutSpecification`:
-
 ```java
 // frameworks/base/core/java/android/view/CutoutSpecification.java
 ```
@@ -1636,7 +1593,6 @@ parser handles:
 - **`@left` keyword**: Binds the path to the left side of the display
 
 A typical specification for a centered punch-hole camera:
-
 ```
 M 0,0
 L -24,0
@@ -1677,7 +1633,6 @@ is a small window-manager-internal wrapper that pairs a `DisplayCutout`
 with the display frame size. Because it tracks the size alongside the
 cutout, the safe insets can be (re)calculated whenever the frame changes,
 via its `computeSafeInsets()` factory:
-
 ```mermaid
 graph LR
     DC2["DisplayCutout<br/>(cutout bounds)"] --> WDC["WmDisplayCutout"]
@@ -1709,7 +1664,6 @@ in freeform mode) can match it.
 
 When the display rotates, the cutout must rotate with it. The
 `DisplayCutout` class provides rotation through `CutoutPathParserInfo`:
-
 ```java
 // frameworks/base/core/java/android/view/DisplayCutout.java
 public static class CutoutPathParserInfo {
@@ -1730,7 +1684,6 @@ The path is re-parsed at each rotation, with the parser applying the
 rotation transform to the SVG path coordinates. The result is cached
 per `(spec, width, height, density, rotation)` tuple to avoid repeated
 parsing:
-
 ```java
 // Static cache fields in DisplayCutout
 @GuardedBy("CACHE_LOCK")
@@ -1750,7 +1703,6 @@ private static Pair<Path, DisplayCutout> sCachedCutout = NULL_PAIR;
 Some devices have cutouts on multiple sides (e.g., a camera notch on top
 and a sensor housing on the bottom). For these devices, `DisplayCutout`
 supports side overrides that remap cutout bounds to different sides:
-
 ```java
 @GuardedBy("CACHE_LOCK")
 private static int[] sCachedSideOverrides;
@@ -1767,7 +1719,6 @@ physical cutouts using Runtime Resource Overlays (RROs) in the category
 `com.android.internal.display_cutout_emulation`. AOSP includes several
 emulation overlays (tall cutout, wide cutout, corner cutout, double cutout)
 that can be enabled through:
-
 ```shell
 cmd overlay enable com.android.internal.display.cutout.emulation.tall
 ```
@@ -1786,7 +1737,6 @@ into the final display output.
 The composition architecture has undergone a significant "front-end
 refactor" that separated layer state management from the composition
 pipeline:
-
 ```mermaid
 graph TD
     subgraph "Front-End (New)"
@@ -1823,7 +1773,6 @@ graph TD
 
 `LayerLifecycleManager` owns the collection of `RequestedLayerState`
 objects and manages their lifecycle:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/FrontEnd/LayerLifecycleManager.h
 class LayerLifecycleManager {
@@ -1859,7 +1808,6 @@ incremental updates.
 
 `LayerSnapshotBuilder` walks the `LayerHierarchy` tree and produces an
 ordered list of `LayerSnapshot` objects suitable for `CompositionEngine`:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.h
 class LayerSnapshotBuilder {
@@ -1888,7 +1836,6 @@ So it still sees a consistent view of layer state without holding locks.
 ### 24.7.4 CompositionEngine
 
 `CompositionEngine` orchestrates the actual composition:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/CompositionEngine/include/
 //     compositionengine/CompositionEngine.h
@@ -1904,7 +1851,6 @@ public:
 ```
 
 The composition cycle:
-
 ```mermaid
 sequenceDiagram
     participant S as Scheduler
@@ -1956,7 +1902,6 @@ latency.
 
 Each layer's state is captured in a `RequestedLayerState` that mirrors
 the properties set through `SurfaceControl.Transaction`:
-
 ```mermaid
 classDiagram
     class RequestedLayerState {
@@ -2008,7 +1953,6 @@ picture-profile work uses it (see Section 24.13).
 ### 24.7.7 LayerHierarchy: Parent-Child Tree
 
 `LayerHierarchy` builds an ordered tree from `RequestedLayerState` objects:
-
 ```mermaid
 graph TD
     ROOT["Root"]
@@ -2093,7 +2037,6 @@ that exceed the hardware capacity, or that require unsupported transforms
 buffers between producers (apps, camera, video decoder) and consumers
 (SurfaceFlinger, ImageReader, video encoder). It implements a slot-based
 buffer pool:
-
 ```mermaid
 stateDiagram-v2
     [*] --> FREE : Allocated
@@ -2120,7 +2063,6 @@ Android uses triple buffering by default. The display scans out buffer A
 and SurfaceFlinger composites buffer B. At the same time, the application
 can render into buffer C. This pipeline maximizes throughput at the cost
 of one additional frame of latency:
-
 ```mermaid
 gantt
     title Triple Buffering Pipeline
@@ -2152,7 +2094,6 @@ risks frame drops when rendering takes longer than one VSYNC period.
 `BufferLayer` approach of having SurfaceFlinger directly acquire buffers.
 Instead, the client acquires buffers from the `BufferItemConsumer` and
 delivers them to SurfaceFlinger through `SurfaceControl.Transaction`:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2190,7 +2131,6 @@ Key advantages of BLAST:
 ### 24.8.4 BLASTBufferQueue Internals
 
 The `BLASTBufferQueue` class manages several maps:
-
 ```cpp
 // frameworks/native/libs/gui/include/gui/BLASTBufferQueue.h
 class BLASTBufferQueue : public ConsumerBase::FrameAvailableListener {
@@ -2237,7 +2177,6 @@ These timestamps flow back to the application through
 
 The buffer pipeline uses fence objects (backed by Linux sync files) to
 synchronize access between CPU, GPU, and display hardware:
-
 ```mermaid
 sequenceDiagram
     participant App4 as Application (CPU)
@@ -2308,7 +2247,6 @@ synchronization. `SurfaceView` calls it directly on its own
 `HardwareRenderer.SyncInterface.syncNextTransaction(...)` and merges the
 captured buffer transaction into a `SurfaceSyncGroup`. This group
 coordinates when the group of changes becomes visible:
-
 ```java
 // In SurfaceView
 mBlastBufferQueue.syncNextTransaction(transaction -> {
@@ -2325,10 +2263,10 @@ the same SurfaceFlinger frame, eliminating flicker during resizes.
 
 Behind `com.android.graphics.libgui.flags.use_blast_buffer_queue_aidl` and
 `use_remote_blast_buffer_queue`
-(`frameworks/native/libs/gui/libgui_flags.aconfig:171-183`, checked in
-`frameworks/native/libs/gui/Surface.cpp:220-222`), `libgui` exposes
+(`frameworks/native/libs/gui/libgui_flags.aconfig`, checked in
+`frameworks/native/libs/gui/Surface.cpp`), `libgui` exposes
 `IBLASTBufferQueue`
-(`frameworks/native/libs/gui/aidl/android/gui/IBLASTBufferQueue.aidl:35-75`).
+(`frameworks/native/libs/gui/aidl/android/gui/IBLASTBufferQueue.aidl`).
 It lets a `SurfaceView` producer such as `cameraserver` submit buffers
 directly to SurfaceFlinger instead of routing frames through the app process.
 
@@ -2348,7 +2286,6 @@ Virtual displays enable rendering into an off-screen surface for screen
 recording, presentation, Miracast, and the Virtual Device Framework.
 They are created through `DisplayManager.createVirtualDisplay()`, which
 calls into `DisplayManagerService`:
-
 ```mermaid
 sequenceDiagram
     participant App2 as Application
@@ -2391,7 +2328,6 @@ sequenceDiagram
 
 For virtual displays that mirror or compose content, the `VirtualDisplaySurface`
 manages a three-BufferQueue routing system within SurfaceFlinger:
-
 ```mermaid
 graph LR
     subgraph "Producers"
@@ -2444,7 +2380,6 @@ consumer.
 Display mirroring in SurfaceFlinger is implemented through mirror layers.
 When a virtual display mirrors another display, SurfaceFlinger creates a
 mirror layer that references the source display's layer stack:
-
 ```mermaid
 graph TD
     subgraph "Source Display (ID=0)"
@@ -2483,7 +2418,6 @@ delegates to the private `updateDisplayMirrorLayers()` helper
 `MediaProjection` is the framework API for screen capture and recording.
 It creates a virtual display with the `AUTO_MIRROR` flag and routes the
 output to a `MediaCodec` encoder or `ImageReader`:
-
 ```mermaid
 sequenceDiagram
     participant App3 as Screen Recorder
@@ -2520,7 +2454,6 @@ device semantics. A `VirtualDeviceImpl` manages:
 `mDisplayWindowPolicyControllers`) enforces per-display window policies.
 These policies decide which apps can run, whether the keyguard is shown,
 and whether activities can be launched on the virtual display.
-
 ```java
 // DisplayManagerService.java
 final SparseArray<Pair<IVirtualDevice, DisplayWindowPolicyController>>
@@ -2530,13 +2463,12 @@ final SparseArray<Pair<IVirtualDevice, DisplayWindowPolicyController>>
 When `virtual_displays_connected_displays_in_dms` and
 `virtual_displays_support_desktop_mode` are enabled, virtual displays that
 support content-mode switching bypass `VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP`
-in `DisplayManagerService` (`DisplayManagerService.java:2295-2297`; see
+in `DisplayManagerService` (`DisplayManagerService.java`; see
 Section 24.12.4).
 
 ### 24.9.7 WifiDisplayAdapter and Miracast
 
 `WifiDisplayAdapter` manages Wi-Fi Display (Miracast) connections:
-
 ```mermaid
 sequenceDiagram
     participant User as User
@@ -2564,7 +2496,6 @@ display surface and encoded in H.264.
 
 `OverlayDisplayAdapter` creates overlay displays from the
 `Settings.Global.OVERLAY_DISPLAY_DEVICES` setting:
-
 ```shell
 settings put global overlay_display_devices "1920x1080/320"
 ```
@@ -2572,7 +2503,6 @@ settings put global overlay_display_devices "1920x1080/320"
 This creates a virtual display that appears as a window on the primary
 display. It is invaluable for multi-display development without physical
 hardware. The format supports multiple displays separated by semicolons:
-
 ```shell
 settings put global overlay_display_devices "1920x1080/320;1280x720/240"
 ```
@@ -2598,7 +2528,6 @@ are connected (via HDMI, USB-C, DisplayPort). It coordinates with
 
 `ColorDisplayService` manages all display color transforms through a
 priority-ordered pipeline of `TintController` instances:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/display/color/
 //     ColorDisplayService.java
@@ -2611,7 +2540,6 @@ The color-mode constants themselves are declared on the public-facing
 `android.hardware.display.ColorDisplayManager`
 (`frameworks/base/core/java/android/hardware/display/ColorDisplayManager.java`)
 and imported by the service:
-
 ```java
 public static final int COLOR_MODE_NATURAL = 0;
 public static final int COLOR_MODE_BOOSTED = 1;
@@ -2625,7 +2553,6 @@ Each display-wide color transformation is implemented as a
 `TintController` subclass. Per-app saturation is handled separately by
 `AppSaturationController`, a standalone collaborator of
 `ColorDisplayService` that is not part of the `TintController` hierarchy:
-
 ```mermaid
 classDiagram
     class TintController {
@@ -2688,7 +2615,6 @@ classDiagram
 `DisplayTransformManager` maintains a priority-ordered sparse array of
 4x4 color matrices that are multiplied together and sent to SurfaceFlinger
 as a single combined transform:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/display/color/
 //     DisplayTransformManager.java
@@ -2704,7 +2630,6 @@ public static final int LEVEL_COLOR_MATRIX_INVERT_COLOR = 300;
 The levels define the composition order. When multiple transforms are active
 (e.g., Night Display + Grayscale), the matrices are multiplied in level
 order:
-
 ```mermaid
 graph LR
     ND["Night Display<br/>(level 100)"] --> WB["White Balance<br/>(level 125)"]
@@ -2718,7 +2643,6 @@ graph LR
 
 The combined matrix is sent to SurfaceFlinger via Binder transaction
 codes:
-
 ```java
 private static final int SURFACE_FLINGER_TRANSACTION_COLOR_MATRIX = 1015;
 private static final int SURFACE_FLINGER_TRANSACTION_DALTONIZER = 1014;
@@ -2781,7 +2705,6 @@ On the SurfaceFlinger side, color management involves:
 
 DMS provides HDR output control, allowing users to disable specific HDR
 types:
-
 ```java
 // DisplayManagerService.java
 private int[] mUserDisabledHdrTypes = {};
@@ -2801,7 +2724,6 @@ holding `CONTROL_DISPLAY_SATURATION` request reduced saturation for a
 specific package via `ColorDisplayManager.setAppSaturationLevel()`.
 The controller maintains a saturation level keyed by package name and
 user ID:
-
 ```mermaid
 graph LR
     CDM["ColorDisplayManager"] -->|"setAppSaturationLevel(packageName, level)"| ASC["AppSaturationController"]
@@ -2833,7 +2755,6 @@ reduces display brightness below the minimum hardware brightness by
 applying a dimming color matrix. `ReduceBrightColorsTintController`
 generates a matrix that scales all color channels, while
 `ColorDisplayService` caps the reduction:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/display/color/
 //     ColorDisplayService.java
@@ -2868,11 +2789,11 @@ is communicated to SurfaceFlinger via the `SURFACE_FLINGER_TRANSACTION_DISPLAY_C
 
 Android 17 r2 adds an accessibility color filter behind
 `android.view.accessibility.enable_color_filter`
-(`frameworks/base/core/java/android/view/accessibility/flags/accessibility_flags.aconfig:227`,
+(`frameworks/base/core/java/android/view/accessibility/flags/accessibility_flags.aconfig`,
 off by default). `ColorDisplayService` registers observers on
 `Settings.Secure.ACCESSIBILITY_COLOR_FILTER` and
 `ACCESSIBILITY_COLOR_FILTER_ENABLED`. It drives `ColorFilterTintController`
-(`frameworks/base/services/core/java/com/android/server/display/color/ColorFilterTintController.java:35-166`)
+(`frameworks/base/services/core/java/com/android/server/display/color/ColorFilterTintController.java`)
 at priority `LEVEL_COLOR_MATRIX_COLOR_FILTER` (`225`).
 
 `ColorFilterTintController.setMatrix()` checks that the configured tint is a
@@ -2886,21 +2807,21 @@ Enabling the color filter triggers two display restrictions and a brightness
 compensation step:
 
 1. **Color mode and HDR limits**: `ColorDisplayService.isAccessibilityEnabled()`
-   (`ColorDisplayService.java:820-823`) now includes
+   (`ColorDisplayService.java`) now includes
    `isAccessibilityColorFilterEnabled()`. When active, `getColorModeInternal()`
-   (`ColorDisplayService.java:1287-1294`) selects
+   (`ColorDisplayService.java`) selects
    `R.integer.config_accessibilityColorMode` when non-negative, avoiding
    wide-gamut and HDR rendering that clips under heavy channel attenuation.
 
 2. **Display White Balance suppression**: `updateDisplayWhiteBalanceStatus()`
-   (`ColorDisplayService.java:1095-1099`) disables Display White Balance while
+   (`ColorDisplayService.java`) disables Display White Balance while
    any accessibility color transform is active.
 
 3. **Luminance compensation**: `ColorFilterTintController.getLuminance()`
-   (`ColorFilterTintController.java:142-150`) computes BT.709 relative
+   (`ColorFilterTintController.java`) computes BT.709 relative
    luminance from the sRGB matrix coefficients.
    `BrightnessMappingStrategy.SimpleMappingStrategy.getBrightness()`
-   (`BrightnessMappingStrategy.java:969-977`) calls
+   (`BrightnessMappingStrategy.java`) calls
    `ColorDisplayServiceInternal.getColorFilterAdjustedBrightnessNits()` after
    Display White Balance adaptation to boost requested nits.
 
@@ -2914,7 +2835,6 @@ compensation step:
 state of a single display. It runs on its own handler and communicates
 asynchronously with both `PowerManagerService` (via `DisplayPowerCallbacks`)
 and the display hardware.
-
 ```java
 // frameworks/base/services/core/java/com/android/server/display/
 //     DisplayPowerController.java
@@ -2932,7 +2852,6 @@ final class DisplayPowerController implements
 ### 24.11.2 Display Power States
 
 The display follows a strict state machine:
-
 ```mermaid
 stateDiagram-v2
     [*] --> OFF
@@ -2966,7 +2885,6 @@ desired policy:
 
 The brightness pipeline in `DisplayPowerController` involves multiple
 strategies:
-
 ```mermaid
 graph TD
     subgraph "Brightness Inputs"
@@ -3031,65 +2949,65 @@ the `refactor_normal_brightness_mode_controller` flag.
 **BrightnessRangeOverrideModifier** enforces caller-requested min and max
 brightness bounds without changing the underlying slider range. Behind
 `com.android.server.display.feature.flags.min_brightness_override_enabled`
-(`frameworks/base/services/core/java/com/android/server/display/feature/display_flags.aconfig:340`,
+(`frameworks/base/services/core/java/com/android/server/display/feature/display_flags.aconfig`,
 enabled read-only in `cp4a`), `DisplayManager.setBrightnessRangeOverride()`
-(`DisplayManager.java:1724`) bounds display brightness. The `@Hide` method
-requires `CONTROL_DISPLAY_BRIGHTNESS` (`DisplayManagerService.java:6778-6784`).
+(`DisplayManager.java`) bounds display brightness. The `@Hide` method
+requires `CONTROL_DISPLAY_BRIGHTNESS` (`DisplayManagerService.java`).
 Callers pass a `BrightnessRangeOverrideRequest`
-(`frameworks/base/core/java/android/hardware/display/BrightnessRangeOverrideRequest.java:40`).
+(`frameworks/base/core/java/android/hardware/display/BrightnessRangeOverrideRequest.java`).
 It carries a reason (`REASON_NONE`, `REASON_USER_AUTHENTICATION`, or
 `REASON_SHELL_REQUEST`), min and max bounds, a `BrightnessUnit`, and an
 optional animation duration. `DisplayManagerService.toBrightnessRangeOverride()`
-(`DisplayManagerService.java:5180-5202`) converts bounds to raw units and
+(`DisplayManagerService.java`) converts bounds to raw units and
 forwards a `BrightnessRangeOverride` to `DisplayPowerController`.
 
 `BrightnessRangeOverrideModifier`
-(`frameworks/base/services/core/java/com/android/server/display/brightness/clamper/BrightnessRangeOverrideModifier.java:55`)
+(`frameworks/base/services/core/java/com/android/server/display/brightness/clamper/BrightnessRangeOverrideModifier.java`)
 stores active overrides keyed by reason and intersects their ranges. If ranges
 do not overlap, the lowest maximum bound wins. Each entry links to the caller's
 `IBinder` death recipient for cleanup, and clamping sets
 `BrightnessReason.MODIFIER_RANGE_OVERRIDE` (`0x100`). The shell command
 `cmd display override-brightness-range` exposes this API for testing
-(`DisplayManagerShellCommand.java:140-143`).
+(`DisplayManagerShellCommand.java`).
 
 **Per-thermal-level brightness floors** extend `BrightnessPowerModifier`
-(`BrightnessPowerModifier.java:310-372`) alongside power-quota caps.
+(`BrightnessPowerModifier.java`) alongside power-quota caps.
 `DisplayDeviceConfig.loadPowerThrottlingMaps()`
-(`DisplayDeviceConfig.java:1884-1906`) parses an optional `brightnessFloor` per
+(`DisplayDeviceConfig.java`) parses an optional `brightnessFloor` per
 `PowerThrottlingPoint` into `DisplayDeviceConfig.PowerThrottlingData.ThrottlingLevel`
-(`DisplayDeviceConfig.java:2354-2370`). During `recalculateBrightnessCap()`,
+(`DisplayDeviceConfig.java`). During `recalculateBrightnessCap`,
 `getBrightnessFloorForThermalStatus()` selects the floor for the active thermal
 status and falls back to `PowerThrottlingConfigData.brightnessLowestCapAllowed`
 when unset.
 
 **Multi-Point auto-brightness configs** add `multipoint_auto_brightness`
-(`display_flags.aconfig:374`, off in `cp4a` and enabled in `trunk_staging`)
+(`display_flags.aconfig`, off in `cp4a` and enabled in `trunk_staging`)
 with `R.integer.config_autoBrightnessShortTermModelQueueMaxPoints`
-(`frameworks/base/core/res/res/values/config.xml:1874`, default `1`). This
+(`frameworks/base/core/res/res/values/config.xml`, default `1`). This
 prepares the short-term model configuration for multi-point user adjustments,
 though `AutomaticBrightnessController` does not yet consume it in r2.
 
 **Plugin brightness and HDR overrides** expose two plugin hooks in `cp4a`
-(`enable_hdr_override_plugin_type` at `display_flags.aconfig:114` and
-`enable_max_brightness_cap_override_plugin_type` at `:122`, both enabled
+(`enable_hdr_override_plugin_type` at `display_flags.aconfig` and
+`enable_max_brightness_cap_override_plugin_type`, both enabled
 read-only). `PluginManager.Injector.getEnabledPluginTypes()`
-(`frameworks/base/services/core/java/com/android/server/display/plugin/PluginManager.java:126-135`)
+(`frameworks/base/services/core/java/com/android/server/display/plugin/PluginManager.java`)
 registers `PluginType.HDR_BOOST_OVERRIDE` and
 `PluginType.MAX_BRIGHTNESS_CAP_OVERRIDE`. `HdrBrightnessModifier`
-(`HdrBrightnessModifier.java:631-639`) subscribes to HDR boost overrides, while
-`BrightnessPluginModifier` (`BrightnessPluginModifier.java:180-189`) and
+(`HdrBrightnessModifier.java`) subscribes to HDR boost overrides, while
+`BrightnessPluginModifier` (`BrightnessPluginModifier.java`) and
 `HighBrightnessModeController.Injector.isMaxBrightnessCapOverridePluginTypeEnabled()`
-(`HighBrightnessModeController.java:565-567`) apply max-brightness cap
+(`HighBrightnessModeController.java`) apply max-brightness cap
 overrides.
 
 **Window brightness units** add `WindowManager.LayoutParams.screenBrightnessUnit`
-(`frameworks/base/core/java/android/view/WindowManager.java:4271-4274`), gated
-by `layout_params_brightness_unit` (`display_flags.aconfig:5`, enabled read-only
+(`frameworks/base/core/java/android/view/WindowManager.java`), gated
+by `layout_params_brightness_unit` (`display_flags.aconfig`, enabled read-only
 in `cp4a`). It defaults to `DisplayManager.BRIGHTNESS_UNIT_RAW`
-(`DisplayManager.java:835-836`). `RootWindowContainer`
-(`frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java:976-984`)
+(`DisplayManager.java`). `RootWindowContainer`
+(`frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java`)
 forwards the unit inside `DisplayBrightnessOverrideRequest`.
-`DisplayManagerService.getBrightnessByUnit()` (`DisplayManagerService.java:6854-6855`)
+`DisplayManagerService.getBrightnessByUnit()` (`DisplayManagerService.java`)
 returns raw brightness directly when `BRIGHTNESS_UNIT_RAW` is requested.
 
 ### 24.11.4 Always-On Display (AOD)
@@ -3132,7 +3050,6 @@ activity is resumed.
 
 `DisplayPowerProximityStateController` manages the proximity sensor that
 turns off the display during phone calls:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Unknown
@@ -3153,7 +3070,6 @@ The core of `DisplayPowerController` is the `updatePowerState()` method,
 triggered by `MSG_UPDATE_POWER_STATE`. This is a large, single-pass method
 that evaluates the current state and computes the desired display power
 configuration:
-
 ```mermaid
 flowchart TD
     A["MSG_UPDATE_POWER_STATE"] --> B["Read pending power request"]
@@ -3200,21 +3116,20 @@ The ramp skipping logic (`RAMP_STATE_SKIP_INITIAL`,
 screen-on to be applied instantly without animation. This avoids a visible
 brightness ramp when the screen turns on.
 
-Under `smart_adaptive_brightness` (`display_flags.aconfig:228`, enabled
+Under `smart_adaptive_brightness` (`display_flags.aconfig`, enabled
 read-only in `cp3a`), ramp limits also scale with ambient light jumps.
 `DisplayDeviceConfig.loadAutoBrightnessLuxDeltaToRampLimits()`
-(`DisplayDeviceConfig.java:1947-1981`) builds `mLuxDeltaToRampIncreaseMaxMillis`
+(`DisplayDeviceConfig.java`) builds `mLuxDeltaToRampIncreaseMaxMillis`
 and `mLuxDeltaToRampDecreaseMaxMillis` linear splines from
 `LuxDeltaRampLimitPoint` entries. `DisplayPowerController.setAnimatorConfig()`
-(`DisplayPowerController.java:1221-1232`) passes those splines to
-`RampAnimator.setAnimationTarget()` (`RampAnimator.java:128-138`), which
+(`DisplayPowerController.java`) passes those splines to
+`RampAnimator.setAnimationTarget()` (`RampAnimator.java`), which
 interpolates per-transition caps from the lux delta.
 
 ### 24.11.9 High Brightness Mode (HBM)
 
 `HighBrightnessModeController` manages the display's peak brightness
 capability, which is typically limited by thermal constraints:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Normal
@@ -3236,7 +3151,6 @@ The display pipeline records a detailed nit-based brightness range for
 telemetry. It has 37 buckets from 0-1 nits through 2750-3000 nits. In Android 17
 this lives in the extracted `DisplayBrightnessReporter`, not directly in
 `DisplayPowerController`:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/display/brightness/
 //     DisplayBrightnessReporter.java
@@ -3257,7 +3171,6 @@ improvement and `FrameworkStatsLog` for platform telemetry.
 Some devices have multiple displays that should share brightness. An example is
 a foldable where the inner and outer displays should have consistent brightness.
 For these devices, `DisplayPowerController` supports a lead-follower model:
-
 ```java
 private int mLeadDisplayId = Layout.NO_LEAD_DISPLAY;
 ```
@@ -3297,7 +3210,6 @@ A topology describes the spatial arrangement of every active display as a tree.
 `DisplayTopology`
 (`frameworks/base/core/java/android/hardware/display/DisplayTopology.java`)
 stores each display as a `TreeNode` attached to its parent on one of four sides:
-
 ```java
 // frameworks/base/core/java/android/hardware/display/DisplayTopology.java
 public static final int POSITION_LEFT = 0;
@@ -3319,7 +3231,6 @@ adjacency view to move the pointer across the seam between displays.
 
 Apps and system UI read and adjust the arrangement through new
 `DisplayManager` methods, all guarded by the `display_topology_api` flag:
-
 ```java
 // frameworks/base/core/java/android/hardware/display/DisplayManager.java
 @FlaggedApi(Flags.FLAG_DISPLAY_TOPOLOGY_API)
@@ -3335,7 +3246,6 @@ The `display_topology_api` flag is declared `is_fixed_read_only` in
 so on a given build the API is either compiled in or compiled out.
 
 ### 24.12.3 Coordinator and Per-User Persistence
-
 ```mermaid
 graph TD
     APP["App / System UI"] -->|"get/set/listen"| DM["DisplayManager"]
@@ -3352,33 +3262,33 @@ graph TD
 (`frameworks/base/services/core/java/com/android/server/display/DisplayTopologyCoordinator.java`)
 maintains the live topology and reacts to display add, change, and remove
 events. It delegates persistence to `DisplayTopologyStoreManager`
-(`frameworks/base/services/core/java/com/android/server/display/DisplayTopologyStoreManager.java:37-55`),
+(`frameworks/base/services/core/java/com/android/server/display/DisplayTopologyStoreManager.java`),
 which orchestrates a four-tier `DisplayTopologyStore` hierarchy backed by
 `DisplayTopologyXmlStore`:
 
 - **Vendor and product stores**: Immutable stores reading pre-defined files
   under `etc/displayconfig/` in `Environment.getVendorDirectory()` and
-  `Environment.getProductDirectory()` (`:54-64`). `saveTopology()` refuses to
-  overwrite topologies defined in these stores (`:110-113`).
+  `Environment.getProductDirectory()`. `saveTopology()` refuses to
+  overwrite topologies defined in these stores.
 - **System store**: A mutable store under `Environment.getDataSystemDirectory()`
-  (`:66-69,96-101`), gated by `last_used_topologies_store`
-  (`display_flags.aconfig:48`, enabled read-only in `cp4a`). It caches the most
+  , gated by `last_used_topologies_store`
+  (`display_flags.aconfig`, enabled read-only in `cp4a`). It caches the most
   recently used topologies for the login screen, new users, and headless system
-  users. For `USER_SYSTEM` in headless mode, `shouldUseUserStore()` (`:225-228`)
+  users. For `USER_SYSTEM` in headless mode, `shouldUseUserStore()`
   skips the user store.
 - **User store**: A mutable per-user store under
-  `Environment.getDataSystemCeDirectory(userId)` (`:50-52`). It batches writes
+  `Environment.getDataSystemCeDirectory(userId)`. It batches writes
   using `MIN_REORDER_WHICH_TRIGGERS_PERSISTENCE = 10` so minor reorderings do
   not thrash flash storage.
 
-`restoreTopology()` (`DisplayTopologyStoreManager.java:131-155`) checks the
+`restoreTopology()` (`DisplayTopologyStoreManager.java`) checks the
 user, system, vendor, and product stores in order. When a user misses and falls
 back to the system store, it copies that topology into the user store
-(`:140-147`; `DisplayTopologyCoordinator.java:252-269`).
+(`DisplayTopologyCoordinator.java`).
 
 `InputManager` receives `DisplayTopologyGraph` updates through
 `InputReader::onDisplayTopologyChanged()`
-(`frameworks/native/services/inputflinger/reader/InputReader.cpp:1041`) to keep
+(`frameworks/native/services/inputflinger/reader/InputReader.cpp`) to keep
 cross-display pointer routing synchronized.
 
 ### 24.12.4 Content Mode: Mirror versus Extend
@@ -3413,25 +3323,24 @@ notify the rest of the system. Usage telemetry (mirroring, extended,
 presentation) flows through `ExternalDisplayStatsService`.
 
 Connected-display content mode also covers capable virtual displays behind
-`virtual_displays_connected_displays_in_dms` (`display_flags.aconfig:189`,
+`virtual_displays_connected_displays_in_dms` (`display_flags.aconfig`,
 enabled read-only in `cp4a`). When `Flags.virtualDisplaysSupportDesktopMode()`
 and `Flags.virtualDisplaysConnectedDisplaysInDms()` are both true,
 `DisplayManagerService.createVirtualDisplayInternal()`
-(`DisplayManagerService.java:2295-2297`) omits `VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP`
+(`DisplayManagerService.java`) omits `VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP`
 for displays with `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH` so
 `DisplayGroupAllocator` assigns them. `updateMirrorBuiltInDisplaySettingLocked()`
-(`DisplayManagerService.java:1479-1482`) also triggers
+(`DisplayManagerService.java`) also triggers
 `mLogicalDisplayMapper.updateLogicalDisplaysLocked()` when capability changes.
 
 ### 24.12.5 Wireless Connected Displays Stack (Scaffolded)
 
 `frameworks/libs/systemui/displaylib` and SystemUI add a wireless connected
 displays stack gated by `com.android.systemui.wireless_connected_displays`
-(`frameworks/base/packages/SystemUI/aconfig/systemui.aconfig:2492`, off by
+(`frameworks/base/packages/SystemUI/aconfig/systemui.aconfig`, off by
 default in r2).
 
 #### Wireless Connected Displays Architecture
-
 ```mermaid
 flowchart LR
     TILE["WirelessConnectedDisplaysTileModule<br/>(QS tile + dialog)"] --> VM["WirelessDisplaysViewModel"]
@@ -3442,16 +3351,16 @@ flowchart LR
 ```
 
 In `displaylib`, `WirelessDisplaysRepository`
-(`frameworks/libs/systemui/displaylib/src/com/android/app/displaylib/wireless/data/WirelessDisplaysRepository.kt:24`)
+(`frameworks/libs/systemui/displaylib/src/com/android/app/displaylib/wireless/data/WirelessDisplaysRepository.kt`)
 exposes `availableWirelessDisplays` as a `StateFlow<List<WirelessDisplay>>`. It
 also tracks visible UIs (`WirelessDisplaysUiType.MINIMAL` or `FULL`) and
 provides suspend `connect()` and `disconnect()` operations returning
 `WirelessDisplayConnectionResult`. `WirelessDisplaysInteractor`
-(`WirelessDisplaysInteractor.kt:27`) wraps the repository with connection-state
+(`WirelessDisplaysInteractor.kt`) wraps the repository with connection-state
 helpers.
 
 In SystemUI, `WirelessConnectedDisplaysTileModule`
-(`frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/display/wireless/WirelessConnectedDisplaysTileModule.kt:40`)
+(`frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/display/wireless/WirelessConnectedDisplaysTileModule.kt`)
 registers the `wireless_connected_displays` Quick Settings tile.
 `WirelessDisplaysTileDataInteractor` and
 `WirelessDisplaysTileUserActionInteractor` wire the tile to
@@ -3459,12 +3368,12 @@ registers the `wireless_connected_displays` Quick Settings tile.
 `WirelessConnectedDisplaysTileDialogContent`.
 
 In Android 17 r2 this stack remains scaffolded: `ReferenceSystemUIModule`
-(`ReferenceSystemUIModule.java:205`) includes `WirelessConnectedDisplaysModule`,
+(`ReferenceSystemUIModule.java`) includes `WirelessConnectedDisplaysModule`,
 which binds `NoOpWirelessDisplaysRepository`
-(`WirelessConnectedDisplaysModule.kt:32`) as a placeholder.
+(`WirelessConnectedDisplaysModule.kt`) as a placeholder.
 `NoOpWirelessDisplaysRepository` emits an empty list and ignores connection
 calls, and `WirelessDisplaysTileDetailsViewModel.clickOnSettingsButton()`
-(`WirelessDisplaysTileDetailsViewModel.kt:38-40`) is still a `TODO` stub.
+(`WirelessDisplaysTileDetailsViewModel.kt`) is still a `TODO` stub.
 
 ## 24.13 Adaptive Refresh Rate, HDR, and Display LUTs
 
@@ -3481,7 +3390,6 @@ than a small set of fixed modes. SurfaceFlinger detects this through
 (`frameworks/native/services/surfaceflinger/Scheduler/RefreshRateSelector.h`).
 Because exact-Hz requests are a poor fit for a continuum, apps increasingly
 express intent as a *frame-rate category* instead:
-
 ```java
 // frameworks/base/core/java/android/view/Surface.java
 public static final int FRAME_RATE_CATEGORY_DEFAULT = 0;
@@ -3496,7 +3404,6 @@ public static final int FRAME_RATE_CATEGORY_HIGH = 5;
 `kFrameRateCategoryRateNormal = 60_Hz` and `kFrameRateCategoryRateHigh = 90_Hz`
 (with `kMinSupportedFrameRate = 20_Hz`). A category vote arrives as
 `LayerVoteType::ExplicitCategory` (Section 24.3.6).
-
 ```mermaid
 graph TD
     VRI13["ViewRootImpl<br/>setPreferredFrameRateCategory()"] -->|"Transaction.setFrameRateCategory()"| LFE["Layer (SurfaceFlinger)"]
@@ -3507,7 +3414,7 @@ graph TD
 
 The Android 17 churn around this is mostly refinement of an API that first
 landed in 16. `Display.hasArrSupport()`
-(`frameworks/base/core/java/android/view/Display.java:1363`) lets callers skip
+(`frameworks/base/core/java/android/view/Display.java`) lets callers skip
 `setFrameRateCategory` on multiple-refresh-rate (MRR) panels. `LayerInfo::isVoteValidForMrr()`
 restricts category votes to ARR/VRR devices unless the `frame_rate_category_mrr`
 flag is set. Android 17 also adds `Display.getFrameRateVelocityMapping()`. It
@@ -3519,11 +3426,11 @@ In Android 17 r2, DisplayManager framework classes rename VRR terminology to ARR
 `DisplayModeDirector.isArrSupportedLocked()`, `hasLowLightArrConfig()`, and
 `DisplayModeFactory.createArrSyntheticModes()` with
 `Display.Mode.FLAG_ARR_RENDER_RATE`). SurfaceFlinger's native scheduler and HAL
-types retain `DisplayMode::getVrrConfig()` (`DisplayMode.h:163`) and
-`RefreshRateSelector::mIsVrrDisplay` (`RefreshRateSelector.h:559`).
+types retain `DisplayMode::getVrrConfig()` (`DisplayMode.h`) and
+`RefreshRateSelector::mIsVrrDisplay` (`RefreshRateSelector.h`).
 `DisplayModeDirector` also clears `PRIORITY_USER_SETTING_PEAK_REFRESH_RATE` caps
-on ARR-capable displays (`DisplayModeDirector.java:1261-1274`), and
-`FrameRateVelocityPoint` (`FrameRateVelocityPoint.java:32-58`) switches its
+on ARR-capable displays (`DisplayModeDirector.java`), and
+`FrameRateVelocityPoint` (`FrameRateVelocityPoint.java`) switches its
 velocity field to `dpPerSecond`. The MRR-specific flags `frame_rate_category_mrr`
 and `mrr_full_frame_rate_list` live in
 `frameworks/native/services/surfaceflinger/surfaceflinger_flags_new.aconfig`.
@@ -3535,7 +3442,6 @@ HDR output is no longer limited to the built-in panel. Android 17 adds the
 `surfaceflinger_flags_new.aconfig`) on top of the earlier
 `connected_display_hdr_v2`. These flags enable HDR selection on external displays.
 System-wide HDR conversion is still expressed through `HdrConversionMode`:
-
 ```java
 // frameworks/base/core/java/android/hardware/display/HdrConversionMode.java
 public static final int HDR_CONVERSION_UNSUPPORTED = 0;
@@ -3550,7 +3456,7 @@ system through `HdrPreferenceVote`
 Its `updateSummary()` ANDs an `allowHdr` flag. A system or battery-driven
 vote can then veto HDR even when the user requested it. DMS still honors
 per-device disabled HDR types through `mUserDisabledHdrTypes`. SurfaceFlinger
-handles HDR screenshot tonemapping in `ScreenCaptureOutput.cpp:96-113` via
+handles HDR screenshot tonemapping in `ScreenCaptureOutput.cpp` via
 `mEnableLocalTonemapping` and FP16 `targetHdrSdrRatio` (the earlier
 `true_hdr_screenshots` and `local_tonemap_screenshots` flags were removed in
 r2).
@@ -3570,7 +3476,6 @@ HAL capability.
 The framework surface is
 `frameworks/base/core/java/android/hardware/DisplayLuts.java` and
 `frameworks/base/core/java/android/hardware/LutProperties.java`:
-
 ```java
 // frameworks/base/core/java/android/hardware/LutProperties.java
 public static final int ONE_DIMENSION = 1;
@@ -3611,8 +3516,8 @@ SurfaceFlinger's GPU client-composition path (RenderEngine, Section 24.7.10)
 is migrating from Skia Ganesh to Skia Graphite on Vulkan. Android 17 r2 removes
 `force_compile_graphite_renderengine` and adds the read-only
 `ro.surface_flinger.renderengine_graphite_vulkan` property
-(`frameworks/native/services/surfaceflinger/sysprop/SurfaceFlingerProperties.sysprop:577-582`).
-`isDeviceConfiguredForGraphite()` (`SurfaceFlinger.cpp:967-996`) checks that
+(`frameworks/native/services/surfaceflinger/sysprop/SurfaceFlingerProperties.sysprop`).
+`isDeviceConfiguredForGraphite()` (`SurfaceFlinger.cpp`) checks that
 property alongside the opt-in rollout flags
 (`graphite_renderengine_preview_rollout`,
 `graphite_renderengine_preview2_rollout`, and
@@ -3638,18 +3543,18 @@ own refresh-rate selection and back-pressure handling so that a slow external
 panel cannot stall the pacesetter.
 
 On the framework side, `LocalDisplayAdapter` coordinates batch mode changes with
-`ModeRequestManager` (`ModeRequestManager.java:49`). When
-`atomic_mode_set_aggregation_enabled` (`display_flags.aconfig:270`, enabled
+`ModeRequestManager` (`ModeRequestManager.java`). When
+`atomic_mode_set_aggregation_enabled` (`display_flags.aconfig`, enabled
 read-only in `cp3a`), `Flags.modesetMultiDisplay()`, and
 `SurfaceControl.getMultiDisplayModeSetSupport()` are true,
-`setDesiredDisplayModeSpecsLocked()` (`LocalDisplayAdapter.java:1243-1249`)
+`setDesiredDisplayModeSpecsLocked()` (`LocalDisplayAdapter.java`)
 consults `ModeRequestManager.shouldPostponeModeSpecsUpdate()`
-(`ModeRequestManager.java:908-927`) to hold individual specs until the batch
+(`ModeRequestManager.java`) to hold individual specs until the batch
 completes. In `updateActiveModeAndFrameOverrideChangedLocked()`
-(`LocalDisplayAdapter.java:1366-1373`), if SurfaceFlinger reports an unmapped
+(`LocalDisplayAdapter.java`), if SurfaceFlinger reports an unmapped
 `activeSfModeId` (`mActiveModeId == INVALID_MODE_ID`),
-`enable_display_resolution_recovery` (`display_flags.aconfig:347`, enabled
-read-only in `cp4a`) triggers `refreshDisplayPropertiesLocked()` (`:1642-1663`)
+`enable_display_resolution_recovery` (`display_flags.aconfig`, enabled
+read-only in `cp4a`) triggers `refreshDisplayPropertiesLocked()`
 to re-fetch `DynamicDisplayInfo` and `DesiredDisplayModeSpecs`.
 
 ## Try It
@@ -3703,7 +3608,6 @@ Suggested explorations:
    `FrameTimeline` events (Section 24.3.11) with the end-to-end latency
    breakdown below. A single frame from touch to photon traverses the entire
    stack:
-
 ```mermaid
 sequenceDiagram
     participant HW2 as Display Panel
@@ -3863,4 +3767,3 @@ under 16 milliseconds at 60 Hz, or under 8 milliseconds at 120 Hz.
 | ColorFilterTintController | `frameworks/base/services/core/java/com/android/server/display/color/ColorFilterTintController.java` |
 | LogicalDisplayEvent | `frameworks/base/services/core/java/com/android/server/display/LogicalDisplayEvent.java` |
 | WirelessDisplaysInteractor | `frameworks/libs/systemui/displaylib/src/com/android/app/displaylib/wireless/domain/WirelessDisplaysInteractor.kt` |
-

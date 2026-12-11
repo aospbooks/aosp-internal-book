@@ -222,4 +222,4 @@ Services are started in four phases:
 | `subgraph HS["Home Screen"]` | `subgraph Home Screen` | Multi-word subgraph names need explicit IDs |
 | `<br/>` in stateDiagram/sequenceDiagram labels | `\n` in stateDiagram/sequenceDiagram labels | `\n` renders literally in those contexts (silently); flowchart labels are the exception |
 | `{placeholder}` in flowchart labels | `<placeholder>` in flowchart labels | SVG renderer strips angle-bracket placeholders as HTML tags — text vanishes silently |
-| Source path + line number | "The framework does X" | Unverifiable claims undermine the book |
+| Source path + symbol name | "The framework does X" | Unverifiable claims undermine the book |

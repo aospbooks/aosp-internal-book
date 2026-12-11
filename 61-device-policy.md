@@ -37,7 +37,6 @@ policies in modern AOSP).
 
 Android defines four primary management modes, each offering different
 trade-offs between IT control and user freedom:
-
 ```
 Management Mode       | Device Ownership | Profile Ownership | Typical Scenario
 ----------------------|------------------|-------------------|------------------
@@ -46,7 +45,6 @@ Work Profile (BYOD)   | Employee         | IT org            | Personal device
 COPE                  | IT org           | IT org            | Company device, personal use
 Legacy Device Admin   | Employee         | N/A               | Pre-Android 5.0 compatibility
 ```
-
 ```mermaid
 graph TB
     subgraph "Fully Managed Device"
@@ -80,7 +78,6 @@ A Device Owner is a Device Policy Client (DPC) app that has full management
 authority over the entire device.  It is provisioned during the initial setup
 wizard (or via `adb` for development).  In source terms, a Device Owner is
 tracked in:
-
 ```
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/Owners.java
 class Owners {
@@ -104,7 +101,6 @@ Key characteristics:
   factory reset (or the DO itself calling `clearDeviceOwnerApp()`).
 
 The DPMS tracks management modes through stats logging constants:
-
 ```
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   DevicePolicyManagerService.java (line ~244-250)
@@ -121,7 +117,6 @@ import static com.android.server.devicepolicy.DevicePolicyStatsLog
 A Profile Owner manages a single Android user (typically a managed profile).
 Unlike a Device Owner, multiple Profile Owners can coexist on a device (one
 per user).  The `Owners` class stores them in an `ArrayMap` keyed by userId:
-
 ```
 // OwnersData.java
 // mData.mProfileOwners is ArrayMap<Integer, OwnerInfo> keyed by userId
@@ -129,7 +124,6 @@ per user).  The `Owners` class stores them in an `ArrayMap` keyed by userId:
 
 When the `Owners` class loads configuration from disk, it pushes owner
 information to multiple subsystems:
-
 ```java
 // Owners.java, load()
 void load() {
@@ -156,7 +150,6 @@ management mode only when no Device Owner exists and
 owner.
 
 The COPE relationship is encoded in the provisioning parameters:
-
 ```java
 // frameworks/base/core/java/android/app/admin/ManagedProfileProvisioningParams.java
 public final class ManagedProfileProvisioningParams implements Parcelable {
@@ -167,7 +160,6 @@ public final class ManagedProfileProvisioningParams implements Parcelable {
 ```
 
 The owner type tracking in `UserManagerInternal` distinguishes the three cases:
-
 ```java
 // Referenced by DevicePolicyManagerService.java
 import static com.android.server.pm.UserManagerInternal.OWNER_TYPE_DEVICE_OWNER;
@@ -184,7 +176,6 @@ control over the personal side.  This is the most privacy-respecting
 management mode.
 
 ### 61.1.7  Management Mode Decision Flow
-
 ```mermaid
 flowchart TD
     START([Device Setup Begins])
@@ -212,7 +203,6 @@ flowchart TD
 
 The following matrix shows which DPM APIs are available under each management
 mode.  Understanding these scopes is essential when building a DPC.
-
 ```
 API Category             | DO   | PO (BYOD) | PO (COPE) | Legacy Admin
 -------------------------|------|-----------|-----------|-------------
@@ -238,7 +228,6 @@ USB data signaling       | Yes  | No        | No        | No
 
 Android Enterprise capabilities have evolved significantly across platform
 versions:
-
 ```
 Android Version | Key Enterprise Features
 ----------------|------------------------
@@ -272,7 +261,6 @@ and streamlined connectivity policies (sections 61.8 and 61.9).
 Modern Android supports headless system user mode, particularly relevant for
 automotive and multi-user scenarios.  The `DeviceAdminInfo` class defines
 three headless modes:
-
 ```java
 // frameworks/base/core/java/android/app/admin/DeviceAdminInfo.java
 public static final int HEADLESS_DEVICE_OWNER_MODE_UNSUPPORTED = 0;
@@ -295,7 +283,6 @@ creation of additional secondary users is blocked.
 (`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java`).
 It implements the `IDevicePolicyManager` AIDL interface and runs inside the
 system server process.
-
 ```mermaid
 classDiagram
     class IDevicePolicyManager {
@@ -379,7 +366,6 @@ Source file locations:
 
 Before diving into boot, it helps to see the internal components of DPMS
 and how they relate:
-
 ```mermaid
 graph TB
     subgraph "DevicePolicyManagerService"
@@ -439,7 +425,6 @@ helpers were extracted to improve maintainability and testability.
 
 DPMS is registered as a system service by `SystemServer`.  Its boot lifecycle
 follows the standard `SystemService` phases:
-
 ```mermaid
 sequenceDiagram
     participant SS as SystemServer
@@ -468,7 +453,6 @@ sequenceDiagram
 
 Upon `PHASE_BOOT_COMPLETED`, the service handles any delayed factory resets
 and makes sure the Device Owner user is started:
-
 ```java
 // DevicePolicyManagerService.java, systemReady(int phase)
 case SystemService.PHASE_BOOT_COMPLETED:
@@ -483,7 +467,6 @@ case SystemService.PHASE_BOOT_COMPLETED:
 
 An admin component is a `BroadcastReceiver` subclass that extends
 `DeviceAdminReceiver`.  The system discovers it through manifest declarations:
-
 ```xml
 <!-- Example: DPC app's AndroidManifest.xml -->
 <receiver
@@ -499,7 +482,6 @@ An admin component is a `BroadcastReceiver` subclass that extends
 ```
 
 The referenced XML resource declares which policies the admin requires:
-
 ```xml
 <!-- res/xml/device_admin.xml -->
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
@@ -517,7 +499,6 @@ The referenced XML resource declares which policies the admin requires:
 ```
 
 These policy tags map directly to constants in `DeviceAdminInfo`:
-
 ```java
 // frameworks/base/core/java/android/app/admin/DeviceAdminInfo.java
 public static final int USES_POLICY_LIMIT_PASSWORD = 0;
@@ -537,7 +518,6 @@ public static final int USES_POLICY_DISABLE_KEYGUARD_FEATURES = 9;
 When an admin component is activated (either as a device admin, profile owner,
 or device owner), DPMS creates an `ActiveAdmin` object.  The object stores the
 complete policy state for that admin:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/ActiveAdmin.java
 class ActiveAdmin {
@@ -559,7 +539,6 @@ class ActiveAdmin {
 
 The `ActiveAdmin` class contains serialization tags for persisting every
 policy field to XML:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_DISABLE_KEYGUARD_FEATURES = "disable-keyguard-features";
@@ -582,7 +561,6 @@ private static final String TAG_MIN_PASSWORD_LENGTH = "min-password-length";
 
 Beyond individual admin state, DPMS maintains per-user data in
 `DevicePolicyData`:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   DevicePolicyData.java
@@ -610,7 +588,6 @@ Per-user data includes:
 - **Password token handle** for escrow tokens.
 
 The data is persisted to XML files in each user's system directory:
-
 ```
 /data/system/users/<userId>/device_policies.xml
 /data/system/device_owner_2.xml
@@ -622,7 +599,6 @@ Starting in Android 14, AOSP introduced the `DevicePolicyEngine` to handle
 scenarios where multiple management admins set conflicting policies.  This is
 critical for the coexistence of Device Owner, Profile Owner, and role-based
 admins.
-
 ```mermaid
 graph LR
     subgraph "Multiple Admins"
@@ -646,7 +622,6 @@ graph LR
 ```
 
 The engine stores policies at two scopes:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   DevicePolicyEngine.java
@@ -665,7 +640,6 @@ final class DevicePolicyEngine {
 
 Each policy definition declares a resolution mechanism that determines how
 conflicting values from multiple admins are reconciled:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   PolicyDefinition.java
@@ -678,7 +652,7 @@ static final MostRestrictive<Boolean> TRUE_MORE_RESTRICTIVE =
         List.of(new BooleanPolicyValue(true), new BooleanPolicyValue(false)));
 ```
 
-Every resolution mechanism implements the `ResolutionMechanism<V>` interface (`ResolutionMechanism.java:26`).
+Every resolution mechanism implements the `ResolutionMechanism<V>` interface (`ResolutionMechanism.java`).
 The Android 17 tree ships eight implementations (all in the
 `com.android.server.devicepolicy` package).  Seven are concrete classes.  The eighth is
 the abstract `ListUnion<T>`, which is instantiated through its STRING and
@@ -697,7 +671,6 @@ PACKAGE variants.  `LeastRecent` and `ListUnion` were added in Android 17:
 
 Example: Security logging is resolved with `TRUE_MORE_RESTRICTIVE`, meaning
 if any admin enables security logging, it stays enabled:
-
 ```java
 // PolicyDefinition.java
 static PolicyDefinition<Boolean> SECURITY_LOGGING = new PolicyDefinition<>(
@@ -711,7 +684,6 @@ static PolicyDefinition<Boolean> SECURITY_LOGGING = new PolicyDefinition<>(
 ### 61.2.9  Policy Flags
 
 Each `PolicyDefinition` carries flags that control its scope and behavior:
-
 ```java
 // PolicyDefinition.java
 static final int POLICY_FLAG_NONE = 0;
@@ -740,7 +712,6 @@ private static final int POLICY_FLAG_PACKAGE_POLICY = 1 << 6;
 The `EnforcingAdmin` class models the identity of an admin within the policy
 engine.  On the Android 17 tree it recognizes four authority kinds, encoded as
 constant strings (or string prefixes):
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   EnforcingAdmin.java
@@ -763,7 +734,6 @@ Android 16/17 refactored that into a sealed `AdminKey` hierarchy
 hierarchy, an enterprise/role admin, a legacy device admin, and a system admin
 can never collide, even when they share a package name.  Static factory methods build the
 appropriate identity for each authority:
-
 ```java
 static EnforcingAdmin createEnterpriseEnforcingAdmin(
         ComponentName componentName, int userId) {
@@ -808,7 +778,6 @@ prefix to `SystemAuthority`.
 Starting in Android 13, many DPM APIs transitioned from requiring a specific
 admin `ComponentName` to using fine-grained permissions.  The DPMS imports
 dozens of `MANAGE_DEVICE_POLICY_*` permissions:
-
 ```java
 // DevicePolicyManagerService.java (lines 19-49)
 import static android.Manifest.permission.MANAGE_DEVICE_POLICY_ACCOUNT_MANAGEMENT;
@@ -835,7 +804,6 @@ without being a full Device Owner or Profile Owner.
 
 A Device Owner or Profile Owner can delegate specific management capabilities
 to other apps without granting them full admin status:
-
 ```java
 // DevicePolicyManager.java
 public static final String DELEGATION_APP_RESTRICTIONS = "delegation-app-restrictions";
@@ -854,7 +822,6 @@ public static final String DELEGATION_SECURITY_LOGGING = "delegation-security-lo
 ```
 
 Delegated apps receive the `DelegatedAdminReceiver` callbacks:
-
 ```java
 // frameworks/base/core/java/android/app/admin/DelegatedAdminReceiver.java
 public class DelegatedAdminReceiver extends BroadcastReceiver {
@@ -869,7 +836,6 @@ DPMS persists all policy state to XML files.  Understanding the XML format
 is essential for debugging and for reading the `dumpsys device_policy` output.
 
 **Device Owner file** (`/data/system/device_owner_2.xml`):
-
 ```xml
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <root>
@@ -883,7 +849,6 @@ is essential for debugging and for reading the `dumpsys device_policy` output.
 ```
 
 **Per-user policy file** (`/data/system/users/<userId>/device_policies.xml`):
-
 ```xml
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <policies setup-complete="true" provisioning-state="3"
@@ -924,7 +889,6 @@ Key attributes in the policy XML:
 
 Every DPM API call goes through rigorous caller identity verification.
 The `CallerIdentity` class captures the calling context:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   CallerIdentity.java
@@ -934,7 +898,6 @@ The `CallerIdentity` class captures the calling context:
 ```
 
 The typical permission check flow:
-
 ```mermaid
 flowchart TD
     API[DPM API Called]
@@ -962,7 +925,6 @@ flowchart TD
 ### 61.2.15  Thread Safety and Locking
 
 DPMS uses a global lock object for synchronization:
-
 ```java
 // DevicePolicyManagerService.java
 // getLockObject() returns the main synchronization lock
@@ -976,7 +938,6 @@ to avoid deadlocks when acquiring multiple locks.
 ### 61.2.16  Policy Enforcement Flow
 
 When an admin calls a DPM API, the request flows through several layers:
-
 ```mermaid
 sequenceDiagram
     participant DPC as DPC App
@@ -1008,7 +969,6 @@ sequenceDiagram
 DPMS uses `IpcDataCache` to avoid repeated Binder calls for frequently
 queried policy states.  The `DevicePolicyCacheImpl` class provides an
 in-process cache for common queries:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   DevicePolicyCacheImpl.java
@@ -1018,7 +978,6 @@ in-process cache for common queries:
 ```
 
 When ownership changes, the cache is explicitly invalidated:
-
 ```java
 // Owners.java
 private void pushToDevicePolicyManager() {
@@ -1044,7 +1003,6 @@ runs on the same device as the personal profile.  It has its own:
 
 The work profile appears to the user as a "Work" tab in the launcher and a
 briefcase badge on work app icons.
-
 ```mermaid
 graph TB
     subgraph "Android Device"
@@ -1073,7 +1031,6 @@ graph TB
 
 Work profiles are created through the `DevicePolicyManager` API.  The
 primary entry point is `createAndProvisionManagedProfile()`:
-
 ```java
 // DevicePolicyManager.java
 // @SystemApi
@@ -1083,7 +1040,6 @@ public UserHandle createAndProvisionManagedProfile(
 ```
 
 The provisioning parameters control the profile setup:
-
 ```java
 // ManagedProfileProvisioningParams.java
 public final class ManagedProfileProvisioningParams implements Parcelable {
@@ -1099,7 +1055,6 @@ public final class ManagedProfileProvisioningParams implements Parcelable {
 ```
 
 On the server side, DPMS orchestrates the creation:
-
 ```mermaid
 sequenceDiagram
     participant DPC as DPC App
@@ -1131,7 +1086,6 @@ sequenceDiagram
 
 The DPMS implementation validates numerous preconditions before creating
 the profile:
-
 ```java
 // DevicePolicyManagerService.java, createAndProvisionManagedProfile()
 @Override
@@ -1148,7 +1102,6 @@ public UserHandle createAndProvisionManagedProfile(
 
 DPMS checks extensive preconditions before allowing profile creation.  The
 status codes reveal what can go wrong:
-
 ```java
 // DevicePolicyManager.java
 public static final int STATUS_OK = 0;
@@ -1167,7 +1120,6 @@ public static final int STATUS_CANNOT_ADD_MANAGED_PROFILE = 11;
 
 Cross-profile intent filters control which intents can be resolved across
 the work/personal boundary.  The DPC configures them through:
-
 ```java
 // DevicePolicyManager.java
 public static final int FLAG_PARENT_CAN_ACCESS_MANAGED = 0x0001;
@@ -1184,7 +1136,6 @@ the system resolves it in the work profile. The reverse direction also
 exists, depending on the flags.
 
 Common cross-profile intent filter scenarios:
-
 ```mermaid
 graph LR
     subgraph "Personal Profile"
@@ -1209,7 +1160,6 @@ graph LR
 
 The `PolicyDefinition` for cross-profile widgets illustrates the engine
 integration:
-
 ```java
 // PolicyDefinition.java (referenced via ActiveAdmin)
 private static final String TAG_CROSS_PROFILE_WIDGET_PROVIDERS =
@@ -1223,7 +1173,6 @@ paused, all work apps are suspended, notifications are hidden, and
 work data is inaccessible.
 
 The system broadcasts specific intents when the profile state changes:
-
 ```java
 // DevicePolicyManagerService.java
 import static android.content.Intent.ACTION_MANAGED_PROFILE_AVAILABLE;
@@ -1232,7 +1181,6 @@ import static android.content.Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE;
 
 The DPMS tracks the profile state and can suspend personal apps if the
 work profile has been off for too long (COPE mode):
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_SUSPEND_PERSONAL_APPS = "suspend-personal-apps";
@@ -1246,7 +1194,6 @@ In organization-owned scenarios, the Profile Owner can suspend personal
 apps if the work profile has been turned off beyond a configured deadline.
 The `PersonalAppsSuspensionHelper` determines which personal apps to
 suspend:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   PersonalAppsSuspensionHelper.java
@@ -1260,7 +1207,6 @@ public final class PersonalAppsSuspensionHelper {
 ```
 
 The suspension states are tracked in `DevicePolicyManager`:
-
 ```java
 // DevicePolicyManager.java
 public static final int PERSONAL_APPS_NOT_SUSPENDED = 0;
@@ -1271,7 +1217,6 @@ public static final int PERSONAL_APPS_SUSPENDED_PROFILE_TIMEOUT = 2;
 ### 61.3.7  Work Profile Data Isolation
 
 The work profile achieves data isolation through multiple mechanisms:
-
 ```mermaid
 graph TB
     subgraph "Isolation Layers"
@@ -1319,7 +1264,6 @@ Each isolation boundary is enforced independently:
 
 4. **Network**: the work profile can have its own VPN, proxy, and network
    preferences.  The DPMS configures these through `ConnectivityManager`:
-
 ```java
 // DevicePolicyManagerService.java
 import static android.net.ConnectivityManager.PROFILE_NETWORK_PREFERENCE_DEFAULT;
@@ -1334,7 +1278,6 @@ import static android.net.ConnectivityManager
 
 On devices with eSIM support, the work profile can have its own managed
 subscription:
-
 ```java
 // frameworks/base/core/java/android/app/admin/ManagedSubscriptionsPolicy.java
 public final class ManagedSubscriptionsPolicy implements Parcelable {
@@ -1346,7 +1289,6 @@ public final class ManagedSubscriptionsPolicy implements Parcelable {
 
 A relatively new feature allows profiles to keep running even when they
 are in the "quiet" state:
-
 ```java
 // DevicePolicyData.java
 private static final String TAG_KEEP_PROFILES_RUNNING = "keep-profiles-running";
@@ -1360,7 +1302,6 @@ perspective.
 
 Work profiles have implications for telephony.  When the work profile is
 paused, the DPMS can show notifications about missed work calls:
-
 ```java
 // DevicePolicyManagerService.java (referenced string resources)
 import static android.app.admin.DevicePolicyResources.Strings.Core
@@ -1375,7 +1316,6 @@ import static android.app.admin.DevicePolicyResources.Strings.Core
 
 When a work profile is deleted (either by the user, the admin, or due to
 policy violations), the DPMS sends appropriate notifications:
-
 ```java
 // Referenced string resources
 import static android.app.admin.DevicePolicyResources.Strings.Core
@@ -1396,7 +1336,6 @@ import static android.app.admin.DevicePolicyResources.Strings.Core
 
 `DeviceAdminReceiver` is the base class for all device admin components.  It
 extends `BroadcastReceiver` and provides callback methods for policy events:
-
 ```java
 // frameworks/base/core/java/android/app/admin/DeviceAdminReceiver.java
 public class DeviceAdminReceiver extends BroadcastReceiver {
@@ -1419,7 +1358,6 @@ public class DeviceAdminReceiver extends BroadcastReceiver {
         = "android.app.action.ACTION_PASSWORD_EXPIRING";
 }
 ```
-
 ```mermaid
 classDiagram
     class BroadcastReceiver {
@@ -1447,7 +1385,6 @@ classDiagram
 ### 61.4.2  Admin Lifecycle
 
 The admin lifecycle follows a specific sequence:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Inactive : App installed
@@ -1471,7 +1408,6 @@ Password policies are among the most commonly used device admin capabilities.
 Android supports two approaches:
 
 **Legacy quality-based approach** (deprecated but still supported):
-
 ```java
 // DevicePolicyManager.java
 public static final int PASSWORD_QUALITY_UNSPECIFIED = 0;
@@ -1485,7 +1421,6 @@ public static final int PASSWORD_QUALITY_COMPLEX = 0x60000;
 ```
 
 **Modern complexity-based approach** (recommended):
-
 ```java
 // DevicePolicyManager.java
 public static final int PASSWORD_COMPLEXITY_NONE = 0;
@@ -1508,7 +1443,6 @@ is 6 when the credential contains any non-numeric character, and 8
 otherwise.
 
 The `ActiveAdmin` class stores the password policy in a dedicated object:
-
 ```java
 // ActiveAdmin.java
 PasswordPolicy mPasswordPolicy = new PasswordPolicy();
@@ -1519,7 +1453,6 @@ PasswordPolicy mPasswordPolicy = new PasswordPolicy();
 ### 61.4.4  Password Expiration
 
 Admins can force periodic password changes:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_PASSWORD_EXPIRATION_DATE = "password-expiration-date";
@@ -1533,7 +1466,6 @@ to the admin.  The admin can then prompt the user to change their password.
 
 Admins can configure automatic data wipe after too many failed unlock
 attempts:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_MAX_FAILED_PASSWORD_WIPE = "max-failed-password-wipe";
@@ -1546,12 +1478,10 @@ a Profile Owner) or factory-resets the device (for a Device Owner).
 
 The `USES_POLICY_FORCE_LOCK` policy allows an admin to immediately lock the
 device or set a maximum idle time before automatic lock:
-
 ```java
 // DeviceAdminInfo.java
 public static final int USES_POLICY_FORCE_LOCK = 3;
 ```
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_MAX_TIME_TO_UNLOCK = "max-time-to-unlock";
@@ -1559,7 +1489,6 @@ private static final String TAG_STRONG_AUTH_UNLOCK_TIMEOUT = "strong-auth-unlock
 ```
 
 When `lockNow()` is called, DPMS triggers strong authentication:
-
 ```java
 // DevicePolicyManagerService.java (referenced constants)
 import static com.android.internal.widget.LockPatternUtils.StrongAuthTracker
@@ -1569,7 +1498,6 @@ import static com.android.internal.widget.LockPatternUtils.StrongAuthTracker
 ### 61.4.7  Encryption Policy
 
 Admins can require storage encryption:
-
 ```java
 // DeviceAdminInfo.java
 public static final int USES_ENCRYPTED_STORAGE = 7;
@@ -1579,7 +1507,6 @@ private static final String TAG_ENCRYPTION_REQUESTED = "encryption-requested";
 ```
 
 The DPMS queries encryption status through `DevicePolicyManager` constants:
-
 ```java
 // DevicePolicyManager.java
 public static final int ENCRYPTION_STATUS_ACTIVE_PER_USER = 5;
@@ -1590,7 +1517,6 @@ public static final int ENCRYPTION_STATUS_ACTIVE_PER_USER = 5;
 
 The camera disable policy is a boolean policy that can be set per-user or
 globally:
-
 ```java
 // DeviceAdminInfo.java
 public static final int USES_POLICY_DISABLE_CAMERA = 8;
@@ -1601,7 +1527,6 @@ private static final String TAG_DISABLE_CAMERA = "disable-camera";
 
 In the policy engine, camera disable uses the `TRUE_MORE_RESTRICTIVE`
 resolution -- if any admin disables the camera, it stays disabled:
-
 ```mermaid
 graph TD
     A1[Admin A: camera=disabled] --> ENGINE["Policy Engine<br/>MostRestrictive"]
@@ -1614,7 +1539,6 @@ graph TD
 ### 61.4.9  Screen Capture Disable
 
 Similar to camera disable, screen capture can be disabled per-user:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_DISABLE_SCREEN_CAPTURE = "disable-screen-capture";
@@ -1623,7 +1547,6 @@ private static final String TAG_DISABLE_SCREEN_CAPTURE = "disable-screen-capture
 ### 61.4.10  Keyguard Feature Disable
 
 Admins can selectively disable keyguard features:
-
 ```java
 // DeviceAdminInfo.java
 public static final int USES_POLICY_DISABLE_KEYGUARD_FEATURES = 9;
@@ -1637,7 +1560,6 @@ public static final int LOCK_TASK_FEATURE_HOME = ...;
 ```
 
 The `KEYGUARD_DISABLED_FEATURES` policy is handled specially in the engine:
-
 ```java
 // PolicyDefinition.java (referenced)
 static final PolicyDefinition<Integer> KEYGUARD_DISABLED_FEATURES = ...;
@@ -1646,7 +1568,6 @@ static final PolicyDefinition<Integer> KEYGUARD_DISABLED_FEATURES = ...;
 ### 61.4.11  Factory Reset (Wipe)
 
 The most drastic admin action is wiping the device:
-
 ```java
 // DeviceAdminInfo.java
 public static final int USES_POLICY_WIPE_DATA = 4;
@@ -1659,7 +1580,6 @@ public static final int WIPE_SILENTLY = 0x0008;
 ```
 
 The DPMS implementation delegates to a `FactoryResetter`:
-
 ```java
 // DevicePolicyManagerService.java, factoryResetIfDelayedEarlier()
 FactoryResetter factoryResetter = FactoryResetter.newBuilder(mContext)
@@ -1670,7 +1590,6 @@ factoryResetter.factoryReset();
 ```
 
 Factory reset can be delayed if the system is not fully booted:
-
 ```java
 // DevicePolicyData.java
 public static final int FACTORY_RESET_FLAG_ON_BOOT = 1;
@@ -1683,7 +1602,6 @@ public static final int FACTORY_RESET_FLAG_WIPE_FACTORY_RESET_PROTECTION = 8;
 
 FRP prevents unauthorized factory resets.  The admin can configure which
 accounts are allowed to unlock after a factory reset:
-
 ```java
 // frameworks/base/core/java/android/app/admin/FactoryResetProtectionPolicy.java
 public final class FactoryResetProtectionPolicy implements Parcelable {
@@ -1694,7 +1612,6 @@ public final class FactoryResetProtectionPolicy implements Parcelable {
 ### 61.4.13  Account Management
 
 Admins can control which account types can be added or removed:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_DISABLE_ACCOUNT_MANAGEMENT = "disable-account-management";
@@ -1704,7 +1621,6 @@ private static final String TAG_ACCOUNT_TYPE = "account-type";
 ### 61.4.14  VPN Policy
 
 Admins can enforce always-on VPN with lockdown mode:
-
 ```mermaid
 graph LR
     subgraph "VPN Policy"
@@ -1734,7 +1650,6 @@ When lockdown mode is enabled:
 ### 61.4.15  Permitted Services Control
 
 Admins can restrict which accessibility services and input methods are allowed:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_PERMITTED_ACCESSIBILITY_SERVICES =
@@ -1751,7 +1666,6 @@ input methods or accessibility services.
 ### 61.4.16  Metered Data Control
 
 Admins can prevent specific apps from using metered (cellular) data:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_METERED_DATA_DISABLED_PACKAGES =
@@ -1761,7 +1675,6 @@ private static final String TAG_METERED_DATA_DISABLED_PACKAGES =
 ### 61.4.17  Trust Agent Management
 
 Admins can control trust agents (Smart Lock features):
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_MANAGE_TRUST_AGENT_FEATURES =
@@ -1774,7 +1687,6 @@ private static final String TAG_TRUST_AGENT_COMPONENT = "component";
 ### 61.4.18  Nearby Streaming Policies
 
 Admins can control nearby streaming of notifications and apps:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_NEARBY_NOTIFICATION_STREAMING_POLICY =
@@ -1786,7 +1698,6 @@ private static final String TAG_NEARBY_APP_STREAMING_POLICY =
 ### 61.4.19  Organization Identity
 
 The admin can set organization name and color for branding:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_ORGANIZATION_COLOR = "organization-color";
@@ -1799,7 +1710,6 @@ the managed profile.
 ### 61.4.20  Support Messages
 
 Admins can set short and long support messages displayed to users:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_SHORT_SUPPORT_MESSAGE = "short-support-message";
@@ -1813,7 +1723,6 @@ The long message provides detailed information about the management policies.
 
 For multi-user devices (e.g., shared tablets), admins can set session
 start/end messages:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_START_USER_SESSION_MESSAGE = "start_user_session_message";
@@ -1824,7 +1733,6 @@ private static final String TAG_END_USER_SESSION_MESSAGE = "end_user_session_mes
 
 Beyond the specific policy APIs, Device Owners and Profile Owners can set
 user restrictions that limit device functionality:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_USER_RESTRICTIONS = "user-restrictions";
@@ -1834,7 +1742,6 @@ private static final String TAG_RESTRICTION = "restriction";
 ```
 
 Common user restrictions include:
-
 ```
 UserManager.DISALLOW_INSTALL_APPS
 UserManager.DISALLOW_UNINSTALL_APPS
@@ -1855,7 +1762,6 @@ UserManager.DISALLOW_CELLULAR_2G
 ```
 
 The policy engine handles user restrictions specially:
-
 ```java
 // PolicyDefinition.java
 static final int POLICY_FLAG_USER_RESTRICTION_POLICY = 1 << 4;
@@ -1868,7 +1774,6 @@ static final int POLICY_FLAG_USER_RESTRICTION_POLICY = 1 << 4;
 
 Lock task mode pins the device to specific apps, useful for kiosks and
 single-purpose devices:
-
 ```java
 // DevicePolicyManager.java
 public static final int LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK = ...;
@@ -1882,7 +1787,6 @@ public static final int LOCK_TASK_FEATURE_SYSTEM_INFO = ...;
 ```
 
 The policy definition uses `TopPriority` resolution:
-
 ```java
 // PolicyDefinition.java
 static PolicyDefinition<LockTaskPolicy> LOCK_TASK = new PolicyDefinition<>(
@@ -1905,7 +1809,6 @@ static PolicyDefinition<LockTaskPolicy> LOCK_TASK = new PolicyDefinition<>(
 Managed configurations (also called app restrictions) allow an admin to
 push key-value configuration to managed apps.  This is the primary mechanism
 for configuring work apps without user interaction.
-
 ```mermaid
 sequenceDiagram
     participant EMM as EMM Console
@@ -1929,7 +1832,6 @@ sequenceDiagram
 
 The restrictions are communicated as a `Bundle` containing typed key-value
 pairs.  Apps declare their supported restrictions in an XML resource:
-
 ```xml
 <!-- res/xml/app_restrictions.xml -->
 <restrictions xmlns:android="http://schemas.android.com/apk/res/android">
@@ -1967,7 +1869,6 @@ Supported restriction types:
 ### 61.5.3  Delegation of App Restrictions
 
 The app-restrictions capability can be delegated:
-
 ```java
 // DevicePolicyManager.java
 public static final String DELEGATION_APP_RESTRICTIONS = "delegation-app-restrictions";
@@ -1979,7 +1880,6 @@ purpose-built configuration app.
 ### 61.5.4  RestrictionsManager
 
 Apps retrieve their managed configurations through `RestrictionsManager`:
-
 ```java
 // android.content.RestrictionsManager
 public Bundle getApplicationRestrictions() { ... }
@@ -1988,7 +1888,6 @@ public List<RestrictionEntry> getManifestRestrictions(String packageName) { ... 
 
 The `RestrictionsReceiver` allows apps to receive asynchronous restriction
 updates:
-
 ```java
 // frameworks/base/core/java/android/service/restrictions/RestrictionsReceiver.java
 // Referenced in DevicePolicyManager.java imports:
@@ -1996,16 +1895,16 @@ import android.service.restrictions.RestrictionsReceiver;
 ```
 
 In `system_server`, `RestrictionsManagerService`
-(`frameworks/base/services/restrictions/java/com/android/server/restrictions/RestrictionsManagerService.java:47-62`)
+(`frameworks/base/services/restrictions/java/com/android/server/restrictions/RestrictionsManagerService.java`)
 publishes `Context.RESTRICTIONS_SERVICE` via `RestrictionsManagerImpl`.
 It brokers per-admin managed configuration queries alongside `DevicePolicyManager.getApplicationRestrictions()`:
 
 - **Per-admin restriction queries**: `getApplicationRestrictionsPerAdminForUser()`
-  (`RestrictionsManagerService.java:84-90`) delegates to
+  (`RestrictionsManagerService.java`) delegates to
   `DevicePolicyManagerInternal.getApplicationRestrictionsPerAdminForUser()`.
 - **Approval brokering**: `hasRestrictionsProvider()`, `requestPermission()`,
   `createLocalApprovalIntent()`, and `notifyPermissionResponse()`
-  (`RestrictionsManagerService.java:93-202`) query `IDevicePolicyManager.getRestrictionsProvider()`.
+  (`RestrictionsManagerService.java`) query `IDevicePolicyManager.getRestrictionsProvider`.
   They route `ACTION_REQUEST_PERMISSION`, `ACTION_REQUEST_LOCAL_APPROVAL`, and
   `ACTION_PERMISSION_RESPONSE_RECEIVED` between managed apps and the registered provider.
 
@@ -2013,7 +1912,6 @@ It brokers per-admin managed configuration queries alongside `DevicePolicyManage
 
 App restrictions use the `NON_COEXISTABLE_POLICY` flag, meaning each admin's
 restrictions are stored independently rather than being merged:
-
 ```java
 // PolicyDefinition.java
 // POLICY_FLAG_NON_COEXISTABLE_POLICY = 1 << 3
@@ -2024,7 +1922,6 @@ restrictions are stored independently rather than being merged:
 ```
 
 ### 61.5.6  Managed Configurations Architecture
-
 ```mermaid
 graph TB
     subgraph "EMM Server"
@@ -2090,7 +1987,6 @@ Common managed configuration patterns:
 
 A fully managed device is provisioned during the initial setup through
 `provisionFullyManagedDevice()`:
-
 ```java
 // frameworks/base/core/java/android/app/admin/FullyManagedDeviceProvisioningParams.java
 public final class FullyManagedDeviceProvisioningParams implements Parcelable {
@@ -2109,7 +2005,6 @@ public final class FullyManagedDeviceProvisioningParams implements Parcelable {
 ### 61.6.2  Provisioning Methods
 
 Android supports multiple provisioning entry points:
-
 ```mermaid
 graph TB
     subgraph "Provisioning Methods"
@@ -2145,7 +2040,6 @@ The `dpm set-device-owner` shell command does not go through
 ManagedProvisioning system app.
 
 The provisioning intents:
-
 ```java
 // DevicePolicyManager.java
 public static final String ACTION_PROVISION_MANAGED_DEVICE
@@ -2160,66 +2054,66 @@ public static final String ACTION_PROVISION_MANAGED_USER
 
 `packages/apps/ManagedProvisioning` orchestrates device and profile setup before calling `DevicePolicyManagerService`.
 First, `MessageParser.parse()`
-(`packages/apps/ManagedProvisioning/src/com/android/managedprovisioning/parser/MessageParser.java:58-66`)
-delegates to `ExtrasProvisioningDataParser` (`parser/ExtrasProvisioningDataParser.java:114-118`).
+(`packages/apps/ManagedProvisioning/src/com/android/managedprovisioning/parser/MessageParser.java`)
+delegates to `ExtrasProvisioningDataParser` (`parser/ExtrasProvisioningDataParser.java`).
 This parser validates the provisioning action and intent extras into a `ProvisioningParams` model.
 
 Next, `PreProvisioningActivityController`
-(`preprovisioning/PreProvisioningActivityController.java:134,232-250`) checks whether provisioning should
+(`preprovisioning/PreProvisioningActivityController.java`) checks whether provisioning should
 hand off to the device management role holder (`DeviceManagementRoleHolderHelper`) or run on-platform
 when `allowOffline` is set.
-`PreProvisioningActivityBridgeImpl` (`preprovisioning/PreProvisioningActivityBridgeImpl.java:43-54`)
+`PreProvisioningActivityBridgeImpl` (`preprovisioning/PreProvisioningActivityBridgeImpl.java`)
 initializes `ConsentUiHelper` to display terms and disclaimers.
 Before downloading a DPC, `EstablishNetworkConnectionController`
-(`networkconnection/EstablishNetworkConnectionController.java:36,75-82`) queues `AddWifiNetworkTask` or
+(`networkconnection/EstablishNetworkConnectionController.java`) queues `AddWifiNetworkTask` or
 `ConnectMobileNetworkTask` to establish connectivity.
 
 #### Ordered Task Pipeline and DPC Verification
 
-`AbstractProvisioningController` (`provisioning/AbstractProvisioningController.java:50,96-168,221-237`)
-executes subclasses of `AbstractProvisioningTask` (`task/AbstractProvisioningTask.java:37,116`) one by
+`AbstractProvisioningController` (`provisioning/AbstractProvisioningController.java`)
+executes subclasses of `AbstractProvisioningTask` (`task/AbstractProvisioningTask.java`) one by
 one on a background `ProvisioningTaskHandler` thread.
 Each task reports completion via `Callback.onSuccess()` or `Callback.onError()`.
 
 Depending on the provisioning mode, controllers assemble distinct task sequences:
 
 - **DPC download and verification**: `addDownloadAndInstallDeviceOwnerPackageTasks()`
-  (`AbstractProvisioningController.java:193-213`), used by `AdminIntegratedFlowPrepareController`
-  (`provisioning/AdminIntegratedFlowPrepareController.java:76-84`) and
-  `DeviceOwnerProvisioningController` (`provisioning/DeviceOwnerProvisioningController.java:70-78`),
-  chains `DownloadPackageTask` (`task/DownloadPackageTask.java:55,100-120`) with
-  `VerifyAdminPackageTask` (`task/VerifyAdminPackageTask.java:50,93-135`) and `InstallPackageTask`.
+  (`AbstractProvisioningController.java`), used by `AdminIntegratedFlowPrepareController`
+  (`provisioning/AdminIntegratedFlowPrepareController.java`) and
+  `DeviceOwnerProvisioningController` (`provisioning/DeviceOwnerProvisioningController.java`),
+  chains `DownloadPackageTask` (`task/DownloadPackageTask.java`) with
+  `VerifyAdminPackageTask` (`task/VerifyAdminPackageTask.java`) and `InstallPackageTask`.
   `VerifyAdminPackageTask` checks for the declared `DeviceAdminReceiver` and verifies either
   `packageChecksum` or `signatureChecksum`.
   In headless system user mode, the controller appends `InstallExistingPackageTask` for `USER_SYSTEM`.
 - **Managed profile creation**: `ProfileOwnerProvisioningController` runs
-  `CreateAndProvisionManagedProfileTask` (`task/CreateAndProvisionManagedProfileTask.java:44,76-132`).
+  `CreateAndProvisionManagedProfileTask` (`task/CreateAndProvisionManagedProfileTask.java`).
   This task builds `ManagedProfileProvisioningParams` and calls
   `DevicePolicyManager.createAndProvisionManagedProfile()`.
 - **Device owner and financed setup**: `DeviceOwnerProvisioningController` runs
-  `ProvisionFullyManagedDeviceTask` (`task/ProvisionFullyManagedDeviceTask.java:45,79-133`) to invoke
+  `ProvisionFullyManagedDeviceTask` (`task/ProvisionFullyManagedDeviceTask.java`) to invoke
   `DevicePolicyManager.provisionFullyManagedDevice()`.
   For financed devices, `FinancedDeviceProvisioningController`
-  (`provisioning/FinancedDeviceProvisioningController.java:62`) schedules
-  `DeviceOwnerInitializeProvisioningTask` (`task/DeviceOwnerInitializeProvisioningTask.java:31,39-73`)
+  (`provisioning/FinancedDeviceProvisioningController.java`) schedules
+  `DeviceOwnerInitializeProvisioningTask` (`task/DeviceOwnerInitializeProvisioningTask.java`)
   to configure timezone, time, and locale.
 - **System app pruning**: `DeleteNonRequiredAppsTask`
-  (`task/DeleteNonRequiredAppsTask.java:48,96-115`) uses `NonRequiredAppsLogic` to snapshot system apps
+  (`task/DeleteNonRequiredAppsTask.java`) uses `NonRequiredAppsLogic` to snapshot system apps
   and remove disallowed launcher packages via `PackageManager.deletePackageAsUser()`.
 
 #### Finalization, OTA Migration, and DPMS Handoff
 
 Once `DevicePolicyManagerService` establishes the admin, `PreFinalizationController.deviceManagementEstablished()`
-(`finalization/PreFinalizationController.java:101-120`) updates the user provisioning state via
+(`finalization/PreFinalizationController.java`) updates the user provisioning state via
 `UserProvisioningStateHelper`.
 Outside Setup Wizard, it starts `SendDpcBroadcastService`
-(`finalization/SendDpcBroadcastService.java:43,52-103`) immediately.
-Inside Setup Wizard, `FinalizationController` (`finalization/FinalizationController.java:50,154-238`)
+(`finalization/SendDpcBroadcastService.java`) immediately.
+Inside Setup Wizard, `FinalizationController` (`finalization/FinalizationController.java`)
 defers DPC notification until setup finishes, then broadcasts `ACTION_PROFILE_PROVISIONING_COMPLETE`
 and commits finalized state.
 
-After an OTA update, `PreBootListener` (`ota/PreBootListener.java:27,30-41`) handles
-`Intent.ACTION_PRE_BOOT_COMPLETED` and invokes `OtaController.run()` (`ota/OtaController.java:58,94-205`).
+After an OTA update, `PreBootListener` (`ota/PreBootListener.java`) handles
+`Intent.ACTION_PRE_BOOT_COMPLETED` and invokes `OtaController.run()` (`ota/OtaController.java`).
 `OtaController` migrates app snapshots (`MigrateSystemAppsSnapshotTask`), re-runs
 `DeleteNonRequiredAppsTask` and `DisallowAddUserTask`, resets default cross-profile intent filters,
 copies missing system IMEs into managed profiles, and runs `UpdateInteractAcrossProfilesAppOpTask`.
@@ -2245,7 +2139,6 @@ COPE has no Device Owner.  Instead, the work-profile Profile Owner is flagged
 as the profile owner of an organization-owned device.  This flag grants it a
 limited set of device-wide powers over the personal side.  The key distinction at
 provisioning time is the `mOrganizationOwnedProvisioning` flag:
-
 ```java
 // ManagedProfileProvisioningParams.java
 private final boolean mOrganizationOwnedProvisioning;
@@ -2258,7 +2151,6 @@ the personal profile:
 2. **Enforce password policies** on the device-level lock screen.
 3. **Control network logging** for the entire device.
 4. **Query device identifiers** (IMEI, serial number).
-
 ```mermaid
 graph TB
     subgraph "COPE Device"
@@ -2281,7 +2173,6 @@ graph TB
 ```
 
 ### 61.6.5  COPE vs. Fully Managed Comparison
-
 ```
 Feature                  | Fully Managed | COPE
 -------------------------|---------------|------
@@ -2298,7 +2189,6 @@ Personal app suspension  | N/A           | Yes (if work off too long)
 
 Android also supports a "financed device" mode for devices under a financing
 agreement:
-
 ```java
 // DevicePolicyManager.java
 public static final int DEVICE_OWNER_TYPE_DEFAULT = 0;
@@ -2307,7 +2197,6 @@ public static final int DEVICE_OWNER_TYPE_FINANCED = 1;
 
 Financed device controllers use the `ROLE_SYSTEM_FINANCED_DEVICE_CONTROLLER`
 role and have specific priority in policy resolution:
-
 ```java
 // PolicyDefinition.java (example: Lock task)
 new TopPriority<>(List.of(
@@ -2323,7 +2212,6 @@ It coordinates device check-in, kiosk app provisioning, lock-state enforcement, 
 completion without making the kiosk app a full Device Owner.
 
 #### DeviceLock Binder, Controller, and Policy Architecture
-
 ```mermaid
 graph LR
     KIOSK["Creditor Kiosk App"] -->|"DeviceLockManager"| DLS["DeviceLockServiceImpl<br/>(system_server)"]
@@ -2343,43 +2231,43 @@ graph LR
 The module spans three layers:
 
 - **Framework client and system service**: `DeviceLockManager`
-  (`packages/modules/DeviceLock/framework/java/android/devicelock/DeviceLockManager.java:59-61`,
+  (`packages/modules/DeviceLock/framework/java/android/devicelock/DeviceLockManager.java`,
   annotated `@SystemService(Context.DEVICE_LOCK_SERVICE)`) exposes `lockDevice()`, `unlockDevice()`,
   `isDeviceLocked()`, `clearDeviceRestrictions()`, `getDeviceId()`, `getKioskApps()`,
   `getEnrollmentType()`, and `notifyKioskSetupFinished()`.
   In `system_server`, `DeviceLockService`
-  (`service/java/com/android/server/devicelock/DeviceLockService.java:37,55-58`) publishes
-  `DeviceLockServiceImpl` (`service/java/com/android/server/devicelock/DeviceLockServiceImpl.java:91,196-214`).
+  (`service/java/com/android/server/devicelock/DeviceLockService.java`) publishes
+  `DeviceLockServiceImpl` (`service/java/com/android/server/devicelock/DeviceLockServiceImpl.java`).
   `DeviceLockServiceImpl` binds lazily per user through `DeviceLockControllerConnectorImpl`
-  (`service/java/com/android/server/devicelock/DeviceLockControllerConnectorImpl.java:50,85-139,230-241`)
+  (`service/java/com/android/server/devicelock/DeviceLockControllerConnectorImpl.java`)
   to `DeviceLockControllerService` (`IDeviceLockControllerService`).
 - **Controller state machines and policy handlers**: `DeviceLockControllerService`
-  (`DeviceLockController/src/com/android/devicelockcontroller/DeviceLockControllerService.java:56,73-247`)
+  (`DeviceLockController/src/com/android/devicelockcontroller/DeviceLockControllerService.java`)
   delegates to three core controllers:
-  - `ProvisionStateControllerImpl` (`policy/ProvisionStateControllerImpl.java:75,144-210,282-329`)
+  - `ProvisionStateControllerImpl` (`policy/ProvisionStateControllerImpl.java`)
     drives the state machine across `UNPROVISIONED`, `PROVISION_IN_PROGRESS`, `PROVISION_PAUSED`,
     `PROVISION_FAILED`, `KIOSK_PROVISIONED`, and `PROVISION_SUCCEEDED`.
-  - `DeviceStateControllerImpl` (`policy/DeviceStateControllerImpl.java:43,69-162`) tracks
+  - `DeviceStateControllerImpl` (`policy/DeviceStateControllerImpl.java`) tracks
     `LOCKED`, `UNLOCKED`, and terminal `CLEARED` device states.
-  - `DevicePolicyControllerImpl` (`policy/DevicePolicyControllerImpl.java:83,112-165,292-366`)
+  - `DevicePolicyControllerImpl` (`policy/DevicePolicyControllerImpl.java`)
     evaluates eight `PolicyHandler` implementations in response to state transitions.
-    Among them, `LockTaskModePolicyHandler` (`policy/LockTaskModePolicyHandler.java:51,72-193`)
+    Among them, `LockTaskModePolicyHandler` (`policy/LockTaskModePolicyHandler.java`)
     configures lock-task allowlists and features for controller setup or kiosk lock screens.
-    `UserRestrictionsPolicyHandler` (`policy/UserRestrictionsPolicyHandler.java:48,81-144`) enforces
+    `UserRestrictionsPolicyHandler` (`policy/UserRestrictionsPolicyHandler.java`) enforces
     `DISALLOW_SAFE_BOOT`, optional `DISALLOW_INSTALL_UNKNOWN_SOURCES` and `DISALLOW_DEBUGGING_FEATURES`,
     and lock-time `DISALLOW_OUTGOING_CALLS`.
-    `RolePolicyHandler` (`policy/RolePolicyHandler.java:35,48-119`) calls back into
+    `RolePolicyHandler` (`policy/RolePolicyHandler.java`) calls back into
     `DeviceLockServiceImpl.addFinancedDeviceKioskRole()` and `removeFinancedDeviceKioskRole()`
-    (`DeviceLockServiceImpl.java:886-923`) to assign `ROLE_FINANCED_DEVICE_KIOSK`.
+    (`DeviceLockServiceImpl.java`) to assign `ROLE_FINANCED_DEVICE_KIOSK`.
 - **gRPC provisioning and finalization**: `DeviceCheckInWorker`
-  (`provision/worker/DeviceCheckInWorker.java:55,98-148`) invokes `DeviceCheckInClientImpl`
-  (`provision/grpc/impl/DeviceCheckInClientImpl.java:90,191-253`), a blocking gRPC client for
-  `DeviceLockCheckinService` (`proto/checkin_service.proto:32-53`) with non-VPN network fallback.
+  (`provision/worker/DeviceCheckInWorker.java`) invokes `DeviceCheckInClientImpl`
+  (`provision/grpc/impl/DeviceCheckInClientImpl.java`), a blocking gRPC client for
+  `DeviceLockCheckinService` (`proto/checkin_service.proto`) with non-VPN network fallback.
   When the program completes, `FinalizationControllerImpl`
-  (`policy/FinalizationControllerImpl.java:75,156-225`) transitions from `UNFINALIZED` to
+  (`policy/FinalizationControllerImpl.java`) transitions from `UNFINALIZED` to
   `FINALIZED_UNREPORTED`.
   It schedules `DeviceFinalizeClientImpl`
-  (`provision/grpc/impl/DeviceFinalizeClientImpl.java:45,64-99`) to call
+  (`provision/grpc/impl/DeviceFinalizeClientImpl.java`) to call
   `reportDeviceProgramComplete()`, then enters `FINALIZED` to clear state or disable the
   controller.
   See `§61.9.5` for Android 17 QPR2 offline secondary-user kiosk provisioning via
@@ -2388,7 +2276,6 @@ The module spans three layers:
 ### 61.6.8  System Update Policy
 
 Device Owners can control how system updates are applied:
-
 ```java
 // Referenced in Owners.java
 import android.app.admin.SystemUpdatePolicy;
@@ -2401,7 +2288,6 @@ Four update strategies:
 - **Windowed** -- install during a configured maintenance window.
 - **Postpone** -- postpone updates for up to 30 days.
 - **Freeze periods** -- block updates entirely during specified date ranges.
-
 ```java
 // frameworks/base/core/java/android/app/admin/FreezePeriod.java
 // A FreezePeriod is a repeating date range during which updates are
@@ -2412,7 +2298,6 @@ Four update strategies:
 ### 61.6.9  Always-On VPN
 
 Device and profile owners can enforce always-on VPN:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_ALWAYS_ON_VPN_PACKAGE = "vpn-package";
@@ -2431,7 +2316,6 @@ The work/personal boundary is one of Android Enterprise's most important
 security features.  By default, apps in one profile cannot see or interact
 with apps or data in another profile.  Cross-profile communication must be
 explicitly enabled through several mechanisms.
-
 ```mermaid
 graph TB
     subgraph "Personal Profile"
@@ -2462,7 +2346,6 @@ graph TB
 ### 61.7.2  Cross-Profile Intent Filters
 
 The DPC controls which intents cross the profile boundary:
-
 ```java
 // DevicePolicyManager.java
 public void addCrossProfileIntentFilter(
@@ -2475,7 +2358,6 @@ public void clearCrossProfileIntentFilters(
 ```
 
 The flags control direction:
-
 ```java
 // DevicePolicyManager.java
 public static final int FLAG_PARENT_CAN_ACCESS_MANAGED = 0x0001;
@@ -2498,7 +2380,6 @@ functionality even before the DPC configures any.  These typically include:
 
 The `CrossProfileApps` class provides a higher-level API for cross-profile
 interaction:
-
 ```java
 // frameworks/base/core/java/android/content/pm/CrossProfileApps.java
 public class CrossProfileApps {
@@ -2522,7 +2403,6 @@ public class CrossProfileApps {
 ### 61.7.5  Cross-Profile App Manifest Declaration
 
 Apps that want to interact across profiles declare this in their manifest:
-
 ```xml
 <manifest>
     <application android:crossProfile="true">
@@ -2536,7 +2416,6 @@ Apps that want to interact across profiles declare this in their manifest:
 
 One of the most visible cross-profile features is showing work contacts
 in the personal phone app.  This is controlled by multiple policies:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_DISABLE_CALLER_ID = "disable-caller-id";
@@ -2550,7 +2429,6 @@ The admin can independently control:
 1. **Caller ID** across profiles (showing work contact names for incoming calls).
 2. **Contact search** across profiles (finding work contacts from personal apps).
 3. **Bluetooth contact sharing** (sharing work contacts via Bluetooth with car kits).
-
 ```mermaid
 graph LR
     subgraph "Personal Side"
@@ -2579,7 +2457,6 @@ graph LR
 ### 61.7.7  Cross-Profile Calendar
 
 The admin can allow personal calendar apps to see work calendar events:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_CROSS_PROFILE_CALENDAR_PACKAGES =
@@ -2592,7 +2469,6 @@ private static final String TAG_CROSS_PROFILE_CALENDAR_PACKAGES_NULL =
 
 Widget providers can be allowed to show work widgets on the personal
 launcher:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_CROSS_PROFILE_WIDGET_PROVIDERS =
@@ -2601,7 +2477,6 @@ private static final String TAG_PROVIDER = "provider";
 ```
 
 The policy engine defines this as a specific policy:
-
 ```java
 // PolicyDefinition.java (referenced)
 static final PolicyDefinition<...> CROSS_PROFILE_WIDGET_PROVIDER = ...;
@@ -2610,7 +2485,6 @@ static final PolicyDefinition<...> CROSS_PROFILE_WIDGET_PROVIDER = ...;
 ### 61.7.9  Cross-Profile Packages
 
 Admins can configure a set of packages allowed for cross-profile communication:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_CROSS_PROFILE_PACKAGES = "cross-profile-packages";
@@ -2620,7 +2494,6 @@ private static final String TAG_CROSS_PROFILE_PACKAGES = "cross-profile-packages
 
 The `crossProfile` manifest attribute enables "connected" apps that work
 across both profiles:
-
 ```xml
 <!-- App manifest -->
 <application android:crossProfile="true">
@@ -2647,7 +2520,6 @@ When an app declares `crossProfile="true"`, it gains several capabilities:
 ### 61.7.11  Cross-Profile Data Sharing Patterns
 
 Several patterns exist for sharing data across profiles:
-
 ```mermaid
 graph TB
     subgraph "Pattern 1: Intent-Based"
@@ -2682,7 +2554,6 @@ Each pattern has different security implications:
 
 The system provides special URIs for cross-profile provider access.
 For contacts, the `ContactsContract.Directory` class provides:
-
 ```java
 // DevicePolicyManager.java imports
 import android.provider.ContactsContract.Directory;
@@ -2695,7 +2566,6 @@ caller ID and contact search policies.
 ### 61.7.13  Profile Interaction Flow
 
 The complete flow when a personal app tries to interact with a work app:
-
 ```mermaid
 sequenceDiagram
     participant PA as Personal App
@@ -2734,7 +2604,6 @@ sequenceDiagram
 
 Security logging captures security-relevant events on the device.  The
 `SecurityLogMonitor` class manages the log buffer:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   SecurityLogMonitor.java
@@ -2748,7 +2617,6 @@ class SecurityLogMonitor implements Runnable {
     //  our internal buffer is larger than a certain threshold."
 }
 ```
-
 ```mermaid
 graph LR
     subgraph "Kernel/System"
@@ -2789,11 +2657,11 @@ Security events include:
 #### Per-User Buffers and Streamlined Security Logging in Android 17 QPR2
 
 In Android 17 QPR2, `SecurityLogMonitor` transitions from a single device-wide pending list to
-per-user `UserLogState` buffers (`mUserLogStates` in `SecurityLogMonitor.java:123-164`).
+per-user `UserLogState` buffers (`mUserLogStates` in `SecurityLogMonitor.java`).
 The `isMultiUserLoggingEnabled()` check gates this path behind both
 `Flags.policyStreamliningSecurityLoggingEnabled()` and `Flags.multiUserManagementReporting()`.
 
-Under policy streamlining (`frameworks/base/core/java/android/app/admin/policy/Reporting.java:193-261`),
+Under policy streamlining (`frameworks/base/core/java/android/app/admin/policy/Reporting.java`),
 legacy global `SECURITY_LOGGING` splits into two `PolicyIdentifier<Integer>` definitions:
 
 - **`Reporting.USER_SECURITY_LOGGING`** (`POLICY_SCOPE_USER`, `RESOURCE_PER_USER`): requires
@@ -2810,7 +2678,7 @@ Device Controllers with non-affiliated users.  A Device Owner enables both
 `DEVICE_SECURITY_LOGGING` and `USER_SECURITY_LOGGING` for full device-scope logging.
 
 In `DevicePolicyManagerService.getSecurityLoggingTargetUserId()`
-(`DevicePolicyManagerService.java:18740-18764`), callers map to distinct `mUserLogStates` entries:
+(`DevicePolicyManagerService.java`), callers map to distinct `mUserLogStates` entries:
 
 - Device Owner maps to `UserHandle.USER_ALL`.
 
@@ -2820,12 +2688,12 @@ In `DevicePolicyManagerService.getSecurityLoggingTargetUserId()`
 
 - User Controller on a multi-user managed device maps to the target user ID.
 
-During batch merging, `SecurityLogMonitor.mergeBatchLocked()` (`SecurityLogMonitor.java:673-695`)
+During batch merging, `SecurityLogMonitor.mergeBatchLocked()` (`SecurityLogMonitor.java`)
 iterates over `mUserLogStates`.  It filters events per buffer with
 `SecurityLog.redactEvents(userLogs, canAccessNonUserSpecificEvent, accessingUser)`
-(`SecurityLog.java:1174-1189`) and assigns each consumer an independent monotonic `mNextId` sequence.
+(`SecurityLog.java`) and assigns each consumer an independent monotonic `mNextId` sequence.
 
-Android 17 QPR2 also adds four `SecurityLog` tags (`SecurityLog.java:676-725`):
+Android 17 QPR2 also adds four `SecurityLog` tags (`SecurityLog.java`):
 
 - `TAG_USER_LOGIN_ATTEMPT` (`FLAG_USER_LOGIN_ATTEMPT_SECURITY_LOGGING_ENABLED`): logs a user
   login attempt with a `UserHandle` and an integer success flag (`1` or `0`).
@@ -2841,7 +2709,6 @@ Android 17 QPR2 also adds four `SecurityLog` tags (`SecurityLog.java:676-725`):
 ### 61.8.2  Audit Logging
 
 In addition to security logging, Android supports audit logging:
-
 ```java
 // PolicyDefinition.java
 static PolicyDefinition<Boolean> AUDIT_LOGGING = new PolicyDefinition<>(
@@ -2856,7 +2723,6 @@ On the client side, `DevicePolicyManager` exposes audit logging through
 `setAuditLogEnabled(boolean)` / `isAuditLogEnabled()` and a streaming callback
 registered via `setAuditLogEventCallback(...)`.  The callback is delivered over
 the `IAuditLogEventsCallback` AIDL interface:
-
 ```java
 // frameworks/base/core/java/android/app/admin/DevicePolicyManager.java
 public void setAuditLogEnabled(boolean enabled) { ... }
@@ -2877,7 +2743,6 @@ near-real-time compliance monitoring. The corresponding server methods are
 ### 61.8.3  Network Logging
 
 Network logging captures DNS queries and TCP connections:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   NetworkLogger.java
@@ -2891,7 +2756,6 @@ final class NetworkLogger {
 
 The `NetworkLogger` registers a `INetdEventCallback` to intercept network
 events:
-
 ```java
 // NetworkLogger.java
 private final INetdEventCallback mNetdEventCallback = new BaseNetdEventCallback() {
@@ -2916,12 +2780,10 @@ private final INetdEventCallback mNetdEventCallback = new BaseNetdEventCallback(
 ```
 
 The network logging handler batches events:
-
 ```java
 // NetworkLoggingHandler.java
 // (companion to NetworkLogger, handles batching and delivery)
 ```
-
 ```mermaid
 sequenceDiagram
     participant NET as Network Stack
@@ -2946,16 +2808,16 @@ sequenceDiagram
 When `Flags.networkLogStreamingEnabled()` is active, admins can replace
 batch polling with streaming delivery via
 `DevicePolicyManager.setNetworkLogEventCallback()`
-(`DevicePolicyManager.java:15816-15834`). The client wraps the callback in
+(`DevicePolicyManager.java`). The client wraps the callback in
 `INetworkLogEventsCallback.Stub`
-(`frameworks/base/core/java/android/app/admin/INetworkLogEventsCallback.aidl:23-25`),
+(`frameworks/base/core/java/android/app/admin/INetworkLogEventsCallback.aidl`),
 which defines `oneway void onNewNetworkLogEvents(in ParceledListSlice<NetworkEvent> events)`.
 
 `DevicePolicyManagerService.setNetworkLogEventsCallback()`
-(`DevicePolicyManagerService.java:19056-19077`) enforces
+(`DevicePolicyManagerService.java`) enforces
 `MANAGE_DEVICE_POLICY_NETWORK_LOGGING` and forwards the binder callback to
 `NetworkLogger`. `NetworkLoggingHandler.setNetworkLogEventsCallback()`
-(`NetworkLoggingHandler.java:174-206, 649-666`) switches from
+(`NetworkLoggingHandler.java`) switches from
 `BatchMessageHandler` to `StreamingMessageHandler` while any callback is
 registered, suppressing `DeviceAdminReceiver.onNetworkLogsAvailable()`.
 
@@ -2963,7 +2825,6 @@ registered, suppressing `DeviceAdminReceiver.onNetworkLogsAvailable()`.
 
 Device attestation allows the DPC to prove device identity to a remote
 server using hardware-backed keys:
-
 ```java
 // DevicePolicyManager.java
 public static final int ID_TYPE_BASE_INFO = 1;   // Manufacturer info
@@ -2974,7 +2835,6 @@ public static final int ID_TYPE_INDIVIDUAL_ATTESTATION = 16; // Device-unique ke
 ```
 
 The attestation flow:
-
 ```mermaid
 sequenceDiagram
     participant DPC as DPC App
@@ -3008,7 +2868,6 @@ device IDs).
 
 The attestation certificate chain has a specific structure that remote
 servers verify:
-
 ```mermaid
 graph TB
     subgraph "Attestation Chain"
@@ -3062,7 +2921,6 @@ Within `teeEnforced`, the server can verify:
 ### 61.8.6  Certificate Management
 
 The DPC can install CA certificates and client certificates:
-
 ```java
 // DevicePolicyManager.java (delegation)
 public static final String DELEGATION_CERT_INSTALL = "delegation-cert-install";
@@ -3070,7 +2928,6 @@ public static final String DELEGATION_CERT_SELECTION = "delegation-cert-selectio
 ```
 
 The `CertificateMonitor` tracks admin-installed certificates:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   CertificateMonitor.java
@@ -3080,7 +2937,6 @@ The `CertificateMonitor` tracks admin-installed certificates:
 ### 61.8.7  Password Compliance Checking
 
 The DPC can check if the current password meets requirements:
-
 ```java
 // DevicePolicyManager.java
 // isActivePasswordSufficient() - checks against admin's password policy
@@ -3092,7 +2948,6 @@ public static final String EXTRA_PASSWORD_COMPLEXITY =
 ```
 
 The compliance action:
-
 ```java
 // DevicePolicyManager.java
 public static final String ACTION_CHECK_POLICY_COMPLIANCE
@@ -3103,7 +2958,6 @@ public static final String ACTION_CHECK_POLICY_COMPLIANCE
 
 Starting in Android 12, the system requires DPCs to acknowledge compliance
 status:
-
 ```java
 // DeviceAdminReceiver.java
 public static final String ACTION_COMPLIANCE_ACKNOWLEDGEMENT_REQUIRED
@@ -3114,7 +2968,6 @@ public static final String ACTION_COMPLIANCE_ACKNOWLEDGEMENT_REQUIRED
 
 The DPC can query the device's security patch level and enforce minimum
 levels.  The DPMS imports system update query permissions:
-
 ```java
 // DevicePolicyManagerService.java
 import static android.Manifest.permission
@@ -3124,7 +2977,6 @@ import static android.Manifest.permission
 ### 61.8.10  USB Data Signaling Control
 
 For high-security environments, USB data can be disabled:
-
 ```java
 // DevicePolicyManagerService.java
 import static android.Manifest.permission
@@ -3134,7 +2986,6 @@ import static android.Manifest.permission
 ### 61.8.11  Memory Tagging Extension (MTE)
 
 On supported hardware, the DPC can enable MTE for enhanced memory safety:
-
 ```java
 // DevicePolicyManagerService.java
 import static android.Manifest.permission.MANAGE_DEVICE_POLICY_MTE;
@@ -3147,7 +2998,6 @@ import static android.app.admin.DevicePolicyIdentifiers.MEMORY_TAGGING_POLICY;
 
 The DPC can control content protection through a tri-state policy.  The
 `DevicePolicyManager` constants are:
-
 ```java
 // frameworks/base/core/java/android/app/admin/DevicePolicyManager.java
 public static final int CONTENT_PROTECTION_NOT_CONTROLLED_BY_POLICY = 0;
@@ -3166,7 +3016,6 @@ disable.
 ### 61.8.13  Stolen Device State
 
 Android supports a device theft API:
-
 ```java
 // DevicePolicyManager.java (flags)
 import static android.app.admin.flags.Flags.FLAG_DEVICE_THEFT_API_ENABLED;
@@ -3178,7 +3027,6 @@ import static android.Manifest.permission.QUERY_DEVICE_STOLEN_STATE;
 ### 61.8.14  Device Policy State
 
 The DPC can query the complete device policy state:
-
 ```java
 // frameworks/base/core/java/android/app/admin/DevicePolicyState.java
 public final class DevicePolicyState implements Parcelable {
@@ -3190,7 +3038,6 @@ public final class DevicePolicyState implements Parcelable {
 
 For privacy-preserving device identification, Android generates
 enterprise-specific IDs:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   EnterpriseSpecificIdCalculator.java
@@ -3201,7 +3048,6 @@ enterprise-specific IDs:
 ### 61.8.16  Remote Bugreport
 
 The DPC can request a bug report from the device:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   RemoteBugreportManager.java
@@ -3214,7 +3060,6 @@ private static final String TAG_LAST_BUG_REPORT_REQUEST = "last-bug-report-reque
 ### 61.8.17  Wi-Fi SSID Policy
 
 Admins can control which Wi-Fi networks the device can connect to:
-
 ```java
 // ActiveAdmin.java references WifiSsidPolicy
 import android.app.admin.WifiSsidPolicy;
@@ -3230,7 +3075,6 @@ mode, specified SSIDs are blocked.
 ### 61.8.18  Private DNS Policy
 
 The admin can configure private DNS (DNS-over-TLS) settings:
-
 ```java
 // DevicePolicyManager.java
 public static final int PRIVATE_DNS_MODE_OFF = 1;
@@ -3246,7 +3090,6 @@ public static final int PRIVATE_DNS_SET_ERROR_FAILURE_SETTING = 2;
 ### 61.8.19  Preferential Network Service
 
 For enterprise scenarios requiring dedicated network paths:
-
 ```java
 // Referenced in ActiveAdmin
 import android.app.admin.PreferentialNetworkServiceConfig;
@@ -3258,7 +3101,6 @@ work traffic uses specific network slices or enterprise APNs.
 ### 61.8.20  APN Configuration (Telephony)
 
 Device Owners can manage APN (Access Point Name) settings:
-
 ```java
 // DevicePolicyManagerService.java
 import static android.provider.Telephony.Carriers.DPC_URI;
@@ -3270,7 +3112,6 @@ import static android.provider.Telephony.Carriers.INVALID_APN_ID;
 ### 61.8.21  Package Policy
 
 Admins can control which packages are allowed for specific purposes:
-
 ```java
 // Referenced in DevicePolicyManager
 import android.app.admin.PackagePolicy;
@@ -3282,7 +3123,6 @@ import android.app.admin.PackagePolicy;
 
 Device Owners can force ephemeral user creation. This makes sure all user data
 is deleted when the user logs out:
-
 ```java
 // ActiveAdmin.java
 private static final String TAG_FORCE_EPHEMERAL_USERS = "force_ephemeral_users";
@@ -3294,7 +3134,6 @@ environments.
 ### 61.8.23  Protected Packages
 
 The admin can protect specific packages from user interference:
-
 ```java
 // DevicePolicyData.java
 private static final String TAG_PROTECTED_PACKAGES = "protected-packages";
@@ -3304,7 +3143,6 @@ private static final String TAG_PROTECTED_PACKAGES = "protected-packages";
 
 In some enterprise scenarios, the admin needs to grant roles to packages
 that do not meet the normal qualification criteria:
-
 ```java
 // DevicePolicyData.java
 private static final String TAG_BYPASS_ROLE_QUALIFICATIONS =
@@ -3314,7 +3152,6 @@ private static final String TAG_BYPASS_ROLE_QUALIFICATIONS =
 ### 61.8.25  Secondary Lock Screen
 
 The admin can enable a secondary lock screen:
-
 ```java
 // DevicePolicyData.java
 private static final String TAG_SECONDARY_LOCK_SCREEN = "secondary-lock-screen";
@@ -3327,7 +3164,6 @@ screen.
 ### 61.8.26  App Exemptions
 
 Admins can exempt specific apps from various system restrictions:
-
 ```java
 // DevicePolicyManager.java
 public static final int EXEMPT_FROM_ACTIVITY_BG_START_RESTRICTION = ...;
@@ -3342,7 +3178,6 @@ or management agents) continue to function even under battery optimization
 or suspension policies.
 
 ### 61.8.27  Complete Compliance Architecture
-
 ```mermaid
 graph TB
     subgraph "EMM Server"
@@ -3396,7 +3231,6 @@ existing device policies as a *system admin*.  It does this through the same
 policy engine described in section 61.2.
 
 The service and its client API live outside the devicepolicy package:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/security/advancedprotection/
 //   AdvancedProtectionService.java                (the system service)
@@ -3409,7 +3243,6 @@ public static final String ADVANCED_PROTECTION_SYSTEM_ENTITY =
 Each hardened capability is a "feature hook" under
 `services/core/java/com/android/server/security/advancedprotection/features/`,
 keyed by a stable feature id from `AdvancedProtectionManager`:
-
 ```java
 // AdvancedProtectionManager.java
 public static final int FEATURE_ID_DISALLOW_CELLULAR_2G = 0;
@@ -3426,7 +3259,6 @@ public static final int FEATURE_ID_DISALLOW_STATE_CHANGE_VIA_ADB = 8;
 The bridge into device policy is what ties this chapter together.
 `MemoryTaggingExtensionHook`, for example, calls the *system* overload of
 `setMtePolicy` rather than the public `ComponentName` one:
-
 ```java
 // services/core/java/com/android/server/security/advancedprotection/features/
 //   MemoryTaggingExtensionHook.java
@@ -3452,7 +3284,6 @@ Five concrete hooks (each extending `AdvancedProtectionHook`) ship in the
 `setMtePolicy(ADVANCED_PROTECTION_SYSTEM_ENTITY, ...)` as shown above.  The
 install-unknown-sources, 2G, and debugging-features hooks pin a *global* user
 restriction from the system entity, e.g.
-
 ```java
 // DisallowInstallUnknownSourcesAdvancedProtectionHook.java
 mDevicePolicyManager.addUserRestrictionGlobally(ADVANCED_PROTECTION_SYSTEM_ENTITY,
@@ -3475,7 +3306,6 @@ unlock, by way of `IUsbManagerInternal.enableUsbDataSignal`.  There is no `DISAL
 `UserManager` constant; `FEATURE_ID_DISALLOW_USB` is only the hook's feature id.
 
 #### Advanced Protection Hooks and DevicePolicyManagerService
-
 ```mermaid
 graph LR
     subgraph "AdvancedProtectionService"
@@ -3513,7 +3343,6 @@ Headless system user mode (section 61.1.10) needs a provisioning flow that does
 not assume the Device Owner runs as the human-facing user.  Android 17 lands the
 **multi-user managed device** provisioning path for exactly this case.  The new
 client surface in `DevicePolicyManager` is:
-
 ```java
 // frameworks/base/core/java/android/app/admin/DevicePolicyManager.java
 public static final String ACTION_PROVISION_MULTIUSER_MANAGED_DEVICE =
@@ -3547,7 +3376,6 @@ and `HEADLESS_DEVICE_OWNER_MODE_AFFILIATED` from `DeviceAdminInfo`.
 The policy engine persists resolved state to disk (section 61.2.13).  So the
 on-disk schema is versioned. This lets an OTA migrate older XML forward.  DPMS
 pins the current schema version:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   DevicePolicyManagerService.java (lines 736, 773-777)
@@ -3567,7 +3395,7 @@ upgrader.upgradePolicy(DPMS_VERSION);
 rewrites policies and bumps the stored version.  For example, the version 5 -> 6
 step flips the default of a boolean policy.  So a version-5 file loads with the
 field set to the old default, before it is re-persisted at version 6.  In
-Android 17 QPR2, `PolicyVersionUpgrader.java:137-141` adds a version 6 -> 7 step
+Android 17 QPR2, `PolicyVersionUpgrader.java` adds a version 6 -> 7 step
 (`upgradeAdminRecords()`) gated by `Flags.useAdminRecord()`.  It migrates
 `mOrganizationId` and `mEnrollmentSpecificId` from `ActiveAdmin` into per-package
 `AdminRecord` entries (`AdminRecord.java`).
@@ -3585,7 +3413,6 @@ bookkeeping before management APIs become fully live.
 A smaller Android 17 addition is enterprise control over which app receives
 archived RCS messages.  `RcsArchivalAppTracker` tracks the single granted
 archival package per user:
-
 ```java
 // frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 //   RcsArchivalAppTracker.java
@@ -3611,11 +3438,11 @@ connectivity policies, and offline `DeviceLock` provisioning.
 
 `DataLeakPreventionService` (`frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java`)
 centralizes policy evaluation and reporting for enterprise Data Leak Prevention (DLP).
-`SystemServer.java:1720-1724` starts `DataLeakPreventionService.Lifecycle` when
+`SystemServer.java` starts `DataLeakPreventionService.Lifecycle` when
 `android.app.dataleakprevention.flags.Flags.enableDataLeakPrevention()` is enabled.
 
 The client manager, `DataLeakPreventionManager`
-(`frameworks/base/core/java/android/app/admin/dataleakprevention/DataLeakPreventionManager.java:40-44`),
+(`frameworks/base/core/java/android/app/admin/dataleakprevention/DataLeakPreventionManager.java`),
 registers under `Context.DATA_LEAK_PREVENTION_SERVICE` (`"data_leak_prevention"`).  It
 exposes `@SystemApi` methods guarded by `CHECK_DATA_LEAK_PREVENTION`:
 
@@ -3628,13 +3455,13 @@ exposes `@SystemApi` methods guarded by `CHECK_DATA_LEAK_PREVENTION`:
 - `checkPrintingAction()`: checks print jobs against active DLP rules.
 
 Admins push rules through `DevicePolicyManager.setDataLeakPreventionRules(DataLeakPreventionRules)`
-(`DevicePolicyManager.java:19913`, requiring `MANAGE_DEVICE_POLICY_DATA_LEAK_PREVENTION`).
-`PolicyDefinition.DATA_LEAK_PREVENTION_RULES` (`PolicyDefinition.java:418-424`) uses
+(`DevicePolicyManager.java`, requiring `MANAGE_DEVICE_POLICY_DATA_LEAK_PREVENTION`).
+`PolicyDefinition.DATA_LEAK_PREVENTION_RULES` (`PolicyDefinition.java`) uses
 `LeastRecent` resolution.  `PolicyEnforcerCallbacks.setDataLeakPreventionRules()`
-(`PolicyEnforcerCallbacks.java:556-573`) forwards updates to
+(`PolicyEnforcerCallbacks.java`) forwards updates to
 `DataLeakPreventionManagerInternal.onDataLeakPreventionRulesPolicyChanged()`.
 
-`PolicyEnforcerCallbacks.setScreenCaptureDisabled()` (`PolicyEnforcerCallbacks.java:542-548`)
+`PolicyEnforcerCallbacks.setScreenCaptureDisabled()` (`PolicyEnforcerCallbacks.java`)
 also calls `setScreenCaptureDisallowedUser()`.  When no DLP screen-capture rules apply,
 `DataLeakPreventionService` falls back to that Android Enterprise restriction.
 
@@ -3647,7 +3474,7 @@ Inside `system_server`, multiple subsystems query `DataLeakPreventionManagerInte
   `checkContentUriPermissionCheck()`.
 
 - **ActivityTaskManager**: registers `DataLeakPreventionActivityInterceptorCallback`
-  (`DataLeakPreventionService.java:1453-1461`) at `PHASE_ACTIVITY_MANAGER_READY` to call
+  (`DataLeakPreventionService.java`) at `PHASE_ACTIVITY_MANAGER_READY` to call
   `checkIntentSharingAction()`.
 
 - **Clipboard and drag-and-drop**: call `isCheckOnClipboardReadRequired()`,
@@ -3655,7 +3482,7 @@ Inside `system_server`, multiple subsystems query `DataLeakPreventionManagerInte
   `checkDragAndDropAction()`.
 
 When a rule enables reporting and `SecurityLog.isLoggingEnabled()` is true,
-`DataLeakPreventionEventReporter` (`DataLeakPreventionEventReporter.java:76-96`)
+`DataLeakPreventionEventReporter` (`DataLeakPreventionEventReporter.java`)
 serializes events to JSON via `DataLeakPreventionEventCodec`.  It logs them through
 `SecurityLog.writeDataLeakPreventionEvent()` (`TAG_DATA_LEAK_PREVENTION_EVENT`).  Separately,
 `android.app.admin.policy.DataLeakPrevention` (`DataLeakPrevention.java`) defines streamlined
@@ -3665,32 +3492,31 @@ serializes events to JSON via `DataLeakPreventionEventCodec`.  It logs them thro
 Structured parameter and verdict objects carry URI policy checks across Binder:
 
 - **URI check parameters**: `CheckContentUriAccessParams`
-  (`frameworks/base/core/java/android/app/admin/dataleakprevention/CheckContentUriAccessParams.java:39-44`)
+  (`frameworks/base/core/java/android/app/admin/dataleakprevention/CheckContentUriAccessParams.java`)
   bundles the target `Uri`, caller `uid`, optional `filePath`, and `modeFlags`.
-  `CheckContentUriOperationParams` (`CheckContentUriOperationParams.java:37-63`)
+  `CheckContentUriOperationParams` (`CheckContentUriOperationParams.java`)
   carries source and destination URIs plus `FILE_OPERATION_TYPE_*` constants
   (`COPY_AND_PASTE`, `MOVE`, `COMPRESS`).
 
 - **Verdict transport**: `DataLeakPreventionService` wraps
   `DataLeakPreventionVerdictAllow`, `DataLeakPreventionVerdictBlock`
-  (`DataLeakPreventionVerdictBlock.java:35`), or `DataLeakPreventionVerdictRedact`
+  (`DataLeakPreventionVerdictBlock.java`), or `DataLeakPreventionVerdictRedact`
   inside `DataLeakPreventionVerdictTransport`
-  (`DataLeakPreventionVerdictTransport.java:33-53`) for IPC return over
-  `IDataLeakPreventionManager.aidl:26-40`.
+  (`DataLeakPreventionVerdictTransport.java`) for IPC return over
+  `IDataLeakPreventionManager.aidl`.
 
 - **Out-of-process helper service**:
-  `frameworks/base/core/java/android/service/dataleakprevention/IDataLeakPreventionHelperService.aidl:27-36`
+  `frameworks/base/core/java/android/service/dataleakprevention/IDataLeakPreventionHelperService.aidl`
   declares `oneway void computeContentUriContextForLogging(in Uri uri, in IFileContextForLoggingCallback callback)`.
   The companion `DataLeakPrevention` app implements
   `DataLeakPreventionHelperService`
-  (`frameworks/base/packages/DataLeakPrevention/src/com/android/dataleakprevention/DataLeakPreventionHelperService.kt:25-33`),
+  (`frameworks/base/packages/DataLeakPrevention/src/com/android/dataleakprevention/DataLeakPreventionHelperService.kt`),
   guarded by the signature permission
   `com.android.dataleakprevention.permission.MANAGE_DATA_LEAK_PREVENTION`
-  (`AndroidManifest.xml:34-40`). Its `onComputeContentUriContextForLogging()`
+  (`AndroidManifest.xml`). Its `onComputeContentUriContextForLogging`
   override remains a `TODO` stub in the current tree.
 
 #### Data Leak Prevention Policy and Enforcement Flow
-
 ```mermaid
 flowchart LR
     DPC["DPC / Admin"] -->|"setDataLeakPreventionRules()"| DPMS["DevicePolicyManagerService<br/>(DATA_LEAK_PREVENTION_RULES)"]
@@ -3708,43 +3534,43 @@ manages platform parental controls (`Context.SUPERVISION_SERVICE`).  In Android 
 listener registration and teardown receive tighter enforcement:
 
 - **Listener permissions**: `registerSupervisionListener()` and
-  `unregisterSupervisionListener()` (`SupervisionService.java:537-567`) call
-  `enforceCallerCanRegisterListener()` (`:1527-1532`), requiring system UID, `QUERY_USERS`,
+  `unregisterSupervisionListener()` (`SupervisionService.java`) call
+  `enforceCallerCanRegisterListener()`, requiring system UID, `QUERY_USERS`,
   or `MANAGE_USERS` (plus `INTERACT_ACROSS_USERS` for cross-user calls).
 
 - **Settings protection**: `ProtectedPackages.isSupervisionPackage()`
-  (`frameworks/base/services/core/java/com/android/server/pm/ProtectedPackages.java:260-268`)
+  (`frameworks/base/services/core/java/com/android/server/pm/ProtectedPackages.java`)
   protects the Settings app package while supervision is active for the user when
   `Flags.enableSupervisionPackageUsageApis()` is enabled.
 
 - **Teardown unsuspension**: `clearAllDevicePoliciesAndSuspendedPackages()`
-  (`SupervisionService.java:1288-1292`) calls
+  (`SupervisionService.java`) calls
   `PackageManagerInternal.unsuspendForSuspendingPackage()` for
   `SupervisionManager.SUPERVISION_SYSTEM_ENTITY` when supervision is disabled.
 
 Supervision also integrates per-app daily usage limits behind
 `android.app.supervision.flags.Flags.enableSupervisionPackageUsageApis()`.
-`SupervisionService.applyTimeLimitPolicy()` (`SupervisionService.java:716-763`) registers
+`SupervisionService.applyTimeLimitPolicy()` (`SupervisionService.java`) registers
 limits with `UsageStatsManagerInternal.addAppUsageLimit()` under
 `SUPERVISION_SYSTEM_ENTITY`.  When `LIMIT_REACHED_MS` (`0`) is hit, it suspends the app
 via `PackageManagerInternal.setPackagesSuspendedBySystemEntity()`.  In Settings,
-`SupervisionManageAllAppsScreen` (`packages/apps/Settings/src/com/android/settings/supervision/applimits/view/SupervisionManageAllAppsScreen.kt:63-64`)
-and `SupervisionAppLimitEditorScreen` (`SupervisionAppLimitEditorScreen.kt:58-59`)
+`SupervisionManageAllAppsScreen` (`packages/apps/Settings/src/com/android/settings/supervision/applimits/view/SupervisionManageAllAppsScreen.kt`)
+and `SupervisionAppLimitEditorScreen` (`SupervisionAppLimitEditorScreen.kt`)
 provide the Catalyst UI for these limits.
 
 ### 61.9.3  Advanced Security Telemetry (XDR) and FlatBuffers
 
 Android 17 QPR2 adds internal telemetry hooks for extended detection and response (XDR).
-`DevicePolicyManagerInternal` (`DevicePolicyManagerInternal.java:417-456`) defines
+`DevicePolicyManagerInternal` (`DevicePolicyManagerInternal.java`) defines
 `AdvancedSecurityTelemetrySource` and `AdvancedSecurityTelemetrySourceType`
 (`SECURITY_LOGS` and `NETWORK_LOGS`).  Privileged callers register and unregister pull
 sources through `registerAdvancedSecurityTelemetrySource()` and
 `unregisterAdvancedSecurityTelemetrySource()`.
 
-In `DevicePolicyManagerService.java:16420-16465`, both methods are gated by
+In `DevicePolicyManagerService.java`, both methods are gated by
 `android.app.admin.flags.Flags.xdrReportingEnabled()`.  The `NETWORK_LOGS` path passes
 the source to `mNetworkLogger`.  For `SECURITY_LOGS`, `SecurityLogMonitor.setAdvancedSecurityTelemetrySource()`
-(`SecurityLogMonitor.java:263-265`) remains a `TODO` placeholder in QPR2.
+(`SecurityLogMonitor.java`) remains a `TODO` placeholder in QPR2.
 
 Companion schema definitions move from protobuf into FlatBuffers at
 `system/security/security_telemetry/flatbuffer/security_telemetry.fbs` (namespace
@@ -3761,31 +3587,31 @@ defines streamlined `PolicyIdentifier<Integer>` constants used with
 `DevicePolicyManager.setPolicy()` and `getResolvedDeviceWidePolicy()`.  Two new Wi-Fi
 policies target enterprise connectivity in Android 17 QPR2:
 
-- **`Wifi.WIFI_NETWORK_SELECTION`** (`DeviceConnectivityManagement.java:435-436`, gated by
+- **`Wifi.WIFI_NETWORK_SELECTION`** (`DeviceConnectivityManagement.java`, gated by
   `FLAG_POLICY_STREAMLINING_WIFI_NETWORK_SELECTION`): defines three values --
   `WIFI_NETWORK_SELECTION_NO_RESTRICTION` (`1`),
   `WIFI_NETWORK_SELECTION_MANAGED_WHEN_AVAILABLE` (`2`), and
   `WIFI_NETWORK_SELECTION_MANAGED_ONLY` (`3`).
 
     In `packages/modules/Wifi`, `WifiDevicePolicyChangeManager`
-    (`WifiDevicePolicyChangeManager.java:106-134`, gated by `managed_wifi_for_mum`,
+    (`WifiDevicePolicyChangeManager.java`, gated by `managed_wifi_for_mum`,
     `Flags.policyStreamlining()`, and `policy_streamlining_wifi_network_selection`) registers a
     `ResolvedDeviceWidePolicyCallback`.  `WifiPermissionsUtil.getWifiNetworkSelectionPolicy()`
-    (`WifiPermissionsUtil.java:1468-1483`, checking the same three flags),
+    (`WifiPermissionsUtil.java`, checking the same three flags),
     `WifiNetworkSelector.isNetworkSelectionNeededForPolicy()`
-    (`WifiNetworkSelector.java:463-495`), and `WifiServiceImpl.onWifiSelectionPolicyChange()`
-    (`WifiServiceImpl.java:10535-10549`) enforce managed-network selection and disconnect
+    (`WifiNetworkSelector.java`), and `WifiServiceImpl.onWifiSelectionPolicyChange`
+    (`WifiServiceImpl.java`) enforce managed-network selection and disconnect
     unmanaged networks under `MANAGED_ONLY`.  `WifiTrackerLib` exposes matching checks in
-    `WifiEntry.isManaged()` and `WifiEntry.isForceManagedWifiOnly()` (`WifiEntry.java:339-343`).
+    `WifiEntry.isManaged()` and `WifiEntry.isForceManagedWifiOnly()` (`WifiEntry.java`).
 
-- **`Wifi.WIFI_TETHERING_MINIMUM_SECURITY_LEVEL`** (`DeviceConnectivityManagement.java:572-573`,
+- **`Wifi.WIFI_TETHERING_MINIMUM_SECURITY_LEVEL`** (`DeviceConnectivityManagement.java`,
   gated by `FLAG_POLICY_STREAMLINING_WIFI_TETHERING_MINIMUM_SECURITY_LEVEL`): defines four
   minimum SoftAp security tiers -- `_ANY` (`1`), `_WPA2_PERSONAL` (`2`),
   `_WPA2_WPA3_PERSONAL` (`3`), and `_WPA3_PERSONAL` (`4`).
 
     In Android 17 QPR2, `RestrictedLockUtilsInternal.checkIfWifiTetheringSecurityLevelIsRestricted()`
-    (`RestrictedLockUtilsInternal.java:1170-1208`) and Settings
-    (`WifiTetherSecurityPreferenceController.java:109-121`, `WifiHotspotSecurityViewModel.java:77-84`)
+    (`RestrictedLockUtilsInternal.java`) and Settings
+    (`WifiTetherSecurityPreferenceController.java`, `WifiHotspotSecurityViewModel.java`)
     restrict disallowed hotspot security options in UI.  SoftAp enforcement in
     `packages/modules/Wifi` is not yet wired to this identifier in QPR2.
 
@@ -3794,7 +3620,7 @@ policies target enterprise connectivity in Android 17 QPR2:
 Two adjacent modules tighten enterprise boundaries and provisioning in Android 17 QPR2:
 
 - **AppSearch `ENTERPRISE_ACCESS` policy check**: this rule lives in
-  `packages/modules/AppSearch/service/java/com/android/server/appsearch/visibilitystore/VisibilityCheckerImpl.java:444-457`.
+  `packages/modules/AppSearch/service/java/com/android/server/appsearch/visibilitystore/VisibilityCheckerImpl.java`.
   When `Flags.enableRestrictEnterpriseAccessWithoutPolicy()` is active, a schema may declare
   `SetSchemaRequest.ENTERPRISE_ACCESS` without an approved enterprise policy (such as
   `MANAGED_PROFILE_CONTACTS_ACCESS`).  In that case, the caller must hold
@@ -3802,15 +3628,15 @@ Two adjacent modules tighten enterprise boundaries and provisioning in Android 1
 
 - **DeviceLock offline secondary-user kiosk provisioning**: building on the `DeviceLock`
   controller architecture in `§61.6.7`, `ProvisionHelperImpl`
-  (`packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/ProvisionHelperImpl.java:164-218,375-376,515-546`) handles offline kiosk setup.
-  `GlobalParametersService.setTrustedKioskInstalled()` (`GlobalParametersService.java:126-129`,
-  called at `ProvisionHelperImpl.java:215,375-376`) records whether a trusted kiosk app was
+  (`packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/ProvisionHelperImpl.java`) handles offline kiosk setup.
+  `GlobalParametersService.setTrustedKioskInstalled()` (`GlobalParametersService.java`,
+  called at `ProvisionHelperImpl.java`) records whether a trusted kiosk app was
   provisioned over the network.  `GlobalParametersService.isTrustedKioskInstalled()`
-  (`GlobalParametersService.java:122-124`) reports that state.  When true,
+  (`GlobalParametersService.java`) reports that state.  When true,
   `canEnsurePackageInstalledForCurrentUser()` checks `isPackageInstalledForAnyUser()`
   (`PackageManager.MATCH_ANY_USER`) and installs it via `installExistingPackage()`, letting
   secondary users provision offline during Setup Wizard.  QPR2 also marks five legacy flags
-  `[DEPRECATED]` in `packages/modules/DeviceLock/flags/flags.aconfig:4-52`:
+  `[DEPRECATED]` in `packages/modules/DeviceLock/flags/flags.aconfig`:
   `notify_kiosk_setup_finished`, `device_id_type_serial`, `get_enrollment_type`,
   `extra_device_lock_version`, and `clear_device_restrictions`.  QPR2 removes their code
   references and tests while retaining the flag declarations for exported container compatibility.
@@ -3818,16 +3644,16 @@ Two adjacent modules tighten enterprise boundaries and provisioning in Android 1
 ### 61.9.6  PolicyCallbackManager and Enabled Enterprise APIs
 
 `PolicyCallbackManager`
-(`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/PolicyCallbackManager.java:38-45,281`)
+(`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/PolicyCallbackManager.java`)
 implements `DevicePolicyEngine.PolicyChangeListener` to push resolved policy
 updates to registered subscribers. `DevicePolicyManagerService` exposes
 `addResolvedDeviceWidePolicyCallback()` and `addResolvedPerUserPolicyCallback()`
-(`DevicePolicyManagerService.java:25630-25760`) when
+(`DevicePolicyManagerService.java`) when
 `Flags.policyStreamliningSubscriptions()` is enabled.
 
 `PolicyCallbackManager` tracks device-wide and per-user
 `IDevicePolicyValueCallback` binders alongside `IBinder.DeathRecipient` entries.
-When `onPolicyChanged()` fires (`PolicyCallbackManager.java:281-298`), it
+When `onPolicyChanged()` fires (`PolicyCallbackManager.java`), it
 converts `newPolicyValue` and `oldPolicyValue` via
 `PolicyTransportValueConvertor` and invokes callbacks on its `Handler`.
 
@@ -3835,33 +3661,33 @@ Several `android.app.admin.flags` enterprise APIs and hardening checks are
 also enabled in `cp3a` and `cp4a`:
 
 - **WPA-personal Wi-Fi tier (`cp4a`)**: `DevicePolicyManager.WIFI_SECURITY_PERSONAL_WPA`
-  (`DevicePolicyManager.java:2093`, value `4`, gated by
+  (`DevicePolicyManager.java`, value `4`, gated by
   `dpm_security_level_wpa_only`) adds a WPA-personal minimum Wi-Fi security
   level.
 
 - **Admin transparency extras (`cp4a`)**: `DevicePolicyManager.EXTRA_ENFORCING_ADMIN`
-  (`DevicePolicyManager.java:2323`, `enforcing_admin_extra_enabled`) and
-  `EnforcingAdmin.getComponentName()` (`EnforcingAdmin.java:101`,
+  (`DevicePolicyManager.java`, `enforcing_admin_extra_enabled`) and
+  `EnforcingAdmin.getComponentName()` (`EnforcingAdmin.java`,
   `enforcing_admin_get_component_name_enabled`) pass the enforcing `EnforcingAdmin`
-  and its optional component name in restriction intents (`RestrictedLockUtils.java:134`).
+  and its optional component name in restriction intents (`RestrictedLockUtils.java`).
 
 - **Managed eSIM transfer query (`cp4a`)**:
   `DevicePolicyManager.isOutgoingEsimTransferAllowed(int)`
-  (`DevicePolicyManager.java:4516-4527`, `managed_esim_outgoing_transfer_policy`)
+  (`DevicePolicyManager.java`, `managed_esim_outgoing_transfer_policy`)
   checks whether policy permits transferring a managed eSIM subscription.
 
 - **Coexisting `setTime` and role hardening (`cp4a`)**: `set_time_coexistence`
-  (`DevicePolicyManagerService.java:15251-15254`) switches `setTime()` to
+  (`DevicePolicyManagerService.java`) switches `setTime` to
   `SET_TIME` permission checks via `CallerIdentity` so coexisting admins can
   set device time. `secure_adb_role_bypassing`
-  (`DevicePolicyManagerService.java:10996-11001`) rejects setting a non-test-only
+  (`DevicePolicyManagerService.java`) rejects setting a non-test-only
   profile owner when a non-default Device Policy Management role holder exists.
 
 - **Policy transparency and FRP checks (`cp3a`)**:
-  `policy_transparency_refactor_enabled` (`RestrictedPreferenceHelper.java:262`,
-  `RestrictedLockUtilsInternal.java:199`) routes Settings restriction UI to the
+  `policy_transparency_refactor_enabled` (`RestrictedPreferenceHelper.java`,
+  `RestrictedLockUtilsInternal.java`) routes Settings restriction UI to the
   generic policy-transparency API. `use_hardened_frp_active_check`
-  (`ChooseLockGeneric.java:476-480`) checks
+  (`ChooseLockGeneric.java`) checks
   `PersistentDataBlockManager.isFactoryResetProtectionActive()` instead of
   assuming a zero data-block size clears Factory Reset Protection.
 
@@ -3875,7 +3701,6 @@ framework using the AOSP source code and Android development tools.
 ### 61.10.1  Exercise 1: Inspect the DPMS Source
 
 Examine the scale of the Device Policy Manager Service:
-
 ```bash
 # Count lines in the main service file
 wc -l frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
@@ -3895,7 +3720,6 @@ grep "MANAGE_DEVICE_POLICY_" \
 ```
 
 ### 61.10.2  Exercise 2: Explore the DPM Client API
-
 ```bash
 # Count public API methods in DevicePolicyManager
 grep -c "public.*(" \
@@ -3920,7 +3744,6 @@ grep "ACTION_PROVISION" \
 Create a minimal device admin app to understand the admin component lifecycle.
 
 **Step 1: Create the admin receiver**
-
 ```java
 // MyDeviceAdminReceiver.java
 package com.example.myadmin;
@@ -3965,7 +3788,6 @@ public class MyDeviceAdminReceiver extends DeviceAdminReceiver {
 ```
 
 **Step 2: Create the admin policies XML**
-
 ```xml
 <!-- res/xml/device_admin.xml -->
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
@@ -3980,7 +3802,6 @@ public class MyDeviceAdminReceiver extends DeviceAdminReceiver {
 ```
 
 **Step 3: Declare in manifest**
-
 ```xml
 <receiver
     android:name=".MyDeviceAdminReceiver"
@@ -3996,7 +3817,6 @@ public class MyDeviceAdminReceiver extends DeviceAdminReceiver {
 ```
 
 **Step 4: Create a management activity**
-
 ```java
 // AdminActivity.java
 package com.example.myadmin;
@@ -4044,7 +3864,6 @@ public class AdminActivity extends Activity {
 ### 61.10.4  Exercise 4: Set Up a Test Device Owner
 
 Use ADB to explore device owner functionality on an emulator:
-
 ```bash
 # Start a fresh emulator (factory reset state)
 emulator -avd Pixel_8_API_35 -wipe-data
@@ -4064,7 +3883,6 @@ adb shell cat /data/system/users/0/device_policies.xml
 ```
 
 ### 61.10.5  Exercise 5: Create and Inspect a Work Profile
-
 ```bash
 # On an emulator with the DPC test app installed:
 
@@ -4096,7 +3914,6 @@ adb shell am start-user 10
 ```
 
 ### 61.10.6  Exercise 6: Explore Managed Configurations
-
 ```bash
 # Query the Settings.System device_provisioned flag
 # (app restrictions themselves can only be set through
@@ -4116,7 +3933,6 @@ adb shell dumpsys device_policy | grep -A 10 "application-restrictions"
 ### 61.10.7  Exercise 7: Examine Policy Engine Resolution
 
 Study how the policy engine resolves conflicting policies:
-
 ```bash
 # Find all resolution mechanisms in the source
 grep -r "class.*Resolution\|MostRestrictive\|TopPriority\|PackageSetUnion\|MostRecent" \
@@ -4134,7 +3950,6 @@ grep "static.*CompletableFuture" \
 ```
 
 ### 61.10.8  Exercise 8: Security and Network Logging
-
 ```bash
 # Enable security logging (requires device owner)
 adb shell dpm set-device-owner com.example.myadmin/.MyDeviceAdminReceiver
@@ -4158,7 +3973,6 @@ wc -l frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy
 
 Follow the `setCameraDisabled()` call from the client API through to
 enforcement:
-
 ```bash
 # 1. Find the client-side method
 grep -n "setCameraDisabled" \
@@ -4190,7 +4004,6 @@ grep -rn "DevicePolicyCache\|isCameraDisabled\|CAMERA_DISABLED" \
 Create a DPC that demonstrates managed configurations:
 
 **Step 1: Create the managed app's restriction schema**
-
 ```xml
 <!-- managed-app/res/xml/app_restrictions.xml -->
 <restrictions xmlns:android="http://schemas.android.com/apk/res/android">
@@ -4222,7 +4035,6 @@ Create a DPC that demonstrates managed configurations:
 ```
 
 **Step 2: Create the DPC that pushes config**
-
 ```java
 // DPC: pushing restrictions to a managed app
 public void configureApp(ComponentName admin) {
@@ -4241,7 +4053,6 @@ public void configureApp(ComponentName admin) {
 ```
 
 **Step 3: Managed app reads restrictions**
-
 ```java
 // Managed app: reading restrictions
 public void loadConfig() {
@@ -4274,13 +4085,11 @@ private void registerForChanges() {
 ### 61.10.11  Exercise 11: Explore the Ownership Transfer API
 
 Device and profile ownership can be transferred between DPC apps:
-
 ```java
 // DevicePolicyManager API
 public void transferOwnership(ComponentName admin,
     ComponentName target, PersistableBundle bundle) { ... }
 ```
-
 ```bash
 # Find the transfer ownership implementation
 grep -n "transferOwnership" \
@@ -4293,7 +4102,6 @@ cat frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/T
 ```
 
 The `TransferOwnershipMetadataManager` tracks admin types during transfer:
-
 ```java
 // TransferOwnershipMetadataManager.java
 static final String ADMIN_TYPE_DEVICE_OWNER = "device-owner";
@@ -4303,7 +4111,6 @@ static final String ADMIN_TYPE_PROFILE_OWNER = "profile-owner";
 ### 61.10.12  Exercise 12: ADB Device Policy Commands
 
 The DPMS provides a shell command interface:
-
 ```bash
 # List all available dpm commands
 adb shell dpm help
@@ -4327,7 +4134,6 @@ adb shell dumpsys device_policy
 ```
 
 The shell command handler is implemented in:
-
 ```
 frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
     DevicePolicyManagerServiceShellCommand.java
@@ -4336,7 +4142,6 @@ frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/
 ### 61.10.13  Exercise 13: Cross-Profile Communication
 
 Test cross-profile intent resolution:
-
 ```bash
 # Verify the work profile exists
 adb shell pm list users
@@ -4354,7 +4159,6 @@ adb shell dumpsys activity activities | grep -B 2 -A 5 "example.com"
 ```
 
 Programmatically configure cross-profile intent filters:
-
 ```java
 // In the DPC, add a cross-profile filter for web browsing
 DevicePolicyManager dpm = getSystemService(DevicePolicyManager.class);
@@ -4376,7 +4180,6 @@ dpm.addCrossProfileIntentFilter(admin, filter,
 ```
 
 ### 61.10.14  Exercise 14: Implement Password Complexity Enforcement
-
 ```java
 // DPC: enforcing password complexity
 public void enforcePasswordPolicy(ComponentName admin) {
@@ -4408,7 +4211,6 @@ public void enforcePasswordPolicy(ComponentName admin) {
 ```
 
 ### 61.10.15  Exercise 15: Device Attestation Verification
-
 ```java
 // DPC: generate an attested key pair
 public void performDeviceAttestation(ComponentName admin) {
@@ -4451,7 +4253,6 @@ private byte[] generateServerChallenge() {
 
 This exercise combines profile creation, app installation, and managed
 configuration in a complete flow:
-
 ```java
 // Step 1: Create work profile
 public void setupWorkProfile() {

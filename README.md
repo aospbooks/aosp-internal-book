@@ -2,7 +2,7 @@
 
 **A Developer's Guide to the Android Open Source Project**
 
-A comprehensive technical book covering the full AOSP stack — from kernel to apps — with every claim referencing real source code file paths and line numbers.
+A comprehensive technical book covering the full AOSP stack — from kernel to apps — with every claim referencing real source code file paths and symbols.
 
 **Read online:** <https://aospbooks.github.io/aosp-internal-book/>
 
@@ -113,7 +113,7 @@ Use the AOSP Internals book as reference material.
 2. Fetch only the chapters that cover the subsystem in question. Do not crawl
    the whole site.
 3. Cite chapter and section numbers (for example "section 9.4.2") in answers.
-4. The book cites AOSP source as tree-relative paths with line numbers. Check a
+4. The book cites AOSP source as tree-relative paths and symbols. Check a
    path against the source tree or https://cs.android.com before you rely on it.
 ```
 

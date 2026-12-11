@@ -54,7 +54,6 @@ Comparing the Android 18 Beta 1 emulator image against `android-17.0.0_r2` shows
 8. **14 new `aconfig` flag packages and 663 new flags in existing packages:** Release tracepoints include `dp1a`, `dp20`, `dp2a`, `mainline_2027_01`, `mainline_2027_02`, and `beta`. Across all packages, 780 flags carry these tracepoints, and 266 new flags in existing packages are enabled.
 
 #### On-demand 4 KB compatibility Zygote (`zygote_4k`) on 16 KB kernels
-
 ```mermaid
 flowchart TD
     PROP["pm.16kb.app_compat.force_enabled or<br/>service.adb.shell.force_4k_page_size"] --> AM["ActivityManager compat check"]
@@ -73,7 +72,6 @@ Several subsystems that had early code or disabled flags in `android-17.0.0_r2` 
 - **Safety, AI, and privacy compute services:** `AiSeal` (`aisealhostservice.rc`), `AppInteractionManager` (`app_interaction`), `SafetyEvaluator` (`safety_evaluator_manager`), and `PccSandboxManager` (`pcc_sandbox` / `pcc_sandbox_native`) are active. `AppLock` (`app_lock` with six newly enabled flags), `ContextualModeManager` (`contextual_mode`), `ThemeManager` (`theme`), and `TaskContinuityManager` (`task_continuity`) also run. `AnomalyDetectorManager` (`anomaly_detector`), `BinderStatsConsumerService` (`binder_stats_consumer`), `pmgd`, and `cpustatsd` (`wattson_telemetry`) round out the active set.
 
 #### Android 18 Beta 1 safety, scam detection, and Computer Control pipeline
-
 ```mermaid
 flowchart LR
     SD["ScamDetectionManager<br/>(scam_detection)"] -->|"ScamDetectionIngressPayload<br/>ScamDetectionEgressRequest"| PCC["PccSandbox<br/>(pcc_sandbox / SQLite)"]

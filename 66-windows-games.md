@@ -65,7 +65,6 @@ The layers, from the Windows game at the top to the Android kernel at the
 bottom, look like this.
 
 #### Diagram: the Windows-game translation stack on Android
-
 ```mermaid
 graph TD
     GAME["Windows game<br/>x86-64 PE binary"]
@@ -141,12 +140,12 @@ introduced in earlier chapters.
 isolated linker namespace so they cannot see arbitrary system libraries. The
 `android_dlopen_ext` flags that govern this live in
 `bionic/libc/include/android/dlext.h`. `ANDROID_DLEXT_USE_NAMESPACE`
-(`bionic/libc/include/android/dlext.h:115`) lets a caller choose the target
+(`bionic/libc/include/android/dlext.h`) lets a caller choose the target
 namespace for a library, but the header marks it internal-use-only. This is because there is no
 NDK API for namespaces.
 
 The public `ANDROID_DLEXT_USE_LIBRARY_FD`
-(`bionic/libc/include/android/dlext.h:80`) lets a caller load a library straight
+(`bionic/libc/include/android/dlext.h`) lets a caller load a library straight
 from a file descriptor, for example a `.so` stored uncompressed inside the APK.
 The
 Vulkan loader itself uses the namespace flag when it opens the device driver, as
@@ -155,15 +154,15 @@ we will see in 66.7.4.
 **W^X enforcement (Chapter 7).** A JIT must write machine code and then execute
 it. For apps that target API 26 and later, the dynamic linker refuses to load
 any ELF *load segment* that is both writable and executable.
-`bionic/linker/linker_phdr.cpp:1057` emits the
+`bionic/linker/linker_phdr.cpp` emits the
 `"has load segments that are both writable and executable"` diagnostic, and
-`bionic/linker/linker_phdr.cpp:1061` records the `W+E load segments` warning. A
+`bionic/linker/linker_phdr.cpp` records the `W+E load segments` warning. A
 translator like FEX or Box64 therefore cannot ship prebuilt `.so` files with RWX
 segments.
 
 That check only covers ELF files that the linker maps. Anonymous JIT mappings
 are untouched by it. SELinux even grants app processes `execmem`
-(`system/sepolicy/private/app.te:213`), so an app may map anonymous `PROT_WRITE | PROT_EXEC` memory. The translators nevertheless follow the
+(`system/sepolicy/private/app.te`), so an app may map anonymous `PROT_WRITE | PROT_EXEC` memory. The translators nevertheless follow the
 hardening convention. They map JIT pages writable, fill them, then flip them to
 executable with `mprotect`. So every page is write-xor-execute at any instant.
 
@@ -230,7 +229,6 @@ environment variables). The classes `com.winlator.container.Container` and
 `ContainerManager` define and manage them, and the defaults are the clearest
 single statement of what "the GameNative stack" actually is. From
 `app/src/main/java/com/winlator/container/Container.java`:
-
 ```java
 // GameNative: app/src/main/java/com/winlator/container/Container.java
 public static final String DEFAULT_EMULATOR        = "FEXCore";
@@ -294,7 +292,6 @@ through three distinct delivery mechanisms.
 ### 66.2.6 End-to-End Launch Sequence
 
 #### Diagram: launching a game in GameNative
-
 ```mermaid
 sequenceDiagram
     participant U as User
@@ -407,7 +404,6 @@ confined. Bind-mounts like `--bind=/dev` and `--bind=/proc` are implemented the
 same way, by remapping the relevant prefixes.
 
 #### Diagram: how PRoot remaps a guest path with ptrace
-
 ```mermaid
 sequenceDiagram
     participant G as Guest (Wine/box64)
@@ -457,10 +453,10 @@ Android's anonymous shared memory. A small server on the Android side
 (`com.winlator.sysvshm`) brokers this.
 
 On the Android side, the natural primitive is `ASharedMemory_create`
-(`frameworks/native/include/android/sharedmem.h:78`), the NDK entry point that
+(`frameworks/native/include/android/sharedmem.h`), the NDK entry point that
 returns a file descriptor for an anonymous, refcounted shared-memory region.
 Underneath, it is backed by `memfd_create`
-(`bionic/libc/include/sys/mman.h:183`, available from API 30) or the older
+(`bionic/libc/include/sys/mman.h`, available from API 30) or the older
 ashmem driver. The redirection turns a System V `shmget` call inside the guest into
 an `ASharedMemory`-style fd on the host, passed back across the socket. The guest
 keeps using the System V API it was written for; the host satisfies it with an
@@ -507,13 +503,13 @@ Even when the stack does run native `bionic` code, it is subject to the linker
 namespace isolation from Chapter 7. App native libraries load into a restricted
 namespace that cannot see most system libraries. The driver-loading path uses
 `android_dlopen_ext` with `ANDROID_DLEXT_USE_NAMESPACE`
-(`bionic/libc/include/android/dlext.h:115`) to target a specific namespace.
+(`bionic/libc/include/android/dlext.h`) to target a specific namespace.
 Custom-driver loaders such as **adrenotools** (used to side-load a newer Turnip
 build than the device ships) rely on exactly this machinery. They use it to get
 a chosen `.so` loaded into a namespace that can reach the GPU kernel interfaces.
 The
 `ANDROID_DLEXT_USE_LIBRARY_FD` flag
-(`bionic/libc/include/android/dlext.h:80`) is the companion that loads a driver
+(`bionic/libc/include/android/dlext.h`) is the companion that loads a driver
 straight from a file descriptor.
 
 ### 66.4.3 W^X and the JIT
@@ -526,7 +522,7 @@ make it `PROT_READ | PROT_EXEC` before it jumps in. A page is never both
 writable and executable at once.
 
 That is the translator's own hardening pattern, not compliance with the linker's
-W+E rejection (`bionic/linker/linker_phdr.cpp:1057`). That rejection applies to
+W+E rejection (`bionic/linker/linker_phdr.cpp`). That rejection applies to
 ELF load segments and never sees these anonymous code buffers. Some devices and
 Android versions further restrict execution of memory from app data. There, the
 translator must allocate its code pages as anonymous memory that it owns. It
@@ -631,7 +627,6 @@ engine is a library called **FEXCore**, and its translation pipeline is a clean
 four-stage design:
 
 #### Diagram: the FEXCore translation pipeline
-
 ```mermaid
 graph LR
     X86["x86-64 instruction<br/>stream"] --> DEC["Frontend decoder<br/>prefixes, REX, VEX/EVEX"]
@@ -712,7 +707,6 @@ graphics libraries: `ThunkLibs/libvulkan/Guest.cpp` and
 `ThunkLibs/libvulkan/Host.cpp` for Vulkan, and `ThunkLibs/libGL/` for OpenGL.
 
 #### Diagram: a thunked Vulkan call crossing the emulation boundary
-
 ```mermaid
 graph LR
     subgraph GuestSide["Emulated x86-64 (FEX)"]
@@ -781,7 +775,6 @@ single best primary reference for how the emulator and Wine fit together.
 ### 66.5.7 FEX Versus Box64
 
 #### Diagram: the two emulation philosophies
-
 ```mermaid
 graph TB
     subgraph FEXapproach["FEX: emulate the process, thunk the hot libs"]
@@ -832,7 +825,6 @@ between these in its
 ARM64EC.
 
 #### Diagram: shrinking the emulated region with ARM64EC
-
 ```mermaid
 graph TB
     subgraph Everything["Everything emulated"]
@@ -898,7 +890,6 @@ connects to wineserver. Finally, it jumps into PE-side initialization. After
 that, control runs "as if it were Windows."
 
 #### Diagram: Wine's PE and Unix halves and the syscall boundary
-
 ```mermaid
 graph TD
     subgraph PE["PE world (Windows binaries)"]
@@ -1012,7 +1003,6 @@ by SurfaceFlinger. Every link in that chain is a separate technology.
 ### 66.7.1 The Translation Chain
 
 #### Diagram: the full Direct3D-to-display chain
-
 ```mermaid
 graph TD
     GAME["Game: Direct3D 9/11/12 calls"]
@@ -1088,7 +1078,6 @@ boundary makes it robust to the glibc/`bionic` mismatch. The guest and the host
 driver never share an address space.
 
 #### Diagram: Turnip (thunk) versus Vortek (IPC) to the GPU
-
 ```mermaid
 graph TB
     subgraph TurnipPath["Turnip: native driver in-process via thunk"]
@@ -1112,7 +1101,7 @@ re-expresses GL as Vulkan. Android's own **ANGLE** (`external/angle/`) does
 exactly this for native apps that call OpenGL ES (Chapter 13).
 
 ANGLE is not the default GLES driver of the platform on most devices, as the EGL
-loader itself notes (`frameworks/native/opengl/libs/EGL/Loader.cpp:580`). It is
+loader itself notes (`frameworks/native/opengl/libs/EGL/Loader.cpp`). It is
 selected per-app or system-wide. The Windows-game stack does not route through
 ANGLE. This is because the guest runs its own GL-to-Vulkan translation (Zink, or `wined3d`'s GL
 output) inside the rootfs. It reaches the device through the Vulkan loader. The
@@ -1123,14 +1112,14 @@ parallel is conceptual, not a shared code path.
 Whichever guest path is used, the bottom of the chain is the same AOSP Vulkan
 loader from Chapter 13. The loader discovers and loads the device's Vulkan driver
 in `frameworks/native/vulkan/libvulkan/driver.cpp`. The `LoadDriver` routine
-(`frameworks/native/vulkan/libvulkan/driver.cpp:153`) opens the HAL driver
+(`frameworks/native/vulkan/libvulkan/driver.cpp`) opens the HAL driver
 (`vulkan.<board>.so`) through one of two branches. When a driver namespace is
 supplied (the updatable, Play-delivered driver path), it uses
 `android_dlopen_ext` with `ANDROID_DLEXT_USE_NAMESPACE`
-(`frameworks/native/vulkan/libvulkan/driver.cpp:171`). This is the namespace flag
+(`frameworks/native/vulkan/libvulkan/driver.cpp`). This is the namespace flag
 from 66.4.2. The ordinary built-in driver is instead opened with
 `android_load_sphal_library`
-(`frameworks/native/vulkan/libvulkan/driver.cpp:178`) from the sphal namespace.
+(`frameworks/native/vulkan/libvulkan/driver.cpp`) from the sphal namespace.
 
 A native renderer such as Vortek's server, or a thunked Turnip, is in the end
 just another client of this loader and this driver. This is why the whole edifice
@@ -1149,11 +1138,11 @@ and presented to an Android **Surface**.
 That final step uses the native window APIs from Chapter 13. Frames reach the
 compositor through `ANativeWindow`. For the CPU-access path, the functions are
 `ANativeWindow_lock`
-(`frameworks/native/libs/nativewindow/include/android/native_window.h:179`) and
+(`frameworks/native/libs/nativewindow/include/android/native_window.h`) and
 `ANativeWindow_unlockAndPost`
-(`frameworks/native/libs/nativewindow/include/android/native_window.h:188`). The
+(`frameworks/native/libs/nativewindow/include/android/native_window.h`). The
 zero-copy GPU path binds an `AHardwareBuffer`
-(`frameworks/native/libs/nativewindow/include/android/hardware_buffer.h:479`, via
+(`frameworks/native/libs/nativewindow/include/android/hardware_buffer.h`, via
 `AHardwareBuffer_allocate`) as the Vulkan swapchain image. The GPU then renders
 straight into a buffer that SurfaceFlinger can scan out. From SurfaceFlinger onward
 (Chapter 24) the game's frame is just another layer composited to the display.
@@ -1204,7 +1193,6 @@ side (glibc, possibly emulated) and the server side (`bionic`, native) interoper
 across the libc boundary. They do not share an address space.
 
 #### Diagram: the audio path from game to speaker
-
 ```mermaid
 graph LR
     GAME["Game: WASAPI / DirectSound"] --> WP["winepulse.drv"]
@@ -1228,7 +1216,7 @@ guest audio API, a socket, and a native Android endpoint.
 The Android endpoint ultimately writes the decoded PCM into an Android audio
 stream. The natural API is **AAudio** from Chapter 15. A stream is created with
 `AAudio_createStreamBuilder`
-(`frameworks/av/media/libaaudio/include/aaudio/AAudio.h:1387`). The stream is then
+(`frameworks/av/media/libaaudio/include/aaudio/AAudio.h`). The stream is then
 configured and opened, and it is fed with `AAudioStream_write`. After that, the
 frames flow through the audio HAL to the speaker. (Older or `targetSdk`-constrained builds may use
 `AudioTrack` or OpenSL ES instead, but AAudio is the modern low-latency path.)
@@ -1257,7 +1245,6 @@ operations from the game down to the Android platform. Notice how each one takes
 a different route through the layers.
 
 #### Diagram: three operations, three routes through the stack
-
 ```mermaid
 graph TD
     subgraph G["Windows game (emulated x86-64)"]
@@ -1331,24 +1318,24 @@ respect:
 
 - **Static RELRO sealing:** On 64-bit targets, static binary initialization now
   calls `mseal()` on `PT_GNU_RELRO` mappings
-  (`bionic/libc/bionic/libc_init_static.cpp:121-126`). It ignores `ENOSYS` on
+  (`bionic/libc/bionic/libc_init_static.cpp`). It ignores `ENOSYS` on
   older kernels that lack `mseal()`.
 - **No `DT_TEXTREL` or pre-23 `dlsym` exemptions:** The dynamic linker rejects
   any shared object with `DT_TEXTREL` or `DF_TEXTREL`
-  (`bionic/linker/linker.cpp:3075-3077, 3088-3091`). It also removes the last
+  (`bionic/linker/linker.cpp`). It also removes the last
   pre-API-23 `dlsym` exemption for `RTLD_LOCAL` libraries in
-  `dlsym_linear_lookup()` (`linker.cpp:748-750`).
+  `dlsym_linear_lookup()` (`linker.cpp`).
 - **Sealed memfd checks:** `is_memfd_fd()`
-  (`system/core/libcutils/ashmem-dev.cpp:197-218`) now rejects memfds that lack
-  both `F_SEAL_GROW` and `F_SEAL_SHRINK` (`ashmem-dev.cpp:213-215`).
-  `ashmem_create_region()` (`ashmem-dev.cpp:271-276`) calls
+  (`system/core/libcutils/ashmem-dev.cpp`) now rejects memfds that lack
+  both `F_SEAL_GROW` and `F_SEAL_SHRINK` (`ashmem-dev.cpp`).
+  `ashmem_create_region()` (`ashmem-dev.cpp`) calls
   `__memfd_create_region()` when `use_memfd()` is true and falls back to
   `__ashmem_create_region()` otherwise. `__memfd_create_region()` adds both
-  seals (`ashmem-dev.cpp:244`).
+  seals (`ashmem-dev.cpp`).
 - **Exec syscalls and seccomp:** `bionic` exposes `execveat()` under
-  `__INTRODUCED_IN(38)` (`bionic/libc/include/unistd.h:185`). App seccomp
-  policy allowlists `execve()` (`bionic/libc/SECCOMP_ALLOWLIST_APP.TXT:67`)
-  alongside `x86_64` `modify_ldt` for 32-bit games (`line 64`), while SELinux
+  `__INTRODUCED_IN(38)` (`bionic/libc/include/unistd.h`). App seccomp
+  policy allowlists `execve()` (`bionic/libc/SECCOMP_ALLOWLIST_APP.TXT`)
+  alongside `x86_64` `modify_ldt` for 32-bit games, while SELinux
   still restricts executing binaries from app data directories.
 
 ### 66.10.2 Berberis Is Not This Stack, and 17 Reorganized It
@@ -1365,18 +1352,18 @@ kernel ABI layer:
 - **Global SSA and jump optimization:** The `x86_64` backend adds opt-in global
   SSA generation (`kUseGlobalSSA`, enabled via `"opt-ssa"` in `BERBERIS_FLAGS`
   or `ro.berberis.flags`,
-  `frameworks/libs/binary_translation/base/config_globals.cc:169-199`).
-  `BuildSSA()` (`cpu_emulation/backend/x86_64/ssa.cc:470`) and
-  `code_gen.cc:80-85` use basic-block `live_in` and `live_out` vectors. The
+  `frameworks/libs/binary_translation/base/config_globals.cc`).
+  `BuildSSA()` (`cpu_emulation/backend/x86_64/ssa.cc`) and
+  `code_gen.cc` use basic-block `live_in` and `live_out` vectors. The
   assembler also runs an optimizing jump pass in `ResolveJumps()`
-  (`cpu_emulation/assembler/include/berberis/assembler/x86_32_or_x86_64.h:896, 1035`).
+  (`cpu_emulation/assembler/include/berberis/assembler/x86_32_or_x86_64.h`).
 - **`clone3`, `execveat`, and signal-safe runtime transitions:** Berberis adds
-  `clone3` (`kernel_api/runtime_bridge.cc:115`) and `execveat`
-  (`kernel_api/exec_emulation.cc:120-127`) syscall emulation. It wraps
+  `clone3` (`kernel_api/runtime_bridge.cc`) and `execveat`
+  (`kernel_api/exec_emulation.cc`) syscall emulation. It wraps
   non-reentrant runtime calls in `ScopedEnterTranslationRuntime`
-  (`kernel_api/include/berberis/kernel_api/scoped_enter_translation_runtime.h:39-49`),
+  (`kernel_api/include/berberis/kernel_api/scoped_enter_translation_runtime.h`),
   and expands the translation host stack to 1 MB (`GetStackSizeForTranslation()`
-  in `runtime_primitives/include/berberis/runtime_primitives/host_stack.h:27-36`).
+  in `runtime_primitives/include/berberis/runtime_primitives/host_stack.h`).
 
 However, Berberis translates **riscv64 guest code to x86_64 hosts**
 (`frameworks/libs/binary_translation/README.md`) through the Native Bridge
@@ -1392,9 +1379,9 @@ the platform's own answer to running OpenGL ES on a Vulkan-only driver. It
 overlaps conceptually with the Zink and `wined3d`-to-GL paths inside the guest.
 It is tempting to call ANGLE the platform default on Android 17. However, the EGL
 loader comment explicitly notes that ANGLE is unlikely to be the default driver
-on most devices (`frameworks/native/opengl/libs/EGL/Loader.cpp:580`).
+on most devices (`frameworks/native/opengl/libs/EGL/Loader.cpp`).
 
-QPR2 also lets `Loader.cpp:558-561` load an EGL driver from an APEX via
+QPR2 also lets `Loader.cpp` load an EGL driver from an APEX via
 `ro.egl.apex` and `AApexSupport_loadLibrary`. For this stack, the practical
 boundary is unchanged. The guest translates GL or Direct3D to Vulkan inside the
 container and reaches the GPU through `libvulkan`. So the device's ANGLE setting
@@ -1406,29 +1393,29 @@ Two graphics loader changes land in Android 17 QPR2 that touch the bottom of
 the D3D-to-Vulkan chain in 66.7:
 
 - **Vulkan 1.4 loader contract:** `libvulkan` reports `VK_API_VERSION_1_4` from
-  `EnumerateInstanceVersion` (`frameworks/native/vulkan/libvulkan/api.cpp:2207`)
-  and `CreateInfoWrapper` (`driver.cpp:374, 386`). When an app requests 1.4 on
+  `EnumerateInstanceVersion` (`frameworks/native/vulkan/libvulkan/api.cpp`)
+  and `CreateInfoWrapper` (`driver.cpp`). When an app requests 1.4 on
   a 1.3 ICD, `SanitizeApiVersion()` downgrades the instance version to 1.3
-  (`driver.cpp:435-442`). `LoadBuiltinDriver()` (`driver.cpp:209-216`) also
+  (`driver.cpp`). `LoadBuiltinDriver` (`driver.cpp`) also
   checks `ro.vulkan.apex` to load a built-in driver from an APEX namespace.
 - **Flag-gated `com.android.graphics` APEX and validation layers:** QPR2 adds
   the `com.android.graphics` mainline module
-  (`packages/modules/Graphics/apex/Android.bp:30-53`, `manifest.json:1-7`,
-  `linker.config.json:1-3`). Its multilib payload currently packages the Khronos
-  Vulkan Validation Layers (`libVkLayer_khronos_validation`, `Android.bp:48`),
+  (`packages/modules/Graphics/apex/Android.bp`, `manifest.json`,
+  `linker.config.json`). Its multilib payload currently packages the Khronos
+  Vulkan Validation Layers (`libVkLayer_khronos_validation`, `Android.bp`),
   but `RELEASE_GRAPHICS_MODULE` keeps the APEX off by default
-  (`build/release/flag_declarations/RELEASE_GRAPHICS_MODULE.textproto:1-11`,
+  (`build/release/flag_declarations/RELEASE_GRAPHICS_MODULE.textproto`,
   `bool_value: false`).
 - **APEX-aware Vulkan layer discovery:** When debuggable or injectable,
-  `frameworks/native/vulkan/libvulkan/layers_extensions.cpp:93, 635-641` scans
+  `frameworks/native/vulkan/libvulkan/layers_extensions.cpp` scans
   `/apex/com.android.graphics/lib{,64}` for implicit layers. The refactored
   loader behind `com.android.graphics.libvulkan.flags.next_gen_vulkan_layers`
-  (`libvulkan_flags.aconfig:68-73`, `layers/DiscoveredLayerLibraries.cpp:47-51`)
+  (`libvulkan_flags.aconfig`, `layers/DiscoveredLayerLibraries.cpp`)
   scans the same directory. Both paths open those discovered libraries in the
-  exported `"com_android_graphics"` namespace (`layers_extensions.cpp:165-193`,
-  `layers/DiscoveredLayerLibrary.cpp:33-45`). App-bundled layers, such as
+  exported `"com_android_graphics"` namespace (`layers_extensions.cpp`,
+  `layers/DiscoveredLayerLibrary.cpp`). App-bundled layers, such as
   GameNative's frame-generation layer (66.7.6), still load in the app namespace
-  (`layers_extensions.cpp:194-209`, `layers/DiscoveredLayerLibrary.cpp:46-48`).
+  (`layers_extensions.cpp`, `layers/DiscoveredLayerLibrary.cpp`).
 
 ---
 
@@ -1474,8 +1461,7 @@ a game that you own.
    `Software\Wine\DllOverrides` entries that put them there.
 
 7. **Confirm the AOSP touchpoints.** In an AOSP checkout, open
-   `frameworks/native/vulkan/libvulkan/driver.cpp` at the `LoadDriver` function
-   (line 153). Find both of its branches. The branch with `android_dlopen_ext` and
+   `frameworks/native/vulkan/libvulkan/driver.cpp` at the `LoadDriver` function. Find both of its branches. The branch with `android_dlopen_ext` and
    `ANDROID_DLEXT_USE_NAMESPACE` is for an updated driver. The branch with
    `android_load_sphal_library` is for the built-in one. This is the loader the
    whole graphics stack ultimately funnels into.
@@ -1525,20 +1511,20 @@ The recurring lessons:
 
 | File | Purpose |
 |------|---------|
-| `bionic/libc/include/android/dlext.h:115` | `ANDROID_DLEXT_USE_NAMESPACE`, loads a driver into a chosen linker namespace |
-| `bionic/libc/include/android/dlext.h:80` | `ANDROID_DLEXT_USE_LIBRARY_FD`, loads a library from an fd |
-| `bionic/linker/linker_phdr.cpp:1057` | rejects ELF segments that are both writable and executable (W^X) |
-| `bionic/libc/include/sys/mman.h:183` | `memfd_create`, backing for anonymous shared memory |
-| `frameworks/native/include/android/sharedmem.h:78` | `ASharedMemory_create`, host side of the SysV-SHM redirection |
-| `frameworks/native/vulkan/libvulkan/driver.cpp:153` | `LoadDriver`, discovers and opens the device Vulkan driver |
-| `frameworks/native/libs/nativewindow/include/android/native_window.h:179` | `ANativeWindow_lock`, CPU presentation path |
-| `frameworks/native/libs/nativewindow/include/android/native_window.h:188` | `ANativeWindow_unlockAndPost`, posts a frame to the compositor |
-| `frameworks/native/libs/nativewindow/include/android/hardware_buffer.h:479` | `AHardwareBuffer_allocate`, zero-copy GPU presentation buffer |
-| `frameworks/av/media/libaaudio/include/aaudio/AAudio.h:1387` | `AAudio_createStreamBuilder`, the audio path's Android sink |
-| `bionic/libc/bionic/libc_init_static.cpp:122` | `mseal()` sealing of static `PT_GNU_RELRO` mappings |
-| `bionic/linker/linker.cpp:3075` | unconditional `DT_TEXTREL` rejection in the dynamic linker |
-| `system/core/libcutils/ashmem-dev.cpp:213` | `F_SEAL_GROW | F_SEAL_SHRINK` check for ashmem-compatible memfds |
-| `frameworks/native/vulkan/libvulkan/api.cpp:2207` | `VK_API_VERSION_1_4` advertised by the platform Vulkan loader |
-| `packages/modules/Graphics/apex/Android.bp:30` | `com.android.graphics` APEX (off by default via `RELEASE_GRAPHICS_MODULE`) |
-| `frameworks/native/vulkan/libvulkan/layers_extensions.cpp:168` | opens Graphics APEX validation layers in `"com_android_graphics"` |
-| `frameworks/native/opengl/libs/EGL/Loader.cpp:580` | notes ANGLE is unlikely to be the default GLES driver |
+| `bionic/libc/include/android/dlext.h` | `ANDROID_DLEXT_USE_NAMESPACE`, loads a driver into a chosen linker namespace |
+| `bionic/libc/include/android/dlext.h` | `ANDROID_DLEXT_USE_LIBRARY_FD`, loads a library from an fd |
+| `bionic/linker/linker_phdr.cpp` | rejects ELF segments that are both writable and executable (W^X) |
+| `bionic/libc/include/sys/mman.h` | `memfd_create`, backing for anonymous shared memory |
+| `frameworks/native/include/android/sharedmem.h` | `ASharedMemory_create`, host side of the SysV-SHM redirection |
+| `frameworks/native/vulkan/libvulkan/driver.cpp` | `LoadDriver`, discovers and opens the device Vulkan driver |
+| `frameworks/native/libs/nativewindow/include/android/native_window.h` | `ANativeWindow_lock`, CPU presentation path |
+| `frameworks/native/libs/nativewindow/include/android/native_window.h` | `ANativeWindow_unlockAndPost`, posts a frame to the compositor |
+| `frameworks/native/libs/nativewindow/include/android/hardware_buffer.h` | `AHardwareBuffer_allocate`, zero-copy GPU presentation buffer |
+| `frameworks/av/media/libaaudio/include/aaudio/AAudio.h` | `AAudio_createStreamBuilder`, the audio path's Android sink |
+| `bionic/libc/bionic/libc_init_static.cpp` | `mseal()` sealing of static `PT_GNU_RELRO` mappings |
+| `bionic/linker/linker.cpp` | unconditional `DT_TEXTREL` rejection in the dynamic linker |
+| `system/core/libcutils/ashmem-dev.cpp` | `F_SEAL_GROW | F_SEAL_SHRINK` check for ashmem-compatible memfds |
+| `frameworks/native/vulkan/libvulkan/api.cpp` | `VK_API_VERSION_1_4` advertised by the platform Vulkan loader |
+| `packages/modules/Graphics/apex/Android.bp` | `com.android.graphics` APEX (off by default via `RELEASE_GRAPHICS_MODULE`) |
+| `frameworks/native/vulkan/libvulkan/layers_extensions.cpp` | opens Graphics APEX validation layers in `"com_android_graphics"` |
+| `frameworks/native/opengl/libs/EGL/Loader.cpp` | notes ANGLE is unlikely to be the default GLES driver |

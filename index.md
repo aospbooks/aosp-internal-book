@@ -9,7 +9,6 @@ This book is licensed under the [Apache License 2.0](https://www.apache.org/lice
 Use the sidebar to browse chapters organized bottom-to-top through the Android architecture. Each chapter is self-contained but builds on previous ones.
 
 ## Architecture Overview
-
 ```mermaid
 graph TB
     subgraph "Part I-III: Foundation"

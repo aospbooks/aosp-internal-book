@@ -20,7 +20,6 @@ security, and updatability. At the highest level, applications use APIs like
 to system services running inside `system_server`. Those services, in turn,
 talk to native daemons (`netd`, the DNS resolver) and the Linux kernel through
 Netlink sockets, iptables/nftables commands, and BPF programs.
-
 ```mermaid
 graph TD
     subgraph "Application Layer"
@@ -130,7 +129,6 @@ a socket, the kernel uses the netId (applied via an `fwmark` on the socket) to
 select the correct routing table.
 
 From `system/netd/server/NetworkController.cpp`:
-
 ```cpp
 // Keep these in sync with ConnectivityService.java.
 const unsigned MIN_NET_ID = 100;
@@ -138,7 +136,6 @@ const unsigned MAX_NET_ID = 65535;
 ```
 
 The framework manages netId allocation through `NetIdManager`:
-
 ```
 // Source: packages/modules/Connectivity/service/src/com/android/server/NetIdManager.java
 ```
@@ -146,7 +143,6 @@ The framework manages netId allocation through `NetIdManager`:
 ### 35.1.5 The Data Path: From App to Wire
 
 When an application sends data, the following sequence occurs:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -180,9 +176,8 @@ The `FwmarkServer` in netd is responsible for applying these marks. It is a
 `SocketListener` on a UNIX domain socket. Clients hand it a socket file
 descriptor. It stamps the computed mark onto that socket with
 `setsockopt(SOL_SOCKET, SO_MARK, ...)`. It is not a BPF program or a cgroup hook:
-
 ```cpp
-// Source: system/netd/server/FwmarkServer.cpp:314-319
+// Source: system/netd/server/FwmarkServer.cpp
     fwmark.permission = permission;
 
     if (setsockopt(*socketFd, SOL_SOCKET, SO_MARK, &fwmark.intValue,
@@ -205,7 +200,6 @@ routing and DNS configuration.
 
 **Source file:**
 `packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java`
-
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
 @TargetApi(Build.VERSION_CODES.S)
@@ -246,7 +240,6 @@ processes events such as:
 - Network score changes
 - Validation results from NetworkMonitor
 - Application network requests and callbacks
-
 ```mermaid
 graph LR
     subgraph "External Threads"
@@ -280,7 +273,6 @@ channel.
 
 **Source file:**
 `packages/modules/Connectivity/framework/src/android/net/NetworkAgent.java`
-
 ```java
 // Source: packages/modules/Connectivity/framework/src/android/net/NetworkAgent.java
 @SystemApi
@@ -309,7 +301,6 @@ public abstract class NetworkAgent {
 ```
 
 The lifecycle of a NetworkAgent is:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Created: new NetworkAgent
@@ -344,7 +335,6 @@ ConnectivityService, declaring what kinds of networks it can provide.
 
 **Source file:**
 `packages/modules/Connectivity/staticlibs/device/android/net/NetworkFactory.java`
-
 ```java
 // Source: packages/modules/Connectivity/staticlibs/device/android/net/NetworkFactory.java
 public class NetworkFactory {
@@ -373,7 +363,6 @@ all registered factories. If a factory's declared capabilities match the
 request, ConnectivityService sends it a `CMD_REQUEST_NETWORK` message. The
 factory then decides whether to bring up a new network (create a NetworkAgent)
 or ignore the request.
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -456,7 +445,6 @@ Android's history:
 
 2. **Modern scoring** (Android 12+): A policy-based `NetworkScore` that
    encodes multiple dimensions:
-
 ```java
 // From NetworkAgent.java
 public static final int WIFI_BASE_SCORE = 60;
@@ -465,7 +453,6 @@ public static final int WIFI_BASE_SCORE = 60;
 The `rematchAllNetworksAndRequests()` method is the heart of network selection.
 It runs on every significant network change and iterates through all active
 requests, finding the best network for each:
-
 ```mermaid
 flowchart TD
     TRIGGER["Trigger: Network change<br/>(connect, disconnect, score change,<br/>capability change)"]
@@ -513,7 +500,6 @@ The scoring considers multiple policies:
 
 When a NetworkAgent updates its LinkProperties, ConnectivityService pushes the
 corresponding routes and DNS configuration to netd:
-
 ```mermaid
 sequenceDiagram
     participant NA as NetworkAgent
@@ -535,7 +521,6 @@ sequenceDiagram
 
 Applications receive network state changes through registered callbacks.
 ConnectivityService supports a rich set of callback events:
-
 ```java
 // From ConnectivityService.java import block
 import static android.net.ConnectivityManager.CALLBACK_AVAILABLE;
@@ -551,7 +536,6 @@ import static android.net.ConnectivityManager.CALLBACK_RESUMED;
 ```
 
 The callback lifecycle for a typical network connection:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -577,7 +561,6 @@ sequenceDiagram
 Modern Android increasingly uses eBPF (extended Berkeley Packet Filter) programs
 for traffic control, replacing traditional iptables rules. BPF programs are
 attached to cgroup hooks to enforce per-UID traffic policies.
-
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
 // BPF program attachment points
@@ -607,7 +590,6 @@ These BPF programs provide:
 
 The `BpfNetMaps` class in the Connectivity module manages these maps, replacing
 many of the traditional iptables-based mechanisms:
-
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/BpfNetMaps.java
 ```
@@ -615,23 +597,23 @@ many of the traditional iptables-based mechanisms:
 Android 17 QPR2 extends this eBPF and APEX consolidation in three ways:
 
 - **BPF TCP connect telemetry:** `TcpMetricsLogger`
-  (`packages/modules/Connectivity/service/src/com/android/server/connectivity/TcpMetricsLogger.java:43-56`)
+  (`packages/modules/Connectivity/service/src/com/android/server/connectivity/TcpMetricsLogger.java`)
   consumes `TcpConnectEvent` records over `BpfRingbuf` from `sockops_prog`
-  (`packages/modules/Connectivity/bpf/progs/netd.c:319-342`) on 5.15+ kernels.
+  (`packages/modules/Connectivity/bpf/progs/netd.c`) on 5.15+ kernels.
   A companion flag `move_connect_hooks_to_bpf`
-  (`frameworks/base/core/java/android/net/flags.aconfig:103-108`) tracks moving
+  (`frameworks/base/core/java/android/net/flags.aconfig`) tracks moving
   `netd` socket connect hooks into eBPF.
 - **L4S AccECN automatic mode:** When `com.android.tethering.flags.l4s_automatic_mode`
-  is enabled (`ConnectivityService.java:1682, 10986-10997`), `ConnectivityService`
+  is enabled (`ConnectivityService.java`), `ConnectivityService`
   attaches `egress_accecn_auto_eth` or `egress_accecn_auto_rawip`
-  (`packages/modules/Connectivity/bpf/progs/tcpAccECN.h:322-337`) for cellular
+  (`packages/modules/Connectivity/bpf/progs/tcpAccECN.h`) for cellular
   Internet networks. `do_sockops_accecn`
-  (`packages/modules/Connectivity/bpf/progs/netd.c:327-334, 1095`) uses `KVER_RANGE`
+  (`packages/modules/Connectivity/bpf/progs/netd.c`) uses `KVER_RANGE`
   6.1 to 7.3 (including Linux 6.18), while 7.0+ kernels add native AccECN
-  (`bpf_existence_test.cpp:259-262`).
+  (`bpf_existence_test.cpp`).
 - **Tethering JNI and APEX cleanup:** Tethering native libraries moved out of the
   Tethering APK into the `com.android.tethering` APEX
-  (`packages/modules/Connectivity/Tethering/apex/Android.bp:40, 62-70`).
+  (`packages/modules/Connectivity/Tethering/apex/Android.bp`).
   `multilib.first.jni_libs` ships
   `libandroid_net_connectivity_com_android_net_module_util_jni`, and
   `multilib.both.jni_libs` ships `libframework-connectivity-jni` and
@@ -645,7 +627,6 @@ Android 17 QPR2 extends this eBPF and APEX consolidation in three ways:
 ConnectivityService has sophisticated handling for frozen (cached) applications.
 When an app is frozen by the ActivityManager, its network callbacks are queued
 rather than delivered. This avoids unnecessary wake-ups:
-
 ```java
 // Source: ConnectivityService.java import block
 import static com.android.server.connectivity.ConnectivityFlags.QUEUE_CALLBACKS_FOR_FROZEN_APPS;
@@ -666,7 +647,6 @@ Direct (P2P), and Wi-Fi Aware (NAN). Since Android 11, the entire Wi-Fi stack
 ships as a Mainline module.
 
 **Module root:** `packages/modules/Wifi/`
-
 ```mermaid
 graph TD
     subgraph "Application Layer"
@@ -735,7 +715,6 @@ components.
 
 **Source file:**
 `packages/modules/Wifi/service/java/com/android/server/wifi/WifiServiceImpl.java`
-
 ```java
 // Source: packages/modules/Wifi/service/java/com/android/server/wifi/WifiServiceImpl.java
 // WifiServiceImpl handles dozens of Wi-Fi manager APIs including:
@@ -765,7 +744,6 @@ scanning and authentication through DHCP and full connectivity.
 
 **Source file:**
 `packages/modules/Wifi/service/java/com/android/server/wifi/ClientModeImpl.java`
-
 ```java
 // Source: packages/modules/Wifi/service/java/com/android/server/wifi/ClientModeImpl.java
 public class ClientModeImpl extends StateMachine implements ClientMode {
@@ -780,7 +758,6 @@ public class ClientModeImpl extends StateMachine implements ClientMode {
 ```
 
 The state machine contains the following key states:
-
 ```mermaid
 stateDiagram-v2
     [*] --> ConnectableState
@@ -827,7 +804,6 @@ delegates supplicant operations, and handles scan results.
 
 **Source file:**
 `packages/modules/Wifi/service/java/com/android/server/wifi/WifiNative.java`
-
 ```java
 // Source: packages/modules/Wifi/service/java/com/android/server/wifi/WifiNative.java
 // WifiNative creates and manages different interface types:
@@ -839,7 +815,6 @@ delegates supplicant operations, and handles scan results.
 ```
 
 The HAL communication path:
-
 ```mermaid
 graph LR
     WN["WifiNative"]
@@ -854,7 +829,7 @@ graph LR
     SIFACE --> WPA
 ```
 
-In Android 17 QPR2, `WifiInjector` (`WifiInjector.java:399-414`) wires `Nl80211Native`
+In Android 17 QPR2, `WifiInjector` (`WifiInjector.java`) wires `Nl80211Native`
 and `Nl80211Proxy` to replace `wificond` when `config_wificondMigrationEnabled`
 is set or `init.svc.wificond` is empty. Behind `com.android.wifi.flags.wificond_replacement_apis`
 (enabled and `READ_ONLY` in `cp4a`), `DeviceWiphyCapabilities`,
@@ -864,17 +839,17 @@ replace legacy `WifiNl80211Manager` functionality in
 
 - **Scan result interception:** `WifiManager.registerScanResultInterceptor()` and
   `unregisterScanResultInterceptor()`
-  (`packages/modules/Wifi/framework/java/android/net/wifi/WifiManager.java:2139-2164`)
+  (`packages/modules/Wifi/framework/java/android/net/wifi/WifiManager.java`)
   register a privileged `WifiScanResultInterceptor` callback backed by
-  `IWifiScanResultInterceptor.aidl` (`IWifiScanResultInterceptor.aidl:23-27`).
-  `Nl80211Native.interceptScanResultsIfEnabled()` (`Nl80211Native.java:2558`)
+  `IWifiScanResultInterceptor.aidl` (`IWifiScanResultInterceptor.aidl`).
+  `Nl80211Native.interceptScanResultsIfEnabled()` (`Nl80211Native.java`)
   invokes this interceptor synchronously with the scan results and parameter
   `Bundle` before dispatching results upward.
 - **TX packet counters:** `WifiManager.queryTxPacketCounters()`
-  (`WifiManager.java:5316-5329`) returns a `TxPacketCounters` parcelable
-  (`TxPacketCounters.aidl:19`, `TxPacketCounters.java:35-61`) with
+  (`WifiManager.java`) returns a `TxPacketCounters` parcelable
+  (`TxPacketCounters.aidl`, `TxPacketCounters.java`) with
   `getTxPacketSucceeded()` and `getTxPacketFailed()`. On the service side,
-  `Nl80211Native.getTxPacketCounters()` (`Nl80211Native.java:1979-2013`) reads
+  `Nl80211Native.getTxPacketCounters()` (`Nl80211Native.java`) reads
   station TX counts from nl80211 or falls back to `WifiNl80211Manager`.
 
 ### 35.3.5 wpa_supplicant Integration
@@ -916,26 +891,26 @@ best network to connect to. It considers:
 6. **Enterprise policies**: Device admin restrictions
 7. **Blocked networks**: Temporarily disabled due to failures
 
-`WifiInjector` (`WifiInjector.java:376-380`) instantiates `WifiDevicePolicyChangeManager`
-(`packages/modules/Wifi/service/java/com/android/server/wifi/WifiDevicePolicyChangeManager.java:41-89`)
+`WifiInjector` (`WifiInjector.java`) instantiates `WifiDevicePolicyChangeManager`
+(`packages/modules/Wifi/service/java/com/android/server/wifi/WifiDevicePolicyChangeManager.java`)
 when `Flags.policyStreamliningSubscriptions()` is enabled. Behind
 `com.android.wifi.flags.managed_wifi_for_mum`, `Flags.policyStreamlining()`, and
 `Flags.policyStreamliningWifiNetworkSelection()`
-(`WifiDevicePolicyChangeManager.java:83, 106-108, 170-172`), it tracks
+(`WifiDevicePolicyChangeManager.java`), it tracks
 `DevicePolicyManager` `WIFI_NETWORK_SELECTION_*` policies (while
-`policyStreamliningSubscriptions()` at line 135 gates `WIFI_LOCAL_ONLY_HOTSPOT`). `WifiNetworkSelector`
-(`WifiNetworkSelector.java:463-495, 1336-1343`) enforces `NO_RESTRICTION`,
+`policyStreamliningSubscriptions()` gates `WIFI_LOCAL_ONLY_HOTSPOT`). `WifiNetworkSelector`
+(`WifiNetworkSelector.java`) enforces `NO_RESTRICTION`,
 `MANAGED_WHEN_AVAILABLE`, and `MANAGED_ONLY` against `WifiConfiguration.isManaged()`,
 matching `WifiTrackerLib`'s `WifiEntry.isManaged()` and `isForceManagedWifiOnly()`
-(`frameworks/opt/net/wifi/libs/WifiTrackerLib/src/com/android/wifitrackerlib/WifiEntry.java:339-343`).
+(`frameworks/opt/net/wifi/libs/WifiTrackerLib/src/com/android/wifitrackerlib/WifiEntry.java`).
 
 When Android Advanced Protection Mode (AAPM) is active, Android 17 QPR2 blocks
 auto-join to insecure networks (open, WEP, and OWE). Flag
 `com.android.wifi.flags.disable_insecure_wifi_autojoin_when_aapm_on` (enabled
 and `READ_ONLY` in `cp4a`) gates this behavior. `WifiManager.getAvailableAdvancedProtectionFeatures()`
-(`WifiManager.java:13986`) exposes `FEATURE_ID_DISALLOW_INSECURE_WIFI_AUTOJOIN`
+(`WifiManager.java`) exposes `FEATURE_ID_DISALLOW_INSECURE_WIFI_AUTOJOIN`
 for `AdvancedProtectionManager`. In `WifiNetworkSelector.selectNetwork()`
-(`WifiNetworkSelector.java:1271-1291`), the selector checks
+(`WifiNetworkSelector.java`), the selector checks
 `WifiDeviceStateChangeManager.isAapmEnabled()` and
 `isDisableInsecureWifiAutojoinEnabled()`. When both are true and
 `!config.isAutoJoinInAdvancedProtectionModeEnabled()`, it skips candidate networks
@@ -949,7 +924,6 @@ interface lifecycle through its own state machine.
 
 **Source file:**
 `packages/modules/Wifi/service/java/com/android/server/wifi/SoftApManager.java`
-
 ```java
 // Source: packages/modules/Wifi/service/java/com/android/server/wifi/SoftApManager.java
 public class SoftApManager implements ActiveModeManager {
@@ -975,15 +949,15 @@ SoftAP features include:
 
 Behind `com.android.wifi.flags.softap_traffic_monitor` (enabled and `READ_ONLY`
 in `cp4a`), `SoftApManager` also monitors active hotspot packet traffic. When the
-first client connects (`SoftApManager.java:1869-1881`), it clears a four-slot
+first client connects (`SoftApManager.java`), it clears a four-slot
 `mPacketCounts` window and starts `CMD_POLL_PACKETS`. The `CMD_POLL_PACKETS`
-handler (`SoftApManager.java:2425-2453`) sums `getTxPackets()` and
+handler (`SoftApManager.java`) sums `getTxPackets()` and
 `getRxPackets()` on `mApInterfaceName`. If the delta over the idle window stays
 at or below `mSoftApIdleTrafficThresholdPackets`, it shuts down the SoftAP with
 `WifiManager.SAP_DISABLE_REASON_CODE_IDLE_SESSION`. `SoftApManager.updateApState()`
-(`SoftApManager.java:815-828`) surfaces `SAP_DISABLE_REASON_CODE_GENERAL`,
+(`SoftApManager.java`) surfaces `SAP_DISABLE_REASON_CODE_GENERAL`,
 `SAP_DISABLE_REASON_CODE_INACTIVE_SESSION`, `SAP_DISABLE_REASON_CODE_IDLE_SESSION`,
-and `SAP_DISABLE_REASON_CODE_INTERFACE_ERROR` (`WifiManager.java:1402-1423`) via
+and `SAP_DISABLE_REASON_CODE_INTERFACE_ERROR` (`WifiManager.java`) via
 `SoftApState.getReason()`.
 
 ### 35.3.8 Wi-Fi Direct (P2P)
@@ -993,7 +967,6 @@ implementation lives in `packages/modules/Wifi/service/java/com/android/server/w
 and is managed by `WifiP2pServiceImpl`.
 
 The P2P connection flow:
-
 ```mermaid
 sequenceDiagram
     participant DevA as Device A
@@ -1018,10 +991,10 @@ sequenceDiagram
 
 Behind `com.android.wifi.flags.p2p_gc_network_agent` (enabled in `cp4a`) on
 Android 17+, `WifiP2pServiceImpl`
-(`packages/modules/Wifi/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java:497-499, 5776-5796`)
+(`packages/modules/Wifi/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java`)
 registers a `NetworkAgent` for Group Client (GC) connections. It also adds
 default routes for configured external gateways (`mExternalGatewayAddress`). When
-the flag is off or `mNetworkAgent` is null (`WifiP2pServiceImpl.java:5797`), it
+the flag is off or `mNetworkAgent` is null (`WifiP2pServiceImpl.java`), it
 falls back to `mNetdWrapper.addInterfaceToLocalNetwork()`.
 
 ### 35.3.9 Multi-Link Operation (MLO) and Wi-Fi 7
@@ -1029,7 +1002,6 @@ falls back to `mNetdWrapper.addInterfaceToLocalNetwork()`.
 Modern AOSP includes support for Wi-Fi 7 (802.11be) features, including
 Multi-Link Operation. The `MloLink` class in the Wi-Fi framework represents
 individual links in an MLO connection:
-
 ```java
 // From ClientModeImpl.java imports
 import android.net.wifi.MloLink;
@@ -1041,10 +1013,10 @@ significantly improving throughput and latency.
 ### 35.3.10 WifiPowerStatsManager
 
 `WifiPowerStatsManager`
-(`packages/modules/Wifi/service/java/com/android/server/wifi/WifiPowerStatsManager.java:43,178`)
+(`packages/modules/Wifi/service/java/com/android/server/wifi/WifiPowerStatsManager.java`)
 retrieves chip-wide Wi-Fi power statistics from the driver on behalf of
 `WifiMetrics`. `WifiInjector` constructs it with `Nl80211Native` and
-`ActiveModeWarden` (`WifiInjector.java:685`).
+`ActiveModeWarden` (`WifiInjector.java`).
 
 When `isPowerStatsApiSupported()` (`Flags.powerStatsApi()`, enabled and
 `READ_ONLY` in `cp4a`) and `Nl80211Native.isGetChipStatsSupported()` both hold,
@@ -1070,7 +1042,6 @@ rule management, bandwidth control, and interface configuration.
 Android 17 QPR2 removes `external/mdnsresponder` and `system/netd/server/MDnsService.cpp`/`.h`,
 ending `netd` management of `mdnsd`. Platform mDNS discovery and advertisement now
 run entirely inside `NsdService` (Section 35.22).
-
 ```mermaid
 graph TD
     subgraph "Framework (Java)"
@@ -1128,7 +1099,6 @@ graph TD
 sole entry point for framework callers.
 
 **Source file:** `system/netd/server/NetdNativeService.h`
-
 ```cpp
 // Source: system/netd/server/NetdNativeService.h
 class NetdNativeService : public BinderService<NetdNativeService>, public BnNetd {
@@ -1180,7 +1150,6 @@ abstractions within netd. Each network (physical, virtual, local, or
 unreachable) gets its own routing table and policy rules.
 
 **Source file:** `system/netd/server/NetworkController.cpp`
-
 ```cpp
 // Source: system/netd/server/NetworkController.cpp
 // THREAD-SAFETY
@@ -1215,7 +1184,6 @@ netd organizes iptables rules into carefully ordered chains. The ordering is
 critical for correct operation and is explicitly documented in the source.
 
 **Source file:** `system/netd/server/Controllers.cpp`
-
 ```cpp
 // Source: system/netd/server/Controllers.cpp
 // ORDERING IS CRITICAL, AND SHOULD BE TRIPLE-CHECKED WITH EACH CHANGE.
@@ -1260,7 +1228,6 @@ static const std::vector<const char*> MANGLE_INPUT = {
 ```
 
 The chain execution order for an incoming packet:
-
 ```mermaid
 graph TD
     PKT["Incoming Packet"] --> RAW["raw/PREROUTING"]
@@ -1285,7 +1252,6 @@ The `BandwidthController` implements data usage tracking and enforcement using
 iptables quota rules and BPF programs.
 
 **Source file:** `system/netd/server/BandwidthController.cpp`
-
 ```cpp
 // Source: system/netd/server/BandwidthController.cpp
 const char BandwidthController::LOCAL_INPUT[] = "bw_INPUT";
@@ -1303,7 +1269,6 @@ Bandwidth control features:
 - **Naughty apps**: UIDs blocked from using metered networks (data saver)
 - **Nice apps**: UIDs exempt from data saver restrictions
 - **Shared costly chain**: Global quota across all metered interfaces
-
 ```cpp
 // Source: system/netd/server/BandwidthController.cpp
 // Comments explaining the rule structure:
@@ -1324,7 +1289,6 @@ The `FirewallController` manages per-UID network access rules, implementing
 Android's firewall chains for doze mode, battery saver, and app standby.
 
 **Source file:** `system/netd/server/FirewallController.cpp`
-
 ```cpp
 // Source: system/netd/server/FirewallController.cpp
 const char FirewallController::TABLE[] = "filter";
@@ -1372,7 +1336,6 @@ network gets its own routing table, identified by the netId. Policy routing
 rules use fwmarks to direct packets to the correct table.
 
 The routing architecture:
-
 ```mermaid
 graph TD
     SOCKET["Socket with fwmark"] --> PR["Policy Routing Rules"]
@@ -1419,26 +1382,25 @@ correct network without application intervention.
 `NetdNativeService` serves platform callers through `android.net.INetd`. Across
 the Treble boundary (see Chapter 10), `netd` exposes a separate vendor-facing
 interface defined in
-`system/hardware/interfaces/net/netd/aidl/android/system/net/netd/INetd.aidl`
-(lines 8-136). This `android.system.net.netd.INetd` interface is a frozen v1
-`@VintfStability` AIDL HAL (`system/hardware/interfaces/net/netd/aidl/Android.bp:5-29`).
+`system/hardware/interfaces/net/netd/aidl/android/system/net/netd/INetd.aidl`. This `android.system.net.netd.INetd` interface is a frozen v1
+`@VintfStability` AIDL HAL (`system/hardware/interfaces/net/netd/aidl/Android.bp`).
 
 During startup, `netd` spawns `NetdHwAidlService::run()` on a dedicated thread
-alongside the deprecated HIDL `NetdHwService` (`system/netd/server/main.cpp:216-225`).
+alongside the deprecated HIDL `NetdHwService` (`system/netd/server/main.cpp`).
 `NetdHwAidlService` registers `android.system.net.netd.INetd/default` with
-`AServiceManager_addService()` (`system/netd/server/NetdHwAidlService.cpp:55-67`).
+`AServiceManager_addService()` (`system/netd/server/NetdHwAidlService.cpp`).
 
 Vendor services can invoke only OEM-network operations through this HAL:
 
-- `createOemNetwork()` and `destroyOemNetwork()` (`INetd.aidl:71-80`)
+- `createOemNetwork()` and `destroyOemNetwork()` (`INetd.aidl`)
 - `addInterfaceToOemNetwork()` and `removeInterfaceFromOemNetwork()`
-  (`INetd.aidl:27,91`)
-- `addRouteToOemNetwork()` and `removeRouteFromOemNetwork()` (`INetd.aidl:48,112`)
+  (`INetd.aidl`)
+- `addRouteToOemNetwork()` and `removeRouteFromOemNetwork()` (`INetd.aidl`)
 - `setForwardingBetweenInterfaces()` and `setIpForwardEnable()`
-  (`INetd.aidl:125,135`)
+  (`INetd.aidl`)
 
 `NetdHwAidlService` enforces `RETURN_IF_NOT_OEM_NETWORK` on modification calls
-(`system/netd/server/NetdHwAidlService.cpp:90-93`). Vendor code cannot inspect
+(`system/netd/server/NetdHwAidlService.cpp`). Vendor code cannot inspect
 or alter networks managed by `ConnectivityService`.
 
 ---
@@ -1452,7 +1414,6 @@ library). It is maintained as a separate Mainline module for independent
 updatability.
 
 **Module root:** `packages/modules/DnsResolver/`
-
 ```mermaid
 graph TD
     subgraph "Application"
@@ -1497,9 +1458,8 @@ The resolver is initialized when netd starts, through the `resolv_init()`
 function:
 
 **Source file:** `packages/modules/DnsResolver/DnsResolver.cpp`
-
 ```cpp
-// Source: packages/modules/DnsResolver/DnsResolver.cpp:38-46
+// Source: packages/modules/DnsResolver/DnsResolver.cpp
 bool resolv_init(const ResolverNetdCallbacks* callbacks) {
     android::base::InitLogging(/*argv=*/nullptr);
     android::base::SetMinimumLogSeverity(isDebuggable() ? android::base::INFO
@@ -1513,16 +1473,15 @@ bool resolv_init(const ResolverNetdCallbacks* callbacks) {
 
 In Android 17 QPR2, `resolv_init()` no longer calls `doh_init_logger()` directly.
 Instead, `DnsResolverUnstableService::initialize()` loads the DoH shared library
-and initializes DoH logging (`DnsResolverUnstableService.cpp:116-118`). Also,
+and initializes DoH logging (`DnsResolverUnstableService.cpp`). Also,
 `DnsResolver` no longer invokes `netd`'s legacy `check_calling_permission`
-callback (`system/netd/server/main.cpp:110-111`), using
+callback (`system/netd/server/main.cpp`), using
 `IDnsResolverUnstableCallback.checkPermission()` instead.
 
 The `DnsResolver::start()` method launches two key components:
 
 1. `DnsProxyListener`: Listens for DNS queries on a UNIX domain socket
 2. `DnsResolverService`: AIDL Binder interface for configuration
-
 ```cpp
 // Source: packages/modules/DnsResolver/DnsResolver.cpp
 bool DnsResolver::start() {
@@ -1548,7 +1507,6 @@ bool DnsResolver::start() {
 
 When an application calls `InetAddress.getByName()` or `getaddrinfo()`, the
 query follows this path:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1593,7 +1551,6 @@ The `DnsTlsTransport` class implements DNS-over-TLS (RFC 7858) for encrypted
 DNS queries on port 853.
 
 **Source file:** `packages/modules/DnsResolver/DnsTlsTransport.cpp`
-
 ```cpp
 // Source: packages/modules/DnsResolver/DnsTlsTransport.cpp
 namespace {
@@ -1632,15 +1589,14 @@ Key classes in the DoT stack:
 
 DoH support was added in Android 13 and provides DNS encryption over HTTPS
 (RFC 8484). The DoH engine is implemented in Rust for memory safety and
-performance. In Android 17 QPR2, `packages/modules/DnsResolver/doh/doh.cpp:42-71`
+performance. In Android 17 QPR2, `packages/modules/DnsResolver/doh/doh.cpp`
 splits DoH into a shared library loaded at runtime with `dlopen()` and `dlsym()`.
 `ConnectivityService.Dependencies.isQuiche024Enabled()`
-(`ConnectivityService.java:2247-2261`) toggles between `libresolvrs_doh_ffi.so`
+(`ConnectivityService.java`) toggles between `libresolvrs_doh_ffi.so`
 (quiche 0.17) and `libresolvrs_doh_ffi_q24.so` (quiche 0.24) using `use_quiche_0_24`
 and the read-only `force_use_quiche_0_24` and `force_use_quiche_0_17` flags.
 
 **Source file:** `packages/modules/DnsResolver/PrivateDnsConfiguration.cpp`
-
 ```cpp
 // Source: packages/modules/DnsResolver/PrivateDnsConfiguration.cpp
 FeatureFlags makeDohFeatureFlags() {
@@ -1681,7 +1637,6 @@ The `PrivateDnsConfiguration` class manages the lifecycle of private DNS
 (DoT/DoH) servers, including validation and failover.
 
 **Source file:** `packages/modules/DnsResolver/PrivateDnsConfiguration.cpp`
-
 ```cpp
 // Source: packages/modules/DnsResolver/PrivateDnsConfiguration.cpp
 // Returns the sorted (sort IPv6 before IPv4) servers.
@@ -1703,7 +1658,6 @@ Private DNS modes:
 3. **Strict**: Force DoT/DoH; fail if unavailable
 
 The validation state machine:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Unknown: Server configured
@@ -1752,34 +1706,33 @@ DNS performance monitoring.
 
 Android 17 QPR2 introduces an unversioned Mainline-only binder contract,
 `IDnsResolverUnstable`
-(`packages/modules/DnsResolver/binder/android/net/resolv/unstable/IDnsResolverUnstable.aidl:41-106`),
+(`packages/modules/DnsResolver/binder/android/net/resolv/unstable/IDnsResolverUnstable.aidl`),
 served by `DnsResolverUnstableService`
-(`packages/modules/DnsResolver/DnsResolverUnstableService.cpp:97-194`). It also
+(`packages/modules/DnsResolver/DnsResolverUnstableService.cpp`). It also
 removes the unused `socketbroker` binary from `packages/modules/DnsResolver`.
 
 Its `initialize(callback, dohLibName, useNewDnsProxy)` entrypoint performs three
 setup steps:
 
-1. Registers `IDnsResolverUnstableCallback` (`BaseDnsConfigService.java:57-74`)
+1. Registers `IDnsResolverUnstableCallback` (`BaseDnsConfigService.java`)
    to handle permission checks in `system_server`.
-2. Calls `loadDohLib()` (`doh/doh.cpp:42-71`) to load the selected quiche DoH
+2. Calls `loadDohLib()` (`doh/doh.cpp`) to load the selected quiche DoH
    shared library (`libresolvrs_doh_ffi.so` or `libresolvrs_doh_ffi_q24.so`).
 3. Starts the in-process Rust DNS proxy (`resolvrs` in
    `packages/modules/DnsResolver/rust/src/dns_proxy/server/mod.rs`) when
    `com.android.tethering.flags.use_new_dns_proxy` is enabled. `Tethering.useNewDnsProxy()`
-   (`Tethering.java:3232-3239`) queries `isProxyEnabled()` and falls back to
+   (`Tethering.java`) queries `isProxyEnabled` and falls back to
    `dnsmasq` when false.
 
 In `Connectivity`, `DnsConfigService`
-(`packages/modules/Connectivity/service/src/com/android/server/connectivity/dns/DnsConfigService.java:79-143`),
+(`packages/modules/Connectivity/service/src/com/android/server/connectivity/dns/DnsConfigService.java`),
 gated by `com.android.tethering.flags.multi_private_dns_config`, replaces `DnsManager`
 when enabled to support multi-user Private DNS configurations. It sends per-config
 rules through `setQueryParamsListForNetwork()` (currently a native stub in
-`DnsResolverUnstableService.cpp:179-186`) and maps UID ranges to `configId`
+`DnsResolverUnstableService.cpp`) and maps UID ranges to `configId`
 values via `setQueryParamsAssignmentsForNetwork()`.
 
 #### Android 17 QPR2 DnsResolver Unstable and Multi-Config Flow
-
 ```mermaid
 flowchart LR
     CS["ConnectivityService<br/>(DnsConfigService / BaseDnsConfigService)"] -->|"initialize(cb, dohLib, useProxy)"| UNST["IDnsResolverUnstable<br/>(DnsResolverUnstableService)"]
@@ -1803,7 +1756,6 @@ The central implementation resides in the `Vpn` class.
 
 **Source file:**
 `frameworks/base/services/core/java/com/android/server/connectivity/Vpn.java`
-
 ```mermaid
 graph TD
     subgraph "Application"
@@ -1840,7 +1792,6 @@ graph TD
 
 The `Vpn` class is one of the most complex classes in the connectivity stack,
 handling both third-party VPN apps and platform-managed VPNs.
-
 ```java
 // Source: frameworks/base/services/core/java/com/android/server/connectivity/Vpn.java
 public class Vpn {
@@ -1882,7 +1833,6 @@ Android supports three VPN implementation approaches:
 Applications extend `VpnService` and request a TUN interface from the kernel.
 All traffic matching the VPN's routing rules is redirected through this
 interface, where the app encrypts and tunnels it.
-
 ```mermaid
 sequenceDiagram
     participant App as VPN App
@@ -1906,7 +1856,6 @@ sequenceDiagram
 **2. Platform VPN (IKEv2)**
 
 For IKEv2 VPNs, the framework manages the entire connection lifecycle:
-
 ```java
 // Source: frameworks/base/services/core/java/com/android/server/connectivity/Vpn.java
 // IKE session management imports
@@ -1934,7 +1883,6 @@ classes.
 
 ConnectivityService can restrict VPN traffic to specific applications or
 exclude specific applications. This is implemented through UID ranges:
-
 ```java
 // Source: Vpn.java imports
 import android.net.UidRangeParcel;
@@ -1949,7 +1897,6 @@ routing table.
 The always-on VPN feature ensures that a VPN is always active. If the
 connection drops, traffic is either blocked (lockdown mode) or allowed to
 flow through the underlying network (without lockdown).
-
 ```java
 // Source: Vpn.java
 private static final String LOCKDOWN_ALLOWLIST_SETTING_NAME =
@@ -1971,7 +1918,6 @@ capabilities that include:
 - `TRANSPORT_VPN`
 - Capabilities inherited from underlying networks (metered, not-roaming, etc.)
 - Underlying network information for proper routing
-
 ```mermaid
 graph TD
     subgraph "VPN Network"
@@ -1990,7 +1936,6 @@ graph TD
 ### 35.6.7 IKEv2 Data Stall Recovery
 
 The Vpn class implements sophisticated data stall recovery for IKEv2 VPNs:
-
 ```java
 // Source: Vpn.java
 // Data stall recovery timers: 1s, 5s, 30s, 1m, 2m, 4m, 8m, 16m
@@ -2014,28 +1959,27 @@ and 3GPP IKEv2 exchanges:
 
 - **Pinned leaf certificates for EAP-only mode:**
   `EapSessionConfig.EapTtlsConfig.isEapOnlySafeMethod()`
-  (`packages/modules/IPsec/src/java/android/net/eap/EapSessionConfig.java:951-953`)
+  (`packages/modules/IPsec/src/java/android/net/eap/EapSessionConfig.java`)
   tightens validation for EAP-only authentication (RFC 5998). EAP-TTLS requires
   a pinned end-entity leaf certificate (`getServerCaCert().getBasicConstraints() == -1`),
   rather than trusting a CA or the system trust store.
 - **72 KB EAP-TTLS message cap:** `EapTtlsTypeData.MAX_LEN_BYTES`
-  (`packages/modules/IPsec/src/java/com/android/internal/net/eap/message/ttls/EapTtlsTypeData.java:77`)
+  (`packages/modules/IPsec/src/java/com/android/internal/net/eap/message/ttls/EapTtlsTypeData.java`)
   caps EAP-TTLS TLS messages at `72 * 1024` bytes (four 16 KB TLS records plus
   worst-case RFC 5246 protection overhead).
 - **Authenticated 3GPP `BACKOFF_TIMER` handling:** `Ike3gppIkeAuth.handleAuthResp()`
-  (`packages/modules/IPsec/src/java/com/android/internal/net/ipsec/ike/ike3gpp/Ike3gppIkeAuth.java:122-174`)
+  (`packages/modules/IPsec/src/java/com/android/internal/net/ipsec/ike/ike3gpp/Ike3gppIkeAuth.java`)
   defers processing `NOTIFY_TYPE_BACKOFF_TIMER` and other 3GPP data payloads
   until `isAuthenticated` is true.
 
 ### 35.6.9 The `com.android.ipsec` APEX: IKEv2 and EAP Engine
 
 Android ships its RFC 7296 IKEv2 and EAP client library inside the updatable
-`com.android.ipsec` Mainline APEX (`packages/modules/IPsec/apex/Android.bp:33-41`).
+`com.android.ipsec` Mainline APEX (`packages/modules/IPsec/apex/Android.bp`).
 Its `com.android.ipsec-bootclasspath-fragment` exposes `android.net.ipsec.ike`
 and `android.net.eap` to platform callers and privileged telephony services.
 
 #### IKEv2, EAP, and XFRM Wiring
-
 ```mermaid
 graph TD
     subgraph "Platform Consumers"
@@ -2072,96 +2016,96 @@ graph TD
     XFRM_C -->|"Netlink XFRM"| KERNEL
 ```
 
-`IkeSession` (`packages/modules/IPsec/src/java/android/net/ipsec/ike/IkeSession.java:64`)
+`IkeSession` (`packages/modules/IPsec/src/java/android/net/ipsec/ike/IkeSession.java`)
 is the public entry point. It runs `IkeSessionStateMachine` on a shared
-`HandlerThread` named `IkeWorkerThread` (`IkeSession.java:167-205`). Three
+`HandlerThread` named `IkeWorkerThread` (`IkeSession.java`). Three
 first-party subsystems build sessions on top of it, using attribution tags
-defined on `IkeSession` (`IkeSession.java:71-84`):
+defined on `IkeSession` (`IkeSession.java`):
 
 - **Platform IKEv2 VPNs:** `Vpn.java` (`CONTEXT_ATTRIBUTION_TAG_VPN`), using
   MOBIKE stall recovery from Section 35.6.7.
-- **VCN:** `VcnGatewayConnection` (`VcnGatewayConnection.java:780`, Section
+- **VCN:** `VcnGatewayConnection` (`VcnGatewayConnection.java`, Section
   35.10, `CONTEXT_ATTRIBUTION_TAG_VCN`).
 - **IWLAN:** `EpdgTunnelManager`
-  (`packages/services/Iwlan/src/com/google/android/iwlan/epdg/EpdgTunnelManager.java:52,287`,
+  (`packages/services/Iwlan/src/com/google/android/iwlan/epdg/EpdgTunnelManager.java`,
   `CONTEXT_ATTRIBUTION_TAG_IWLAN`), detailed in Chapter 36.
 
 Inside the engine, `IkeSessionStateMachine`
-(`com/android/internal/net/ipsec/ike/IkeSessionStateMachine.java:232,583-622`)
+(`com/android/internal/net/ipsec/ike/IkeSessionStateMachine.java`)
 drives IKE SA setup, rekeying, dead peer detection, and MOBIKE mobility.
-`IkeLocalRequestScheduler` (`IkeLocalRequestScheduler.java:56-139`) serializes
+`IkeLocalRequestScheduler` (`IkeLocalRequestScheduler.java`) serializes
 local operations in a priority queue (`REQUEST_PRIORITY_URGENT`,
 `REQUEST_PRIORITY_HIGH`, `REQUEST_PRIORITY_NORMAL`) backed by per-request wake
-locks. `ChildSessionStateMachine` (`ChildSessionStateMachine.java:133`) manages
+locks. `ChildSessionStateMachine` (`ChildSessionStateMachine.java`) manages
 each IPsec Child SA lifecycle. Callers configure cryptographic suites using
-`IkeSaProposal` (`android/net/ipsec/ike/IkeSaProposal.java:52`) and
-`ChildSaProposal` (`ChildSaProposal.java:55`).
+`IkeSaProposal` (`android/net/ipsec/ike/IkeSaProposal.java`) and
+`ChildSaProposal` (`ChildSaProposal.java`).
 
-For NAT traversal, `IkeNattKeepalive` (`keepalive/IkeNattKeepalive.java:41`)
+For NAT traversal, `IkeNattKeepalive` (`keepalive/IkeNattKeepalive.java`)
 tries hardware offload first via `HardwareKeepaliveImpl`
-(`keepalive/HardwareKeepaliveImpl.java:46,81-95`). `HardwareKeepaliveImpl` wraps
+(`keepalive/HardwareKeepaliveImpl.java`). `HardwareKeepaliveImpl` wraps
 `ConnectivityManager.createSocketKeepalive()`. When hardware offload fails or
 reports `ERROR_INVALID_IP_ADDRESS` over 464XLAT, `IkeNattKeepalive` falls back
-to `SoftwareKeepaliveImpl` (`IkeNattKeepalive.java:250-258`,
-`HardwareKeepaliveImpl.java:143-150`).
+to `SoftwareKeepaliveImpl` (`IkeNattKeepalive.java`,
+`HardwareKeepaliveImpl.java`).
 
 Carrier IWLAN tunnels also attach `ike3gpp/*` handlers through
-`Ike3gppExtensionExchange` (`ike3gpp/Ike3gppExtensionExchange.java:42`).
-`Ike3gppIkeAuth` (`ike3gpp/Ike3gppIkeAuth.java:46,108-174`) handles 3GPP device
+`Ike3gppExtensionExchange` (`ike3gpp/Ike3gppExtensionExchange.java`).
+`Ike3gppIkeAuth` (`ike3gpp/Ike3gppIkeAuth.java`) handles 3GPP device
 identity, N1 mode S-NSSAI payloads, and authenticated backoff timers
 (Section 35.6.8).
 
 For EAP-based authentication, `IkeSessionStateMachine` invokes
-`EapAuthenticator` (`com/android/internal/net/eap/EapAuthenticator.java:44-160`),
-which runs `EapStateMachine` (`eap/statemachine/EapStateMachine.java:75-116`)
+`EapAuthenticator` (`com/android/internal/net/eap/EapAuthenticator.java`),
+which runs `EapStateMachine` (`eap/statemachine/EapStateMachine.java`)
 on a worker executor. `EapStateMachine` dispatches to four method state
 machines:
 
-- `EapAkaMethodStateMachine` (RFC 4187 EAP-AKA, `EapAkaMethodStateMachine.java:111`)
+- `EapAkaMethodStateMachine` (RFC 4187 EAP-AKA, `EapAkaMethodStateMachine.java`)
 - `EapAkaPrimeMethodStateMachine` (RFC 5448 EAP-AKA',
-  `EapAkaPrimeMethodStateMachine.java:82`)
+  `EapAkaPrimeMethodStateMachine.java`)
 - `EapTtlsMethodStateMachine` (RFC 5281 EAP-TTLS,
-  `EapTtlsMethodStateMachine.java:86`, paired with `EapTtlsTypeData` from
+  `EapTtlsMethodStateMachine.java`, paired with `EapTtlsTypeData` from
   Section 35.6.8)
-- `EapMsChapV2MethodStateMachine` (`EapMsChapV2MethodStateMachine.java:103`)
+- `EapMsChapV2MethodStateMachine` (`EapMsChapV2MethodStateMachine.java`)
 
 To install negotiated keys into the kernel, `SaRecord.IpSecTransformHelper`
-(`SaRecord.java:492-507`) builds `IpSecTransform` objects through
-`IpSecManager` (`packages/modules/Connectivity/framework-t/src/android/net/IpSecManager.java:66`).
+(`SaRecord.java`) builds `IpSecTransform` objects through
+`IpSecManager` (`packages/modules/Connectivity/framework-t/src/android/net/IpSecManager.java`).
 During MOBIKE address changes, `ChildSessionStateMachine` calls
 `mIpSecManager.startTunnelModeTransformMigration()`
-(`ChildSessionStateMachine.java:479-485`). `IpSecService`
-(`packages/modules/Connectivity/service-t/src/com/android/server/IpSecService.java:101,113-114`)
+(`ChildSessionStateMachine.java`). `IpSecService`
+(`packages/modules/Connectivity/service-t/src/com/android/server/IpSecService.java`)
 receives these requests over Binder. It forwards SPI allocation, SA/SP updates,
-and tunnel migrations over `INetd` (`IpSecService.java:1187,1753,2114`) to
-`netd`'s `XfrmController` (`system/netd/server/XfrmController.cpp:488,527,867`,
+and tunnel migrations over `INetd` (`IpSecService.java`) to
+`netd`'s `XfrmController` (`system/netd/server/XfrmController.cpp`,
 Section 35.4.8). It also queries SA state through `IpSecXfrmController`
-(`IpSecService.java:1903`).
+(`IpSecService.java`).
 
 ### 35.6.10 VPN Consent and Management Dialogs (`VpnDialogs`)
 
 `frameworks/base/packages/VpnDialogs/` provides the system UI consent gate and
 status dialogs enforced by `Vpn.java`. Apps calling `VpnService.prepare()`
-receive an intent for `ConfirmDialog` (`ConfirmDialog.java:40`), while platform
+receive an intent for `ConfirmDialog` (`ConfirmDialog.java`), while platform
 IKEv2 VPN apps calling `VpnManager.provisionVpnProfile()` receive
-`PlatformVpnConfirmDialog` (`PlatformVpnConfirmDialog.java:25-28`).
+`PlatformVpnConfirmDialog` (`PlatformVpnConfirmDialog.java`).
 
 `ConfirmDialog` sets `SYSTEM_FLAG_HIDE_NON_SYSTEM_OVERLAY_WINDOWS` and
-`setFilterTouchesWhenObscured(true)` to block tapjacking (`ConfirmDialog.java:136-138`).
+`setFilterTouchesWhenObscured(true)` to block tapjacking (`ConfirmDialog.java`).
 When the user confirms, it grants the matching app-op (`OPSTR_ACTIVATE_VPN` or
 `OPSTR_ACTIVATE_PLATFORM_VPN`) through `VpnManager.setVpnPackageAuthorization()`
-(`ConfirmDialog.java:177-180`). `Vpn.prepare()` (`Vpn.java:1253-1307,1432-1462`)
-and `Vpn.startVpnProfile()` (`Vpn.java:4427-4435`) reject activation unless this
+(`ConfirmDialog.java`). `Vpn.prepare` (`Vpn.java`)
+and `Vpn.startVpnProfile()` (`Vpn.java`) reject activation unless this
 pre-consent app-op is present.
 
 The package also hosts two operational dialogs:
 
 - **`ManageDialog`:** Shows the active VPN session duration and reads live
-  `/proc/net/dev` byte and packet counters (`ManageDialog.java:38,136-159`),
+  `/proc/net/dev` byte and packet counters (`ManageDialog.java`),
   offering a disconnect button.
 - **`AlwaysOnDisconnectedDialog`:** Launched from the persistent notification in
-  `Vpn.setAndShowAlwaysOnDisconnectedNotification()` (`Vpn.java:2405-2423`) when
-  an always-on or lockdown VPN drops (`AlwaysOnDisconnectedDialog.java:40,61-78`).
+  `Vpn.setAndShowAlwaysOnDisconnectedNotification()` (`Vpn.java`) when
+  an always-on or lockdown VPN drops (`AlwaysOnDisconnectedDialog.java`).
 
 ---
 
@@ -2174,7 +2118,6 @@ with other devices via USB, Wi-Fi hotspot, Bluetooth, Ethernet, or Wi-Fi
 Direct.
 
 **Module root:** `packages/modules/Connectivity/Tethering/`
-
 ```mermaid
 graph TD
     subgraph "Tethering Module"
@@ -2227,7 +2170,6 @@ manages the lifecycle of tethered interfaces and coordinates between upstream
 
 **Source file:**
 `packages/modules/Connectivity/Tethering/src/com/android/networkstack/tethering/Tethering.java`
-
 ```java
 // Source: packages/modules/Connectivity/Tethering/src/com/android/networkstack/tethering/Tethering.java
 // Supported tethering types:
@@ -2260,7 +2202,6 @@ own state machine.
 
 **Source file:**
 `packages/modules/Connectivity/Tethering/src/android/net/ip/IpServer.java`
-
 ```mermaid
 stateDiagram-v2
     [*] --> InitialState
@@ -2292,7 +2233,6 @@ throughput and reducing CPU usage.
 
 **Source file:**
 `packages/modules/Connectivity/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java`
-
 ```java
 // Source: packages/modules/Connectivity/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java
 // BPF maps used for tethering offload:
@@ -2302,7 +2242,6 @@ import com.android.net.module.util.bpf.TetherStatsValue;
 ```
 
 The BPF tethering offload works by installing forwarding rules in eBPF maps:
-
 ```mermaid
 graph LR
     subgraph "Without BPF Offload"
@@ -2338,7 +2277,6 @@ IPv6 tethering uses:
 - **RouterAdvertisementDaemon**: Sends Router Advertisements to clients
 - **DadProxy**: Handles Duplicate Address Detection for tethered devices
 - **NeighborPacketForwarder**: Forwards neighbor discovery messages
-
 ```mermaid
 sequenceDiagram
     participant Client as Tethered Client
@@ -2358,7 +2296,6 @@ sequenceDiagram
 
 The tethering module includes its own DHCP server for assigning IPv4 addresses
 to tethered clients:
-
 ```java
 // Source: packages/modules/Connectivity/Tethering/src/android/net/dhcp/DhcpServingParamsParcelExt.java
 ```
@@ -2387,7 +2324,6 @@ entries follow it (typically DUN or regular cellular and Wi-Fi).
 ### 35.7.9 NAT Configuration
 
 For IPv4 tethering, netd configures Network Address Translation (NAT) rules:
-
 ```mermaid
 graph LR
     CLIENT["Tethered Client<br/>192.168.49.x"] -->|"src: 192.168.49.2"| TETHER["Tethering Device"]
@@ -2416,7 +2352,6 @@ certificate pinning, custom trust anchors, and cleartext traffic policies.
 
 Applications define their security configuration in
 `res/xml/network_security_config.xml`, referenced from the `AndroidManifest.xml`:
-
 ```xml
 <!-- Example network_security_config.xml -->
 <network-security-config>
@@ -2456,7 +2391,6 @@ configuration:
 
 **Source file:**
 `external/conscrypt/nsc/src/android/security/net/config/NetworkSecurityConfig.java`
-
 ```java
 // Source: external/conscrypt/nsc/src/android/security/net/config/NetworkSecurityConfig.java
 public final class NetworkSecurityConfig {
@@ -2486,7 +2420,6 @@ the runtime `NetworkSecurityConfig` objects:
 
 **Source file:**
 `external/conscrypt/nsc/src/android/security/net/config/XmlConfigSource.java`
-
 ```java
 // Source: external/conscrypt/nsc/src/android/security/net/config/XmlConfigSource.java
 public class XmlConfigSource implements ConfigSource {
@@ -2531,7 +2464,6 @@ public class XmlConfigSource implements ConfigSource {
 | `DirectoryCertificateSource` | Directory-based CA source |
 
 ### 35.8.7 Certificate Pinning Flow
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2559,7 +2491,6 @@ sequenceDiagram
 
 Certificate Transparency (CT) verification is enabled by default for apps
 targeting SDK 37 (`CINNAMON_BUN`) and above:
-
 ```java
 // Source: NetworkSecurityConfig.java
 @ChangeId
@@ -2576,7 +2507,6 @@ CT log list updates and verification:
 
 **Source directory:**
 `packages/modules/Connectivity/networksecurity/service/src/com/android/server/net/ct/`
-
 ```xml
 <!-- Example: enabling CT in network security config -->
 <network-security-config>
@@ -2596,7 +2526,6 @@ implements a different, opt-in mechanism. This is StrictMode's per-UID
 cleartext-detection penalty (`detectCleartextNetwork()`). It is configured
 through netd's `strictUidCleartextPenalty()` and realized as the `st_OUTPUT`,
 `st_clear_detect`, `st_penalty_log`, and `st_penalty_reject` iptables chains:
-
 ```
 // Source: system/netd/server/Controllers.cpp
 // StrictController is in the FILTER_OUTPUT chain:
@@ -2621,7 +2550,6 @@ The change is wired as a compatibility change plus an aconfig flag. The
 (`frameworks/base/core/java/android/security/flags.aconfig`) is described as
 "the XML application flag usesCleartextTraffic is ignored for targetSdk version
 C+". The matching `@ChangeId` lives in `ManifestConfigSource`:
-
 ```java
 // external/conscrypt/nsc/src/android/security/net/config/ManifestConfigSource.java
 @ChangeId
@@ -2632,7 +2560,6 @@ static final long DEPRECATE_USES_CLEARTEXT_TRAFFIC = 415007211L;
 When the config source builds the default config for an app with no XML, it
 reads the manifest flag. Then it zeroes the flag out if both the change and the
 aconfig flag are on:
-
 ```java
 boolean usesCleartextTraffic =
         (mApplicationInfo.flags & ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC) != 0
@@ -2667,27 +2594,27 @@ Historically, apps declared Network Security Config statically in XML at build
 time. Behind `com.android.org.conscrypt.net.flags.dynamic_network_security_policy`
 (enabled and `READ_ONLY` in `cp4a`), Android adds public builders so apps can
 construct and update `NetworkSecurityPolicy` instances at runtime
-(`external/conscrypt/api/nsc/current.txt:13-45`).
+(`external/conscrypt/api/nsc/current.txt`).
 
 - **`NetworkSecurityPolicy.Builder`:** Declared in
-  `external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java:239-344`,
+  `external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java`,
   the builder accepts `Builder(Context)` for SDK defaults or
   `Builder(Context, boolean inheritNetworkSecurityConfig)` to start from the
   app's XML policy. Callers customize rules via `setBaseConfig()`,
   `setLocalhostConfig()`, and `addDomainConfig(Domain, NetworkSecurityConfig)`.
   Calling `build()` returns an immutable `NetworkSecurityPolicyImpl`
-  (`external/conscrypt/nsc/src/android/security/NetworkSecurityPolicyImpl.java:32-83`).
+  (`external/conscrypt/nsc/src/android/security/NetworkSecurityPolicyImpl.java`).
 - **`NetworkSecurityConfig.Builder` and `Domain`:**
-  `NetworkSecurityConfig.Builder` (`NetworkSecurityConfig.java:338-560`) lets
+  `NetworkSecurityConfig.Builder` (`NetworkSecurityConfig.java`) lets
   apps configure `setCleartextTrafficPermitted()`,
   `setCertificateTransparencyVerificationRequired()`, and
   `setDomainEncryptionMode()`. Static factories `createBaseConfig(Context)` and
   `createLocalhostConfig()` supply starting configs, while `Domain` pairs a
   lowercase hostname with subdomain matching.
 - **Conscrypt integration:** `NetworkSecurityPolicy.toConscryptNetworkSecurityPolicy()`
-  (`NetworkSecurityPolicy.java:73-96`) wraps the policy as a
+  (`NetworkSecurityPolicy.java`) wraps the policy as a
   `ConscryptNetworkSecurityPolicy` for `ConscryptX509TrustManager.setNetworkSecurityPolicy()`
-  (`external/conscrypt/api/platform/current.txt:66-67`). Dynamic instances do not
+  (`external/conscrypt/api/platform/current.txt`). Dynamic instances do not
   mutate process-wide static config; `setCleartextTrafficPermitted()` and
   `handleTrustStorageUpdate()` throw `UnsupportedOperationException` on
   `NetworkSecurityPolicyImpl`.
@@ -2695,20 +2622,20 @@ construct and update `NetworkSecurityPolicy` instances at runtime
 ### 35.8.13 Encrypted Client Hello (ECH) Modes
 
 `NetworkSecurityPolicy.getDomainEncryptionMode()`
-(`external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java:220-222`)
+(`external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java`)
 exposes per-domain Encrypted Client Hello (ECH) settings. Apps targeting after
 `BAKLAVA` default to `DOMAIN_ENCRYPTION_MODE_ENABLED` via the
 `ENABLE_DEFAULT_ENCRYPTED_CLIENT_HELLO` compatibility change
-(`NetworkSecurityConfig.java:81-83, 256-260`).
+(`NetworkSecurityConfig.java`).
 
 Behind `com.android.org.conscrypt.net.flags.encrypted_client_hello_modes`
 (enabled and `READ_ONLY` in `cp4a`), Android adds a strict fail-closed mode and
 deprecates the older opportunistic constant
-(`external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java:167, 189-210`;
-`external/conscrypt/api/nsc/current.txt:13-15`):
+(`external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java`;
+`external/conscrypt/api/nsc/current.txt`):
 
 - **`DOMAIN_ENCRYPTION_MODE_REQUIRED` (`4`):** Mapped from `"required"` in XML
-  (`<domainEncryption mode="required" />`, `NetworkSecurityConfig.java:521`),
+  (`<domainEncryption mode="required" />`, `NetworkSecurityConfig.java`),
   this mode requires ECH for the domain. The TLS connection fails if DNS SVCB
   or HTTPS records lack a valid `ECHConfigList`.
 - **`DOMAIN_ENCRYPTION_MODE_ENABLED` (`3`):** Uses ECH when the server supports
@@ -2729,7 +2656,6 @@ The NetworkStack Mainline module handles IP provisioning, network validation
 these critical functions from the rest of the system.
 
 **Module root:** `packages/modules/NetworkStack/`
-
 ```mermaid
 graph TD
     subgraph "NetworkStack Module"
@@ -2772,7 +2698,6 @@ and data stalls.
 
 **Source file:**
 `packages/modules/NetworkStack/src/com/android/server/connectivity/NetworkMonitor.java`
-
 ```java
 // Source: packages/modules/NetworkStack/src/com/android/server/connectivity/NetworkMonitor.java
 public class NetworkMonitor extends StateMachine {
@@ -2787,7 +2712,6 @@ public class NetworkMonitor extends StateMachine {
 ```
 
 The validation state machine:
-
 ```mermaid
 stateDiagram-v2
     [*] --> DefaultState
@@ -2825,7 +2749,6 @@ NetworkMonitor performs multiple types of probes to determine network status:
 | DNS | A/AAAA queries for probe hostnames | Verify DNS resolution |
 | Fallback | Configurable fallback URLs | Alternative probing |
 | Private DNS | Probe private DNS hostname | Verify DoT/DoH |
-
 ```java
 // Source: NetworkMonitor.java imports showing probe constants
 import static com.android.networkstack.util.NetworkStackUtils.CAPTIVE_PORTAL_HTTPS_URL;
@@ -2840,7 +2763,6 @@ import static com.android.networkstack.util.NetworkStackUtils.CAPTIVE_PORTAL_OTH
 
 Captive portal detection works by comparing HTTP responses against expected
 values:
-
 ```mermaid
 flowchart TD
     START["Send HTTP GET to<br/>connectivitycheck.gstatic.com/generate_204"]
@@ -2880,7 +2802,6 @@ NetworkMonitor also detects data stalls on validated networks using two
 mechanisms:
 
 **DNS-based detection:**
-
 ```java
 // Source: NetworkMonitor.java imports
 import static android.net.util.DataStallUtils.DATA_STALL_EVALUATION_TYPE_DNS;
@@ -2891,7 +2812,6 @@ If consecutive DNS queries time out beyond a threshold, a data stall is
 reported.
 
 **TCP-based detection:**
-
 ```java
 import static android.net.util.DataStallUtils.DATA_STALL_EVALUATION_TYPE_TCP;
 import static android.net.util.DataStallUtils.DEFAULT_TCP_POLLING_INTERVAL_MS;
@@ -2899,7 +2819,6 @@ import static android.net.util.DataStallUtils.DEFAULT_TCP_POLLING_INTERVAL_MS;
 
 TCP metrics (packet loss rate, retransmission count) are polled at regular
 intervals. If the failure rate exceeds a threshold, a data stall is detected.
-
 ```mermaid
 graph TD
     subgraph "DNS Stall Detection"
@@ -2929,7 +2848,6 @@ a network interface. It manages:
 - APF (Android Packet Filter) program installation (see §35.30)
 
 The IP provisioning flow:
-
 ```mermaid
 sequenceDiagram
     participant WF as Wi-Fi Framework
@@ -2968,7 +2886,6 @@ faster reconnections and smarter network selection:
 ### 35.9.8 Module Isolation
 
 The NetworkStack module runs in its own process with specific permissions:
-
 ```mermaid
 graph TD
     subgraph "system_server Process"
@@ -3003,31 +2920,31 @@ The platform glue in `frameworks/base/services/net/java/android/net/` connects
 `netd`:
 
 - **`ConnectivityModuleConnector`:** `SystemServer` initializes
-  `ConnectivityModuleConnector` early (`SystemServer.java:2218`) and uses
-  `startModuleService()` (`ConnectivityModuleConnector.java:226-266`) to bind
+  `ConnectivityModuleConnector` early (`SystemServer.java`) and uses
+  `startModuleService()` (`ConnectivityModuleConnector.java`) to bind
   both NetworkStack and Tethering (`TETHERING_CONNECTOR_CLASS` at
-  `SystemServer.java:3609-3615`). It prefers an `.InProcess` system-server
+  `SystemServer.java`). It prefers an `.InProcess` system-server
   binding if present, otherwise binding the Mainline APK/APEX service with
   `BIND_AUTO_CREATE | BIND_IMPORTANT` and verifying
   `Process.NETWORK_STACK_UID` plus `PERMISSION_MAINLINE_NETWORK_STACK`.
 - **Crash recovery:** When a bound Mainline service disconnects unexpectedly,
   `ModuleServiceConnection.onServiceDisconnected()` spawns `CrashHandler`
-  (`ConnectivityModuleConnector.java:290-357`), which polls
+  (`ConnectivityModuleConnector.java`), which polls
   `ActivityManager.getHistoricalProcessExitReasons()` up to 20 times at 100 ms
   intervals. `maybeCrashWithTerribleFailure()`
-  (`ConnectivityModuleConnector.java:360-417`) restarts `system_server` at most
+  (`ConnectivityModuleConnector.java`) restarts `system_server` at most
   once per `DEFAULT_MIN_CRASH_INTERVAL_MS` (6 hours, stored in device-encrypted
   `ConnectivityModuleConnector.xml`) to avoid bootloops, then notifies
   `ConnectivityModuleHealthListener.onNetworkStackFailure()`.
 - **`NetworkStackClient`:** Queues `NetworkStackCallback` requests
   (`makeDhcpServer`, `makeIpClient`, `makeNetworkMonitor`,
-  `fetchIpMemoryStore` at `NetworkStackClient.java:129-183`) until
-  `start()` (`NetworkStackClient.java:228-233`) binds `INetworkStackConnector`
+  `fetchIpMemoryStore` at `NetworkStackClient.java`) until
+  `start()` (`NetworkStackClient.java`) binds `INetworkStackConnector`
   and registers `Context.NETWORK_STACK_SERVICE`.
 - **`NetdService`:** Looks up uncached `INetd` proxies from `ServiceManager`
-  (`frameworks/base/services/net/java/android/net/util/NetdService.java:47-56`).
-  `get(maxTimeoutMs)` polls with backoff from 100 ms to 1000 ms (lines 75-100).
-  `NetdService.run()` retries `RemoteException` calls if `netd` restarts (lines 125-134).
+  (`frameworks/base/services/net/java/android/net/util/NetdService.java`).
+  `get(maxTimeoutMs)` polls with backoff from 100 ms to 1000 ms.
+  `NetdService.run()` retries `RemoteException` calls if `netd` restarts.
 
 ---
 
@@ -3067,7 +2984,6 @@ between them. VCN provides:
 
 The VCN subsystem is organized into four main classes, each at a different
 level of granularity:
-
 ```mermaid
 graph TD
     subgraph "VCN Management Layer"
@@ -3121,7 +3037,6 @@ graph TD
 ```
 
 The hierarchy from the AOSP source captures this precisely:
-
 ```
 // Source: packages/modules/Connectivity/Vcn/service-b/src/com/android/server/VcnManagementService.java
 // Lines 115-163 (ASCII art from the source comment)
@@ -3162,7 +3077,6 @@ VcnManagementService --1:1--> TelephonySubscriptionTracker
 - **Underlying network policy**: Provides `VcnUnderlyingNetworkPolicy` to
   ConnectivityService, controlling whether underlying networks are marked
   as `NOT_VCN_MANAGED`.
-
 ```java
 // Source: packages/modules/Connectivity/Vcn/service-b/src/com/android/server/VcnManagementService.java
 public class VcnManagementService extends IVcnManagementService.Stub {
@@ -3192,7 +3106,6 @@ when:
 1. At least one contained subscription ID has carrier config loaded
    (`CarrierConfigManager.isConfigForIdentifiedCarrier()` returns true).
 2. The subscription is listed as active per `SubscriptionManager`.
-
 ```java
 // Source: packages/modules/Connectivity/Vcn/service-b/src/com/android/server/vcn/TelephonySubscriptionTracker.java
 public class TelephonySubscriptionTracker extends BroadcastReceiver {
@@ -3208,7 +3121,6 @@ Each `Vcn` instance manages all `VcnGatewayConnection`s for a single
 subscription group. It acts as a `Handler`, processing messages for
 configuration updates, network requests, subscription changes, safe-mode
 transitions, and mobile data toggles.
-
 ```java
 // Source: packages/modules/Connectivity/Vcn/service-b/src/com/android/server/vcn/Vcn.java
 public class Vcn extends Handler {
@@ -3244,7 +3156,6 @@ Key message types handled by `Vcn`:
 `VcnGatewayConnection` is the heart of the VCN subsystem -- a `StateMachine`
 managing a single IKEv2/IPsec tunnel and its corresponding `NetworkAgent`. The
 state machine has five states:
-
 ```mermaid
 stateDiagram-v2
     [*] --> DisconnectedState
@@ -3261,7 +3172,6 @@ stateDiagram-v2
 ```
 
 Key events processed by the state machine:
-
 ```java
 // Source: packages/modules/Connectivity/Vcn/service-b/src/com/android/server/vcn/VcnGatewayConnection.java
 // Selected event constants
@@ -3286,7 +3196,6 @@ Critical timeouts govern the behavior:
 The `UnderlyingNetworkController` evaluates available physical networks
 (cellular, Wi-Fi) and selects the best one for the tunnel. Selection is based
 on carrier-defined priority templates:
-
 ```java
 // Source: packages/modules/Connectivity/Vcn/service-b/src/com/android/server/vcn/routeselection/UnderlyingNetworkController.java
 public class UnderlyingNetworkController {
@@ -3330,7 +3239,6 @@ the device without network connectivity.
 `VcnNetworkProvider` registers with `ConnectivityService` as a `NetworkProvider`
 and routes incoming `NetworkRequest`s to the appropriate `Vcn` instance. It
 builds a capability filter that matches cellular-type requests:
-
 ```java
 // Source: packages/modules/Connectivity/Vcn/service-b/src/com/android/server/vcn/VcnNetworkProvider.java
 private NetworkCapabilities buildCapabilityFilter() {
@@ -3358,7 +3266,6 @@ cellular `NetworkAgent`. The key distinction is the `NOT_VCN_MANAGED` capability
 - **The VCN NetworkAgent** carries `NOT_VCN_MANAGED`, so it satisfies normal
   `NetworkRequest`s.
 - In safe mode, underlying networks regain `NOT_VCN_MANAGED`.
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -3437,7 +3344,6 @@ Device roles in a Thread network:
 **Module root:** `packages/modules/Connectivity/thread/`
 
 Android's Thread implementation spans three layers:
-
 ```mermaid
 graph TD
     subgraph "Framework Layer"
@@ -3484,7 +3390,6 @@ graph TD
 `ThreadNetworkManager` is the public `@SystemApi` entry point, registered as
 the `thread_network` system service. It provides access to
 `ThreadNetworkController` instances -- currently a single controller per device:
-
 ```java
 // Source: packages/modules/Connectivity/thread/framework/java/android/net/thread/ThreadNetworkManager.java
 @SystemService(ThreadNetworkManager.SERVICE_NAME)
@@ -3501,7 +3406,6 @@ public final class ThreadNetworkManager {
 ```
 
 `ThreadNetworkController` exposes the full Thread control plane:
-
 ```java
 // Source: packages/modules/Connectivity/thread/framework/java/android/net/thread/ThreadNetworkController.java
 public final class ThreadNetworkController {
@@ -3540,7 +3444,6 @@ Key APIs on the controller:
 An `ActiveOperationalDataset` contains all parameters needed to join a Thread
 network. It is serialized as a TLV (Type-Length-Value) byte array. This follows
 the Thread specification:
-
 ```java
 // Source: packages/modules/Connectivity/thread/framework/java/android/net/thread/ActiveOperationalDataset.java
 public final class ActiveOperationalDataset implements Parcelable {
@@ -3571,7 +3474,6 @@ The dataset contains:
 The service implementation lives in
 `ThreadNetworkControllerService`, which communicates with the native
 `ot-daemon` process via AIDL:
-
 ```java
 // Source: packages/modules/Connectivity/thread/service/java/com/android/server/thread/ThreadNetworkControllerService.java
 final class ThreadNetworkControllerService extends IThreadNetworkController.Stub {
@@ -3589,7 +3491,6 @@ final class ThreadNetworkControllerService extends IThreadNetworkController.Stub
 ```
 
 The service initializes `ot-daemon` with the device configuration:
-
 ```java
 // Source: ThreadNetworkControllerService.java (simplified)
 private IOtDaemon getOtDaemon() throws RemoteException {
@@ -3614,7 +3515,6 @@ private IOtDaemon getOtDaemon() throws RemoteException {
 The native Thread protocol implementation is based on
 [OpenThread](https://openthread.io/), Google's open-source Thread stack. The
 `ot-daemon` process runs as a system daemon, initialized via an `.rc` file:
-
 ```
 # packages/modules/Connectivity/thread/apex/ot-daemon.34rc
 service ot-daemon /apex/com.android.tethering/bin/ot-daemon -I thread-wpan --auto-attach=0 threadnetwork_hal://binder?none
@@ -3647,7 +3547,6 @@ the daemon runs as the dedicated `thread_network` user, started on demand
 Thread networks integrate with `ConnectivityService` through a `NetworkAgent`
 with `TRANSPORT_THREAD`. The service creates a `LocalNetworkConfig` for the
 Thread interface and registers multicast routing rules:
-
 ```mermaid
 sequenceDiagram
     participant TNCS as ThreadNetworkControllerService
@@ -3667,7 +3566,6 @@ sequenceDiagram
 ```
 
 The upstream network request prefers Wi-Fi or Ethernet with INTERNET capability:
-
 ```java
 // Source: ThreadNetworkControllerService.java
 private NetworkRequest newUpstreamNetworkRequest() {
@@ -3683,7 +3581,6 @@ private NetworkRequest newUpstreamNetworkRequest() {
 
 Thread 1.3 introduced the Ephemeral Key (ePSKc) mechanism for secure device
 commissioning. A new device can use a short-lived key to join the network:
-
 ```java
 // Source: ThreadNetworkController.java
 // Ephemeral key states
@@ -3705,7 +3602,6 @@ commissioner then obtains the network credentials and joins the Thread mesh.
 `ThreadNetworkCountryCode` coordinates with Wi-Fi and Telephony country code
 modules to determine the operating region, which affects allowed channels
 and transmit power. The service is initialized after both modules are ready:
-
 ```java
 // Source: ThreadNetworkService.java
 public void onBootPhase(int phase) {
@@ -3748,7 +3644,6 @@ mechanisms of ConnectivityService.
 When a transport (Wi-Fi, cellular, etc.) creates a NetworkAgent and calls
 `register()`, ConnectivityService processes the registration through
 `handleRegisterNetworkAgent()`:
-
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
 private void handleRegisterNetworkAgent(NetworkAgentInfo nai,
@@ -3802,7 +3697,6 @@ The registration process:
 The `rematchAllNetworksAndRequests()` method is the heart of network selection.
 It runs every time something changes that could affect which network best
 satisfies each request.
-
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
 private void rematchAllNetworksAndRequests() {
@@ -3853,7 +3747,6 @@ The rematch is a three-phase process:
 
 The `NetworkReassignment` class accumulates all changes that result from a
 rematch into a single atomic operation:
-
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
 private static class NetworkReassignment {
@@ -3888,7 +3781,6 @@ private static class NetworkReassignment {
 
 When the default network changes, ConnectivityService must update the kernel's
 default routing and notify all interested applications:
-
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
 private void makeDefaultNetwork(
@@ -3907,7 +3799,6 @@ private void makeDefaultNetwork(
 ```
 
 The full default network change process:
-
 ```mermaid
 sequenceDiagram
     participant CS as ConnectivityService
@@ -3932,7 +3823,6 @@ sequenceDiagram
 
 ConnectivityService uses runtime feature flags to enable or disable specific
 behaviors, allowing gradual rollouts and quick rollbacks:
-
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/connectivity/ConnectivityFlags.java
 public final class ConnectivityFlags {
@@ -3983,7 +3873,6 @@ to gate restricted Wi-Fi requests. It is not a `ConnectivityFlags` entry.
 
 ConnectivityService registers for unsolicited events from the DNS resolver
 to monitor DNS health and handle NAT64 prefix changes:
-
 ```java
 // Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
 // DnsResolverUnsolicitedEventCallback handles:
@@ -3991,7 +3880,6 @@ to monitor DNS health and handle NAT64 prefix changes:
 //   onNat64PrefixEvent - NAT64 prefix discovery/removal
 //   onPrivateDnsValidationEvent - Private DNS server validation
 ```
-
 ```java
 @Override
 public void onDnsHealthEvent(final DnsHealthEventParcel event) {
@@ -4014,7 +3902,6 @@ public void onNat64PrefixEvent(final Nat64PrefixEventParcel event) {
 
 ConnectivityService tracks why network access might be blocked for a specific
 UID, using a bitmask of reasons:
-
 ```java
 // From ConnectivityManager:
 import static android.net.ConnectivityManager.BLOCKED_REASON_APP_BACKGROUND;
@@ -4046,7 +3933,6 @@ callback.
 The `ActiveModeWarden` manages the Wi-Fi chip's operating modes. Modern Wi-Fi
 chips support concurrent operation in multiple modes (STA + STA, STA + AP,
 STA + P2P, etc.), and the warden coordinates these.
-
 ```mermaid
 graph TD
     WARDEN["ActiveModeWarden"]
@@ -4066,7 +3952,6 @@ graph TD
 ### 35.13.2 Client Roles
 
 Each ClientModeManager operates in a specific role:
-
 ```java
 // Source: packages/modules/Wifi/service/java/com/android/server/wifi/ActiveModeManager.java
 // ROLE_CLIENT_PRIMARY - the main STA interface (handles default connection)
@@ -4087,7 +3972,6 @@ The dual-STA architecture enables:
 ### 35.13.3 Wi-Fi Scanning Architecture
 
 Wi-Fi scanning is a multi-layered process:
-
 ```mermaid
 graph TD
     subgraph "Scan Requestors"
@@ -4142,7 +4026,6 @@ ClientModeImpl supports a comprehensive set of security protocols:
 ### 35.13.5 Wi-Fi Network Scoring Details
 
 The WifiNetworkSelector uses a sophisticated scoring algorithm:
-
 ```mermaid
 graph TD
     SCAN["Scan Results"]
@@ -4158,15 +4041,15 @@ graph TD
 ```
 
 In Android 17 QPR2, `MlConnectedScorer2`
-(`packages/modules/Wifi/service/java/com/android/server/wifi/ml_connected_scorer2/MlConnectedScorer2.java:43-55`),
+(`packages/modules/Wifi/service/java/com/android/server/wifi/ml_connected_scorer2/MlConnectedScorer2.java`),
 gated by `com.android.wifi.flags.new_ml_scorer` (enabled in `cp4a`), runs in
 shadow evaluation mode alongside `MlConnectedScorer` in `WifiScoreReport`
-(`WifiScoreReport.java:700-706`). `WifiVoipDetector`
-(`packages/modules/Wifi/service/java/com/android/server/wifi/WifiVoipDetector.java:48-86`),
+(`WifiScoreReport.java`). `WifiVoipDetector`
+(`packages/modules/Wifi/service/java/com/android/server/wifi/WifiVoipDetector.java`),
 gated by `com.android.wifi.flags.enable_wifi_voip_detection_by_default` (enabled
 in `cp4a`), runs by default on SDK 37+. It tracks VoIP calls and logs metrics,
 while hardware optimization remains gated on `config_wifiVoipDetectionEnabled`
-(`WifiVoipDetector.java:200-202`).
+(`WifiVoipDetector.java`).
 
 ---
 
@@ -4176,7 +4059,6 @@ while hardware optimization remains gated on `config_wifiVoipDetectionEnabled`
 
 The `netd` process runs as `root` (or with `CAP_NET_ADMIN`) and consists of
 several threads:
-
 ```mermaid
 graph TD
     subgraph "netd Process"
@@ -4205,7 +4087,6 @@ graph TD
 Rather than executing individual iptables commands (which would require forking
 a process for each rule change), netd uses `iptables-restore` to batch rule
 updates:
-
 ```cpp
 // Source: system/netd/server/IptablesRestoreController.cpp
 // The controller maintains persistent stdin/stdout pipes to iptables-restore
@@ -4255,8 +4136,8 @@ Monitored metrics include:
 - Send congestion window size
 - Packet loss rate
 
-Android 17 QPR2 introduces `TcpMetricsLogger` (`ConnectivityService.java:2420-2424`,
-`TcpMetricsLogger.java:43-56`) to stream `TcpConnectEvent` timings over
+Android 17 QPR2 introduces `TcpMetricsLogger` (`ConnectivityService.java`,
+`TcpMetricsLogger.java`) to stream `TcpConnectEvent` timings over
 `BpfRingbuf` from `sockops_prog`. A companion flag `move_connect_hooks_to_bpf`
 tracks migrating `netd` connect hooks to eBPF.
 
@@ -4268,7 +4149,6 @@ tracks migrating `netd` connect hooks to eBPF.
 
 NetworkMonitor's probe behavior is highly configurable through DeviceConfig
 and resource overlays:
-
 ```java
 // Source: packages/modules/NetworkStack/src/com/android/server/connectivity/NetworkMonitor.java
 // Configurable probe URLs
@@ -4294,7 +4174,6 @@ and resource overlays:
 
 To reduce false positives, NetworkMonitor supports probing multiple URLs
 simultaneously:
-
 ```mermaid
 graph TD
     START["Start Validation"]
@@ -4329,7 +4208,6 @@ graph TD
 
 When Private DNS (DoT/DoH) is configured, NetworkMonitor performs additional
 validation:
-
 ```java
 // Source: NetworkMonitor.java
 // Private DNS validation probes the configured DoT/DoH server with a
@@ -4349,7 +4227,7 @@ The validation process:
 6. If failed, mark as broken and optionally fall back to plaintext
 
 In Android 17 QPR2, `NetworkMonitor`
-(`packages/modules/NetworkStack/src/com/android/server/connectivity/NetworkMonitor.java:683-692, 3857-3858`)
+(`packages/modules/NetworkStack/src/com/android/server/connectivity/NetworkMonitor.java`)
 re-enables Discovery of Designated Resolvers (DDR) behind
 `com.android.networkstack.flags.network_monitor_dns_ddr` (enabled in `cp4a`),
 when Connectivity and DnsResolver both report DDR support.
@@ -4358,7 +4236,6 @@ when Connectivity and DnsResolver both report DDR support.
 
 When a captive portal is detected, the system guides the user through
 sign-in:
-
 ```mermaid
 sequenceDiagram
     participant NM as NetworkMonitor
@@ -4382,34 +4259,32 @@ sequenceDiagram
 ```
 
 In modern Android builds, `CaptivePortalLoginActivity`
-(`packages/modules/CaptivePortalLogin/src/com/android/captiveportallogin/CaptivePortalLoginActivity.java:161`)
-supports two sign-in paths (`CaptivePortalLoginActivity.java:1015-1100`):
+(`packages/modules/CaptivePortalLogin/src/com/android/captiveportallogin/CaptivePortalLoginActivity.java`)
+supports two sign-in paths (`CaptivePortalLoginActivity.java`):
 
 1. **Android Custom Tabs (preferred when enabled):** Requires
-   `CAPTIVE_PORTAL_CUSTOM_TABS` (`CaptivePortalLoginFlags.java:27`) or
+   `CAPTIVE_PORTAL_CUSTOM_TABS` (`CaptivePortalLoginFlags.java`) or
    `Flags.captivePortalCustomTabsPublic()`, plus a default browser whose
    `CustomTabsClient.isSetNetworkSupported()` returns true
-   (`CaptivePortalLoginActivity.java:732,850`). The activity calls
-   `CaptivePortal.setDelegateUid()` (`lines 810-830`) so the browser can bypass
-   VPN and Private DNS. It also attaches `CustomTabsIntent.Builder.setNetwork(mNetwork)`
-   (`line 453`) and keeps itself unfrozen via `CustomTabsKeepAliveService`
-   (`CustomTabsKeepAliveService.java:38-43`) passed in
-   `android.support.customtabs.extra.KEEP_ALIVE` (`line 463-465`).
+   (`CaptivePortalLoginActivity.java`). The activity calls
+   `CaptivePortal.setDelegateUid()` so the browser can bypass
+   VPN and Private DNS. It also attaches `CustomTabsIntent.Builder.setNetwork(mNetwork)` and keeps itself unfrozen via `CustomTabsKeepAliveService`
+   (`CustomTabsKeepAliveService.java`) passed in
+   `android.support.customtabs.extra.KEEP_ALIVE`.
 2. **Isolated `WebView` fallback:** Used when Custom Tabs are unsupported,
-   disabled, or overridden by `EXTRA_USE_CLASSIC_VIEW`. `initializeWebView()`
-   (`lines 756-801`) binds the app process with `mCm.bindProcessToNetwork(mNetwork)`
+   disabled, or overridden by `EXTRA_USE_CLASSIC_VIEW`. `initializeWebView()` binds the app process with `mCm.bindProcessToNetwork(mNetwork)`
    before inflating the `WebView` so proxy properties match the portal network.
 
 Both paths route file downloads (such as `application/x-wifi-config` Passpoint
-profiles) to the foreground `DownloadService` (`DownloadService.java:66`).
+profiles) to the foreground `DownloadService` (`DownloadService.java`).
 `DownloadService` clones the portal network with
-`network.getPrivateDnsBypassingCopy()` (`DownloadService.java:202`) and opens
+`network.getPrivateDnsBypassingCopy()` (`DownloadService.java`) and opens
 connections strictly through `task.mNetwork.openConnection(url)`
-(`DownloadService.java:307`), so downloads fail rather than leak onto another
+(`DownloadService.java`), so downloads fail rather than leak onto another
 network.
 
 When sign-in finishes or the user picks a menu action, `done(Result)`
-(`CaptivePortalLoginActivity.java:1298-1336`) fires one `CaptivePortal`
+(`CaptivePortalLoginActivity.java`) fires one `CaptivePortal`
 callback via an `AtomicBoolean` guard. It calls either
 `reportCaptivePortalDismissed()` (`APP_RETURN_DISMISSED`), `ignoreNetwork()`, or
 `useNetwork()`. In Custom Tabs mode on `DISMISSED`, it calls `moveTaskToBack(true)`
@@ -4427,7 +4302,6 @@ the connectivity module and translates IPv4 packets to IPv6 for transmission
 over the IPv6-only network.
 
 **Source directory:** `packages/modules/Connectivity/clatd/`
-
 ```mermaid
 graph LR
     subgraph "Application"
@@ -4463,7 +4337,6 @@ CLAT provides:
 
 The DnsResolver discovers the NAT64 prefix by querying for the synthetic
 AAAA record of `ipv4only.arpa`:
-
 ```mermaid
 sequenceDiagram
     participant DR as DnsResolver
@@ -4492,7 +4365,6 @@ through a HAL interface:
 The hardware offload HAL allows the modem or network processor to handle
 tethering forwarding entirely in hardware, achieving maximum throughput with
 zero CPU involvement.
-
 ```mermaid
 graph TD
     subgraph "Software Path"
@@ -4526,7 +4398,6 @@ Performance comparison:
 
 The `BpfCoordinator` integrates with the Linux connection tracking subsystem
 (conntrack) to monitor active NAT sessions:
-
 ```java
 // Source: packages/modules/Connectivity/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java
 import static com.android.net.module.util.ip.ConntrackMonitor.ConntrackEvent;
@@ -4546,7 +4417,6 @@ Conntrack events trigger BPF map updates:
 
 ConnectivityService includes handling for QUIC (HTTP/3) connections during
 network transitions:
-
 ```java
 // Source: ConnectivityFlags.java
 public static final String CLOSE_QUIC_CONNECTION =
@@ -4561,7 +4431,6 @@ connection termination to prevent stale connections.
 
 When the default network changes, ConnectivityService can destroy sockets on
 the old network to force applications to reconnect:
-
 ```java
 // Source: ConnectivityFlags.java
 public static final String DELAY_DESTROY_SOCKETS =
@@ -4583,7 +4452,6 @@ The socket destruction process:
 
 Android includes support for satellite-based connectivity, a feature added for
 emergency and remote scenarios:
-
 ```java
 // Source: ConnectivityService.java imports
 import static android.net.NetworkCapabilities.TRANSPORT_SATELLITE;
@@ -4596,7 +4464,7 @@ public static final String USE_SATELLITE_REPORTED_SUSPENDED_AND_ROAMING =
 ```
 
 Android 17 QPR2 adds `NetworkCapabilities.NET_CAPABILITY_SATELLITE_MESSAGING`
-(value `39`, `NetworkCapabilities.java:804-806`), gated by
+(value `39`, `NetworkCapabilities.java`), gated by
 `com.android.tethering.flags.net_capability_satellite_messaging`, to grant default
 messaging apps access to restricted satellite networks.
 
@@ -4619,7 +4487,6 @@ roaming differently from terrestrial networks, using carrier-reported status.
 
 Android includes support for Thread, a low-power mesh networking protocol
 designed for IoT devices:
-
 ```java
 // Source: ConnectivityService.java imports
 import static android.net.NetworkCapabilities.TRANSPORT_THREAD;
@@ -4631,7 +4498,6 @@ import static com.android.server.connectivity.ConnectivityFlags.SATISFIED_BY_LOC
 
 Thread networks are classified as local networks (`NET_CAPABILITY_LOCAL_NETWORK`)
 and are managed through the Thread Network module:
-
 ```
 // Source: packages/modules/Connectivity/thread/
 ```
@@ -4650,7 +4516,6 @@ The Thread integration enables:
 ### 35.21.1 Permission Hierarchy
 
 Android's network access is governed by a multi-layered permission model:
-
 ```mermaid
 graph TD
     subgraph "Application Permissions"
@@ -4684,7 +4549,6 @@ level. On modern Android the `cgroupsock/inet_create` eBPF program in
 every AF_INET/AF_INET6 socket creation and checks the per-UID
 `BPF_PERMISSION_INTERNET` bit in a BPF map. The map is populated through
 netd's `trafficSetNetPermForUids()`:
-
 ```
 // From system/netd/server/NetdNativeService.h
 binder::Status trafficSetNetPermForUids(
@@ -4703,7 +4567,6 @@ Starting with Android 8.0, accessing Wi-Fi scan results requires location
 permission because BSSID/SSID data can be used for location tracking.
 ConnectivityService and WifiService redact location-sensitive data based on
 the caller's permission level:
-
 ```java
 // Source: packages/modules/Connectivity/framework/src/android/net/NetworkCapabilities.java
 // Redaction levels for NetworkCapabilities
@@ -4760,7 +4623,6 @@ access model backed by the `ACCESS_LOCAL_NETWORK` permission and a system
 ### 35.22.2 Multicast Routing for Local Networks
 
 ConnectivityService manages multicast routing for local networks (Thread, etc.):
-
 ```java
 // Source: ConnectivityService.java
 import static android.net.MulticastRoutingConfig.FORWARD_NONE;
@@ -4778,7 +4640,6 @@ communication across network boundaries.
 
 ConnectivityService supports DSCP policy management for QoS (Quality of
 Service) marking:
-
 ```java
 // Source: ConnectivityService.java
 import com.android.server.connectivity.DscpPolicyTracker;
@@ -4787,7 +4648,6 @@ import com.android.server.connectivity.DscpPolicyTracker;
 DSCP policies allow applications to mark their traffic for priority handling
 by the network infrastructure. The `DscpPolicyTracker` manages per-network
 DSCP rules through traffic control (TC) mechanisms.
-
 ```java
 // NetworkAgent DSCP events
 public static final int EVENT_REMOVE_ALL_DSCP_POLICIES = BASE + /* ... */;
@@ -4801,7 +4661,6 @@ public static final int EVENT_REMOVE_ALL_DSCP_POLICIES = BASE + /* ... */;
 
 Android provides hardware-offloaded socket keepalive for maintaining NAT
 bindings and detecting connection failures:
-
 ```java
 // Source: packages/modules/Connectivity/framework/src/android/net/NetworkAgent.java
 // Keepalive management messages
@@ -4819,7 +4678,6 @@ Hardware keepalive offload:
 3. The NetworkAgent configures the hardware to send periodic packets
 4. For TCP, a packet filter is also installed to handle ACK responses
 5. The CPU remains asleep; only the network hardware is active
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -4843,7 +4701,6 @@ sequenceDiagram
 
 ConnectivityService supports per-flow QoS callbacks for applications that need
 to monitor quality metrics:
-
 ```java
 // Source: NetworkAgent.java
 public static final int CMD_REGISTER_QOS_CALLBACK = BASE + 20;
@@ -4878,7 +4735,6 @@ Satellite connectivity has no dedicated agent class: it is reported as
 ### 35.25.2 Network Lifecycle Complete Flow
 
 The complete lifecycle of a network from creation to destruction:
-
 ```mermaid
 graph TD
     NF["NetworkFactory.register()"] -->|"Advertise capabilities"| CS1["CS: Track factory"]
@@ -4950,9 +4806,8 @@ and manages a concurrent map of WebView `PacProcessor` instances keyed by
 
 Its AIDL contract lives at
 `packages/modules/Connectivity/framework/src/android/net/commercial/IMultiPacService.aidl`:
-
 ```java
-// Source: packages/modules/Connectivity/framework/src/android/net/commercial/IMultiPacService.aidl:35-60
+// Source: packages/modules/Connectivity/framework/src/android/net/commercial/IMultiPacService.aidl
 @Descriptor(value="com.android.multipacprocessor.descriptor.IMultiPacService")
 interface IMultiPacService {
     void startPacProcessor(
@@ -4963,12 +4818,12 @@ interface IMultiPacService {
 ```
 
 `MultiPacService`
-(`packages/modules/Connectivity/service/MultiPacProcessor/src/com/android/multipacprocessor/MultiPacService.java:99-108, 149, 168-171`)
+(`packages/modules/Connectivity/service/MultiPacProcessor/src/com/android/multipacprocessor/MultiPacService.java`)
 implements `IMultiPacService`. It enforces `MAINLINE_NETWORK_STACK` on
 `startPacProcessor()` and `stopPacProcessor()`, and skips permission checks on
 `resolvePacFile()` so app processes can call it. On the client side,
 `MultiPacServiceWrapper`
-(`packages/modules/Connectivity/framework/src/android/net/commercial/MultiPacServiceWrapper.java:31-82`)
+(`packages/modules/Connectivity/framework/src/android/net/commercial/MultiPacServiceWrapper.java`)
 retrieves the binder via `IConnectivityManager.getMultiPacServiceBinder()`.
 
 ### 35.26.3 PacCoordinator
@@ -4982,9 +4837,8 @@ It runs entirely on the ConnectivityService handler thread. Every public method
 opens with `ensureRunningOnHandlerThread()`, and service-binding callbacks
 post back onto that handler via `mConnectivityServiceHandler::post`, so all
 state mutation is single-threaded. The two key entry points are:
-
 ```java
-// Source: packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/PacCoordinator.java:116-147
+// Source: packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/PacCoordinator.java
 public void startServingPacScript(ProxyInfo proxy, Network network) {
     ensureRunningOnHandlerThread();
     bindToMultiPacServiceIfNeeded();
@@ -5004,11 +4858,10 @@ fetches the script over the target `Network`. When the download finishes,
 `PacCoordinator` calls `mMultiPacService.startPacProcessor()`.
 
 The key is `PacKey`
-(`packages/modules/Connectivity/framework/src/android/net/commercial/PacKey.java:34-41`).
+(`packages/modules/Connectivity/framework/src/android/net/commercial/PacKey.java`).
 It pairs a non-null PAC `Uri` (`pacUrl`) with the target `Network`.
 
 #### Multi-PAC Coordinator Request Flow
-
 ```mermaid
 graph TD
     PT["MultiProxyTracker<br/>(IProxyTracker)"] -->|"startServingPacScript()"| PC["PacCoordinator<br/>(CS handler thread)"]
@@ -5026,9 +4879,8 @@ interface. The legacy `ProxyTracker` and the new `MultiProxyTracker`
 (`packages/modules/Connectivity/service/src/com/android/server/connectivity/proxy/MultiProxyTracker.java`)
 both implement that interface, so the rest of ConnectivityService is agnostic to
 which one is in use. The selection happens at construction, gated by a flag:
-
 ```java
-// Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java:2372-2377
+// Source: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
 mMultiProxyEnabled =
         mDeps.isMultiProxyEnabled()
                 && mResources.get().getBoolean(R.bool.config_enable_multi_proxy_system);
@@ -5045,16 +4897,16 @@ falls back to the classic single `ProxyTracker`.
 `MultiProxyTracker` now stores per-profile configurations (`mProfileProxyConfigs`)
 and resolves UID proxy overrides (`getProxyForUid()`). However, in Android 17 QPR2
 its `onPacProxyInstalled()`, `setGlobalProxy()`, `updateDefaultNetworkState()`,
-and `updateNetworkProxy()` overrides (`MultiProxyTracker.java:91-135`) remain
+and `updateNetworkProxy()` overrides (`MultiProxyTracker.java`) remain
 `// TODO` stubs.
 
 ### 35.26.5 Multi-Profile Proxy Routing and Five-Tier Precedence
 
 Android 17 QPR2 adds `ConnectivityManager.setProfileProxyConfig()`
-(`packages/modules/Connectivity/framework/src/android/net/ConnectivityManager.java:6457-6484`,
+(`packages/modules/Connectivity/framework/src/android/net/ConnectivityManager.java`,
 gated by `enable_multi_proxy_system` and requiring `NETWORK_STACK`) along with
 `ProfileProxyConfig`
-(`packages/modules/Connectivity/framework/src/android/net/ProfileProxyConfig.java:35-62`).
+(`packages/modules/Connectivity/framework/src/android/net/ProfileProxyConfig.java`).
 Device policy controllers use this API to assign a default proxy, per-UID proxy
 overrides, and excluded UIDs to a specific user profile.
 
@@ -5073,10 +4925,10 @@ precedence order from highest to lowest:
    active network itself.
 
 `ConnectivityService` applies `mProxyTracker.getProxyForUid(asUid)` when
-building `LinkProperties` for apps (`ConnectivityService.java:3653-3658`) and in
-`getProxyForNetwork()` (`ConnectivityService.java:8194-8199`). When a network's
+building `LinkProperties` for apps (`ConnectivityService.java`) and in
+`getProxyForNetwork()` (`ConnectivityService.java`). When a network's
 proxy changes while `mMultiProxyEnabled` is true, `ConnectivityService.updateProxy()`
-(`ConnectivityService.java:8301-8303`) dispatches `CALLBACK_PROXY_CHANGED` to
+(`ConnectivityService.java`) dispatches `CALLBACK_PROXY_CHANGED` to
 invoke `NetworkCallback.onProxyChanged(network, proxyInfo)`.
 
 ---
@@ -5103,7 +4955,6 @@ ship in the module while existing vendor behavior is untouched.
 
 The binary is launched by an init service declared in
 `external/wpa_supplicant_8/wpa_supplicant/aidl/config/mainline_supplicant.rc`:
-
 ```
 service wpa_supplicant_mainline /apex/com.android.wifi/bin/wpa_supplicant_mainline \
     -O/data/misc/wifi/mainline_supplicant/sockets -dd \
@@ -5127,10 +4978,10 @@ Key points:
 - It runs as user `wifi` with `NET_RAW`/`NET_ADMIN` capabilities.
 - It is `disabled oneshot`, so init does not start it at boot. The framework
   starts it on demand.
-- `packages/modules/Wifi/apex/Android.bp:154-197` defines the `wpa_supplicant_mainline`
+- `packages/modules/Wifi/apex/Android.bp` defines the `wpa_supplicant_mainline`
   prebuilt under `RELEASE_WIFI_MAINLINE_SUPPLICANT_VERSION` (mapping `"202605-0"`
   to `prebuilts/version_202605-0/arm64/wpa_supplicant_mainline`, with `enabled`
-  unconditionally `false` at lines 178 and 187-190). `cp4a` and `trunk_staging`
+  unconditionally `false`). `cp4a` and `trunk_staging`
   set the flag to `"202610-0"`, leaving `srcs` empty via `default: []`.
 
 A matching SELinux domain is defined in
@@ -5145,7 +4996,6 @@ The AIDL contract is
 in package `android.system.wifi.mainline_supplicant`. It is explicitly an
 *unstable* interface (it ships with the module, not the platform), and it is
 small:
-
 ```java
 interface IMainlineSupplicant {
     @PropagateAllowBlocking ISupplicant getVendorSupplicant();
@@ -5170,7 +5020,6 @@ The framework side is `MainlineSupplicantAidlManager`
 (`packages/modules/Wifi/service/java/com/android/server/wifi/MainlineSupplicantAidlManager.java`).
 It resolves the binder by name through a small JNI shim,
 `packages/modules/Wifi/service/java/com/android/server/wifi/mainline_supplicant/ServiceManagerWrapper.java`:
-
 ```java
 // MainlineSupplicantAidlManager.java
 private static final String MAINLINE_SUPPLICANT_SERVICE_NAME = "wifi_mainline_supplicant";
@@ -5185,16 +5034,15 @@ protected IMainlineSupplicant getNewServiceBinderMockable() {
 `getVendorSupplicant()`, and links a death recipient. `terminate()` asks the
 supplicant to exit. Then it waits on a latch for the binder-death confirmation. NAN
 interface acquisition (`getWifiNanIface()`) generates a random unicast MAC address,
-passes it to `addNanInterface()` (`MainlineSupplicantAidlManager.java:306-308`),
+passes it to `addNanInterface()` (`MainlineSupplicantAidlManager.java`),
 and wraps the result as an `AwareIfaceAidlSupplicantImpl`. Death
 callbacks are posted onto the `WifiThreadRunner`. This keeps the manager's state
 single-threaded.
 
 Whether the mainline supplicant is used at all is decided by
 `isServiceAvailable()`, which requires several conditions to all hold:
-
 ```java
-// Source: MainlineSupplicantAidlManager.java:264-273
+// Source: MainlineSupplicantAidlManager.java
 public static boolean isServiceAvailable(WifiContext context) {
     boolean isEnabledInOverlay = context.getResourceCache().getBoolean(
             com.android.wifi.resources.R.bool.config_wifiMainlineSupplicantEnabled);
@@ -5219,7 +5067,6 @@ That is:
 Section 35.3.5 noted that `SupplicantStaIfaceHal.createStaIfaceHalMockable()`
 picks a backend in a preference order. The mainline supplicant slots in at the
 top of that order:
-
 ```java
 // SupplicantStaIfaceHal.java
 if (SupplicantStaIfaceHalAidlMainlineImpl.isServiceAvailable(mContext)) {
@@ -5251,35 +5098,35 @@ mechanics still run through the vendor supplicant.
 Android 17 QPR2 expands host-centric Wi-Fi Aware (NAN) across the Supplicant
 HAL, RTT ranging, and discovery auto-pairing:
 
-- **Supplicant NAN HAL contract:** `hardware/interfaces/wifi/supplicant/aidl/android/hardware/wifi/supplicant/ISupplicantNanIface.aidl:41`
+- **Supplicant NAN HAL contract:** `hardware/interfaces/wifi/supplicant/aidl/android/hardware/wifi/supplicant/ISupplicantNanIface.aidl`
   (with `android.hardware.wifi.supplicant` bumped to versions `5-6` in
-  `compatibility_matrix.202704.xml:744-745`) defines host-centric NAN discovery,
+  `compatibility_matrix.202704.xml`) defines host-centric NAN discovery,
   datapath, pairing, and ranging primitives. The default Wi-Fi HAL
-  (`hardware/interfaces/wifi/aidl/default/wifi_chip.cpp:1005`) gates this mode on
+  (`hardware/interfaces/wifi/aidl/default/wifi_chip.cpp`) gates this mode on
   `wifi.aware.use_supplicant` (`false` by default). On the framework side,
-  `WifiAwareNativeManager` (`WifiAwareNativeManager.java:198-203`) selects
+  `WifiAwareNativeManager` (`WifiAwareNativeManager.java`) selects
   `IMainlineSupplicant` when `MainlineSupplicantAidlManager` is available and
   either `config_wifiAwareUseSupplicant` (`false` by default) or `FEATURE_PC` is
   set.
 - **Aware ranging over supplicant HAL:** `RttServiceImpl.isAwareRttViaSupplicantSupported()`
-  (`RttServiceImpl.java:719-731`) routes Wi-Fi Aware ranging through
+  (`RttServiceImpl.java`) routes Wi-Fi Aware ranging through
   `SupplicantWifiRttController` when `isAwareViaSupplicantSupported()`
   (`IMainlineSupplicant` or vendor `ISupplicant` AIDL v6+) and
   `isAwareRangingSupported()` return true. `AwareIfaceCallbackSupplicantImpl`
   handles `notifyRangingResults` callbacks for both single-shot and continuous
   periodic ranging.
 - **Offloaded Aware auto-pairing:** `WifiAwareAutoPairingManager`
-  (`packages/modules/Wifi/service/java/com/android/server/wifi/aware/WifiAwareAutoPairingManager.java:47-145`),
+  (`packages/modules/Wifi/service/java/com/android/server/wifi/aware/WifiAwareAutoPairingManager.java`),
   wired behind `com.android.wifi.flags.aware_auto_pairing` (enabled in `cp4a`),
   automates NAN bootstrapping and pairing setup during discovery. Each
   `AutoPairingSession` caches the subscriber's pending datapath request (`sessionEndMsg`)
   and dispatches it once pairing completes.
 - **Aware slot scheduling:** `AwareScheduleManager`
-  (`packages/modules/Wifi/service/java/com/android/server/wifi/aware/AwareScheduleManager.java:30-45`)
-  runs inside `WifiAwareStateManager` (`WifiAwareStateManager.java:503, 556`).
+  (`packages/modules/Wifi/service/java/com/android/server/wifi/aware/AwareScheduleManager.java`)
+  runs inside `WifiAwareStateManager` (`WifiAwareStateManager.java`).
   It tracks DBS capability, usable channels, STA frequency, and peer `NDLSchedule`
   entries, then generates local `NDLSchedule[]` arrays for `initiateDataPath()`
-  and `respondToDataPathRequest()` (`WifiAwareStateManager.java:4940-5009`).
+  and `respondToDataPathRequest()` (`WifiAwareStateManager.java`).
 
 ---
 
@@ -5356,7 +5203,6 @@ store, both under
   package removes its grants.
 
 Description of the access-control decision path:
-
 ```mermaid
 graph TD
     APP["App: discoverServices(request)"] --> NSD["NsdService"]
@@ -5412,11 +5258,11 @@ than in `frameworks/base`. The manager class is
 `packages/modules/Wifi/framework/java/android/net/wifi/usd/UsdManager.java`,
 registered under the `Context.WIFI_USD_SERVICE` constant (string value
 `"wifi_usd"`, declared at
-`frameworks/base/core/java/android/content/Context.java:5484`). Because the API
+`frameworks/base/core/java/android/content/Context.java`). Because the API
 ships in a mainline module, the manager is gated three ways:
 
 - A `@FlaggedApi(Flags.FLAG_USD)` annotation and `@SystemApi` visibility on
-  `UsdManager` (`UsdManager.java:65-66`), so it is a system-app-only, flag-guarded
+  `UsdManager` (`UsdManager.java`), so it is a system-app-only, flag-guarded
   API.
 - A minimum SDK gate: `@RequiresApi(Build.VERSION_CODES.BAKLAVA)` on the class,
   and the registration in
@@ -5448,10 +5294,10 @@ before any network exists". The two sit at adjacent layers of the
 service-discovery story.
 
 Behind `com.android.wifi.flags.proximity_ranging_impl`
-(`UsdManager.IS_PROXIMITY_RANGING_IMPL`, `UsdManager.java:76`, enabled and
+(`UsdManager.IS_PROXIMITY_RANGING_IMPL`, `UsdManager.java`, enabled and
 `READ_ONLY` in `cp3a`), `UsdManager` also populates `DiscoveryResult` with
 `ProximityRangingInfo` and the peer's device identity key on Android 17+
-(`UsdManager.java:184-188, 282-285`). Callers can then pass the USD peer ID into
+(`UsdManager.java`). Callers can then pass the USD peer ID into
 continuous Wi-Fi RTT ranging (§35.31.1).
 
 ---
@@ -5502,7 +5348,6 @@ APF is split across two codebases that must agree on a bytecode contract:
 The device never ships a fixed filter. The program embeds the device's current
 IP addresses and other live values as literal bytes. So the framework
 regenerates and reinstalls the program whenever the relevant state changes.
-
 ```mermaid
 graph LR
     subgraph AP["Application Processor (can sleep)"]
@@ -5598,8 +5443,7 @@ which carries three fields:
   filter (one of the `ARPHRD_*` constants). The generator currently only emits
   code for `ARPHRD_ETHER` Ethernet framing.
 
-`IpClient.maybeCreateApfFilter()` (around line 2936 of
-`packages/modules/NetworkStack/src/android/net/ip/IpClient.java`) reads these
+`IpClient.maybeCreateApfFilter()` (`packages/modules/NetworkStack/src/android/net/ip/IpClient.java`) reads these
 capabilities and decides whether and how to build a filter. The logic there is
 worth noting. If a device advertises APFv3+ but exposes fewer than 1024 bytes of
 RAM, IpClient downgrades the configured version to `2`. This is because the
@@ -5615,11 +5459,10 @@ handed to `ApfFilter.maybeCreate()`.
 The interpreter lives in firmware and the generator lives in an updatable
 mainline module. For that reason, the two must never disagree about what a given opcode means.
 On the firmware side, `apf_version()` in `v6` and `v6.1` `apf_interpreter.c`
-returns `6000` or `6100`. In `hardware/google/apf/next/apf_interpreter.c:727, 804`,
+returns `6000` or `6100`. In `hardware/google/apf/next/apf_interpreter.c`,
 `apf_get_info()` returns `APF_VERSION` (`20260420`) instead.
 The framework side matches these versions against constants in
 `BaseApfGenerator.java`:
-
 ```java
 // This version number syncs up with APF_VERSION in hardware/google/apf/apf_interpreter.h
 public static final int APF_VERSION_2 = 2;
@@ -5630,7 +5473,7 @@ public static final int APF_VERSION_61 = 6100;
 ```
 
 The generator picks the most capable program format the firmware can run.
-`ApfFilter.createApfGenerator()` (around line 4187 of `ApfFilter.java`)
+`ApfFilter.createApfGenerator()` (`ApfFilter.java`)
 instantiates an `ApfV61Generator`, `ApfV6Generator`, or `ApfV4Generator`
 depending on the negotiated version. The choice is gated through
 `useApfV61Generator()` / `useApfV6Generator()`. These call each generator's
@@ -5643,7 +5486,7 @@ shipping an APFv6 opcode to firmware that only understands APFv4.
 
 ### 35.30.5 Compiling and Installing a Program
 
-`ApfFilter.installNewProgram()` (around line 4302 of `ApfFilter.java`) is the
+`ApfFilter.installNewProgram()` (`ApfFilter.java`) is the
 heart of the compile-and-install loop. It runs whenever relevant state changes
 (a new IP address, a toggled multicast filter, a fresh router advertisement,
 updated mDNS offload rules). The flow is:
@@ -5660,7 +5503,7 @@ updated mDNS offload rules). The flow is:
 4. Hand the bytes to `installPacketFilter()`, which calls through the
    `IApfController` interface to the Wi-Fi HAL, which writes the program into NIC
    RAM. IpClient wires up two controller implementations (`mIpClientApfController`
-   and `mNonHalApfController` around line 1144 of `IpClient.java`). Which one it
+   and `mNonHalApfController` `IpClient.java`). Which one it
    uses depends on whether the program is installed via the IpClient callback path
    or directly through a non-HAL API. On any install failure the filter records a
    `QE_APF_INSTALL_FAILURE` network-quirk metric.
@@ -5689,7 +5532,7 @@ Android 17 QPR2 introduces the next-generation APF interpreter (`APFv7+`) in
 `hardware/google/apf/next/`, alongside a kernel-compatible netlink path and new
 packet filters in `NetworkStack`:
 
-- **APFv7+ interpreter and kernel path:** `hardware/google/apf/next/apf_interpreter.h:20-25, 149, 346-469`
+- **APFv7+ interpreter and kernel path:** `hardware/google/apf/next/apf_interpreter.h`
   defines `struct apf_fw_ctx`, `struct apf_info`, `apf_get_info()`,
   `apf_run_packet()`, `apf_suspend()`, `apf_resume()`, and timer callbacks, with a
   `__KERNEL__`-compatible build path. `hardware/google/apf/tools/apf_tool.c`
@@ -5697,18 +5540,18 @@ packet filters in `NetworkStack`:
   devices.
 - **`net_apf` generic netlink and `setFastPath`:** When non-HAL APF is supported,
   `IpClient` routes APF operations through `ApfController`
-  (`packages/modules/NetworkStack/src/android/net/apf/ApfController.java:40-100`)
+  (`packages/modules/NetworkStack/src/android/net/apf/ApfController.java`)
   over the `net_apf` generic netlink family
-  (`packages/modules/NetworkStack/jni/net_apf.h:22-60`). On provisioning updates,
-  `IpClient.maybeUpdateFastPath()` (`IpClient.java:2176-2195`) checks
+  (`packages/modules/NetworkStack/jni/net_apf.h`). On provisioning updates,
+  `IpClient.maybeUpdateFastPath()` (`IpClient.java`) checks
   `mFastPathEnabled` and calls `setFastPath()` (`APF_CMD_SET_FAST_PATH`) with
   the unicast MAC, IPv4 address, and IPv6 enable flag.
-- **mDNS reply, NBNS, and GARP filters:** `IpClient` (`IpClient.java:1221-1226`)
+- **mDNS reply, NBNS, and GARP filters:** `IpClient` (`IpClient.java`)
   always enables the mDNS reply filter on 26Q4+ releases (`SdkUtil.isAtLeast26Q4()`).
   In the `!enableHandleLowPowerStandbyPortsFilter()` branch, `ApfFilter` drops
   NetBIOS Name Service (NBNS) packets on UDP port 137
-  (`ApfFilter.java:3785-3803`, `DROPPED_IPV4_UDP_NBNS`). It also consumes neighbor
-  events via `ApfFilter.onNeighborEvent()` (`ApfFilter.java:4571-4575`) to drop
+  (`ApfFilter.java`, `DROPPED_IPV4_UDP_NBNS`). It also consumes neighbor
+  events via `ApfFilter.onNeighborEvent()` (`ApfFilter.java`) to drop
   tracked gratuitous ARP (GARP) replies when `apfHandleGarpFilter()` is enabled.
 
 ---
@@ -5754,11 +5597,11 @@ configuration automatically.
 
 For USD-based continuous ranging (`responder.getUsdPeerId() != -1`),
 `RttServiceImpl.validateAndUpdateContinuousRangingRequest()`
-(`packages/modules/Wifi/service/java/com/android/server/wifi/rtt/RttServiceImpl.java:2448-2502`)
+(`packages/modules/Wifi/service/java/com/android/server/wifi/rtt/RttServiceImpl.java`)
 requires `Flags.proximityRangingImpl()` (enabled and `READ_ONLY` in `cp3a`). When
 the responder omits a MAC address, `RttServiceImpl` resolves the MAC address from
 `UsdRequestManager.getMacAddressFromUsdPeerId()`. After measurement,
-`postProcessContinuousRangingResults()` (`RttServiceImpl.java:2644-2648`) maps
+`postProcessContinuousRangingResults()` (`RttServiceImpl.java`) maps
 the result back to the caller using `builder.setUsdPeerId(peer.getUsdPeerId())`.
 
 ### 35.31.2 802.11az Secure Ranging: PASN and Frame Protection
@@ -5812,7 +5655,6 @@ read these once. It can then decide whether to ask for
 `SECURITY_MODE_SECURE_AUTH` or settle for opportunistic security.
 
 The decision path for a single peer:
-
 ```mermaid
 flowchart TD
     A["RangingRequest with peer + security mode"] --> B["WifiRttManager.startRanging()"]
@@ -5843,23 +5685,21 @@ Android 17 QPR2 locks down three networking vendor AIDL HAL interfaces in
 | `android.hardware.net.nlinterceptor.IInterceptor` | `1` (frozen) | `hardware/interfaces/wifi/netlinkinterceptor/aidl/` | Off-host or VM netlink packet interception |
 
 - **Hardware NAT tethering offload (`IOffload` v1):** Defined in
-  `hardware/interfaces/tetheroffload/aidl/android/hardware/tetheroffload/IOffload.aidl`
-  (lines 26-282) and declared in `compatibility_matrix.202704.xml:606-613`.
+  `hardware/interfaces/tetheroffload/aidl/android/hardware/tetheroffload/IOffload.aidl` and declared in `compatibility_matrix.202704.xml`.
   `Tethering`'s `OffloadHalAidlImpl` (Section 35.17.1) binds `IOffload/default`
   and passes netfilter conntrack file descriptors to `initOffload()`. It
   programs prefixes and upstream gateways via `setLocalPrefixes()`,
   `setUpstreamParameters()`, and `addDownstream()`, then enforces quotas with
   `setDataWarningAndLimit()` and polls `getForwardedStats()`.
 - **IEEE 802.1AE MACsec PSK plugin (`IMacsecPskPlugin` v1):** Defined in
-  `hardware/interfaces/macsec/aidl/android/hardware/macsec/IMacsecPskPlugin.aidl`
-  (lines 25-91) and declared in `compatibility_matrix.202704.xml:61-68`.
-  `wpa_supplicant` (`external/wpa_supplicant_8/src/pae/aidl/aidl_psk.cpp:31-32`)
+  `hardware/interfaces/macsec/aidl/android/hardware/macsec/IMacsecPskPlugin.aidl` and declared in `compatibility_matrix.202704.xml`.
+  `wpa_supplicant` (`external/wpa_supplicant_8/src/pae/aidl/aidl_psk.cpp`)
   binds `IMacsecPskPlugin/default` to offload CAK-backed `calcIcv()`,
   `generateSak()`, `wrapSak()`, and `unwrapSak()` operations to vendor hardware.
 - **Netlink interceptor (`IInterceptor`):** Defined in
   `hardware/interfaces/wifi/netlinkinterceptor/aidl/android/hardware/net/nlinterceptor/IInterceptor.aidl`
-  (lines 41-78, frozen v1 in `aidl/Android.bp:27-45`) and declared in
-  `compatibility_matrix.202704.xml:296-302`. Native services use
+  (frozen v1 in `aidl/Android.bp`) and declared in
+  `compatibility_matrix.202704.xml`. Native services use
   `libnlinterceptor` to route `NETLINK_GENERIC` sockets and multicast
   subscriptions to a remote host or virtual machine. The HAL exposes
   `createSocket()`, `subscribeGroup()`, `unsubscribeGroup()`, and
@@ -5873,7 +5713,6 @@ Android 17 QPR2 locks down three networking vendor AIDL HAL interfaces in
 
 The most powerful tool for debugging Android networking is `dumpsys connectivity`.
 It gives a comprehensive snapshot of the entire connectivity state.
-
 ```bash
 # Full connectivity dump
 adb shell dumpsys connectivity
@@ -5900,7 +5739,6 @@ The dump includes several sections:
 
 1. **NetworkAgentInfo**: Lists all active networks with their capabilities,
    score, and validation status:
-
 ```
 NetworkAgentInfo [WIFI () - 100] {
   mNetworkCapabilities: [ Transports: WIFI Capabilities: INTERNET&NOT_METERED&NOT_RESTRICTED
@@ -5917,7 +5755,6 @@ NetworkAgentInfo [WIFI () - 100] {
 ```
 
 2. **Network requests**: Shows what applications have requested:
-
 ```
 NetworkRequest [ REQUEST id=1, [ Capabilities: INTERNET&NOT_RESTRICTED
   &TRUSTED&NOT_VPN ] ]
@@ -5926,7 +5763,6 @@ NetworkRequest [ REQUEST id=1, [ Capabilities: INTERNET&NOT_RESTRICTED
 3. **Default network**: The currently selected default network
 
 ### 35.33.2 dumpsys wifi
-
 ```bash
 # Full Wi-Fi dump
 adb shell dumpsys wifi
@@ -5946,7 +5782,6 @@ Key information in the Wi-Fi dump:
 - Connection history and failure reasons
 
 ### 35.33.3 dumpsys netd
-
 ```bash
 # netd status
 adb shell dumpsys netd
@@ -5961,7 +5796,6 @@ adb shell ip6tables -L -v -n
 ```
 
 ### 35.33.4 DNS Debugging
-
 ```bash
 # DNS resolver state
 adb shell dumpsys dnsresolver
@@ -5975,7 +5809,6 @@ adb shell settings get global private_dns_specifier
 ```
 
 ### 35.33.5 Network Diagnostics Commands
-
 ```bash
 # Check connectivity
 adb shell ping -c 4 8.8.8.8
@@ -6004,7 +5837,6 @@ adb shell cat /proc/net/dev
 
 For programmatic network diagnostics, Android provides the
 `ConnectivityDiagnosticsManager` API:
-
 ```java
 // Register for connectivity diagnostics
 ConnectivityDiagnosticsManager cdm = context.getSystemService(
@@ -6043,7 +5875,6 @@ cdm.registerConnectivityDiagnosticsCallback(
 ### 35.33.7 Simulating Network Conditions
 
 For testing, Android provides several tools that simulate network conditions:
-
 ```bash
 # Enable/disable Wi-Fi
 adb shell svc wifi enable
@@ -6068,7 +5899,6 @@ adb shell dumpsys connectivity --diag
 ### 35.33.8 Reading BPF Maps
 
 For advanced debugging of BPF-based traffic control:
-
 ```bash
 # Dump tethering BPF stats
 adb shell dumpsys tethering
@@ -6083,7 +5913,6 @@ adb shell dumpsys connectivity trafficcontroller
 ### 35.33.9 Common Debugging Scenarios
 
 **Scenario 1: Network connected but no Internet**
-
 ```bash
 # 1. Check network validation state
 adb shell dumpsys connectivity | grep -A5 "Validated"
@@ -6102,7 +5931,6 @@ adb shell iptables -L fw_OUTPUT -v -n
 ```
 
 **Scenario 2: VPN not working**
-
 ```bash
 # 1. Check VPN state
 adb shell dumpsys connectivity | grep -A10 "VPN"
@@ -6121,7 +5949,6 @@ adb shell dumpsys connectivity | grep "UidRange"
 ```
 
 **Scenario 3: Slow Wi-Fi**
-
 ```bash
 # 1. Check signal strength
 adb shell dumpsys wifi | grep "RSSI"
@@ -6140,7 +5967,6 @@ adb shell dumpsys connectivity | grep "Bandwidth"
 ```
 
 **Scenario 4: Tethering issues**
-
 ```bash
 # 1. Check tethering state
 adb shell dumpsys tethering
@@ -6161,7 +5987,6 @@ adb shell cat /proc/sys/net/ipv4/ip_forward
 ### 35.33.10 Network Logging and Tracing
 
 For deeper analysis, enable verbose logging:
-
 ```bash
 # Enable verbose connectivity logging
 adb shell setprop log.tag.ConnectivityService VERBOSE
@@ -6189,7 +6014,6 @@ The Settings app provides several network-related developer options:
 | Networking diagnostics | Run connectivity tests |
 
 ### 35.33.12 Programmatic Network Testing
-
 ```java
 // Test if a specific network has connectivity
 ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);

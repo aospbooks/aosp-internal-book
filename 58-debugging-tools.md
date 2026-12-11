@@ -22,7 +22,6 @@ platform engineers use every day.
 Android's debugging infrastructure spans every layer of the system -- from
 kernel tracepoints at the bottom to Android Studio's GUI at the top.  The
 following diagram provides the 30,000-foot view.
-
 ```mermaid
 graph TB
     subgraph "Developer Workstation"
@@ -119,7 +118,6 @@ Several recurring themes run through AOSP's debugging tools:
    providing a uniform diagnostic interface across hundreds of subsystems.
 
 ### 58.1.3 Tool Selection Guide
-
 ```mermaid
 flowchart TD
     START["What are you debugging?"]
@@ -160,10 +158,10 @@ All debugging data must get off the device.  The primary transports are:
 | `adb forward` | Various profilers | TCP port forwarding |
 
 For wireless ADB pairing, `use_pairing_server_v2`
-(`frameworks/base/services/core/jni/adb/flags.aconfig:5-9`, enabled in `cp3a`)
-enables `PairingServerV2Impl` (`PairingServerV2Impl.cpp:40-44`). When both the
+(`frameworks/base/services/core/jni/adb/flags.aconfig`, enabled in `cp3a`)
+enables `PairingServerV2Impl` (`PairingServerV2Impl.cpp`). When both the
 flag and `PairingServerFeature::kAdbPairingServerFeatureV2` are true,
-`CreatePairingServer()` (`IPairingServer.cpp:36-40`) selects V2 over V1.
+`CreatePairingServer()` (`IPairingServer.cpp`) selects V2 over V1.
 
 ---
 
@@ -175,7 +173,6 @@ Android's logging system is one of the oldest and most heavily used
 debugging facilities in the platform.  Every `Log.d()` call from Java, every
 `ALOGD()` macro from C++, and every `printk()` from the kernel ultimately
 flows through the `logd` daemon.
-
 ```mermaid
 graph LR
     subgraph "Log Producers"
@@ -245,7 +242,6 @@ logd maintains several independent ring buffers, each identified by a
 | **security** | `LOG_ID_SECURITY` | 256 KB | Security audit events |
 
 The size constants are defined in `system/logging/logd/LogSize.h`:
-
 ```cpp
 // system/logging/logd/LogSize.h
 static constexpr size_t kDefaultLogBufferSize = 256 * 1024;
@@ -261,7 +257,6 @@ setting system properties like `persist.logd.size.main`.  The function
 
 The `LogBuffer` class in `system/logging/logd/LogBuffer.h` defines the
 abstract interface that all buffer implementations must satisfy:
-
 ```cpp
 // system/logging/logd/LogBuffer.h
 class LogBuffer {
@@ -302,7 +297,6 @@ Key design points:
 
 Each log message is stored as a `LogBufferElement`, defined in
 `system/logging/logd/LogBufferElement.h`:
-
 ```cpp
 // system/logging/logd/LogBufferElement.h
 class __attribute__((packed)) LogBufferElement {
@@ -341,7 +335,6 @@ counts when you are storing hundreds of thousands of messages.  The element
 is designed to match the incoming packet layout on the socket.
 
 When flushing to a reader, `FlushTo()` constructs a `logger_entry` header:
-
 ```cpp
 // system/logging/logd/LogBufferElement.cpp
 bool LogBufferElement::FlushTo(LogWriter* writer) {
@@ -365,7 +358,6 @@ Two distinct pathways bring log messages into logd:
 **LogListener** (`system/logging/logd/LogListener.h`) receives messages from
 user-space processes via the Unix domain socket `/dev/socket/logdw`.  It
 supports both synchronous reads and io_uring for higher throughput:
-
 ```cpp
 // system/logging/logd/LogListener.h
 class LogListener {
@@ -391,7 +383,6 @@ sure that log messages cannot be spoofed.
 `/proc/kmsg` (it opens `/dev/kmsg` only write-only, for logd's own dmesg
 output) and injects them into the `LOG_ID_KERNEL` buffer.  It also
 handles monotonic-to-realtime clock conversion:
-
 ```cpp
 // system/logging/logd/LogKlog.h
 class LogKlog : public SocketListener {
@@ -411,7 +402,6 @@ class LogKlog : public SocketListener {
 The read side of logd serves clients that connect to `/dev/socket/logdr`.
 `LogReader` (`system/logging/logd/LogReader.h`) extends `SocketListener`
 and creates a `LogReaderThread` for each connected client:
-
 ```cpp
 // system/logging/logd/LogReader.h
 class LogReader : public SocketListener {
@@ -426,7 +416,6 @@ class LogReader : public SocketListener {
 ```
 
 Each `LogReaderThread` maintains its own read position and filter criteria:
-
 ```mermaid
 sequenceDiagram
     participant Client as logcat
@@ -460,7 +449,6 @@ Key fields in `LogReaderThread` (from `system/logging/logd/LogReaderThread.h`):
 The `CommandListener` (`system/logging/logd/CommandListener.h`) provides a
 control socket at `/dev/socket/logd` for administrative commands.  It uses a
 macro-based pattern to register command handlers:
-
 ```cpp
 // system/logging/logd/CommandListener.h
 #define LogCmd(name, command_string)                                \
@@ -499,7 +487,6 @@ These commands back the `logcat` administrative operations:
 When a buffer fills up, logd must decide what to drop.  The `LogStatistics`
 class (`system/logging/logd/LogStatistics.h`) maintains per-UID, per-PID,
 per-TID, and per-tag counters:
-
 ```cpp
 // system/logging/logd/LogStatistics.h  (simplified)
 class LogStatistics {
@@ -528,7 +515,6 @@ class LogStatistics {
 ```
 
 The `PruneList` class works alongside statistics to implement smart pruning:
-
 ```mermaid
 flowchart TD
     A["Buffer full"] --> B{"High-priority prune rules?"}
@@ -548,7 +534,6 @@ flowchart TD
 
 The buffer size initialization logic in `system/logging/logd/LogSize.cpp`
 reveals important platform-specific behavior:
-
 ```cpp
 // system/logging/logd/LogSize.cpp
 size_t GetBufferSizeFromProperties(log_id_t log_id) {
@@ -573,7 +558,6 @@ size_t GetBufferSizeFromProperties(log_id_t log_id) {
 ```
 
 The property lookup follows a priority chain:
-
 ```mermaid
 flowchart TD
     A["GetBufferSizeFromProperties(log_id)"]
@@ -603,7 +587,6 @@ out during bugreport collection (see comment referencing b/196856709).
 
 logd supports compressed storage via the `CompressionEngine` hierarchy
 (`system/logging/logd/CompressionEngine.h`):
-
 ```cpp
 // system/logging/logd/CompressionEngine.h
 class CompressionEngine {
@@ -625,7 +608,6 @@ The `LogStatistics` class tracks both compressed and uncompressed sizes
 independently.  The `Sizes()` method returns the compressed size (actual
 memory consumed), while `SizeReadable()` returns the uncompressed size (what
 users expect):
-
 ```cpp
 // system/logging/logd/LogStatistics.h
 size_t Sizes(log_id_t id) const {
@@ -646,7 +628,6 @@ size_t SizeReadable(log_id_t id) const {
 
 The `LogAudit` class (`system/logging/logd/LogAudit.h`) handles SELinux
 audit messages from the kernel's audit subsystem:
-
 ```cpp
 // system/logging/logd/LogAudit.h
 class LogAudit : public SocketListener {
@@ -674,7 +655,6 @@ through logcat.
 
 The `LogTags` class (`system/logging/logd/LogTags.h`) manages the mapping
 between numeric event tag IDs and their human-readable names/formats:
-
 ```cpp
 // system/logging/logd/LogTags.h
 class LogTags {
@@ -731,7 +711,6 @@ to `if (false)` blocks), so there is zero cost for verbose logging in release
 builds.
 
 **Filtering with logcat:**
-
 ```bash
 # Show only error and above from tag "MyApp"
 adb logcat MyApp:E *:S
@@ -763,7 +742,6 @@ adb logcat -d
 For machine-parseable logging, Android provides the EventLog system.
 Events are defined in `system/logging/logd/event.logtags` and logged
 as binary data rather than text strings:
-
 ```
 # Tag number, tag name, format
 # Format: (name|type), where type:
@@ -799,7 +777,6 @@ Log access is controlled at multiple layers:
 2. **Read-side**: The function `clientHasLogCredentials()` in
    `system/logging/logd/LogPermissions.h` checks whether a connecting
    client is authorized:
-
 ```cpp
 // system/logging/logd/LogPermissions.h
 bool clientHasLogCredentials(uid_t uid, gid_t gid, pid_t pid);
@@ -811,7 +788,6 @@ bool clientIsExemptedFromUserConsent(SocketClient* cli);
 3. **Binder approval**: The `LogdNativeService` provides a Binder interface
    for `approve`/`decline` decisions on pending reader threads, allowing the
    system to gate log access through AppOps:
-
 ```cpp
 // system/logging/logd/LogdNativeService.cpp
 android::binder::Status LogdNativeService::approve(
@@ -854,7 +830,6 @@ android::binder::Status LogdNativeService::approve(
 Perfetto is Android's system-wide tracing framework, replacing the legacy
 `systrace` tool.  Its architecture follows a producer-consumer model where
 multiple data sources write trace packets to a centralized tracing service.
-
 ```mermaid
 graph TB
     subgraph "Trace Consumers"
@@ -930,7 +905,6 @@ The tracing service (`traced`) is the central coordinator.  It:
 4. Handles trace output (file, streaming, or in-memory).
 
 The service runs as a persistent daemon, started by init:
-
 ```
 # external/perfetto/perfetto.rc (simplified)
 service traced /system/bin/traced
@@ -972,7 +946,7 @@ When a tracing session stops, it snapshots every running process's
 `AndroidProcessStateSnapshot` packets.  It also records freezer residency into
 `AndroidFreezerStateSnapshot` packets.  In Perfetto's `android_process_state`
 plugin
-(`external/perfetto/src/trace_processor/plugins/android_process_state/android_process_state_tracker.cc:171-225,247-261`),
+(`external/perfetto/src/trace_processor/plugins/android_process_state/android_process_state_tracker.cc`),
 `ComputeInitialProcessStates()` joins `AndroidProcessStateSnapshot` with the
 earliest process-state deltas to reconstruct initial process states.  For
 freezer state, `EmitInitialFreezerRow()` emits initial rows solely from
@@ -1002,7 +976,6 @@ freezer state, `EmitInitialFreezerRow()` emits initial rows solely from
 
 A Perfetto trace session is configured with a `TraceConfig` protobuf.
 Here is a representative configuration for debugging frame drops:
-
 ```protobuf
 # jank_trace.pbtxt
 buffers {
@@ -1040,7 +1013,6 @@ duration_ms: 10000
 ```
 
 Running the trace:
-
 ```bash
 # Record a 10-second trace
 adb shell perfetto -c /data/local/tmp/jank_trace.pbtxt \
@@ -1058,7 +1030,6 @@ data source.  When `atrace_categories` are specified in the config,
 enable `ATRACE_BEGIN()`/`ATRACE_END()` markers in framework code.
 
 The flow is:
-
 ```mermaid
 sequenceDiagram
     participant Perfetto as perfetto CLI
@@ -1105,7 +1076,6 @@ Key tables and views:
 | `metadata` | Trace-level metadata |
 
 **Example SQL queries:**
-
 ```sql
 -- Find the longest main-thread slices (potential jank sources)
 SELECT
@@ -1161,7 +1131,6 @@ LIMIT 20;
 ```
 
 Using `trace_processor_shell` interactively:
-
 ```bash
 # Launch interactive SQL shell
 trace_processor_shell trace.perfetto-trace
@@ -1173,7 +1142,6 @@ trace_processor_shell --query-file=analysis.sql trace.perfetto-trace
 ### 58.3.7 Perfetto UI
 
 The Perfetto UI (at `ui.perfetto.dev`) provides a web-based visualization:
-
 ```mermaid
 graph LR
     subgraph "Browser"
@@ -1216,7 +1184,6 @@ Key UI features:
 Perfetto traces use a protobuf-based format defined in
 `external/perfetto/protos/perfetto/trace/trace.proto`.  The trace is a
 sequence of `TracePacket` messages:
-
 ```mermaid
 graph TD
     subgraph "Trace File Structure"
@@ -1254,24 +1221,24 @@ In Android 17 QPR2, AOSP updates Perfetto to the `v58.2`/`v58.3` release line
 (`external/perfetto/CHANGELOG`).  `TracePacket` adds field `138`
 (`recovered_trace_info`) to record the raw file size and truncated byte count
 after an unexpected reboot.  `ObfuscatedClass.MergedClasses` in
-`profiling/deobfuscation.proto` (`:63-68`) adds the schema for R8 merged-class
-metadata.  `ProguardParser` (`deobfuscator.cc:466`) parses
+`profiling/deobfuscation.proto` adds the schema for R8 merged-class
+metadata.  `ProguardParser` (`deobfuscator.cc`) parses
 `com.android.tools.r8.mergedClasses` JSON comments, and
-`MakeDeobfuscationPackets()` (`deobfuscator.cc:545-572,616`) serializes them
+`MakeDeobfuscationPackets()` (`deobfuscator.cc`) serializes them
 into `DeobfuscationMapping` packets.  However,
-`DeobfuscationTracker::DeobfuscateHeapGraph()` (`deobfuscation_tracker.cc:322-416`)
+`DeobfuscationTracker::DeobfuscateHeapGraph()` (`deobfuscation_tracker.cc`)
 does not yet consume `merged_classes` for heap dumps.
 
-Three read-only performance flags in `external/perfetto/perfetto_flags.aconfig:31-58`
+Three read-only performance flags in `external/perfetto/perfetto_flags.aconfig`
 are also enabled in `cp3a`:
 
 - **`sys_stats_large_read`**: `SysStatsDataSource::ReadFile()`
-  (`sys_stats_data_source.cc:794-820`) loops `read()` until EOF instead of
+  (`sys_stats_data_source.cc`) loops `read` until EOF instead of
   issuing a single `pread()`.
-- **`use_pcre2`**: `regex.cc:42-43` selects `RegexPcre2` instead of
+- **`use_pcre2`**: `regex.cc` selects `RegexPcre2` instead of
   `std::regex` when PCRE2 support is built.
 - **`use_unix_socket_inotify`**: `WatchUnixSocketCreation()`
-  (`unix_socket.cc:1338-1352`) uses `inotify` on linked Unix sockets so clients
+  (`unix_socket.cc`) uses `inotify` on linked Unix sockets so clients
   reconnect immediately after `traced` restarts.
 
 The trace processor imports all these packet types and builds a relational
@@ -1281,7 +1248,6 @@ database from them, which is then queryable via SQL.
 
 Perfetto ships with pre-built metrics.  Each metric can run on a trace and
 needs no SQL:
-
 ```bash
 # Compute a specific metric
 trace_processor_shell --run-metrics android_startup \
@@ -1311,7 +1277,6 @@ Available Android-specific metrics:
 ### 58.3.10 Common Perfetto Recipes
 
 **Record a system trace from the command line:**
-
 ```bash
 # Quick 10-second trace with common categories
 adb shell perfetto -o /data/misc/perfetto-traces/trace \
@@ -1324,7 +1289,6 @@ adb shell perfetto -c - --txt < config.pbtxt \
 ```
 
 **Record a long trace to file with circular buffer:**
-
 ```bash
 adb shell perfetto \
     --txt \
@@ -1346,7 +1310,6 @@ EOF
 ```
 
 **Record app startup:**
-
 ```bash
 # Start trace, launch app, stop trace
 adb shell perfetto --background \
@@ -1366,7 +1329,6 @@ adb pull /data/misc/perfetto-traces/startup_trace .
 
 simpleperf is Android's native CPU profiler, built on top of the Linux
 `perf_events` subsystem.  Its source lives in `system/extras/simpleperf/`.
-
 ```mermaid
 graph TB
     subgraph "simpleperf Architecture"
@@ -1416,7 +1378,6 @@ graph TB
 
 simpleperf uses a modular command framework defined in
 `system/extras/simpleperf/command.h`:
-
 ```cpp
 // system/extras/simpleperf/command.h
 class Command {
@@ -1456,7 +1417,6 @@ The main commands:
 
 The `EventFd` class (`system/extras/simpleperf/event_fd.h`) wraps the
 kernel's `perf_event_open()` system call:
-
 ```cpp
 // system/extras/simpleperf/event_fd.h
 class EventFd {
@@ -1485,7 +1445,6 @@ class EventFd {
 
 The `PerfCounter` structure captures counter values with time-enabled and
 time-running fields for multiplexing:
-
 ```cpp
 struct PerfCounter {
   uint64_t value;         // The event count
@@ -1498,7 +1457,6 @@ struct PerfCounter {
 ### 58.4.4 Recording CPU Profiles
 
 **Basic CPU profiling:**
-
 ```bash
 # Profile a running process
 adb shell simpleperf record -p <pid> --duration 10 -o /data/local/tmp/perf.data
@@ -1519,7 +1477,6 @@ adb shell simpleperf record -a --duration 10 -o /data/local/tmp/perf.data
 ```
 
 **Profiling a specific app:**
-
 ```bash
 # Profile a debuggable/profileable app
 adb shell simpleperf record --app com.example.myapp \
@@ -1530,7 +1487,6 @@ adb shell simpleperf record --app com.example.myapp \
 ### 58.4.5 Analyzing Results
 
 **Text-based report:**
-
 ```bash
 # Pull the data
 adb pull /data/local/tmp/perf.data .
@@ -1549,7 +1505,6 @@ simpleperf report -i perf.data --dsos /system/lib64/libc.so
 ```
 
 **Sample report output:**
-
 ```
 Overhead  Shared Object            Symbol
 62.23%    libmyapp.so              MyApp::processFrame()
@@ -1564,7 +1519,6 @@ Overhead  Shared Object            Symbol
 ### 58.4.6 Flame Graphs
 
 simpleperf includes scripts to generate flame graphs:
-
 ```bash
 # Generate flame graph HTML
 python simpleperf/scripts/report_html.py -i perf.data -o report.html
@@ -1577,7 +1531,6 @@ simpleperf/scripts/inferno.sh -i perf.data -o flame.html
 # Generate FlameGraph-compatible folded stacks
 python3 simpleperf/scripts/stackcollapse.py -i perf.data > stacks.txt
 ```
-
 ```mermaid
 graph TB
     subgraph "Flame Graph Reading Guide"
@@ -1605,7 +1558,6 @@ graph TB
 ### 58.4.7 Hardware Performance Counters
 
 simpleperf can count specific hardware events:
-
 ```bash
 # Count cache misses
 adb shell simpleperf stat -e cache-misses,cache-references \
@@ -1626,7 +1578,6 @@ adb shell simpleperf list
 ```
 
 **Sample stat output:**
-
 ```
 Performance counter statistics:
 
@@ -1643,7 +1594,6 @@ Performance counter statistics:
 
 simpleperf supports ARM's ETM for instruction-level tracing, exposed through
 files like `ETMDecoder.h`, `ETMRecorder.h`, and `ETMConstants.h`:
-
 ```bash
 # Record ETM trace
 adb shell simpleperf record -e cs-etm --duration 1 \
@@ -1675,7 +1625,6 @@ simpleperf includes a rich set of Python scripts in
 | `debug_unwind_reporter.py` | Debug unwinding issues |
 
 Example workflow using `app_profiler.py`:
-
 ```bash
 # This script handles the entire record-pull-symbolize workflow
 python3 app_profiler.py \
@@ -1693,7 +1642,6 @@ simpleperf supports two methods for capturing call stacks (`--call-graph
 fp` and `--call-graph dwarf`); with neither, it records flat samples only.
 (LBR-style hardware branch recording is an x86 perf feature that simpleperf
 does not implement.)
-
 ```mermaid
 graph TD
     subgraph "DWARF-based (--call-graph dwarf)"
@@ -1723,7 +1671,6 @@ simpleperf handles JIT-compiled code (from ART) through the
 `JITDebugReader` class (`system/extras/simpleperf/JITDebugReader.h`).  This
 class reads the JIT debug descriptor from the ART runtime to resolve symbols
 in JIT-compiled methods.
-
 ```mermaid
 sequenceDiagram
     participant SP as simpleperf
@@ -1748,17 +1695,17 @@ sequenceDiagram
 `profcollectd` (`system/extras/profcollectd/`) runs periodic `simpleperf` ETM and
 kernel sampling in the background and packages reports for fleet analysis.
 `RELEASE_ALLOW_PROFCOLLECT_IN_USER`
-(`build/release/flag_declarations/RELEASE_ALLOW_PROFCOLLECT_IN_USER.textproto:1-8`,
+(`build/release/flag_declarations/RELEASE_ALLOW_PROFCOLLECT_IN_USER.textproto`,
 `true` in `cp4a`) permits `profcollectd` and `profcollectctl` on allowlisted user
 builds. `ProfcollectForwardingService.shouldStartService()`
-(`frameworks/base/services/profcollect/src/com/android/server/profcollect/ProfcollectForwardingService.java:233-246`)
+(`frameworks/base/services/profcollect/src/com/android/server/profcollect/ProfcollectForwardingService.java`)
 still requires `Build.IS_DEBUGGABLE` or explicit opt-in via
 `Settings.Global.USAGE_AND_DIAGNOSTICS_ENABLED`.
 
 When `enable_profcollect_service_uploader`
-(`frameworks/base/services/profcollect/flags.aconfig:4-9`, enabled in
+(`frameworks/base/services/profcollect/flags.aconfig`, enabled in
 `trunk_staging`) is active, `ProfcollectForwardingService` upgrades both
-recovery and upload (`ProfcollectForwardingService.java:524,576,627-628`):
+recovery and upload (`ProfcollectForwardingService.java`):
 
 1. **Native reconnect**: `createAndUploadReport()` calls
    `tryConnectNativeService()` if the `IProfCollectd` binder handle is null.
@@ -1766,7 +1713,7 @@ recovery and upload (`ProfcollectForwardingService.java:524,576,627-628`):
    signature match on `config_profcollectUploaderServicePackage`, binds
    `android.os.action.DEBUG_FILE_UPLOAD`, and obtains `@VintfStability`
    `IDebugFileUploadService`
-   (`frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl:32-43`).
+   (`frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl`).
 3. **Pipe streaming**: It calls `uploader.upload("PROFCOLLECT_PROFILE", readFd, uuidBytes)`
    and streams the `.zip` report through a `ParcelFileDescriptor` pipe on a
    dedicated `profcollect-streamer` thread. If the binding is missing or null, it
@@ -1782,7 +1729,6 @@ recovery and upload (`ProfcollectForwardingService.java:524,576,627-628`):
 heapprofd is a native heap profiler that integrates with Perfetto for
 collection and visualization.  Its source is in
 `external/perfetto/src/profiling/memory/`.
-
 ```mermaid
 graph TB
     subgraph "Target Process"
@@ -1853,7 +1799,6 @@ graph TB
 ### 58.5.4 Using heapprofd
 
 **Via Perfetto config:**
-
 ```protobuf
 # heap_profile.pbtxt
 buffers { size_kb: 131072 }
@@ -1874,7 +1819,6 @@ data_sources {
 }
 duration_ms: 30000
 ```
-
 ```bash
 # Record heap profile
 adb shell perfetto -c /data/local/tmp/heap_profile.pbtxt \
@@ -1891,7 +1835,6 @@ python3 external/perfetto/tools/heap_profile \
 native heap dumps that use heapprofd under the hood.
 
 ### 58.5.5 Analysis with trace_processor
-
 ```sql
 -- Find the allocation sites with the most bytes
 -- (allocations reference a callsite, whose leaf frame carries the symbol)
@@ -1919,7 +1862,6 @@ ORDER BY time_s;
 ### 58.5.6 Java Heap Profiling
 
 For Java heap analysis, use `am dumpheap`:
-
 ```bash
 # Dump Java heap for analysis
 adb shell am dumpheap <pid> /data/local/tmp/heap.hprof
@@ -1945,7 +1887,6 @@ Java heap dumps capture:
 every registered Binder service and invokes their `dump()` method.
 
 The implementation is in `frameworks/native/cmds/dumpsys/`:
-
 ```mermaid
 graph TB
     subgraph "dumpsys (frameworks/native/cmds/dumpsys/)"
@@ -1987,7 +1928,6 @@ graph TB
 
 The `Dumpsys` class (`frameworks/native/cmds/dumpsys/dumpsys.h`) orchestrates
 service enumeration and dump collection:
-
 ```cpp
 // frameworks/native/cmds/dumpsys/dumpsys.h
 class Dumpsys {
@@ -2023,7 +1963,6 @@ class Dumpsys {
 ### 58.6.3 Dump Execution Flow
 
 When you run `dumpsys <service>`, the following sequence occurs:
-
 ```mermaid
 sequenceDiagram
     participant User as adb shell
@@ -2055,7 +1994,6 @@ sequenceDiagram
 The thread-based execution with timeout protection is critical -- a hung
 service cannot block the entire dumpsys process.  The default timeout is
 10 seconds, configurable with `-t`:
-
 ```cpp
 // frameworks/native/cmds/dumpsys/dumpsys.cpp
 int timeoutArgMs = 10000;  // default 10 seconds
@@ -2065,7 +2003,6 @@ int timeoutArgMs = 10000;  // default 10 seconds
 
 Services register with dump priority levels, and dumpsys can filter by
 priority:
-
 ```cpp
 // From dumpsys.cpp
 static bool ConvertPriorityTypeToBitmask(const String16& type,
@@ -2087,7 +2024,6 @@ static bool ConvertPriorityTypeToBitmask(const String16& type,
 ```
 
 Usage:
-
 ```bash
 # Dump only critical-priority services
 adb shell dumpsys --priority CRITICAL
@@ -2103,7 +2039,6 @@ adb shell dumpsys --priority NORMAL
 
 Beyond the standard `dump()` call, dumpsys supports several alternative
 information queries:
-
 ```bash
 # Show PID of the service host process
 adb shell dumpsys --pid activity
@@ -2119,7 +2054,6 @@ adb shell dumpsys --clients activity
 ```
 
 These are implemented as separate dump type flags:
-
 ```cpp
 // From dumpsys.cpp - startDumpThread()
 if (dumpTypeFlags & TYPE_PID) {
@@ -2145,7 +2079,6 @@ This is a comprehensive reference of the most useful dumpsys commands for
 each major subsystem:
 
 **Activity Manager:**
-
 ```bash
 # Full activity manager state
 adb shell dumpsys activity
@@ -2182,7 +2115,6 @@ adb shell dumpsys meminfo <pid_or_package>
 ```
 
 **Window Manager:**
-
 ```bash
 # Full window manager state
 adb shell dumpsys window
@@ -2210,7 +2142,6 @@ adb shell dumpsys window visible-apps
 ```
 
 **Package Manager:**
-
 ```bash
 # Full package manager dump
 adb shell dumpsys package
@@ -2235,7 +2166,6 @@ adb shell dumpsys package features
 ```
 
 **SurfaceFlinger (Graphics):**
-
 ```bash
 # Full SurfaceFlinger state
 adb shell dumpsys SurfaceFlinger
@@ -2257,7 +2187,6 @@ adb shell dumpsys SurfaceFlinger --timestats
 ```
 
 **Battery and Power:**
-
 ```bash
 # Battery statistics
 adb shell dumpsys batterystats
@@ -2279,7 +2208,6 @@ adb shell dumpsys cpuinfo
 ```
 
 **Networking:**
-
 ```bash
 # Network stats
 adb shell dumpsys netstats
@@ -2295,7 +2223,6 @@ adb shell dumpsys telephony.registry
 ```
 
 **Media:**
-
 ```bash
 # Audio state
 adb shell dumpsys audio
@@ -2308,7 +2235,6 @@ adb shell dumpsys media.camera
 ```
 
 **Miscellaneous:**
-
 ```bash
 # Input system state
 adb shell dumpsys input
@@ -2339,7 +2265,6 @@ adb shell dumpsys --proto <service>
 ```
 
 ### 58.6.7 dumpsys Command-Line Reference
-
 ```
 Usage: dumpsys
          To dump all services.
@@ -2374,7 +2299,6 @@ captures snapshots from WindowManagerService and SurfaceFlinger to visualize
 the entire window hierarchy at any point in time.
 
 The source lives in `development/tools/winscope/`.
-
 ```mermaid
 graph TB
     subgraph "On Device"
@@ -2428,7 +2352,6 @@ graph TB
 The old binder-code trigger (`service call SurfaceFlinger 1025`) is
 deprecated and now returns `NAME_NOT_FOUND`.  Layer traces are captured
 through Perfetto as the `android.surfaceflinger.layers` data source:
-
 ```bash
 # Record a SurfaceFlinger layer trace via Perfetto
 adb shell perfetto -o /data/misc/perfetto-traces/layers.perfetto-trace -c - <<EOF
@@ -2454,7 +2377,6 @@ adb pull /data/misc/wmtrace/transactions_trace.winscope .
 ("Shell commands are ignored. Any type of action should be performed
 through perfetto."); WindowManager tracing is the `android.windowmanager`
 Perfetto data source:
-
 ```bash
 # Record a WindowManager trace via Perfetto
 adb shell perfetto -o /data/misc/perfetto-traces/wm.perfetto-trace -c - <<EOF
@@ -2470,7 +2392,6 @@ adb pull /data/misc/perfetto-traces/wm.perfetto-trace .
 ```
 
 **Using the Winscope proxy (recommended):**
-
 ```bash
 # Start the proxy
 python3 development/tools/winscope/src/adb/winscope_proxy.py
@@ -2489,14 +2410,14 @@ timeline data for Jank CUJ tracing.
 
 **ProtoLog and IME tracing flags (`cp4a`)**:
 
-- **`java_native_protolog`**: `frameworks/base/core/java/android/tracing/flags.aconfig:25-30`
+- **`java_native_protolog`**: `frameworks/base/core/java/android/tracing/flags.aconfig`
   (enabled in `cp4a`) routes `PerfettoProtoLogImpl`
-  (`PerfettoProtoLogImpl.java:239-277,472-505`) through `ProtoLogNative` JNI
+  (`PerfettoProtoLogImpl.java`) through `ProtoLogNative` JNI
   instead of registering a Java Perfetto `DataSource` directly.
-- **`perfetto_ime_fine_grained_config`**: `android/tracing/flags.aconfig:39-44`
+- **`perfetto_ime_fine_grained_config`**: `android/tracing/flags.aconfig`
   (enabled in `cp4a`) lets `InputMethodDataSource`
-  (`InputMethodDataSource.java:90-99`) and `ImeTracingPerfettoImpl`
-  (`ImeTracingPerfettoImpl.java:87-162`) toggle `client`, `service`, and
+  (`InputMethodDataSource.java`) and `ImeTracingPerfettoImpl`
+  (`ImeTracingPerfettoImpl.java`) toggle `client`, `service`, and
   `manager_service` dumps independently per tracing session.
 
 ### 58.7.3 Winscope Features
@@ -2519,7 +2440,7 @@ For large traces, `TraceProcessorFactory.initHttpRpcEngine()`
 connects via `HttpRpcEngine` over WebSocket to an external `trace_processor`
 daemon alongside the default WASM engine.  Winscope also defines an
 **Assistant** plugin contract
-(`development/tools/winscope/src/app/plugins/assistant_interface.ts:128-153`)
+(`development/tools/winscope/src/app/plugins/assistant_interface.ts`)
 with `AssistantInterface`, `ConversationHistoryItem`, and
 `ASSISTANT_SERVICE_TOKEN`.  That token defaults to `null`, so concrete
 assistant implementations live downstream of AOSP.  Android 17 QPR2 removes the
@@ -2574,7 +2495,6 @@ When analyzing Winscope traces, focus on these key properties:
 ### 58.7.6 Debugging Window Focus Issues
 
 A common Winscope use case is debugging focus-related problems:
-
 ```mermaid
 flowchart TD
     A["User reports input goes to wrong window"]
@@ -2598,7 +2518,6 @@ A bugreport is a comprehensive snapshot of device state, implemented by the
 `dumpstate` service (`frameworks/native/cmds/dumpstate/`).  It aggregates
 logs, system properties, service dumps, and diagnostic commands into a single
 ZIP file.
-
 ```mermaid
 graph TB
     subgraph "Trigger"
@@ -2667,7 +2586,6 @@ graph TB
 | `adb bugreport` | adb client | Downloads zip | Recommended method |
 
 The modern workflow:
-
 ```bash
 # Recommended: adb bugreport automatically uses bugreportz
 adb bugreport ./bugreport.zip
@@ -2678,7 +2596,6 @@ adb bugreport ./bugreport.zip
 ### 58.8.3 Bugreport Contents
 
 A typical bugreport ZIP contains:
-
 ```
 bugreport-device-2024-01-15-14-30-00.zip
   |-- bugreport-device-2024-01-15-14-30-00.txt   (main dump)
@@ -2715,7 +2632,6 @@ The main text dump includes (in order):
 
 The `Progress` class in `dumpstate.h` provides real-time progress reporting
 to the UI or adb:
-
 ```cpp
 // frameworks/native/cmds/dumpstate/dumpstate.h
 class Progress {
@@ -2746,7 +2662,6 @@ orchestrates the entire bugreport collection.  Key architectural features:
 **Parallel collection with DumpPool**: Modern dumpstate uses a thread pool
 (`DumpPool`) to collect independent sections in parallel, significantly
 reducing total bugreport generation time:
-
 ```mermaid
 graph TB
     subgraph "DumpPool (parallel execution)"
@@ -2785,14 +2700,13 @@ graph TB
 ```
 
 **HAL integration**: `dumpstate` calls into the vendor AIDL HAL defined at
-`hardware/interfaces/dumpstate/aidl/android/hardware/dumpstate/IDumpstateDevice.aidl:21-138`
+`hardware/interfaces/dumpstate/aidl/android/hardware/dumpstate/IDumpstateDevice.aidl`
 to include hardware-specific diagnostic data. `GetDumpstateBoardAidlService()`
-(`frameworks/native/cmds/dumpstate/dumpstate.cpp:2581-2592`) looks up
-`android.hardware.dumpstate.IDumpstateDevice/default`, and `DoDumpstateBoardAidl()`
-(`lines 2537-2579`) invokes `dumpstateBoard()` with a 45-second timeout and
+(`frameworks/native/cmds/dumpstate/dumpstate.cpp`) looks up
+`android.hardware.dumpstate.IDumpstateDevice/default`, and `DoDumpstateBoardAidl()` invokes `dumpstateBoard()` with a 45-second timeout and
 restarts the HAL via `ctl.interface_restart` if it hangs.
 
-`dumpstateBoard()` (`IDumpstateDevice.aidl:28-71,110`) accepts a text FD
+`dumpstateBoard()` (`IDumpstateDevice.aidl`) accepts a text FD
 (`dumpstate_board.txt`) and an optional binary FD (`dumpstate_board.bin`). Its
 `DumpstateMode` parameter scopes output to `FULL`, `INTERACTIVE`, `REMOTE`,
 `WEAR`, `CONNECTIVITY`, `WIFI`, `DEFAULT`, or `PROTO` (`0` through `7`).
@@ -2801,11 +2715,10 @@ writes a vendor-defined protobuf to the first FD. It throws
 `ERROR_UNSUPPORTED_MODE` (`1`) or `ERROR_DEVICE_LOGGING_NOT_ENABLED` (`2`) when
 a mode or logging policy rejects the dump. The HAL also exposes
 `getVerboseLoggingEnabled()` and `setVerboseLoggingEnabled()`
-(`IDumpstateDevice.aidl:121-137`), backed in the default implementation by
+(`IDumpstateDevice.aidl`), backed in the default implementation by
 `persist.dumpstate.verbose_logging.enabled`
-(`hardware/interfaces/dumpstate/aidl/default/Dumpstate.cpp:30,72-84`). Disabling
+(`hardware/interfaces/dumpstate/aidl/default/Dumpstate.cpp`). Disabling
 verbose logging restricts dumps to non-identifying essentials.
-
 ```cpp
 // Simplified from dumpstate.cpp
 void Dumpstate::DumpstateBoard(int out_fd) {
@@ -2823,7 +2736,6 @@ void Dumpstate::DumpstateBoard(int out_fd) {
 
 **Duration tracking**: Every section is timed with `DurationReporter`,
 providing insight into which sections are slow and may need optimization:
-
 ```cpp
 class DurationReporter {
   public:
@@ -2838,7 +2750,6 @@ class DurationReporter {
 ### 58.8.6 Analyzing Bugreports
 
 **Manual analysis:**
-
 ```bash
 # Unzip
 unzip bugreport-*.zip
@@ -2857,7 +2768,6 @@ grep -n "Battery Stats" bugreport-*.txt
 ```
 
 **Using Battery Historian:**
-
 ```bash
 # Upload bugreport to Battery Historian web interface
 # https://bathist.ef.lc/ (or self-hosted)
@@ -2876,7 +2786,6 @@ docker run -p 9999:9999 gcr.io/battery-historian/stable
 When a native process crashes, Android's `debuggerd` infrastructure captures
 a tombstone -- a detailed crash dump including registers, backtrace, memory
 maps, and open files.  This is implemented in `system/core/debuggerd/`.
-
 ```mermaid
 graph TB
     subgraph "Crash Flow"
@@ -2903,7 +2812,6 @@ graph TB
 Every native process has a signal handler registered by
 `system/core/debuggerd/handler/debuggerd_handler.cpp`.  This handler
 catches fatal signals and spawns the `crash_dump` process:
-
 ```cpp
 // system/core/debuggerd/handler/debuggerd_handler.cpp
 #define CRASH_DUMP_NAME "crash_dump64"  // or crash_dump32
@@ -2924,7 +2832,6 @@ The handler follows strict safety rules:
 
 The handler sends crash information to `crash_dump` through a pipe, using
 the `CrashInfo` structure from `system/core/debuggerd/protocol.h`:
-
 ```cpp
 // system/core/debuggerd/protocol.h
 struct CrashInfoDataCommon {
@@ -2964,7 +2871,6 @@ The dynamic section includes addresses for:
 
 `crash_dump` (`system/core/debuggerd/crash_dump.cpp`) is the main workhorse.
 Its operation follows this sequence:
-
 ```mermaid
 sequenceDiagram
     participant Handler as Signal Handler
@@ -3030,7 +2936,6 @@ Key code points from `crash_dump.cpp`:
 
 `tombstoned` (`system/core/debuggerd/tombstoned/tombstoned.cpp`) manages
 tombstone file storage and intercept registration:
-
 ```cpp
 // tombstoned.cpp (simplified)
 class CrashQueue {
@@ -3053,7 +2958,6 @@ tombstoned maintains separate queues for:
   instead of writing to disk
 
 The communication uses three named sockets:
-
 ```cpp
 // system/core/debuggerd/protocol.h
 constexpr char kTombstonedCrashSocketName[] = "tombstoned_crash";
@@ -3064,7 +2968,6 @@ constexpr char kTombstonedInterceptSocketName[] = "tombstoned_intercept";
 ### 58.9.6 Tombstone Format
 
 A tombstone file contains multiple sections:
-
 ```
 *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
 Build fingerprint: 'google/crosshatch/crosshatch:14/AP1A.12345/...'
@@ -3126,7 +3029,6 @@ tooling can attribute a crash to its launcher or zygote without re-reading
 The message also carries the signal info, register sets, threads,
 memory mappings, and the GWP-ASan/Scudo "cause" records.  It can be rendered to
 the classic text layout shown above:
-
 ```bash
 # View proto tombstone as text
 adb shell pbtombstone /data/tombstones/tombstone_00.pb
@@ -3138,7 +3040,6 @@ adb pull /data/tombstones/tombstone_00.pb
 ### 58.9.8 Reading and Analyzing Tombstones
 
 **Finding tombstones:**
-
 ```bash
 # List recent tombstones
 adb shell ls -la /data/tombstones/
@@ -3151,7 +3052,6 @@ adb pull /data/tombstones/ ./tombstones/
 ```
 
 **Analysis workflow:**
-
 ```mermaid
 flowchart TD
     A["Read tombstone"] --> B["Identify signal and fault address"]
@@ -3180,7 +3080,6 @@ flowchart TD
 ```
 
 **Symbolizing tombstones:**
-
 ```bash
 # Use ndk-stack for symbolization
 adb logcat | ndk-stack -sym path/to/symbols/
@@ -3192,7 +3091,6 @@ aarch64-linux-android-addr2line -f -e libmyservice.so 0x5678
 ### 58.9.9 Using debuggerd Manually
 
 The `debuggerd` command can be used to trigger dumps of running processes:
-
 ```bash
 # Generate a tombstone for a running process
 adb shell debuggerd <pid>
@@ -3207,15 +3105,14 @@ adb shell debuggerd -j <pid>
 When a process hangs in uninterruptible sleep (`D` state) or zombie (`Z` state)
 instead of crashing, `debuggerd <pid>` can stall on kernel state. In those
 kernel live-lock cases, `llkd` (`system/core/llkd/`, Chapter 12, Section 12.13)
-polls `/proc` via `llkCheck()` (`system/core/llkd/libllkd.cpp:955-1270`). It
-kills the stalled process (`llkKillOneProcess()`, `lines 460-493`) or panics
+polls `/proc` via `llkCheck()` (`system/core/llkd/libllkd.cpp`). It
+kills the stalled process (`llkKillOneProcess()`) or panics
 the kernel with a SysRq dump if it stays unkillable.
 
 ### 58.9.10 ActivityManager Notification
 
 When a fatal crash occurs, `crash_dump` notifies ActivityManager through a
 local socket:
-
 ```cpp
 // crash_dump.cpp
 static bool activity_manager_notify(pid_t pid, int signal,
@@ -3257,7 +3154,6 @@ formatting crash dumps:
 | `open_files_list.cpp` | Open file descriptor enumeration |
 
 The tombstone generation flow:
-
 ```mermaid
 flowchart TD
     A["engrave_tombstone()"] --> B["Write header<br/>(build, ABI, timestamp)"]
@@ -3290,7 +3186,6 @@ detects an error, the tombstone includes:
   double-free)
 
 - The exact offset of the access relative to the allocation
-
 ```
 Cause: [GWP-ASan]: Use After Free, 0 bytes into a 64-byte
     allocation at 0x7b4c123450
@@ -3328,7 +3223,6 @@ when the crash occurred.
 For interactive debugging of native crashes, set the system property
 `debug.debuggerd.wait_for_debugger` to `true`.  When a crash occurs,
 crash_dump will send SIGSTOP to the crashing process and print a message:
-
 ```
 ***********************************************************
 
@@ -3345,33 +3239,33 @@ crash_dump will send SIGSTOP to the crashing process and print a message:
 
 `libunwindstack` (`system/unwinding/libunwindstack/`) is Android's shared stack
 unwinding library across crash, profiling, and runtime tools. It supports
-ARM, ARM64, RISC-V 64, x86, and x86_64 (`README.md:23-32`). Callers enter
-through two main API layers (`include/unwindstack/AndroidUnwinder.h:58-178`,
-`include/unwindstack/Unwinder.h:56-167`):
+ARM, ARM64, RISC-V 64, x86, and x86_64 (`README.md`). Callers enter
+through two main API layers (`include/unwindstack/AndroidUnwinder.h`,
+`include/unwindstack/Unwinder.h`):
 
-- **`AndroidLocalUnwinder`** (`AndroidUnwinder.h:133-159`,
-  `AndroidUnwinder.cpp:107-235`): Unwinds the current process using
-  `LocalUpdatableMaps` (`Maps.h:112-131`, `Maps.cpp:141-267`) and
+- **`AndroidLocalUnwinder`** (`AndroidUnwinder.h`,
+  `AndroidUnwinder.cpp`): Unwinds the current process using
+  `LocalUpdatableMaps` (`Maps.h`, `Maps.cpp`) and
   `Memory::CreateProcessMemoryThreadCached(getpid())`. For the calling thread,
   it reads registers via `RegsGetLocal()`; for sibling threads, `ThreadUnwinder`
   signals the thread with `BIONIC_SIGNAL_BACKTRACE` (`SIGRTMIN` on host).
 
-- **`AndroidRemoteUnwinder`** (`AndroidUnwinder.h:161-178`,
-  `AndroidUnwinder.cpp:237-271`): Unwinds another process by PID using
-  `RemoteMaps` (`Maps.h:95-104`) and `Regs::RemoteGetArch()`.
+- **`AndroidRemoteUnwinder`** (`AndroidUnwinder.h`,
+  `AndroidUnwinder.cpp`): Unwinds another process by PID using
+  `RemoteMaps` (`Maps.h`) and `Regs::RemoteGetArch()`.
 
-- **ELF, DWARF, DEX, and JIT frames** (`Unwinder.cpp:53-303`,
-  `JitDebug.cpp:38-41`, `DexFiles.cpp:38-41`): `Unwinder::Unwind()` resolves
+- **ELF, DWARF, DEX, and JIT frames** (`Unwinder.cpp`,
+  `JitDebug.cpp`, `DexFiles.cpp`): `Unwinder::Unwind()` resolves
   each PC to a `MapInfo` and `Elf` object. It steps DWARF
   `.eh_frame`/`.debug_frame` (up to DWARF 4 and minimal DWARF 5) or ARM `.exidx`
-  tables. `AndroidUnwinder::Initialize()` (`AndroidUnwinder.cpp:77-98`) locates
+  tables. `AndroidUnwinder::Initialize()` (`AndroidUnwinder.cpp`) locates
   `__jit_debug_descriptor` and `__dex_debug_descriptor` inside `libart.so` or
   `libartd.so`. This lets `JitDebug` unwind JIT code and
   `Unwinder::FillInDexFrame()` inject virtual ART interpreter frames from
   `regs_->dex_pc()`.
 
-- **Map and ELF caching** (`Elf.h:119-151`, `Elf.cpp:355-397`,
-  `MapInfo.cpp:330-485`, `MemoryCache.h:33-91`): Enabling
+- **Map and ELF caching** (`Elf.h`, `Elf.cpp`,
+  `MapInfo.cpp`, `MemoryCache.h`): Enabling
   `Elf::SetCachingEnabled(true)` caches parsed `Elf` instances by map name and
   `elf_start_offset`. `MapInfo::InheritElfObject()` shares one `Elf` across
   split read-only and executable `lld` segments. `MemoryCache` and
@@ -3382,23 +3276,23 @@ through two main API layers (`include/unwindstack/AndroidUnwinder.h:58-178`,
 Five major platform subsystems build on `libunwindstack`:
 
 - **`debuggerd` and `tombstoned`**: `crash_dump`
-  (`system/core/debuggerd/crash_dump.cpp:828-866`) runs `AndroidRemoteUnwinder`
+  (`system/core/debuggerd/crash_dump.cpp`) runs `AndroidRemoteUnwinder`
   against the forked `vm_pid` memory snapshot, including translated NativeBridge
   guest architectures.
 - **`simpleperf`**: `OfflineUnwinderImpl::UnwindCallChain()`
-  (`system/extras/simpleperf/OfflineUnwinder.cpp:284-338`) feeds recorded
+  (`system/extras/simpleperf/OfflineUnwinder.cpp`) feeds recorded
   stack buffers (`Memory::CreateOfflineMemory()`) and `MAPS_FLAGS_JIT_SYMFILE_MAP`
   mappings into `Unwinder`.
 - **`heapprofd`**: Perfetto's heap unwinder
-  (`external/perfetto/src/profiling/memory/unwinding.cc:121-179`) combines
+  (`external/perfetto/src/profiling/memory/unwinding.cc`) combines
   `Unwinder`, `StackOverlayMemory`, `JitDebug`, and `DexFiles`. Chapter 8
   (Sections 8.7.3 and 8.7.11) covers `heapprofd` and `libprocinfo`
   `/proc/<pid>/maps` parsing in detail.
 - **ART**: The runtime uses `AndroidLocalUnwinder` for thread dumps
-  (`art/runtime/native_stack_dump.cc:323`, `art/runtime/thread_list.cc:131`),
-  `Unwinder` with `Elf::SetCachingEnabled(true)` (`art/runtime/backtrace_helper.cc:55-83`),
-  and `AndroidRemoteUnwinder` in `art/tools/signal_dumper/signal_dumper.cc:502,593`.
-- **`init`**: `InitFatalReboot()` (`system/core/init/reboot_utils.cpp:163-170`)
+  (`art/runtime/native_stack_dump.cc`, `art/runtime/thread_list.cc`),
+  `Unwinder` with `Elf::SetCachingEnabled(true)` (`art/runtime/backtrace_helper.cc`),
+  and `AndroidRemoteUnwinder` in `art/tools/signal_dumper/signal_dumper.cc`.
+- **`init`**: `InitFatalReboot()` (`system/core/init/reboot_utils.cpp`)
   invokes `AndroidLocalUnwinder` to log a backtrace before rebooting on a fatal
   signal (Chapter 4).
 
@@ -3410,7 +3304,6 @@ Five major platform subsystems build on `libunwindstack`:
 
 Android Studio's Profiler provides a GUI for the same underlying tools
 discussed above.  It communicates with on-device agents through `adb forward`.
-
 ```mermaid
 graph TB
     subgraph "Android Studio"
@@ -3498,7 +3391,6 @@ method entry/exit.
 ### 58.10.5 Profileable vs Debuggable
 
 For profiling release builds:
-
 ```xml
 <!-- AndroidManifest.xml -->
 <application ...>
@@ -3525,7 +3417,6 @@ misleading performance data.
 
 GPU debugging on Android requires specialized tools because GPU operations
 are asynchronous and occur on separate hardware.
-
 ```mermaid
 graph TB
     subgraph "Application"
@@ -3570,7 +3461,6 @@ graph TB
 
 Vulkan validation layers catch API misuse at runtime.  They can be enabled
 on Android without recompiling:
-
 ```bash
 # Push validation layers to device
 adb push libVkLayer_khronos_validation.so /data/local/tmp/
@@ -3601,7 +3491,6 @@ AGI (formerly GAPID) provides frame-level GPU debugging:
 3. **Texture/buffer viewing**: Inspect resource contents.
 4. **Shader debugging**: Step through shader execution.
 5. **Performance counters**: Read GPU hardware counters.
-
 ```bash
 # AGI uses a layered approach - push the AGI layer
 adb push libgapii.so /data/local/tmp/
@@ -3614,7 +3503,6 @@ adb shell am start -n com.example.myapp/.MainActivity \
 ### 58.11.4 RenderDoc
 
 RenderDoc is an open-source frame debugger that supports Android Vulkan:
-
 ```bash
 # Push RenderDoc layer
 adb push libVkLayer_RENDERDOC_Capture.so /data/local/tmp/
@@ -3628,7 +3516,6 @@ adb shell settings put global gpu_debug_app com.example.myapp
 ### 58.11.5 GPU Profiling with Perfetto
 
 Perfetto integrates with GPU counters on supported hardware:
-
 ```protobuf
 # gpu_trace.pbtxt
 data_sources {
@@ -3663,7 +3550,6 @@ Key GPU metrics available through Perfetto:
 ### 58.11.6 overdraw Visualization
 
 Android provides built-in overdraw visualization:
-
 ```bash
 # Enable GPU overdraw debugging
 adb shell setprop debug.hwui.overdraw show
@@ -3694,7 +3580,6 @@ Overdraw color coding:
 
 Android provides several layers of memory debugging tools, each targeting
 different types of memory issues:
-
 ```mermaid
 graph TB
     subgraph "Java Memory"
@@ -3732,7 +3617,6 @@ graph TB
 
 Android's bionic libc includes a debug malloc implementation that can be
 enabled at runtime:
-
 ```bash
 # Enable malloc debug for a specific app
 adb shell setprop libc.debug.malloc.options "backtrace guard"
@@ -3770,7 +3654,6 @@ ASan and HWASan detect memory errors at runtime with different trade-offs:
 | Sampling | No | No | Can be per-allocation |
 
 ### 58.12.4 showmap and procrank
-
 ```bash
 # Show detailed memory map for a process
 adb shell showmap <pid>
@@ -3794,7 +3677,6 @@ adb shell dumpsys meminfo <pid>
 
 Android includes a built-in leak detector that can scan the heap for
 unreachable allocations:
-
 ```bash
 # Trigger leak detection for a process (libmemunreachable is loaded
 # by zygote); the report is printed in the dumpsys output
@@ -3812,7 +3694,6 @@ case, the main thread of an application does not respond to an input event
 within 5 seconds. In the second case, a BroadcastReceiver does not complete
 within the timeout period (10 seconds for foreground, 60 seconds for
 background).
-
 ```mermaid
 flowchart TD
     A["User touches screen"] --> B["InputDispatcher sends event"]
@@ -3828,7 +3709,6 @@ flowchart TD
 ### 58.13.2 Finding ANR Information
 
 ANR traces are stored in multiple locations:
-
 ```bash
 # Current ANR traces (one trace_NN file per incident, written by tombstoned)
 adb shell ls /data/anr/
@@ -3848,7 +3728,6 @@ grep -A 20 "CPU usage from" bugreport-*.txt
 ### 58.13.3 Reading ANR Traces
 
 A typical ANR trace dump includes:
-
 ```
 ----- pid 12345 at 2024-01-15 14:30:00.123 -----
 Cmd line: com.example.myapp
@@ -3895,7 +3774,6 @@ Build fingerprint: 'google/crosshatch/crosshatch:14/...'
 | CPU starvation | Runnable (but not running) | Other processes consuming CPU |
 
 ### 58.13.5 Preventing ANRs
-
 ```bash
 # Flash the screen when StrictMode violations occur (the Developer-options
 # "Strict mode enabled" toggle); the policies themselves are set in app
@@ -3918,7 +3796,6 @@ adb shell dumpsys activity lastanr-traces
 
 No single tool tells the complete story.  The following table shows which
 tool to reach for based on the layer you need to investigate:
-
 ```mermaid
 graph LR
     subgraph "Problem Identification"
@@ -3974,7 +3851,6 @@ occur, then use simpleperf to identify _why_ at the CPU level:
 
 For issues reported by users (where you cannot interactively collect traces),
 the bugreport serves as the entry point:
-
 ```mermaid
 flowchart TD
     BUG["Receive bugreport.zip"]
@@ -4004,7 +3880,6 @@ flowchart TD
 ### 58.15.1 Custom Perfetto Data Sources
 
 You can create custom Perfetto data sources in framework or app code:
-
 ```cpp
 #include <perfetto/tracing.h>
 
@@ -4035,7 +3910,6 @@ MyDataSource::Trace([](MyDataSource::TraceContext ctx) {
 ### 58.15.2 Custom atrace Categories
 
 Framework services can register custom atrace categories:
-
 ```cpp
 #define ATRACE_TAG ATRACE_TAG_APP
 
@@ -4060,7 +3934,6 @@ void MyService::processRequest() {
 
 For kernel-level debugging beyond what Perfetto exposes, you can access
 ftrace directly:
-
 ```bash
 # Mount tracefs if needed
 adb shell mount -t tracefs tracefs /sys/kernel/tracing
@@ -4088,7 +3961,6 @@ adb shell cat /sys/kernel/tracing/trace > ftrace_output.txt
 ### 58.15.4 Remote Debugging with lldb
 
 For interactive native debugging:
-
 ```bash
 # Start lldb-server on device
 adb push lldb-server /data/local/tmp/
@@ -4109,7 +3981,6 @@ python3 development/scripts/lldbclient.py -p <pid>
 
 `strace` can be useful for system call tracing, but note that Android's
 seccomp filters may interfere:
-
 ```bash
 # Trace system calls for a process
 adb shell strace -f -p <pid> -o /data/local/tmp/strace.txt
@@ -4147,7 +4018,6 @@ For legacy GDB workflows, `tools/security/gdb/` retains three Python helpers:
 ### 58.15.7 Debugging SELinux Denials
 
 SELinux audit messages appear in logcat and can block debugging tools:
-
 ```bash
 # Find SELinux denials
 adb logcat -d | grep "avc:  denied"
@@ -4187,7 +4057,6 @@ Android provides numerous system properties that control debugging behavior:
 ## 58.17 Quick Reference Card
 
 ### Starting Data Collection
-
 ```bash
 # Logcat (continuous)
 adb logcat -v threadtime
@@ -4215,7 +4084,6 @@ adb shell ls /data/tombstones/
 ```
 
 ### Analyzing Results
-
 ```bash
 # Perfetto trace -> Perfetto UI
 # Open ui.perfetto.dev, load trace file
@@ -4237,7 +4105,6 @@ trace_processor_shell trace.perfetto-trace
 ```
 
 ### Emergency Commands
-
 ```bash
 # Process is hung - get Java traces
 adb shell kill -3 <pid>
@@ -4300,7 +4167,6 @@ solves this by allowing apps to request profiling programmatically, with
 results redacted to contain only the requesting app's own data.
 
 ### 58.18.2  Integration Architecture
-
 ```mermaid
 graph TB
     subgraph "App Process"
@@ -4373,7 +4239,6 @@ When `ProfilingService` receives a `requestProfiling()` call, the flow is:
 
 4. **Session monitoring** -- A `TracingSession` object tracks the state
    machine:
-
    ```
    REQUESTED -> APPROVED -> PROFILING_STARTED -> PROFILING_FINISHED ->
    REDACTED -> COPIED_FILE -> NOTIFIED_REQUESTER -> CLEANED_UP
@@ -4400,7 +4265,6 @@ The `Configs` class translates high-level parameters to Perfetto protobufs.
 Each profiling type has DeviceConfig-controlled bounds:
 
 **System Trace** (wraps ftrace + process stats):
-
 ```java
 // Source: packages/modules/Profiling/service/java/.../Configs.java
 // Generated TraceConfig includes:
@@ -4425,7 +4289,6 @@ procDs.setName("linux.process_stats");
 ```
 
 **Heap Profile** (wraps heapprofd):
-
 ```java
 DataSourceConfig.Builder heapDs = DataSourceConfig.newBuilder();
 heapDs.setName("android.heapprofd");
@@ -4436,7 +4299,6 @@ heapprofd.setBlockClient(false);
 ```
 
 **Stack Sampling** (wraps perf_events / simpleperf backend):
-
 ```java
 DataSourceConfig.Builder perfDs = DataSourceConfig.newBuilder();
 perfDs.setName("linux.perf");
@@ -4463,7 +4325,6 @@ PerfEventConfig.Builder perf = PerfEventConfig.newBuilder()
 ```
 
 **Java Heap Dump** (wraps ART hprof):
-
 ```java
 DataSourceConfig.Builder hprofDs = DataSourceConfig.newBuilder();
 hprofDs.setName("android.java_hprof");
@@ -4472,8 +4333,8 @@ hprof.addProcessCmdline(packageName);
 ```
 
 When `Flags.improveCallstackStateInvalidation()`
-(`packages/modules/Profiling/flags/flags.aconfig:116-125`, enabled in `cp4a`) is
-active, `Configs.java:1097-1112,1208-1239` computes `clearPeriodMs` from buffer
+(`packages/modules/Profiling/flags/flags.aconfig`, enabled in `cp4a`) is
+active, `Configs.java` computes `clearPeriodMs` from buffer
 size and write-speed settings. It applies `IncrementalStateConfig` only when the
 buffer fill policy is `RING_BUFFER`, preventing unnecessary incremental-state
 clears on `DISCARD` traces.
@@ -4483,7 +4344,6 @@ clears on `DISCARD` traces.
 Beyond on-demand requests, the Profiling module supports **triggers** --
 system events that automatically produce profiling data without any app
 action at the time of the event.
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -4533,15 +4393,14 @@ expands the set to twelve.  In QPR2, `ProfilingTrigger` drops the runtime
 
 (`TRIGGER_TYPE_NONE = 0` is the sentinel for "not trigger-initiated".)
 Without any flag guard, `ProfilingTrigger.isValidRequestTriggerType()`
-(`ProfilingTrigger.java:278-290`) accepts all eleven non-zero trigger types.
-`ProfilingService.addTrigger()` (`ProfilingService.java:3317`) enforces the
+(`ProfilingTrigger.java`) accepts all eleven non-zero trigger types.
+`ProfilingService.addTrigger()` (`ProfilingService.java`) enforces the
 same check.  The `ANOMALY` trigger is the bridge to the anomaly-detector
 subsystem added in Android 17, covered in Section 58.19.
 
 ### 58.18.6  Rate Limiting Details
 
 The `RateLimiter` prevents abuse through a multi-tier cost model:
-
 ```
 // Source: packages/modules/Profiling/service/java/.../RateLimiter.java
 
@@ -4558,7 +4417,6 @@ Rate limiter state is persisted to disk on each update by default
 (`DEFAULT_PERSIST_TO_DISK_FREQUENCY_MS = 0`, with an optional
 DeviceConfig-controlled throttling interval) and survives reboots.  For
 local testing, disable with:
-
 ```bash
 # Disable rate limiting
 adb shell device_config put profiling_testing rate_limiter.disabled true
@@ -4605,7 +4463,6 @@ unconditionally in QPR2, while the second remains flag-guarded:
 ### 58.18.8  Practical Usage Patterns
 
 **Pattern 1: One-shot system trace**
-
 ```java
 ProfilingManager pm = context.getSystemService(ProfilingManager.class);
 
@@ -4627,7 +4484,6 @@ pm.requestProfiling(
 ```
 
 **Pattern 2: Register for ANR and cold-start triggers**
-
 ```java
 ProfilingManager pm = context.getSystemService(ProfilingManager.class);
 
@@ -4648,7 +4504,6 @@ pm.addProfilingTriggers(triggers);
 ```
 
 **Pattern 3: Quick heap profile for memory investigation**
-
 ```java
 pm.requestProfiling(
     ProfilingManager.PROFILING_TYPE_HEAP_PROFILE,
@@ -4703,13 +4558,13 @@ Profiling module handles:
 | AnomalyDetectorService | `packages/modules/Profiling/anomaly-detector/service/java/.../AnomalyDetectorService.java` |
 
 For local diagnostics, `ProfilingService` registers a `dumpsys profiling_service`
-handler (`ProfilingService.java:4809-4826`, gated by `Flags.profiling26q4()`)
+handler (`ProfilingService.java`, gated by `Flags.profiling26q4()`)
 for state inspection.  `ProfilingShellCommand.java` adds action commands
 (`add-trigger`, `trigger`, `request-profiling`, `clear-queue`, `enable-logs`,
 and `enable-long-dumpsys`).  Enabled in `cp4a`
-(`packages/modules/Profiling/flags/flags.aconfig:110-114`), `profiling_26q4`
+(`packages/modules/Profiling/flags/flags.aconfig`), `profiling_26q4`
 also records trigger, delivery, background-trace, and request ring buffers
-(`ProfilingService.java:733-762,2007-2029,4785-4805`).
+(`ProfilingService.java`).
 
 ---
 
@@ -4747,10 +4602,9 @@ The public surface is `AnomalyDetectorManager`
 a `@SystemApi` system service registered under
 `Context.ANOMALY_DETECTOR_SERVICE` ("`anomaly_detector`").  In Android 17 QPR2,
 `SystemServer` starts `AnomalyDetectorService` unconditionally
-(`frameworks/base/services/java/com/android/server/SystemServer.java:3100-3105`),
+(`frameworks/base/services/java/com/android/server/SystemServer.java`),
 and all `@FlaggedApi` and runtime checks for `anomaly_detector_core_c` are
 removed.  It exposes a single primary call:
-
 ```java
 // AnomalyDetectorManager (SystemApi, PRIVILEGED_APPS, requires
 // CONFIGURE_ANOMALY_DETECTOR, @RequiresApi(37))
@@ -4785,7 +4639,6 @@ the service as `RuleParcel` objects via `IAnomalyDetectorService.setRules()`.
 Internally the detector is a small pipeline of three pluggable roles, each
 with its own registry.  New signal sources, detectors, and reactions can be
 added, and the core stays unchanged:
-
 ```mermaid
 graph LR
     subgraph "Privileged Controller App"
@@ -4859,7 +4712,6 @@ The service ships a shell command handler
 (`packages/modules/Profiling/anomaly-detector/service/java/com/android/os/profiling/anomaly/AnomalyDetectorShellCommandHandler.java`) and a
 dumpsys hook to inspect the currently active rules.  This is the fastest
 way to confirm that a controller's rules took effect:
-
 ```bash
 # Show the active anomaly-detection rules
 adb shell dumpsys anomaly_detector
@@ -4879,7 +4731,7 @@ adb shell dumpsys anomaly_detector
 
 Android 17 QPR2 adds a configurable AST-based rule engine behind the beta
 aconfig flag `android.os.profiling.anomaly.beta.flags.anomaly_detector_rule_engine`
-(`packages/modules/Profiling/anomaly-detector/flags/beta_flags.aconfig:20-26`).
+(`packages/modules/Profiling/anomaly-detector/flags/beta_flags.aconfig`).
 Unlike `CONDITION_TYPE_BINDER_SPAM`, `Rule.CONDITION_TYPE_FLEXIBLE_RULE`
 carries a UTF-8 JSON `config` byte array and a 64-bit `ruleId` across
 `RuleParcel.aidl`.  `FlexibleRuleParser` (`.../detector/FlexibleRuleParser.java`)
@@ -4895,7 +4747,7 @@ evaluates those graphs against push/pull signals such as `StatsdAtomCollector`
 prints flexible rule configurations and rule IDs.
 
 QPR2 also adds two active treatment types on `Rule`: `ACTION_TYPE_CRASH` and
-`ACTION_TYPE_KILL` (`Rule.java:75-87`).  `CrashAnomalyHandler` and
+`ACTION_TYPE_KILL` (`Rule.java`).  `CrashAnomalyHandler` and
 `KillAnomalyHandler` register under `anomaly_detector_rule_engine`, but
 execution requires a second platform flag,
 `android.app.Flags.anomalyTreatmentsPlatform()`.  When both flags are true,
@@ -4903,14 +4755,13 @@ they call `ActivityManagerLocal.crashApplication()` or `killApplication()` with
 `ApplicationExitInfo.REASON_ANOMALY` for application UIDs.
 
 Underneath `StatsdAtomCollector`,
-`packages/modules/Profiling/anomaly-detector/service/jni/Android.bp:22-48` builds
+`packages/modules/Profiling/anomaly-detector/service/jni/Android.bp` builds
 the Rust `rust_ffi_shared` library `libanomaly_detector_service_jni`. It links
 `libstatspull` and implements `StatsdWrapper` subscription registration, flush,
 and removal in `statsd_ffi.rs` and
 `com_android_os_profiling_anomaly_internal_StatsdWrapper.rs`.
 
 #### Flexible rule AST evaluation and treatment pipeline
-
 ```mermaid
 flowchart LR
     RULE["RuleParcel<br/>(ruleId + JSON config)"] --> PARSER["FlexibleRuleParser"]
@@ -4943,7 +4794,6 @@ program at those addresses via a uprobe.  The BPF program writes a record to
 a ring buffer each time the function is hit.  The daemon drains the ring buffer
 and forwards each record either to **statsd** as an atom, or to a registered
 listener.
-
 ```mermaid
 graph TB
     subgraph "Configuration"
@@ -5007,7 +4857,7 @@ BPF/Rust runtime:
   for privileged apps.  `SEND_DYNAMIC_INSTRUMENTATION_EVENTS` guards delivery,
   while `DYNAMIC_INSTRUMENTATION` guards registration.
   `UprobeStatsBridgeServiceImpl` batches events at SDK 37+ and starts
-  unconditionally in `SystemServer.java:3122-3123`.
+  unconditionally in `SystemServer.java`.
 
 - **Rust `libbpf-rs` loader.** In QPR2, `bpf/loader/uprobestatsbpfload.rs`
   replaces the legacy C++ loader when `RELEASE_UPROBESTATS_LIBBPF` is `true`
@@ -5017,7 +4867,7 @@ BPF/Rust runtime:
   `execve()`s `/system/bin/bpfloader`.
 
 - **JIT attach-cookie filtering.** `should_filter_probe()`
-  (`bpf/headers/include/uprobestats_java_helpers.h:300-323`) checks
+  (`bpf/headers/include/uprobestats_java_helpers.h`) checks
   `bpf_get_attach_cookie(ctx)` and strips ARM64 TBI/MTE pointer tag bits using
   `UPROBE_COOKIE_ID_MASK` (`0x00FFFFFFFFFFFFFFULL`).  On JIT probes, it matches
   the cookie against the runtime `ArtMethod*` on the stack to eliminate
@@ -5025,24 +4875,24 @@ BPF/Rust runtime:
 
 - **`GenericInstrumentationV2` and `AidlMethodMapping`.** Gated behind
   `com.android.uprobestats.flags.generic_instrumentation`
-  (`flags/uprobestats-flags.aconfig:12-17`), `bpf/progs/GenericInstrumentationV2.c`
+  (`flags/uprobestats-flags.aconfig`), `bpf/progs/GenericInstrumentationV2.c`
   extracts primitive, `String`, and array arguments directly from registers or
-  ART stack frames.  `ProbeConfig.aidl_method_mapping` (`config.proto:51`) and
-  `AidlMethodMapping` (`config.proto:159-164`) correlate AIDL transactions to
+  ART stack frames.  `ProbeConfig.aidl_method_mapping` (`config.proto`) and
+  `AidlMethodMapping` (`config.proto`) correlate AIDL transactions to
   extract `calling_uid`.
 
 - **Unconditional `NfcTransceive`.** QPR2 removes the `nfc_transceive` flag.
   `NfcTransceive.c` and `com.android.nfc.NfcService$TagService.transceive` are
-  now allowlisted on user builds (`daemon/core/config_resolver/guardrail.rs:14,36`).
+  now allowlisted on user builds (`daemon/core/config_resolver/guardrail.rs`).
 
 - **Hardened error reporting.** The attach and load path returns granular
   `UprobeStatsError` codes, drains ring buffers before attachment, and
   persists ring-buffer handles to prevent duplicate events.
 
-- **Native daemon Binder interface.** On SDK 37+, `uprobestats.rs:17,22,66-85`
-  registers `BnUprobeStatsService` (`IUprobeStatsService.aidl:21-28`, defining
+- **Native daemon Binder interface.** On SDK 37+, `uprobestats.rs`
+  registers `BnUprobeStatsService` (`IUprobeStatsService.aidl`, defining
   `startTasks(in byte[] config)`) as the lazy `uprobestats_service`.
-  `uprobestats_service_client.cpp:30-80` looks up `uprobestats_service` via
+  `uprobestats_service_client.cpp` looks up `uprobestats_service` via
   `AServiceManager_waitForService()` and calls `startTasks()`, replacing the
   pre-37 `/data/misc/uprobestats-configs/config` file write and `ctl.start`
   fallback.
@@ -5129,22 +4979,22 @@ Android 17 QPR2 updates Traceur's Perfetto config builder and capture options:
 - **Direct `TraceConfig` protos.** Behind `com.android.traceur.flags.use_trace_config_protos`
   (`packages/apps/Traceur/flags.aconfig`), `PerfettoUtils.java` constructs
   `TraceConfig` protobuf objects directly rather than building textproto
-  strings (`PerfettoUtils.java:168,202-235`).
+  strings (`PerfettoUtils.java`).
 
-- **Centralized memory budget.** `packages/apps/Traceur/Android.bp:26` includes
+- **Centralized memory budget.** `packages/apps/Traceur/Android.bp` includes
   `:Traceur-budget-manifest` so Traceur participates in the platform's
   `MemoryBudgetManager` limits (`frameworks/native/include/android/memory_budget_manager.h`).
 
-- **Default metadata and `buddyinfo`.** `PerfettoUtils.java:280-293` appends the
+- **Default metadata and `buddyinfo`.** `PerfettoUtils.java` appends the
   `android.aflags` data source to every trace.  `sys_stats` enables
-  `buddyinfo_period_ms: 1000` (`PerfettoUtils.java:1067,1347`), and Winscope
+  `buddyinfo_period_ms: 1000` (`PerfettoUtils.java`), and Winscope
   input tracing adds a higher-detail `TRACE_LEVEL_COMPLETE` evdev mode when
-  explicitly requested (`PerfettoUtils.java:1446-1452`).
+  explicitly requested (`PerfettoUtils.java`).
 
 - **Opt-in display video recording.** A "Record display video" preference
-  (`res/xml/main.xml:52-54`, gated by `debug.video_tracing_allowed` in
-  `TraceService.java:47-48`) records `android.display.video` into a dedicated
-  `display_video` buffer (`PerfettoUtils.java:101-103`).
+  (`res/xml/main.xml`, gated by `debug.video_tracing_allowed` in
+  `TraceService.java`) records `android.display.video` into a dedicated
+  `display_video` buffer (`PerfettoUtils.java`).
 
 ---
 
@@ -5197,7 +5047,6 @@ record (with a caller-supplied challenge) to a verifier that parses it as a
 self-check may soft-fail the network step, but a graded device must verify.
 This is what lets a remote party trust that the report came from genuine,
 non-rooted hardware rather than a spoofing app.
-
 ```mermaid
 graph TB
     MAIN["MainActivity<br/>(preferences_main)"]
@@ -5265,8 +5114,8 @@ tracking, and offloads pull and state work off the main lock.
 ### 58.25.1 Unconditional `io_uring` Ingestion on API 37+
 
 QPR2 removes the runtime check for `use_iouring_socket_listener` (still
-declared in `packages/modules/StatsD/flags/statsd_flags.aconfig:33-37`).  In
-`packages/modules/StatsD/statsd/src/main.cpp:49-50,113-122`, `statsd` checks
+declared in `packages/modules/StatsD/flags/statsd_flags.aconfig`).  In
+`packages/modules/StatsD/statsd/src/main.cpp`, `statsd` checks
 `IOUringSocketHandler::IsIouringSupported()` unconditionally on API level 37+
 and instantiates `StatsSocketListenerIoUring` when supported, falling back to
 `StatsSocketListener` on older kernels.
@@ -5275,7 +5124,7 @@ and instantiates `StatsSocketListenerIoUring` when supported, falling back to
 
 `JourneyMetricProducer` (`statsd/src/metrics/JourneyMetricProducer.h`) tracks
 multi-step Critical User Journeys across pushed atoms (`JourneyMetric` in
-`statsd/src/statsd_config.proto:595-633`).  A `JourneyStartEvent` defines a
+`statsd/src/statsd_config.proto`).  A `JourneyStartEvent` defines a
 `join_key` and optional `uid_fields`.  `JourneyLinkedEvent` entries map `end`
 and `intermediary` events back to that start session.  They also support
 `and_required_groups` (up to 64 groups) and `excluded_events`.
@@ -5285,7 +5134,6 @@ Guardrails bound memory and lifetime per metric.  `time_out_ms` defaults to 10 m
 `max_events_per_journey` defaults to `100` (clamped between `2` and `1000`).
 
 #### JourneyMetric event correlation and terminal states
-
 ```mermaid
 flowchart TB
     START["JourneyStartEvent<br/>(join_key + uid_fields)"] --> ACTIVE["Active Journey<br/>(max 800 active, 100 events)"]
@@ -5302,55 +5150,55 @@ flowchart TB
   (`statsd/src/async/AsyncTaskQueue.h`) uses a single-reader FIFO queue to run
   pulled-metric alarms and `onStateChanged` tasks asynchronously when
   `com.android.os.statsd.flags.async_pulls` is enabled.  Under that flag,
-  `OnConfigUpdated()` (`StatsLogProcessor.cpp:649-664`) delegates to
-  `OnConfigUpdatedAsync()` (lines 666-677), which holds `mMetricsMutex` while
-  calling `pushSynchronous()`.  Report dumps (`StatsLogProcessor.cpp:855-860`)
-  call `waitForAsyncQueueAndDumpReport()` (lines 872-896), which does not hold
+  `OnConfigUpdated()` (`StatsLogProcessor.cpp`) delegates to
+  `OnConfigUpdatedAsync()`, which holds `mMetricsMutex` while
+  calling `pushSynchronous()`.  Report dumps (`StatsLogProcessor.cpp`)
+  call `waitForAsyncQueueAndDumpReport()`, which does not hold
   `mMetricsMutex` across `pushSynchronous()`.  Inside that queued task,
-  `onDumpReport(..., ProtoOutputStream*)` (lines 786-792) acquires
+  `onDumpReport(..., ProtoOutputStream*)` acquires
   `mMetricsMutex`.
 
 - **Suspend and wakeup awareness.** `SuspendCallback`
   (`statsd/src/suspend/SuspendCallback.h`) registers with `"suspend_control"`
-  (`StatsService.cpp:1235-1248`) and records wakeups in
+  (`StatsService.cpp`) and records wakeups in
   `StatsdStats::noteSystemWakeup()`, exposing wakeup counts and sleep
   histograms in `dumpsys stats`.
 
 - **Backfilled atom timestamps.** `AStatsEvent_setTimestampNanos()`
-  (`lib/libstatssocket/include/stats_event.h:122`, `__INTRODUCED_IN(38)`) and
+  (`lib/libstatssocket/include/stats_event.h`, `__INTRODUCED_IN(38)`) and
   `StatsEvent.Builder.setTimestampNanos()`
-  (`framework/java/android/util/StatsEvent.java:363-371`, gated by
+  (`framework/java/android/util/StatsEvent.java`, gated by
   `stats_event_overwrite_timestamp`) let ambient or MCU callers supply
   `CLOCK_BOOTTIME` nanosecond timestamps while ignoring future timestamps.
 
 ### 58.25.4 Overflow Triggers, System Pullers, and Vendor Pulled Atoms
 
 - **Queue-overflow Perfetto triggers.** In
-  `packages/modules/StatsD/statsd/src/logd/LogEventQueue.cpp:45-46,73-78`, when
-  `trigger_perfetto` (`statsd_flags.aconfig:40-44`, enabled in `cp3a`) is active
+  `packages/modules/StatsD/statsd/src/logd/LogEventQueue.cpp`, when
+  `trigger_perfetto` (`statsd_flags.aconfig`, enabled in `cp3a`) is active
   and queued events exceed `40000`, `sQueueOverflowTrigger` fires
-  `android.os.statsd.queue-overflow`. `TriggerPerfetto.cpp:53` forks and runs
+  `android.os.statsd.queue-overflow`. `TriggerPerfetto.cpp` forks and runs
   `/system/bin/trigger_perfetto` with rate-limited cooldowns. Companion flags in
-  `statsd_flags.aconfig:46-61` include `add_build_id_before_reboot` (enabled in
-  `cp3a`) and `use_wait_for` (`BaseQueue.h:73`).
+  `statsd_flags.aconfig` include `add_build_id_before_reboot` (enabled in
+  `cp3a`) and `use_wait_for` (`BaseQueue.h`).
 
-- **System-server atom pullers.** `frameworks/base/services/core/java/com/android/server/stats/stats_flags.aconfig:20-31`
-  gates two pullers in `StatsPullAtomService.java:495-499`:
+- **System-server atom pullers.** `frameworks/base/services/core/java/com/android/server/stats/stats_flags.aconfig`
+  gates two pullers in `StatsPullAtomService.java`:
   `add_webview_pin_quota_puller` (`cp3a`, lines `1103-1105,5538-5546`)
   registers `FrameworkStatsLog.WEBVIEW_PIN_QUOTA`, and
   `add_keystore_per_uid_puller` (`cp4a`, lines `4969-4982`) registers four
   `KEYSTORE2_*` per-UID and latency pullers.
 
 - **`IStats` HAL vendor pulled-atom callbacks.**
-  `frameworks/hardware/interfaces/stats/aidl/android/frameworks/stats/IStats.aidl:18,45-56`
+  `frameworks/hardware/interfaces/stats/aidl/android/frameworks/stats/IStats.aidl`
   adds `oneway void setPullAtomCallback()` (requiring
   `REGISTER_STATS_PULL_ATOM`) and `clearPullAtomCallback()`. Vendor pullers
   implement `@VintfStability` `IVendorPullAtomCallback`
-  (`IVendorPullAtomCallback.aidl:26-31`, `onPullAtom(int atomTag, IVendorPullAtomResultReceiver resultReceiver)`)
+  (`IVendorPullAtomCallback.aidl`, `onPullAtom(int atomTag, IVendorPullAtomResultReceiver resultReceiver)`)
   and return results asynchronously via `IVendorPullAtomResultReceiver.pullFinished()`
-  (`IVendorPullAtomResultReceiver.aidl:26-31`). `StatsAidl.cpp:195-289` gates
+  (`IVendorPullAtomResultReceiver.aidl`). `StatsAidl.cpp` gates
   both endpoints behind `vendor_pulled_atoms_enabled`
-  (`stats_hal_flags.aconfig:4-9`, enabled in `trunk_staging`) and delegates
+  (`stats_hal_flags.aconfig`, enabled in `trunk_staging`) and delegates
   pulls through `AStatsManager_setPullAtomCallback()`.
 
 ### 58.25.5 Client Libraries in `system/core/libstats/`
@@ -5361,31 +5209,31 @@ While `libstatssocket` and `libstatspull` ship inside the StatsD APEX
 bootstrap processes, and simple counters:
 
 - **Lazy APEX loaders (`libstatssocket_lazy`, `libstatspull_lazy`)**:
-  `system/core/libstats/socket_lazy/libstatssocket_lazy.cpp:31-91` and
-  `pull_lazy/libstatspull_lazy.cpp:28-89` bind symbols from `libstatssocket.so`
+  `system/core/libstats/socket_lazy/libstatssocket_lazy.cpp` and
+  `pull_lazy/libstatspull_lazy.cpp` bind symbols from `libstatssocket.so`
   and `libstatspull.so` via `dlopen()` and `dlsym()` on demand. Early daemons
   such as `bootanimation`, `surfaceflinger`, and `lmkd` start before the StatsD
   APEX mounts, and callers check `android::statssocket::lazy::IsAvailable()`
-  (`statssocket_lazy.h:23`) before logging.
+  (`statssocket_lazy.h`) before logging.
 
 - **Early-boot atom proxy (`StatsBootstrap` / `libstatsbootstrap`)**: Generated
-  by `stats-log-api-gen` (`frameworks/proto_logging/stats/stats_log_api_gen/native_writer.cpp:495`)
+  by `stats-log-api-gen` (`frameworks/proto_logging/stats/stats_log_api_gen/native_writer.cpp`)
   for bootstrap-namespace native processes,
   `StatsBootstrapAtomClient::reportBootstrapAtom()`
-  (`system/core/libstats/bootstrap/StatsBootstrapAtomClient.cpp:26-33`) queries
+  (`system/core/libstats/bootstrap/StatsBootstrapAtomClient.cpp`) queries
   the `"statsbootstrap"` binder service (`IStatsBootstrapAtomService`,
-  `frameworks/base/core/java/android/os/IStatsBootstrapAtomService.aidl:27`)
-  without blocking (`BootstrapClientInternal.cpp:30-53`). Once `system_server`
+  `frameworks/base/core/java/android/os/IStatsBootstrapAtomService.aidl`)
+  without blocking (`BootstrapClientInternal.cpp`). Once `system_server`
   starts, `StatsBootstrapAtomService`
-  (`frameworks/base/services/core/java/com/android/server/stats/bootstrap/StatsBootstrapAtomService.java:34-114`)
+  (`frameworks/base/services/core/java/com/android/server/stats/bootstrap/StatsBootstrapAtomService.java`)
   validates atom IDs and calling UIDs before forwarding to `StatsLog`. This lets
   early native processes report atoms before `statsd` is directly reachable.
 
-- **`expresslog`**: `system/core/libstats/expresslog/Counter.cpp:26-34` and
-  `Histogram.cpp:29-78` expose `Counter` and `Histogram`, hashing metric names
+- **`expresslog`**: `system/core/libstats/expresslog/Counter.cpp` and
+  `Histogram.cpp` expose `Counter` and `Histogram`, hashing metric names
   with `farmhash::Fingerprint64()` into `EXPRESS_EVENT_REPORTED` and
-  `EXPRESS_HISTOGRAM_SAMPLE_REPORTED` atoms. Both headers (`Counter.h:26-32`,
-  `Histogram.h:68-84`) mark the API `[[deprecated]]` in favor of
+  `EXPRESS_HISTOGRAM_SAMPLE_REPORTED` atoms. Both headers (`Counter.h`,
+  `Histogram.h`) mark the API `[[deprecated]]` in favor of
   `stats-log-api-gen`.
 
 ---
@@ -5403,7 +5251,6 @@ quickly.  The app displays a list of items with images and text.  The
 stutter is reproducible on a Pixel device.
 
 ### 58.26.2 Step 1: Confirm the Problem with gfxinfo
-
 ```bash
 # Reset frame stats
 adb shell dumpsys gfxinfo com.example.myapp reset
@@ -5415,7 +5262,6 @@ adb shell dumpsys gfxinfo com.example.myapp
 ```
 
 **Expected output (excerpt):**
-
 ```
 Total frames rendered: 523
 Janky frames: 87 (16.63%)
@@ -5432,7 +5278,6 @@ The 16.63% jank rate confirms the problem.  For smooth 60fps scrolling,
 frame rendering must complete within 16.67ms.
 
 ### 58.26.3 Step 2: Capture a Perfetto System Trace
-
 ```bash
 # Create trace config
 cat > /tmp/scroll_trace.pbtxt << 'EOF'
@@ -5489,7 +5334,6 @@ adb pull /data/misc/perfetto-traces/scroll_trace.perfetto-trace .
 Open the trace in `ui.perfetto.dev` or Perfetto embedded in Android Studio.
 
 **What to look for:**
-
 ```mermaid
 flowchart TD
     A["Open trace in Perfetto UI"] --> B["Find the app's main thread"]
@@ -5518,7 +5362,6 @@ flowchart TD
 
 The Perfetto trace shows that `onBindViewHolder` is taking 25ms on some
 frames.  Let us use simpleperf to understand why:
-
 ```bash
 # Record with call graph while scrolling
 adb shell simpleperf record \
@@ -5533,7 +5376,6 @@ simpleperf report -i perf.data -g --sort comm,dso,symbol
 ```
 
 **Sample output:**
-
 ```
 Overhead  Command     Shared Object       Symbol
 35.2%     RenderThread libhwui.so         SkImage::makeTextureImage()
@@ -5550,7 +5392,6 @@ happening synchronously on the main thread during view binding.
 
 The GC activity in the trace suggests memory pressure.  Let us profile
 allocations:
-
 ```bash
 # Use heapprofd to track allocations during scrolling
 cat > /tmp/heap_config.pbtxt << 'EOF'
@@ -5578,7 +5419,6 @@ adb pull /data/misc/perfetto-traces/heap.perfetto-trace .
 ```
 
 Analyze with trace_processor:
-
 ```sql
 SELECT
     SUM(hpa.size) as total_bytes,
@@ -5597,7 +5437,6 @@ LIMIT 10;
 scroll event.
 
 ### 58.26.7 Step 6: Verify with dumpsys meminfo
-
 ```bash
 # Before scrolling
 adb shell dumpsys meminfo com.example.myapp > meminfo_before.txt
@@ -5612,7 +5451,6 @@ diff meminfo_before.txt meminfo_after.txt
 ```
 
 **Key metrics to compare:**
-
 ```
                    Before    After     Delta
 Java Heap:          12,345    18,567    +6,222 KB
@@ -5637,7 +5475,6 @@ The debugging workflow reveals:
    - The GC pauses compound the rendering latency.
 
 #### Fix strategy
-
 ```mermaid
 flowchart LR
     A["Current: Sync decode on main thread"]
@@ -5655,7 +5492,6 @@ flowchart LR
 ### 58.26.9 Step 8: Verify the Fix
 
 After implementing the fix, re-run the same measurements:
-
 ```bash
 # Re-collect gfxinfo
 adb shell dumpsys gfxinfo com.example.myapp reset
@@ -5667,7 +5503,6 @@ adb shell dumpsys gfxinfo com.example.myapp
 # Janky frames: 3 (0.59%)
 # 90th percentile: 10ms
 ```
-
 ```bash
 # Re-run Perfetto trace to confirm
 adb shell perfetto -c /data/local/tmp/scroll_trace.pbtxt \
@@ -5683,7 +5518,6 @@ The Perfetto trace should show:
 ### 58.26.10 Debugging Checklist
 
 Use this checklist when debugging performance issues:
-
 ```
 [ ] Identify symptom (jank, ANR, slow startup, memory growth)
 [ ] Quantify with dumpsys gfxinfo / Perfetto metrics
@@ -5774,4 +5608,3 @@ The tools are designed to work together:
   production-grade capture.
 
 It is essential for any Android platform engineer to master this toolkit.
-

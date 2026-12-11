@@ -147,7 +147,6 @@ launcher, gallery, camera, and settings.
 
 The full Android stack on a consumer device can be understood as three concentric
 layers:
-
 ```mermaid
 graph TB
     subgraph Consumer["Consumer Device (e.g., Samsung Galaxy S26)"]
@@ -224,7 +223,6 @@ covers what lives where, what communicates with what, and through which
 mechanisms.
 
 ### 1.3.1 The Complete Architecture
-
 ```mermaid
 graph TB
     subgraph Applications["Layer 7: Applications"]
@@ -327,7 +325,6 @@ subsystems and drivers:
 
 Google introduced the **GKI** architecture in Android 12 to solve kernel
 fragmentation. The idea:
-
 ```mermaid
 graph LR
     subgraph Before["Before GKI"]
@@ -378,7 +375,6 @@ framework.
 #### HAL Architecture Evolution
 
 Android's HAL architecture has evolved significantly:
-
 ```mermaid
 timeline
     title HAL Architecture Evolution
@@ -425,7 +421,6 @@ must be written in AIDL; HIDL is frozen and will not accept new interfaces.
 #### HAL Interface Directory
 
 The canonical HAL interface definitions live in `hardware/interfaces/`:
-
 ```
 hardware/interfaces/
     audio/              -- Audio HAL (capture, playback, effects)
@@ -478,7 +473,6 @@ interface, along with default implementations and VTS (Vendor Test Suite) tests.
 Project Treble established a hard boundary between the **system partition**
 (framework, updated by Google/OEM) and the **vendor partition** (HALs/drivers,
 updated by SoC vendor):
-
 ```mermaid
 graph LR
     subgraph System_Partition["System Partition (/system)"]
@@ -519,7 +513,6 @@ libraries. These are the workhorses of the system -- they handle display
 composition, audio mixing, input dispatch, media playback, and more.
 
 #### Core Native Services
-
 ```mermaid
 graph TB
     subgraph NativeServices["Native Services (C/C++)"]
@@ -631,7 +624,6 @@ The Android Runtime (`art/`) executes application bytecode. ART replaced Dalvik
 as the default runtime in Android 5.0 (Lollipop).
 
 #### ART Compilation Pipeline
-
 ```mermaid
 graph LR
     Source["Java/Kotlin<br/>Source Code"] --> Compiler["javac / kotlinc"]
@@ -688,7 +680,6 @@ The ART source tree in `art/` contains:
 - `art/imgdiag/` -- Diagnostics for boot image
 
 #### Zygote: The Process Factory
-
 ```mermaid
 sequenceDiagram
     participant Init as init
@@ -749,7 +740,6 @@ collectively manage every aspect of the user experience.
 The services in `system_server` are organized in the source tree under
 `frameworks/base/services/core/java/com/android/server/`. This directory
 contains over 100 subdirectories:
-
 ```mermaid
 graph TB
     subgraph SS["system_server Process"]
@@ -864,7 +854,6 @@ service lives under this tree, either: TelecomService, for example, ships from
 When `system_server` starts (forked from Zygote), it initializes services in a
 specific order defined in `SystemServer.java`
 (`frameworks/base/services/java/com/android/server/SystemServer.java`):
-
 ```mermaid
 sequenceDiagram
     participant Z as Zygote
@@ -1017,7 +1006,6 @@ repositories, each mapping to a subdirectory in the source tree.
 Below is a comprehensive listing of the top-level directories in the AOSP source
 tree. For each directory, it gives the purpose, the approximate size
 contribution, and the significance to different types of developers.
-
 ```mermaid
 graph TB
     subgraph AOSP["AOSP Source Tree"]
@@ -1079,7 +1067,6 @@ graph TB
 
 The Android Runtime is the virtual machine that executes all Java/Kotlin
 application code and framework code.
-
 ```
 art/
     runtime/          -- Core runtime: GC, class linker, JNI, threads, monitors
@@ -1117,7 +1104,6 @@ JNI issues.
 #### `bionic/` -- Android's C Library
 
 Bionic is the C library, math library, and dynamic linker for Android.
-
 ```
 bionic/
     libc/             -- C library implementation
@@ -1158,7 +1144,6 @@ understanding namespace isolation and the Treble vendor boundary.
 #### `libcore/` -- Java Core Libraries
 
 The Java standard library implementation for Android.
-
 ```
 libcore/
     dalvik/           -- Dalvik-specific classes (system, bytecode)
@@ -1183,7 +1168,6 @@ behavior on Android, or working on the ART Mainline module.
 #### `libnativehelper/` -- JNI Helper Library
 
 Utility library that simplifies JNI (Java Native Interface) coding:
-
 ```
 libnativehelper/
     header_only_include/  -- Header-only JNI helpers
@@ -1197,7 +1181,6 @@ Provides `JNIHelp.h` with functions like `jniRegisterNativeMethods()`,
 JNI code throughout the platform.
 
 #### `dalvik/` -- Legacy Dalvik VM (Mostly Historical)
-
 ```
 dalvik/
     dexgen/           -- DEX file generation utilities
@@ -1218,7 +1201,6 @@ in the build system), and opcode definitions used by other tools.
 This is the largest and most important directory in AOSP. It contains the entire
 Android application framework, native services, system libraries, and system
 components.
-
 ```
 frameworks/
     base/                 -- The core framework (Java/Kotlin APIs, system services, JNI, resources)
@@ -1356,7 +1338,6 @@ OEM engineers customize SystemUI, settings, and services here. SoC vendors
 integrate HALs through interfaces defined here.
 
 #### `packages/` -- Applications, Modules, Providers, and Services
-
 ```
 packages/
     apps/                 -- System applications (55+)
@@ -1437,7 +1418,6 @@ developers.
 AOSP uses a hybrid build system: **Soong** (Blueprint-based, written in Go) is
 the primary build system, with legacy **Make** support for components not yet
 converted.
-
 ```
 build/
     soong/            -- Soong build system (Go source)
@@ -1472,7 +1452,6 @@ is the first thing you interact with and the last thing you debug when builds
 break.
 
 #### `toolchain/` -- Compiler Toolchain Configuration
-
 ```
 toolchain/
     pgo-profiles/     -- AFDO/PGO sampling profiles for platform binaries
@@ -1496,7 +1475,6 @@ time in.
 The largest directory in the AOSP tree by raw size. Contains prebuilt
 compiler toolchains, SDKs, and other tools that are not built from source
 during a normal AOSP build.
-
 ```
 prebuilts/
     clang/             -- Clang/LLVM compiler (multiple versions)
@@ -1526,7 +1504,6 @@ debugging compiler issues, developers setting up the build environment.
 #### `system/` -- Core System Components
 
 Low-level system components that sit between the kernel and the framework.
-
 ```
 system/
     core/                 -- Core system utilities
@@ -1612,7 +1589,6 @@ Also network engineers (netd), memory engineers (lmkd, mmd, guardian), and
 anyone who debugs system daemons.
 
 #### `hardware/` -- Hardware Abstraction
-
 ```
 hardware/
     interfaces/       -- HAL interface definitions (AIDL and HIDL)
@@ -1656,7 +1632,6 @@ bring-up engineers, driver developers.
 #### `device/` -- Device Configurations
 
 Each supported device has a configuration directory here:
-
 ```
 device/
     generic/          -- Generic device configurations
@@ -1698,7 +1673,6 @@ When you run `lunch` to select a build target, you are selecting a product
 defined in one of these device directories.
 
 #### `kernel/` -- Kernel Configuration and Prebuilts
-
 ```
 kernel/
     configs/          -- GKI kernel configuration fragments
@@ -1711,7 +1685,6 @@ repository. This directory contains configuration fragments, prebuilt images
 for development, and test infrastructure.
 
 #### `bootable/` -- Boot and Recovery
-
 ```
 bootable/
     prebuilts/        -- Generic Bootloader (GBL) EFI prebuilts (added in 17 QPR2)
@@ -1726,7 +1699,6 @@ factory reset, and sideloading. Modern devices use `update_engine`
 for non-A/B devices and for factory reset.
 
 #### `trusty/` -- Trusted Execution Environment
-
 ```
 trusty/
     device/           -- TEE device configurations
@@ -1747,7 +1719,6 @@ TEE implementations -- but it is the reference TEE in AOSP.
 ### 1.4.6 Testing and Development
 
 #### `cts/` -- Compatibility Test Suite
-
 ```
 cts/
     tests/            -- CTS test cases (organized by API area)
@@ -1776,7 +1747,6 @@ CTS tests cover:
 - And thousands more test cases
 
 #### `test/` -- Test Infrastructure
-
 ```
 test/
     vts/              -- Vendor Test Suite (tests HAL implementations)
@@ -1792,7 +1762,6 @@ tests HAL implementations to ensure they conform to the HIDL/AIDL interface
 specifications.
 
 #### `platform_testing/` -- Platform-Level Testing
-
 ```
 platform_testing/
     tests/            -- Platform integration tests
@@ -1804,7 +1773,6 @@ Platform-level tests that go beyond CTS, testing internal platform behavior
 that is not part of the public API contract.
 
 #### `development/` -- Development Utilities
-
 ```
 development/
     apps/             -- Sample applications
@@ -1821,7 +1789,6 @@ here are different from the SDK samples -- they often demonstrate system-level
 features.
 
 #### `developers/` -- Developer Documentation and Samples
-
 ```
 developers/
     build/            -- Build configuration for samples
@@ -1831,7 +1798,6 @@ developers/
 Additional developer-facing samples and documentation support.
 
 #### `tools/` -- Development and Analysis Tools
-
 ```
 tools/
     metalava/         -- API signature extraction and checking tool
@@ -1865,7 +1831,6 @@ other test suites. It handles device management, test execution, result
 collection, and reporting.
 
 #### `sdk/` -- SDK Build Support
-
 ```
 sdk/
     apkbuilder/       -- APK packaging tool
@@ -1878,7 +1843,6 @@ Support files for building the Android SDK that is distributed to application
 developers via Android Studio.
 
 #### `pdk/` -- Platform Development Kit
-
 ```
 pdk/
     build/            -- PDK build support
@@ -1938,7 +1902,6 @@ behavior, updating an external dependency, or auditing licenses.
 ### 1.4.8 Output
 
 #### `out/` -- Build Output
-
 ```
 out/
     target/                       -- Device build artifacts
@@ -1964,7 +1927,6 @@ flashable images.
 ### 1.4.9 Source Tree Size Perspective
 
 To give a sense of scale:
-
 ```mermaid
 pie title AOSP Source Tree - Approximate Size Distribution
     "prebuilts/ (toolchains, SDKs)" : 45
@@ -1993,7 +1955,6 @@ which parts of the stack. This tells you where to file bugs and where to send
 patches. It also tells you whose constraints shape the architecture.
 
 ### 1.5.1 The Stakeholder Map
-
 ```mermaid
 graph TB
     subgraph Google["Google"]
@@ -2274,7 +2235,6 @@ documents every major release, from Android 1.0 to Android 17.
 | **17 / 17 QPR2** | 37 / 37.2 | **Android 17 (Cinnamon Bun / Cinnamon Bun 2)** | 2026 | New **Software Defined Vehicle (SDV)** platform (`system/software_defined_vehicle/`, `device/google/sdv/`, `hardware/sdv/`), consolidated in QPR2 with `libsdvgatewayclient` and High Availability Renderer (HAR). **NPU Manager** Mainline module (`packages/modules/NpuManager`) and **Lightweight Fault Isolation (LFI)** sandbox (`system/lfi`, `external/lfi`). Memory-management daemon **mmd**, **pmgd** Process Memory Guardian, and `fs_mgr` under `system/fs/`. `android17-6.18` (Linux **6.18**) GKI with eBPF telemetry and Wattson. QPR2 (`android-17.0.0_r2`, `CP4A.261205.010`) adds `bootable/prebuilts/` (GBL), `packages/modules/{Files,Graphics}`, `SystemUIAuxiliary`, `tools/libpts`, KeyMint V6 ML-KEM, and NNAPI HAL deprecation. |
 
 ### 1.6.2 Architectural Milestones
-
 ```mermaid
 timeline
     title Major Architectural Changes in Android History
@@ -2336,7 +2296,6 @@ contributing to the platform. This section outlines the typical developer
 journey and maps it to the chapters of this book.
 
 ### 1.7.1 The Journey
-
 ```mermaid
 graph TB
     subgraph Phase1["Phase 1: Setup"]
@@ -2390,7 +2349,6 @@ graph TB
 
 The first step is to download the AOSP source code and build it. This is
 covered in **Chapter 2: Setting Up the Development Environment**.
-
 ```
 # Install repo tool
 mkdir -p ~/bin
@@ -2424,7 +2382,6 @@ and a **variant** (eng, userdebug, or user):
 | `user` | Production build. What ships to consumers. | No adb root, limited logs | Full production |
 
 After building, you can launch the emulator:
-
 ```
 # Launch Cuttlefish (cloud/headless emulator)
 launch_cvd
@@ -2477,7 +2434,6 @@ With understanding comes the ability to modify:
 To give a concrete sense of what "understanding the architecture" means in
 practice, let us trace what happens when an application calls
 `startActivity(intent)`:
-
 ```mermaid
 sequenceDiagram
     participant App as Application (App Process)
@@ -2554,7 +2510,6 @@ orientation.
 **Binder** is Android's inter-process communication (IPC) mechanism. It is the
 single most important architectural element in Android -- virtually all
 communication between processes goes through Binder.
-
 ```mermaid
 graph LR
     subgraph Client_Process["Client Process"]
@@ -2606,7 +2561,6 @@ Binder is covered in depth in **Chapter 9**.
 The **Hardware Abstraction Layer** is a standardized interface between Android's
 framework and hardware-specific vendor implementations. It allows the same
 Android framework to run on different hardware platforms.
-
 ```mermaid
 graph TB
     FW["Framework Service<br/>(e.g., SensorService)"]
@@ -2641,7 +2595,6 @@ HAL development is covered in **Chapter 10**.
 **AIDL** is a language for defining interfaces that can be used for Binder IPC.
 The AIDL compiler generates client-side proxy and server-side stub code in
 Java, C++, NDK C++, or Rust.
-
 ```
 // Example: IActivityManager.aidl
 interface IActivityManager {
@@ -2678,7 +2631,6 @@ interface IActivityManager {
 **HIDL** was introduced with Project Treble (Android 8.0) as the HAL interface
 definition language. It has been superseded by Stable AIDL for new interfaces
 but remains in use for existing HALs.
-
 ```
 // Example: ICameraDevice.hal (HIDL)
 interface ICameraDevice {
@@ -2709,7 +2661,6 @@ interface ICameraDevice {
 **APEX** is the packaging format for Mainline modules. These are components of
 Android that can be updated independently of a full OS update. The Google Play
 Store delivers them.
-
 ```mermaid
 graph TB
     subgraph APEX_Package["APEX Package (.apex)"]
@@ -2758,7 +2709,6 @@ graph TB
 **Project Mainline** (introduced in Android 10) is the initiative to modularize
 Android so that core components can be updated independently via the Play Store.
 Each Mainline module is delivered as an APEX or an updated APK.
-
 ```mermaid
 graph TB
     subgraph Traditional["Traditional Update Model"]
@@ -2883,7 +2833,6 @@ It is the first process Zygote forks during boot.
 
 **SurfaceFlinger** is the system service that composes all visible surfaces
 (windows, layers) into the final image displayed on screen.
-
 ```mermaid
 graph LR
     App1["App 1<br/>Window"] --> BQ1["BufferQueue"]
@@ -3043,7 +2992,6 @@ essential tools you will use daily when working with AOSP.
 The `dumpsys` command deserves special attention because it is the single most
 useful diagnostic tool for AOSP development. It queries system services and
 prints their internal state:
-
 ```bash
 # List all services
 adb shell dumpsys -l
@@ -3081,13 +3029,11 @@ Throughout this book, we use the following conventions:
 ### 1.10.1 Source Paths
 
 All source paths are given relative to the AOSP root directory. When we write:
-
 ```
 frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 ```
 
 This means the file is at:
-
 ```
 <AOSP_ROOT>/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 ```
@@ -3099,7 +3045,6 @@ All paths in this book are relative to that root.
 
 Code listings include the language identifier and, where relevant, the source
 file path:
-
 ```java
 // frameworks/base/core/java/android/app/Activity.java
 public void startActivity(Intent intent) {
@@ -3108,7 +3053,6 @@ public void startActivity(Intent intent) {
 ```
 
 When code is abbreviated, ellipses (`...`) indicate omitted sections:
-
 ```java
 public class ActivityManagerService extends IActivityManager.Stub {
     // ... hundreds of fields ...
@@ -3124,7 +3068,6 @@ public class ActivityManagerService extends IActivityManager.Stub {
 
 Shell commands are prefixed with `$` for user commands and `#` for root
 commands:
-
 ```bash
 $ adb shell                      # Connect to device shell
 $ source build/envsetup.sh       # Set up build environment
@@ -3248,4 +3191,3 @@ This chapter established the foundational knowledge needed to work with AOSP:
 In the next chapter, we will set up a complete AOSP development environment.
 We will install dependencies, download the source, configure the build, and run
 our first build on an emulator.
-

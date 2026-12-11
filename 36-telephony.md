@@ -33,7 +33,6 @@ different process or address space:
 4. **HAL / modem layer** -- the vendor-supplied radio HAL implementation
    (`IRadioModem`, `IRadioSim`, `IRadioNetwork`, etc.) that actually talks to
    the baseband processor.
-
 ```mermaid
 graph TD
     A["App Process<br/>(TelephonyManager)"] -->|Binder IPC| B["com.android.phone<br/>(PhoneInterfaceManager)"]
@@ -64,7 +63,6 @@ AOSP tree.  The key source locations are:
 
 Source reference -- the top-level class that receives every Binder call from
 `TelephonyManager`:
-
 ```
 // packages/services/Telephony/src/com/android/phone/PhoneInterfaceManager.java
 public class PhoneInterfaceManager extends ITelephony.Stub {
@@ -74,7 +72,6 @@ public class PhoneInterfaceManager extends ITelephony.Stub {
 
 `TelephonyManager` is the SDK-visible face of the telephony stack.  It is
 annotated as a `@SystemService`:
-
 ```
 // frameworks/base/telephony/java/android/telephony/TelephonyManager.java
 @SystemService(Context.TELEPHONY_SERVICE)
@@ -90,7 +87,6 @@ Binder hop entirely: `getNetworkOperatorName()`, for example, just reads the
 `ServiceStateTracker` keeps up to date.)
 
 A simplified view of a `getServiceState()` call:
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -138,7 +134,6 @@ functions:
    the result.
 
 Example permission check pattern:
-
 ```java
 // packages/services/Telephony/src/com/android/phone/PhoneInterfaceManager.java
 public String getImeiForSlot(int slotIndex, String callingPackage,
@@ -168,14 +163,12 @@ public String getImeiForSlot(int slotIndex, String callingPackage,
 The internal `Phone` abstract class is the heart of the telephony framework.
 It extends `Handler` (so it can process asynchronous modem responses) and
 defines the common interface that the rest of the stack programs against.
-
 ```
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/Phone.java
 public abstract class Phone extends Handler implements PhoneInternalInterface {
 ```
 
 The class hierarchy:
-
 ```mermaid
 classDiagram
     class Phone {
@@ -212,7 +205,6 @@ classDiagram
 `GsmCdmaPhone` is the unified phone implementation for both GSM and CDMA
 networks (the two were merged in Android 7).  It is the class instantiated by
 `PhoneFactory` for each SIM slot:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/GsmCdmaPhone.java
 public class GsmCdmaPhone extends Phone {
@@ -225,7 +217,6 @@ public class GsmCdmaPhone extends Phone {
 
 `ImsPhone` is an overlay phone that handles IMS (Voice over LTE / Wi-Fi)
 calling.  It delegates to `ImsPhoneCallTracker` for call control:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsPhone.java
 package com.android.internal.telephony.imsphone;
@@ -243,7 +234,6 @@ which:
 4. Creates `EuiccController` (for eSIM management).
 5. Creates `GsmCdmaPhone[]` (one per SIM slot).
 6. Creates `PhoneSwitcher` (for multi-SIM data switching), last.
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/PhoneFactory.java
 public class PhoneFactory {
@@ -256,7 +246,6 @@ public class PhoneFactory {
 ```
 
 The complete boot sequence:
-
 ```mermaid
 sequenceDiagram
     participant Zygote
@@ -283,7 +272,6 @@ sequenceDiagram
 
 The `Phone` base class defines a rich set of event constants used in its
 `Handler` message loop.  These drive the asynchronous state machine:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/Phone.java
 protected static final int EVENT_RADIO_AVAILABLE             = 1;
@@ -325,7 +313,6 @@ IMS integration, security notifications, and 5G NR capabilities.
 
 The `Phone` base class holds references to dozens of sub-components that manage
 different aspects of telephony:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/Phone.java
 public CommandsInterface mCi;
@@ -344,7 +331,6 @@ protected UiccController mUiccController = null;
 ```
 
 The registrant pattern is used extensively for observer notifications:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/Phone.java
 protected final RegistrantList mPreciseCallStateRegistrants = new RegistrantList();
@@ -366,7 +352,6 @@ receive `Message` callbacks when events occur.
 The `GsmCdmaPhone` constructor demonstrates how all sub-components are created
 and wired together.  It uses `TelephonyComponentFactory` for dependency
 injection:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/GsmCdmaPhone.java
 public GsmCdmaPhone(Context context, CommandsInterface ci, PhoneNotifier notifier,
@@ -408,7 +393,6 @@ mocks, which is essential for the extensive telephony unit test suite.
 `ServiceStateTracker` (SST) is one of the most important sub-components.  It
 continuously monitors and reports the device's registration state on the
 cellular network:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/ServiceStateTracker.java
 ```
@@ -424,7 +408,6 @@ the stack queries.  The `ServiceState` contains:
 - Operator name and PLMN codes
 - Cell identity (cell ID, TAC, etc.)
 - NR state (connected, not restricted, restricted)
-
 ```mermaid
 graph TD
     Modem["Modem"] -->|"networkStateChanged()"| RIL["RIL"]
@@ -445,7 +428,6 @@ graph TD
 
 Starting with Android 12, parts of the telephony stack are modularized as a
 Mainline module:
-
 ```
 packages/modules/Telephony/
     apex/          -- Telephony APEX definition
@@ -465,7 +447,7 @@ optionally the telephony service.  In Android 17 QPR2, `com.android.telephonycor
 also packages `ons-lib.jar` (`packages/modules/Telephony/ons/`).  In addition,
 `framework-telecom` bumps `min_sdk_version` from `36` to `37` when
 `RELEASE_TELECOM_MAINLINE_MODULE` is enabled
-(`packages/modules/Telephony/telecom/framework/Android.bp:198-201`).
+(`packages/modules/Telephony/telecom/framework/Android.bp`).
 
 ### 36.1.11 Security Considerations
 
@@ -486,7 +468,6 @@ and enforces strict permission boundaries:
 
 New in recent Android versions, the telephony stack adds cellular security
 transparency features:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/Phone.java:270-274
 protected static final int EVENT_CELL_IDENTIFIER_DISCLOSURE  = 72;
@@ -496,7 +477,6 @@ protected static final int EVENT_NETWORK_SECURITY_EVENTS     = 76;
 
 These notify users when null ciphers are used or when IMSI catchers are
 detected.  The related classes:
-
 ```
 frameworks/opt/telephony/src/java/com/android/internal/telephony/security/CellularIdentifierDisclosureNotifier.java
 frameworks/opt/telephony/src/java/com/android/internal/telephony/security/NullCipherNotifier.java
@@ -508,32 +488,32 @@ startup and telemetry callbacks.  When the radio becomes available,
 `GsmCdmaPhone.handleRadioAvailable()` invokes `handleNullCipherEnabledChange()`,
 `handleIdentifierDisclosureNotificationPreferenceChange()`, and
 `handleNullCipherNotificationPreferenceChanged()`
-(`GsmCdmaPhone.java:2803-2813`).
+(`GsmCdmaPhone.java`).
 
 Under `com.android.internal.telephony.flags.key_enable_cellular_security_api`
 (enabled in `android17-qpr2-release`), `GsmCdmaPhone` forces modem reporting on.
 It sends `setCellularIdentifierTransparencyEnabled(true, ...)` and
 `setSecurityAlgorithmsUpdatedEnabled(true, ...)` even when user notifications
-are disabled (`GsmCdmaPhone.java:4557-4580`).  This keeps `SecurityAlgorithmUpdate`
+are disabled (`GsmCdmaPhone.java`).  This keeps `SecurityAlgorithmUpdate`
 (`SECURITY_LEVEL_SECURE`, `SECURITY_LEVEL_INSECURE`, `SECURITY_LEVEL_LEGACY`) and
 `CellularIdentifierDisclosure` timestamps flowing to `TelephonyCallback` listeners.
 
 Separately, `NetworkSecurityEvent`
-(`frameworks/base/telephony/java/android/telephony/NetworkSecurityEvent.java:40-41`)
+(`frameworks/base/telephony/java/android/telephony/NetworkSecurityEvent.java`)
 and `TelephonyCallback.NetworkSecurityEventsListener`
-(`frameworks/base/core/java/android/telephony/TelephonyCallback.java:1856-1864`)
+(`frameworks/base/core/java/android/telephony/TelephonyCallback.java`)
 surface modem security alerts behind `network_security_event_indications`.  For SMS, `sms_network_security_events` (enabled in `android17-qpr2-release`)
-controls `EXTRA_NETWORK_SECURITY_EVENT` (`TelephonyManager.java:16027-16036`)
+controls `EXTRA_NETWORK_SECURITY_EVENT` (`TelephonyManager.java`)
 and `ACTION_SMS_NETWORK_SECURITY_EVENT_RECEIVED`
-(`frameworks/base/core/java/android/provider/Telephony.java:1540-1541`,
+(`frameworks/base/core/java/android/provider/Telephony.java`,
 `Telephony.Sms.Intents`), which `InboundSmsHandler` dispatches in
-`frameworks/opt/telephony/src/java/com/android/internal/telephony/InboundSmsHandler.java:1998-2006`.
+`frameworks/opt/telephony/src/java/com/android/internal/telephony/InboundSmsHandler.java`.
 `InboundSmsHandler` also grants that extra to a default SMS app holding
-`RECEIVE_RADIO_NETWORK_SECURITY_EVENT` (`InboundSmsHandler.java:2008-2025`).
+`RECEIVE_RADIO_NETWORK_SECURITY_EVENT` (`InboundSmsHandler.java`).
 It strips that extra before `SMS_RECEIVED_ACTION`, leaving `EXTRA_NETWORK_SECURITY_EVENT_ALERT_CATEGORY` on
 both `SMS_DELIVER_ACTION` and `SMS_RECEIVED_ACTION`
-(`InboundSmsHandler.java:2026-2028`, `2287-2288`;
-`TelephonyManager.java:16038-16046`).
+(`InboundSmsHandler.java`, `2287-2288`;
+`TelephonyManager.java`).
 
 ---
 
@@ -547,7 +527,6 @@ and the vendor-specific modem firmware.  Historically, the RIL was a C daemon
 custom binary protocol.  Modern Android (12+) has migrated to a stable
 AIDL-based HAL, splitting the old monolithic `IRadio` HIDL interface into
 domain-specific AIDL interfaces.
-
 ```mermaid
 graph LR
     subgraph "Java Framework (com.android.phone)"
@@ -589,7 +568,6 @@ graph LR
 `RIL.java` implements the `CommandsInterface` that every `Phone` object
 programs against.  It is a substantial body of asynchronous request/response
 plumbing:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 public class RIL extends BaseCommands implements CommandsInterface {
@@ -598,7 +576,6 @@ public class RIL extends BaseCommands implements CommandsInterface {
 ```
 
 The class maintains separate service proxy objects for each HAL domain:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 private RadioResponse mRadioResponse;
@@ -621,7 +598,6 @@ private VoiceIndication mVoiceIndication;
 ```
 
 Each service proxy is stored in a `SparseArray` keyed by the HAL service type:
-
 ```java
 private SparseArray<RadioServiceProxy> mServiceProxies = new SparseArray<>();
 ```
@@ -631,7 +607,6 @@ private SparseArray<RadioServiceProxy> mServiceProxies = new SparseArray<>();
 `CommandsInterface` defines the complete set of operations that the
 telephony framework can request of the modem.  It includes both solicited
 commands (requests) and unsolicited indication registration:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/CommandsInterface.java
 public interface CommandsInterface {
@@ -670,7 +645,6 @@ Key solicited command categories:
 ### 36.2.4 HAL Version Evolution
 
 The RIL class tracks supported HAL versions for backward compatibility:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 public static final HalVersion RADIO_HAL_VERSION_1_1 = new HalVersion(1, 1);
@@ -690,7 +664,6 @@ Versions 1.x use the legacy HIDL `IRadio` monolithic interface.  Version 2.0+
 represents the modern AIDL split HAL.  The RIL class transparently falls back
 to HIDL when AIDL services are not available, using a compatibility override
 map:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 private final ConcurrentHashMap<Integer, HalVersion> mCompatOverrides =
@@ -716,7 +689,6 @@ The seven domain interfaces and their AIDL source locations:
 | `IRadioIms` | `hardware/interfaces/radio/aidl/android/hardware/radio/ims/IRadioIms.aidl` | IMS registration info, SRVCC, IMS traffic type |
 
 Each domain interface follows a triplet pattern:
-
 ```mermaid
 graph TD
     subgraph "IRadioModem domain"
@@ -729,7 +701,6 @@ graph TD
 ```
 
 For example, from the modem domain:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/modem/IRadioModem.aidl
 @VintfStability
@@ -752,7 +723,6 @@ responses arrive through the callback interfaces.
 The RIL communication model has two distinct flows:
 
 **Solicited messages** -- the framework sends a request and expects a response:
-
 ```mermaid
 sequenceDiagram
     participant RIL as RIL.java
@@ -767,7 +737,6 @@ sequenceDiagram
 
 **Unsolicited indications** -- the modem sends notifications without being
 asked:
-
 ```mermaid
 sequenceDiagram
     participant Modem as Baseband Modem
@@ -795,7 +764,6 @@ Common unsolicited indications include:
 
 The RIL uses Android wake locks to keep the device awake while waiting for
 modem responses.  Two separate wake locks are maintained:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 public final WakeLock mWakeLock;           // request/response
@@ -808,7 +776,6 @@ private static final int DEFAULT_ACK_WAKE_LOCK_TIMEOUT_MS = 200;
 The request wake lock is acquired when a request is sent and released when
 the response arrives (or a timeout fires).  The pending requests are tracked
 in a `SparseArray`:
-
 ```java
 SparseArray<RILRequest> mRequestList = new SparseArray<>();
 ```
@@ -817,7 +784,6 @@ SparseArray<RILRequest> mRequestList = new SparseArray<>();
 
 The RIL maps Android feature flags to specific HAL services, allowing graceful
 degradation when a device does not support certain capabilities:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 private static final Map<String, Integer> FEATURES_TO_SERVICES = Map.ofEntries(
@@ -829,7 +795,6 @@ private static final Map<String, Integer> FEATURES_TO_SERVICES = Map.ofEntries(
 ```
 
 The HAL service constants are defined in `TelephonyManager`:
-
 ```java
 // frameworks/base/telephony/java/android/telephony/TelephonyManager.java
 public static final int HAL_SERVICE_RADIO     = 0;
@@ -846,7 +811,6 @@ public static final int HAL_SERVICE_IMS       = 7;
 
 If the radio HAL process crashes, the RIL detects it through Binder death
 recipients and attempts recovery:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 static final int EVENT_RADIO_PROXY_DEAD = 6;
@@ -864,7 +828,6 @@ When a death notification is received, the RIL:
 
 The RIL has its own internal `Handler` subclass that processes timeout and
 death events:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 public class RilHandler extends Handler {
@@ -932,7 +895,6 @@ public class RilHandler extends Handler {
 
 The `RadioBugDetector` automatically detects stuck modems by monitoring wake
 lock timeouts:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 if (mRadioBugDetector != null) {
@@ -949,7 +911,6 @@ The RIL uses two different death recipient mechanisms depending on the HAL
 binding:
 
 **HIDL (legacy)**: `HwBinder.DeathRecipient`
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 final class RadioProxyDeathRecipient implements HwBinder.DeathRecipient {
@@ -964,7 +925,6 @@ final class RadioProxyDeathRecipient implements HwBinder.DeathRecipient {
 ```
 
 **AIDL (modern)**: `IBinder.DeathRecipient`
-
 ```java
 private final class BinderServiceDeathRecipient implements IBinder.DeathRecipient {
     private IBinder mBinder;
@@ -994,7 +954,6 @@ since they typically live in the same vendor process.
 
 Every RIL request gets a unique serial number.  The framework maintains
 histograms of request/response latencies:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 static SparseArray<TelephonyHistogram> sRilTimeHistograms = new SparseArray<>();
@@ -1022,7 +981,6 @@ modem power and activity counters used for power attribution.
 
 The RIL class includes built-in support for a mock modem, allowing integration
 testing without real hardware:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/RIL.java
 private MockModem mMockModem;
@@ -1030,7 +988,6 @@ private MockModem mMockModem;
 
 This is activated via `TelephonyShellCommand` and replaces the real HAL
 service proxies with test doubles.  The MockModem framework lives at:
-
 ```
 frameworks/opt/telephony/src/java/com/android/internal/telephony/MockModem.java
 ```
@@ -1045,7 +1002,6 @@ It allows test scripts to:
 ### 36.2.15 HIDL to AIDL Migration
 
 The evolution from HIDL to AIDL is a significant architectural shift:
-
 ```mermaid
 graph LR
     subgraph "HIDL Era (Android 8-12)"
@@ -1073,7 +1029,6 @@ graph LR
 ```
 
 The HIDL versions are preserved for backward compatibility:
-
 ```
 hardware/interfaces/radio/1.0/   -- Android 8 (original HIDL)
 hardware/interfaces/radio/1.1/   -- Android 8.1
@@ -1104,7 +1059,6 @@ Benefits of the AIDL split:
 The Universal Integrated Circuit Card (UICC) is the smart card that holds the
 SIM application.  Android models the physical card hierarchy through a set of
 classes in `frameworks/opt/telephony/src/java/com/android/internal/telephony/uicc/`:
-
 ```mermaid
 graph TD
     UC["UiccController<br/>(singleton)"]
@@ -1124,7 +1078,6 @@ graph TD
 
 `UiccController` is the entry point.  It is a singleton created during
 `PhoneFactory.makeDefaultPhones()`:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/uicc/UiccController.java
 /**
@@ -1158,7 +1111,6 @@ The key UICC classes and their files:
 ### 36.3.2 SIM Card Status Flow
 
 When a SIM card is inserted (or at boot), the following sequence occurs:
-
 ```mermaid
 sequenceDiagram
     participant Modem
@@ -1185,7 +1137,6 @@ sequenceDiagram
 ```
 
 The `IccCardApplicationStatus` contains the application state:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/uicc/IccCardApplicationStatus.java
 public enum AppType {
@@ -1201,7 +1152,6 @@ public enum AppType {
 ### 36.3.3 IRadioSim HAL
 
 The SIM-related operations go through `IRadioSim`:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/sim/IRadioSim.aidl
 @VintfStability
@@ -1232,7 +1182,6 @@ Key SIM HAL operations:
 
 `SubscriptionManager` is the public API for managing SIM subscriptions.  It
 exposes information about active and inactive SIM cards:
-
 ```java
 // frameworks/base/telephony/java/android/telephony/SubscriptionManager.java
 public class SubscriptionManager {
@@ -1246,7 +1195,6 @@ public class SubscriptionManager {
 
 On the implementation side, `SubscriptionManagerService` (replacing the older
 `SubscriptionController`) is a comprehensive service at:
-
 ```
 frameworks/opt/telephony/src/java/com/android/internal/telephony/subscription/SubscriptionManagerService.java
 ```
@@ -1267,31 +1215,26 @@ Android supports multiple SIM configurations:
 | **TSTS** (Triple SIM Triple Standby) | Three SIMs | Three logical modems |
 
 The number of SIM slots is managed by `PhoneConfigurationManager`:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/PhoneConfigurationManager.java
 ```
 
 `MultiSimSettingController` coordinates cross-SIM settings:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/MultiSimSettingController.java
 ```
 
 `PhoneSwitcher` handles data SIM switching in DSDS mode:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
 ```
 
 `SimultaneousCallingTracker` manages DSDA simultaneous call scenarios:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/SimultaneousCallingTracker.java
 ```
 
 The multi-SIM architecture:
-
 ```mermaid
 graph TD
     subgraph "Slot 0"
@@ -1318,7 +1261,6 @@ graph TD
 ### 36.3.6 eSIM (eUICC) Support
 
 Embedded SIM support is implemented through the eUICC framework:
-
 ```
 frameworks/opt/telephony/src/java/com/android/internal/telephony/euicc/EuiccController.java
 frameworks/opt/telephony/src/java/com/android/internal/telephony/euicc/EuiccCardController.java
@@ -1327,13 +1269,11 @@ frameworks/opt/telephony/src/java/com/android/internal/telephony/euicc/EuiccConn
 
 `EuiccController` delegates to an `EuiccService` implementation (typically
 provided by the carrier or Google):
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/euicc/EuiccController.java
 ```
 
 The eSIM profile lifecycle:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Downloaded : downloadSubscription
@@ -1356,7 +1296,6 @@ Key eSIM APIs on `EuiccManager`:
 
 `SubscriptionInfo` is the public data class that represents a SIM subscription.
 It contains:
-
 ```java
 // frameworks/base/telephony/java/android/telephony/SubscriptionInfo.java
 public class SubscriptionInfo implements Parcelable {
@@ -1393,7 +1332,6 @@ and built through `SubscriptionInfo.Builder`.)
 
 The internal `SubscriptionInfoInternal` adds additional fields not exposed to
 the public API:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/subscription/SubscriptionInfoInternal.java
 ```
@@ -1401,7 +1339,6 @@ the public API:
 ### 36.3.8 Multi-SIM Settings and Defaults
 
 `SubscriptionManager` provides methods to query and set default subscriptions:
-
 ```java
 // frameworks/base/telephony/java/android/telephony/SubscriptionManager.java
 public int getDefaultVoiceSubscriptionId()    // Default for voice calls
@@ -1412,7 +1349,6 @@ public int getActiveDataSubscriptionId()      // Currently active data sub
 
 In DSDS mode, the user can set different defaults for voice, SMS, and data.
 The `MultiSimSettingController` enforces consistency:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/MultiSimSettingController.java
 ```
@@ -1424,7 +1360,6 @@ default to the remaining SIM.
 
 In DSDS mode, only one SIM can be active for data at a time.  `PhoneSwitcher`
 manages the DDS (Default Data Subscription) switching:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
 ```
@@ -1435,7 +1370,6 @@ The switching logic considers:
 2. Emergency call requirements
 3. Opportunistic subscription presence
 4. Carrier-requested temporary switches (e.g., for MMS on a non-data SIM)
-
 ```mermaid
 flowchart TD
     A["Data request arrives"] --> B{"Which SIM?"}
@@ -1451,7 +1385,6 @@ flowchart TD
 ### 36.3.10 SIM State Machine
 
 The SIM goes through several states during initialization:
-
 ```mermaid
 stateDiagram-v2
     [*] --> UNKNOWN
@@ -1469,7 +1402,6 @@ stateDiagram-v2
 ```
 
 These states are defined as constants in `TelephonyManager`:
-
 ```java
 // frameworks/base/telephony/java/android/telephony/TelephonyManager.java
 public static final int SIM_STATE_UNKNOWN       = 0;
@@ -1505,7 +1437,6 @@ Elementary Files (EFs) that Android reads:
 | EF_SST | 6F38 | SIM Service Table |
 
 The `SIMRecords` class reads these files using the `IccFileHandler`:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/uicc/SIMRecords.java
 ```
@@ -1517,7 +1448,6 @@ the USIM application, identified by its AID (Application Identifier).
 
 `PinStorage` provides secure caching of SIM PINs to support unattended reboot
 (e.g., after an OTA update):
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/uicc/PinStorage.java
 ```
@@ -1528,16 +1458,16 @@ intervention.  This is critical for devices that receive OTA updates overnight.
 
 Android also supports automatic SIM PIN management with carrier-preset PIN
 lookup. `SubscriptionManagerService.getCarrierPresetSimPin()`
-(`frameworks/opt/telephony/src/java/com/android/internal/telephony/subscription/SubscriptionManagerService.java:6801-6832`)
+(`frameworks/opt/telephony/src/java/com/android/internal/telephony/subscription/SubscriptionManagerService.java`)
 enforces `READ_PRIVILEGED_PHONE_STATE` and queries `CarrierPresetPinDatabase`
-(`CarrierPresetPinDatabase.java:51-108`) by `carrierId`. The database reads the
+(`CarrierPresetPinDatabase.java`) by `carrierId`. The database reads the
 config-updater file before falling back to `R.xml.carrier_pins` and returns the
 PIN asynchronously over `ICarrierPresetSimPinCallback.aidl`
-(`frameworks/base/telephony/java/com/android/internal/telephony/ICarrierPresetSimPinCallback.aidl:20-22`).
+(`frameworks/base/telephony/java/com/android/internal/telephony/ICarrierPresetSimPinCallback.aidl`).
 
 Behind `android.security.sim_pin_auto_management_additions` (enabled and
 `READ_ONLY` in `cp4a`), `TelephonyManager.unenrollSimFromAutoPinManagement()`
-(`TelephonyManager.java:20249-20255`) accepts an explicit new PIN, and
+(`TelephonyManager.java`) accepts an explicit new PIN, and
 `SimAutoPinManagementException` includes `attemptsRemaining`. Behind
 `android.security.enable_auto_sim_pin_ui` (enabled and `READ_ONLY` in `cp4a`),
 Settings exposes the automatic SIM protection toggle and queries
@@ -1546,7 +1476,6 @@ Settings exposes the automatic SIM protection toggle and queries
 ### 36.3.13 Carrier Restriction (SIM Lock)
 
 The `IRadioSim` HAL supports carrier restrictions (SIM locking):
-
 ```
 void setAllowedCarriers(in int serial,
         in CarrierRestrictions carriers,
@@ -1566,7 +1495,6 @@ and excluded carriers by MCC/MNC and optionally GID (Group Identifier).
 
 Android SMS handling involves multiple components spanning the framework,
 carrier services, and the modem:
-
 ```mermaid
 graph TD
     App["App<br/>(SmsManager)"] -->|Binder| SC["SmsController<br/>(ISms.Stub)"]
@@ -1591,7 +1519,6 @@ graph TD
 ### 36.4.2 Outbound SMS Flow
 
 When an application sends an SMS via `SmsManager.sendTextMessage()`:
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -1622,7 +1549,6 @@ sequenceDiagram
 
 The `SmsDispatchersController` determines which dispatcher to use based on the
 current IMS registration state and the service state:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/SmsDispatchersController.java
 public class SmsDispatchersController extends Handler {
@@ -1641,7 +1567,6 @@ public class SmsDispatchersController extends Handler {
 ### 36.4.3 Inbound SMS Flow
 
 Incoming SMS messages arrive as unsolicited indications from the modem:
-
 ```mermaid
 sequenceDiagram
     participant Modem
@@ -1664,7 +1589,6 @@ sequenceDiagram
 ```
 
 `InboundSmsHandler` is a state machine with several states:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/InboundSmsHandler.java
 ```
@@ -1678,7 +1602,6 @@ The states manage:
 ### 36.4.4 IRadioMessaging HAL
 
 The messaging HAL interface handles SMS at the modem level:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/messaging/IRadioMessaging.aidl
 @VintfStability
@@ -1706,7 +1629,6 @@ Key messaging data structures defined in the AIDL directory
 ### 36.4.5 SMS Rate Limiting and Security
 
 The `SMSDispatcher` enforces rate limiting to prevent SMS abuse:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/SMSDispatcher.java
 ```
@@ -1724,7 +1646,6 @@ Key security measures:
 MMS (Multimedia Messaging Service) is handled differently from SMS.  MMS
 messages are sent and received over mobile data connections, not through the
 RIL SMS channel:
-
 ```mermaid
 graph TD
     App["MMS App"] -->|"sendMessage()"| MmsService["MmsService"]
@@ -1740,7 +1661,6 @@ graph TD
 
 MMS notifications arrive as WAP Push SMS messages.  The `WapPushOverSms` class
 dispatches these:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/WapPushOverSms.java
 ```
@@ -1752,7 +1672,6 @@ acquires `NET_CAPABILITY_MMS` networks, and sends or fetches MMS PDUs over HTTP.
 
 Carriers can intercept and filter both incoming and outgoing SMS/MMS by
 implementing `CarrierMessagingService`:
-
 ```java
 // android.service.carrier.CarrierMessagingService
 public abstract class CarrierMessagingService extends Service {
@@ -1782,7 +1701,6 @@ network.  The `SmsDispatchersController` evaluates:
 2. Is the device in LTE-only mode? (Use IMS or wait)
 3. Is CDMA the current RAT? (Use `CdmaSMSDispatcher`)
 4. Default: Use `GsmSMSDispatcher`
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/SmsDispatchersController.java
 /** Radio is ON */
@@ -1796,7 +1714,6 @@ private static final int EVENT_SERVICE_STATE_CHANGED = 14;
 ```
 
 The domain selection framework also supports emergency SMS:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/domainselection/EmergencySmsDomainSelectionConnection.java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/domainselection/SmsDomainSelectionConnection.java
@@ -1806,7 +1723,6 @@ The domain selection framework also supports emergency SMS:
 
 SMS messages can be stored on the SIM card's EF_SMS file.  The
 `IRadioMessaging` HAL provides methods for this:
-
 ```
 void writeSmsToSim(in int serial, in SmsWriteArgs smsWriteArgs);
 void deleteSmsOnSim(in int serial, in int index);
@@ -1820,7 +1736,6 @@ and the PDU to write.
 Cell broadcast (also known as wireless emergency alerts, ETWS, and CMAS)
 delivers messages to all devices in a cell area.  It uses a separate channel
 from point-to-point SMS:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/CellBroadcastConfigTracker.java
 ```
@@ -1831,31 +1746,31 @@ Platform decoding, deduplication, geofencing, and storage run inside
 `packages/apps/CellBroadcastReceiver` in the `com.android.cellbroadcast` APEX:
 
 - **`DefaultCellBroadcastService`**
-  (`packages/modules/CellBroadcastService/src/com/android/cellbroadcastservice/DefaultCellBroadcastService.java:52,89-130`):
+  (`packages/modules/CellBroadcastService/src/com/android/cellbroadcastservice/DefaultCellBroadcastService.java`):
   Subclasses `android.telephony.CellBroadcastService`, creates
   `GsmCellBroadcastHandler`, `CellBroadcastHandler`, and
   `CdmaServiceCategoryProgramHandler`, and forwards `ACTION_USER_SWITCHED`
   updates to `CellBroadcastReceiver`.
 - **Handlers and wake-lock state machine**: `GsmCellBroadcastHandler`
-  (`GsmCellBroadcastHandler.java:85`) and `CellBroadcastHandler`
-  (`CellBroadcastHandler.java:95`) subclass `WakeLockStateMachine`. They
+  (`GsmCellBroadcastHandler.java`) and `CellBroadcastHandler`
+  (`CellBroadcastHandler.java`) subclass `WakeLockStateMachine`. They
   reassemble multi-page 3GPP broadcasts, filter duplicates, and hold a wake lock
   until dispatch finishes.
-- **PDU decoding**: `SmsCbHeader` (`SmsCbHeader.java:42,136`) parses 3GPP TS
+- **PDU decoding**: `SmsCbHeader` (`SmsCbHeader.java`) parses 3GPP TS
   23.041 GSM, UMTS, and ETWS primary headers (geographical scope, serial number,
   message identifier, and data coding scheme). `GsmSmsCbMessage`
-  (`GsmSmsCbMessage.java:56,98`) constructs `SmsCbMessage` instances and parses
-  WAC geofencing payloads. `BearerData` (`BearerData.java:27,579`) decodes 3GPP2
+  (`GsmSmsCbMessage.java`) constructs `SmsCbMessage` instances and parses
+  WAC geofencing payloads. `BearerData` (`BearerData.java`) decodes 3GPP2
   CDMA bearer subparameters and CMAS warning metadata.
-- **Geofencing**: `CbGeoUtils` (`CbGeoUtils.java:44,67`) encodes and parses
+- **Geofencing**: `CbGeoUtils` (`CbGeoUtils.java`) encodes and parses
   circle and polygon geometries (`GEOMETRIES`), and `CbSendMessageCalculator`
-  (`CbSendMessageCalculator.java:38,54-120`) evaluates device coordinates against
+  (`CbSendMessageCalculator.java`) evaluates device coordinates against
   those fences (`SEND`, `DONT_SEND`, `AMBIGUOUS`, or `NO_COORDINATES`).
 - **Storage and app handoff**: `CellBroadcastProvider`
-  (`CellBroadcastProvider.java:48,88-91`) stores broadcasts in
+  (`CellBroadcastProvider.java`) stores broadcasts in
   `cellbroadcasts.db` (`content://cellbroadcasts`) behind
   `FULL_ACCESS_CELL_BROADCAST_HISTORY`. `CellBroadcastHandler.broadcastMessage()`
-  (`CellBroadcastHandler.java:782-847`) dispatches
+  (`CellBroadcastHandler.java`) dispatches
   `ACTION_SMS_EMERGENCY_CB_RECEIVED` to the default receiver package or
   `CellBroadcastIntents.sendSmsCbReceivedBroadcast()` for non-emergency alerts,
   handing presentation to `packages/apps/CellBroadcastReceiver` (Section 36.14.4).
@@ -1863,7 +1778,6 @@ Platform decoding, deduplication, geofencing, and storage run inside
 ### 36.4.11 SmsManager Public API
 
 `SmsManager` is the public SDK interface for SMS:
-
 ```java
 // frameworks/base/telephony/java/android/telephony/SmsManager.java
 public final class SmsManager {
@@ -1896,16 +1810,16 @@ The `sentIntent` receives one of these result codes:
 
 Incoming and outgoing SMS/MMS records persist in `mmssms.db`, managed by
 `MmsSmsDatabaseHelper` in `TelephonyProvider`
-(`packages/providers/TelephonyProvider/src/com/android/providers/telephony/MmsSmsDatabaseHelper.java:415-424`).
+(`packages/providers/TelephonyProvider/src/com/android/providers/telephony/MmsSmsDatabaseHelper.java`).
 To reduce `SQLITE_BUSY` lock contention when reads overlap with write transactions,
 Android 17 QPR2 adds SQLite Write-Ahead Logging (WAL) support.
 
 `MmsSmsDatabaseHelper` calls `setWriteAheadLoggingEnabled(enableWalForMmsSmsDb())`
-inside its constructor (`MmsSmsDatabaseHelper.java:423`).  It also sets
+inside its constructor (`MmsSmsDatabaseHelper.java`).  It also sets
 `setIdleConnectionTimeout(IDLE_CONNECTION_TIMEOUT_MS)` to close idle connections
 after 30 seconds.  The WAL behavior is gated by
 `com.android.providers.telephony.flags.enable_wal_for_mms_sms_db`
-(`packages/providers/TelephonyProvider/telephonyprovider_flags.aconfig:4-12`), which
+(`packages/providers/TelephonyProvider/telephonyprovider_flags.aconfig`), which
 is off by default in `android17-qpr2-release` and enabled in `trunk_staging`.
 
 ### 36.4.13 TelephonyProvider Family and Storage Providers
@@ -1916,11 +1830,11 @@ components inside `com.android.phone`, paired with `SimPhonebookProvider` in
 
 | Provider | Database / Backing | Authority | Role | Source |
 |---|---|---|---|---|
-| `TelephonyProvider` | `telephony.db` | `telephony` | APN (`carriers`) and SIM (`siminfo`) tables | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/TelephonyProvider.java:167` |
-| `SmsProvider`, `MmsProvider`, `MmsSmsProvider` | `mmssms.db` | `sms`, `mms`, `mms-sms` | SMS, MMS PDUs/parts, and unified threads | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/MmsSmsDatabaseHelper.java:369` |
-| `CarrierIdProvider` | `carrierIdentification.db` (`carrier_list.pb`) | `carrier_id` | MCC/MNC and MVNO carrier ID lookup | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierIdProvider.java:73-79` |
-| `CarrierPrivilegesProvider` | `carrierPrivileges.db` (`carrier_privileges.pb`) | `carrier_privileges` | Segmented carrier privileges (§36.6.9) | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierPrivilegesProvider.java:52-76` |
-| `SimPhonebookProvider` | SIM EFs via `IIccPhoneBook` | `com.android.simphonebook` | SIM phonebook contact records | `packages/services/Telephony/src/com/android/phone/SimPhonebookProvider.java:82` |
+| `TelephonyProvider` | `telephony.db` | `telephony` | APN (`carriers`) and SIM (`siminfo`) tables | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/TelephonyProvider.java` |
+| `SmsProvider`, `MmsProvider`, `MmsSmsProvider` | `mmssms.db` | `sms`, `mms`, `mms-sms` | SMS, MMS PDUs/parts, and unified threads | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/MmsSmsDatabaseHelper.java` |
+| `CarrierIdProvider` | `carrierIdentification.db` (`carrier_list.pb`) | `carrier_id` | MCC/MNC and MVNO carrier ID lookup | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierIdProvider.java` |
+| `CarrierPrivilegesProvider` | `carrierPrivileges.db` (`carrier_privileges.pb`) | `carrier_privileges` | Segmented carrier privileges (§36.6.9) | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierPrivilegesProvider.java` |
+| `SimPhonebookProvider` | SIM EFs via `IIccPhoneBook` | `com.android.simphonebook` | SIM phonebook contact records | `packages/services/Telephony/src/com/android/phone/SimPhonebookProvider.java` |
 
 ---
 
@@ -1931,7 +1845,6 @@ components inside `com.android.phone`, paired with `SimPhonebookProvider` in
 IMS enables voice (VoLTE), video, and messaging over IP networks rather than
 traditional circuit-switched paths.  Android's IMS architecture has three
 layers:
-
 ```mermaid
 graph TD
     subgraph "Application Layer"
@@ -1977,7 +1890,6 @@ graph TD
 
 `ImsResolver` discovers and binds to `ImsService` implementations.  It
 prioritizes carrier-configured packages over device defaults:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/ims/ImsResolver.java
 /**
@@ -1996,7 +1908,6 @@ public class ImsResolver implements
 ```
 
 The binding priority:
-
 ```mermaid
 flowchart TD
     A["Carrier Config Override?"] -->|Yes| B["Bind to carrier override ImsService"]
@@ -2009,20 +1920,17 @@ flowchart TD
 
 `ImsPhone` is the phone object that handles IMS calls.  It is created as a
 companion to `GsmCdmaPhone`:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsPhone.java
 package com.android.internal.telephony.imsphone;
 ```
 
 `ImsPhoneCallTracker` manages the actual IMS call lifecycle:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsPhoneCallTracker.java
 ```
 
 The IMS call flow:
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -2057,7 +1965,6 @@ circuit-switched fallback (CSFB).  The key components:
 3. **ImsCallProfile** -- call attributes (audio codec, video state, etc.).
 
 The `MmTelFeature` capability flags control what services are available:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/CommandsInterface.java
 int IMS_MMTEL_CAPABILITY_VOICE = 1 << 0;
@@ -2070,7 +1977,6 @@ int IMS_MMTEL_CAPABILITY_SMS   = 1 << 2;
 Wi-Fi calling uses the same IMS infrastructure but routes SIP/RTP traffic
 over Wi-Fi instead of LTE.  The key enabler is the `ImsRegistrationImplBase`
 registration technology:
-
 ```java
 // android.telephony.ims.stub.ImsRegistrationImplBase
 public static final int REGISTRATION_TECH_LTE   = 0;
@@ -2085,7 +1991,6 @@ make and receive calls through Wi-Fi.
 ### 36.5.6 IRadioIms HAL
 
 The IMS radio HAL provides modem-level IMS support:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/ims/IRadioIms.aidl
 @VintfStability
@@ -2106,7 +2011,6 @@ Key IMS HAL operations:
 
 The IMS traffic types indicate priority to the modem for RF resource allocation
 in DSDS scenarios:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/ims/ImsTrafficType.aidl
 // Priority: EMERGENCY > EMERGENCY_SMS > VOICE > VIDEO > SMS > REGISTRATION > Ut/XCAP
@@ -2117,7 +2021,6 @@ in DSDS scenarios:
 SRVCC handles the handover of an active IMS voice call from LTE/NR to a legacy
 circuit-switched network (2G/3G). This happens when the device moves out of
 VoLTE coverage:
-
 ```mermaid
 sequenceDiagram
     participant Call as Active VoLTE Call
@@ -2140,7 +2043,6 @@ sequenceDiagram
 ### 36.5.8 Video Calling (ViLTE)
 
 Video calling over LTE extends VoLTE with bidirectional video streams:
-
 ```java
 // android.telecom.VideoProfile
 public class VideoProfile implements Parcelable {
@@ -2158,7 +2060,6 @@ manages the video stream lifecycle.
 ### 36.5.9 ImsServiceController -- Managing the Binding
 
 `ImsServiceController` manages the lifecycle of the bound ImsService:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/ims/ImsServiceController.java
 ```
@@ -2174,7 +2075,6 @@ Each feature moves through the `ImsFeature.STATE_*` lifecycle
 (`STATE_UNAVAILABLE`, `STATE_INITIALIZING`, `STATE_READY`, defined in
 `frameworks/base/telephony/java/android/telephony/ims/feature/ImsFeature.java`),
 which ImsServiceController drives:
-
 ```mermaid
 stateDiagram-v2
     [*] --> UNAVAILABLE
@@ -2194,14 +2094,12 @@ framework provides:
 - `RcsFeature` -- the vendor's RCS implementation
 - UCE (User Capability Exchange) -- for sharing capabilities between users
 - RCS provisioning -- auto-configuration support
-
 ```java
 // packages/services/Telephony/src/com/android/phone/ImsRcsController.java
 // packages/services/Telephony/src/com/android/phone/RcsProvisioningMonitor.java
 ```
 
 The `TelephonyRcsService` integrates RCS into the telephony framework:
-
 ```java
 // packages/services/Telephony/src/com/android/services/telephony/rcs/TelephonyRcsService.java
 ```
@@ -2210,7 +2108,6 @@ The `TelephonyRcsService` integrates RCS into the telephony framework:
 
 IMS features often require provisioning from the carrier before they can be
 used.  The provisioning state is managed by `ImsProvisioningController`:
-
 ```java
 // packages/services/Telephony/src/com/android/phone/ImsProvisioningController.java
 // packages/services/Telephony/src/com/android/phone/ImsProvisioningLoader.java
@@ -2223,7 +2120,6 @@ Provisioning can be delivered through:
 - **Device management** -- provisioned via OMA-DM or similar
 
 The `ProvisioningManager` API exposes provisioning status:
-
 ```java
 // android.telephony.ims.ProvisioningManager
 public class ProvisioningManager {
@@ -2235,23 +2131,22 @@ public class ProvisioningManager {
 ```
 
 `ImsNrSaModeHandler`
-(`frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsNrSaModeHandler.java:443-456, 571-576, 651-665`)
+(`frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsNrSaModeHandler.java`)
 uses VoNR provisioning status to control 5G NR SA availability. Behind
 `com.android.internal.telephony.flags.enable_vonr_provisioning_status` (enabled
-and `READ_ONLY` in `cp4a`), `setNrSaDisablePolicy()` (`ImsNrSaModeHandler.java:446`)
+and `READ_ONLY` in `cp4a`), `setNrSaDisablePolicy()` (`ImsNrSaModeHandler.java`)
 enables tracking when carrier config sets
 `NR_SA_DISABLE_POLICY_VONR_UNPROVISIONED`. It queries `ProvisioningManager` for `CAPABILITY_TYPE_VOICE` over
 `REGISTRATION_TECH_NR` and registers `FeatureProvisioningCallback`. Whenever
 VoNR lacks provisioning on a voice-capable device, it disables NR SA. For
 `NR_SA_DISABLE_POLICY_WFC_ESTABLISHED_WHEN_VONR_DISABLED`, it queries the modem's
-`isVoNrEnabled()` asynchronously (`ImsNrSaModeHandler.java:599-604`), alongside
+`isVoNrEnabled()` asynchronously (`ImsNrSaModeHandler.java`), alongside
 `com.android.internal.telephony.flags.enable_vonr_check` (enabled and
 `READ_ONLY` in `cp3a`).
 
 ### 36.5.12 IMS Enablement and Registration Flow
 
 The complete IMS enablement flow involves multiple components:
-
 ```mermaid
 flowchart TD
     A["Device boots"] --> B["PhoneFactory creates GsmCdmaPhone"]
@@ -2270,7 +2165,6 @@ flowchart TD
 ```
 
 Related files:
-
 ```
 frameworks/opt/telephony/src/java/com/android/internal/telephony/ims/ImsEnablementTracker.java
 frameworks/opt/telephony/src/java/com/android/internal/telephony/ims/ImsServiceController.java
@@ -2286,7 +2180,6 @@ frameworks/opt/telephony/src/java/com/android/internal/telephony/imsphone/ImsReg
 `CarrierConfigManager` provides per-carrier configuration overrides that
 control the behavior of the telephony stack.  This is how carriers customize
 Android telephony without modifying the platform code:
-
 ```java
 // frameworks/base/telephony/java/android/telephony/CarrierConfigManager.java
 @SystemService(Context.CARRIER_CONFIG_SERVICE)
@@ -2305,7 +2198,6 @@ and carriers override them through:
    configurations.
 
 ### 36.6.2 Configuration Loading Flow
-
 ```mermaid
 sequenceDiagram
     participant SIM as SIM Inserted
@@ -2365,13 +2257,11 @@ the major categories:
 ### 36.6.4 CarrierConfigLoader
 
 `CarrierConfigLoader` in the phone process manages the loading lifecycle:
-
 ```java
 // packages/services/Telephony/src/com/android/phone/CarrierConfigLoader.java
 ```
 
 It implements a multi-tier configuration system:
-
 ```mermaid
 graph TD
     A["Platform defaults<br/>(hardcoded in CarrierConfigManager)"] --> B["Static XML overlay<br/>(per-MCC/MNC carrier_config.xml)"]
@@ -2388,7 +2278,7 @@ Each higher tier overrides values from the lower tier.  The final merged
 `PersistableBundle` is cached and served to callers.
 
 Inside `DefaultCarrierConfigService`
-(`packages/apps/CarrierConfig/src/com/android/carrierconfig/DefaultCarrierConfigService.java:220-245`),
+(`packages/apps/CarrierConfig/src/com/android/carrierconfig/DefaultCarrierConfigService.java`),
 `loadConfig()` also layers vendor defaults behind
 `com.android.internal.carrierconfig.flags.add_vendor_defaults_to_carrier_config`
 (enabled and `READ_ONLY` in `cp4a`). It reads `res/xml/vendor_defaults.xml`
@@ -2399,7 +2289,6 @@ last. Carrier XML entries can therefore override `vendor_defaults.xml`, whereas
 ### 36.6.5 Listening for Configuration Changes
 
 Applications and framework components listen for carrier config changes:
-
 ```java
 // Broadcast intent
 CarrierConfigManager.ACTION_CARRIER_CONFIG_CHANGED
@@ -2410,7 +2299,6 @@ CarrierConfigManager.EXTRA_SUBSCRIPTION_INDEX
 ```
 
 Within the telephony framework, many components register for this broadcast:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/Phone.java
 protected static final int EVENT_CARRIER_CONFIG_CHANGED = 43;
@@ -2424,7 +2312,6 @@ are re-checked, and network preferences are updated.
 
 When a carrier config change is detected (SIM swap, OTA update, carrier app
 push), the entire telephony stack reacts:
-
 ```mermaid
 sequenceDiagram
     participant CCL as CarrierConfigLoader
@@ -2454,7 +2341,6 @@ behavior.
 In multi-SIM devices, carrier configuration is maintained per-subscription.
 The `CarrierConfigManager.getConfigForSubId(int subId)` method returns the
 merged config for a specific SIM:
-
 ```java
 // Usage pattern in telephony framework
 CarrierConfigManager configManager = context.getSystemService(CarrierConfigManager.class);
@@ -2469,7 +2355,6 @@ the relevant config values and re-reading them on `EVENT_CARRIER_CONFIG_CHANGED`
 ### 36.6.8 Configuration Debugging
 
 The `TelephonyShellCommand` provides a comprehensive carrier config CLI:
-
 ```bash
 # Get a specific value (-s takes a SIM slot ID)
 adb shell cmd phone cc get-value -s <slotId> <key>
@@ -2493,7 +2378,6 @@ Not all carrier configuration comes from static files.  Carrier-privileged
 applications can dynamically provide configuration through `CarrierService`.
 Carrier privilege is granted by matching the app's signing certificate
 against certificates stored on the SIM card's UICC Access Rules (ARA-M):
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/CarrierPrivilegesTracker.java
 ```
@@ -2506,7 +2390,6 @@ This allows carrier apps (pre-installed or downloaded) to:
 - Manage data profiles
 
 The privilege check flow:
-
 ```mermaid
 sequenceDiagram
     participant App as Carrier App
@@ -2527,7 +2410,6 @@ sequenceDiagram
 ```
 
 The carrier privilege status values:
-
 ```java
 // frameworks/base/telephony/java/android/telephony/TelephonyManager.java
 public static final int CARRIER_PRIVILEGE_STATUS_HAS_ACCESS = 1;
@@ -2538,20 +2420,20 @@ public static final int CARRIER_PRIVILEGE_STATUS_ERROR_LOADING_RULES = -2;
 
 Android 17 QPR2 also introduces segmented carrier privileges behind the exported
 `com.android.internal.telephony.flags.carrier_privilege_segmentation` flag
-(`frameworks/opt/telephony/flags/carrier.aconfig:38-44`).  Instead of granting
+(`frameworks/opt/telephony/flags/carrier.aconfig`).  Instead of granting
 all-or-nothing access, `CarrierPrivilegeAccessRule` pairs a `UiccAccessRule`
 with allowed privilege segments
-(`frameworks/base/telephony/java/android/telephony/CarrierPrivilegeAccessRule.java:430-450`).
+(`frameworks/base/telephony/java/android/telephony/CarrierPrivilegeAccessRule.java`).
 
 `CarrierPrivilegesProvider`
-(`packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierPrivilegesProvider.java:52-361`)
+(`packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierPrivilegesProvider.java`)
 loads `carrier_privileges.pb` into the `carrierPrivileges.db` SQLite database and
 serves rows at `content://carrier_privileges/all`.  When segmentation is enabled,
-`CarrierPrivilegesTracker` queries that provider (`CarrierPrivilegesTracker.java:684-784`)
+`CarrierPrivilegesTracker` queries that provider (`CarrierPrivilegesTracker.java`)
 and backs `@SystemApi` methods `hasCarrierPrivilegesForSegment(int)` and
-`checkCarrierPrivilegesForPackage(String, int)` (`TelephonyManager.java:10302-10305`,
+`checkCarrierPrivilegesForPackage(String, int)` (`TelephonyManager.java`,
 `10582-10584`).  `CarrierPrivilegesInstallReceiver`
-(`frameworks/base/services/core/java/com/android/server/updates/CarrierPrivilegesInstallReceiver.java:26-38`)
+(`frameworks/base/services/core/java/com/android/server/updates/CarrierPrivilegesInstallReceiver.java`)
 stages OTA protobuf installation, though `carrier_privilege_segmentation`
 remains disabled by default in both `android17-qpr2-release` and
 `trunk_staging`.
@@ -2560,7 +2442,6 @@ remains disabled by default in both `android17-qpr2-release` and
 
 A carrier-privileged app can implement `CarrierService` to dynamically provide
 configuration:
-
 ```java
 // android.service.carrier.CarrierService
 public abstract class CarrierService extends Service {
@@ -2582,10 +2463,10 @@ When no carrier app handles `CarrierSignalAgent` broadcasts (such as
 `ACTION_CARRIER_SIGNAL_DEFAULT_NETWORK_AVAILABLE`), the platform falls back to
 `frameworks/base/packages/CarrierDefaultApp/`.
 `CarrierDefaultBroadcastReceiver`
-(`frameworks/base/packages/CarrierDefaultApp/src/com/android/carrierdefaultapp/CarrierDefaultBroadcastReceiver.java:25-49`)
+(`frameworks/base/packages/CarrierDefaultApp/src/com/android/carrierdefaultapp/CarrierDefaultBroadcastReceiver.java`)
 loads carrier-configured action indices through `CustomConfigLoader` unless
 provisioning defers them. It then runs those actions in
-`CarrierActionUtils.applyCarrierAction()` (`CarrierActionUtils.java:60-149`),
+`CarrierActionUtils.applyCarrierAction()` (`CarrierActionUtils.java`),
 including toggling metered APNs, controlling the radio, or posting captive-portal
 notifications.
 
@@ -2604,7 +2485,6 @@ Android call management is split between two distinct systems:
 
 Telecom is the higher-level system that manages calls across multiple sources
 (cellular, VoIP, SIP), while Telephony handles the cellular-specific details.
-
 ```mermaid
 graph TD
     subgraph "Telecom Service"
@@ -2636,7 +2516,6 @@ graph TD
 ### 36.7.2 TelecomManager -- the Call Control API
 
 `TelecomManager` is the public API for call management.  Key operations:
-
 ```java
 // frameworks/base/telecomm/framework/java/android/telecom/TelecomManager.java
 public class TelecomManager {
@@ -2654,13 +2533,11 @@ public class TelecomManager {
 
 `ConnectionService` is the abstract service that Telecom binds to for call
 control.  The telephony implementation is `TelephonyConnectionService`:
-
 ```java
 // packages/services/Telephony/src/com/android/services/telephony/TelephonyConnectionService.java
 ```
 
 It translates Telecom's `Connection` abstraction into telephony `Phone` calls:
-
 ```mermaid
 sequenceDiagram
     participant TC as TelecomManager
@@ -2688,7 +2565,6 @@ sequenceDiagram
 ### 36.7.4 IRadioVoice HAL
 
 The voice HAL handles call control at the modem level:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/voice/IRadioVoice.aidl
 @VintfStability
@@ -2717,7 +2593,6 @@ Key voice operations:
 ### 36.7.5 Call State Machine
 
 A telephony call goes through several states:
-
 ```mermaid
 stateDiagram-v2
     [*] --> IDLE
@@ -2737,7 +2612,6 @@ stateDiagram-v2
 
 The `GsmCdmaCallTracker` and `ImsPhoneCallTracker` maintain this state for
 circuit-switched and IMS calls respectively:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/GsmCdmaCallTracker.java
 ```
@@ -2748,27 +2622,23 @@ Emergency calls receive special treatment throughout the stack:
 
 1. **EmergencyNumberTracker** maintains the emergency number database
    (compiled from multiple sources: modem, SIM, carrier config, database):
-
     ```java
     // frameworks/opt/telephony/src/java/com/android/internal/telephony/emergency/EmergencyNumberTracker.java
     ```
 
 2. **EmergencyStateTracker** coordinates the emergency call state machine:
-
     ```java
     // frameworks/opt/telephony/src/java/com/android/internal/telephony/emergency/EmergencyStateTracker.java
     ```
 
 3. **Domain Selection** determines whether to route emergency calls over
    CS (circuit-switched) or IMS:
-
     ```java
     // frameworks/opt/telephony/src/java/com/android/internal/telephony/domainselection/DomainSelectionResolver.java
     ```
 
 4. The `IRadioVoice.emergencyDial()` HAL method provides enhanced information
    to the modem:
-
     ```
     // hardware/interfaces/radio/aidl/android/hardware/radio/voice/IRadioVoice.aidl
     void emergencyDial(in int serial, in Dial dialInfo,
@@ -2777,7 +2647,6 @@ Emergency calls receive special treatment throughout the stack:
     ```
 
     Emergency call routing options:
-
     ```
     // hardware/interfaces/radio/aidl/android/hardware/radio/voice/EmergencyCallRouting.aidl
     // UNKNOWN -- Let the modem decide
@@ -2787,22 +2656,21 @@ Emergency calls receive special treatment throughout the stack:
 
 Emergency bypass also applies to call and SMS screening in
 `packages/providers/BlockedNumberProvider/`
-(`BlockedNumberProvider.java:65,333-383`). Telecom (`BlockCheckerAdapter`) and
+(`BlockedNumberProvider.java`). Telecom (`BlockCheckerAdapter`) and
 Telephony SMS filtering (`BlockChecker`) query
-`METHOD_SHOULD_SYSTEM_BLOCK_NUMBER` (`shouldSystemBlockNumber()`, lines 543-596).
-Emergency numbers always bypass blocking (`isEmergencyNumber()`, line 547). When
-the user contacts an emergency number, Telecom (`CallsManager.java:3630`) or
+`METHOD_SHOULD_SYSTEM_BLOCK_NUMBER` (`shouldSystemBlockNumber()`).
+Emergency numbers always bypass blocking (`isEmergencyNumber()`). When
+the user contacts an emergency number, Telecom (`CallsManager.java`) or
 Telephony (`AsyncEmergencyContactNotifier`) calls
-`METHOD_NOTIFY_EMERGENCY_CONTACT` (`notifyEmergencyContact()`, lines 516-523).
+`METHOD_NOTIFY_EMERGENCY_CONTACT` (`notifyEmergencyContact()`).
 That call suppresses all number blocking
-(`getBlockSuppressionStatus().isSuppressed`, lines 534-546). Blocking stays off
+(`getBlockSuppressionStatus.isSuppressed`). Blocking stays off
 until the timer expires or `METHOD_END_BLOCK_SUPPRESSION` clears it.
 
 ### 36.7.7 InCallService -- the UI Connection
 
 The dialer app implements `InCallService` to receive call state updates and
 display the in-call UI:
-
 ```java
 // frameworks/base/telecomm/framework/java/android/telecom/InCallService.java
 public abstract class InCallService extends Service {
@@ -2820,7 +2688,6 @@ system `InCallService` (for emergency calls and car mode).
 The telephony stack supports GSM/IMS supplementary services (SS) through MMI
 codes.  When a user dials a code like `*21*number#` (activate call forwarding),
 the framework parses it and routes the request:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/CommandsInterface.java
 static final int CF_ACTION_DISABLE          = 0;
@@ -2837,7 +2704,6 @@ static final int CF_REASON_ALL_CONDITIONAL  = 5;
 ```
 
 The call forward flow:
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -2859,7 +2725,6 @@ sequenceDiagram
 ```
 
 Call barring uses facility codes:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/CommandsInterface.java
 static final String CB_FACILITY_BAOC         = "AO";  // Bar All Outgoing
@@ -2878,7 +2743,6 @@ static final String CB_FACILITY_BA_FD        = "FD";  // Fixed Dialing
 
 USSD allows interactive communication with the network for services like
 balance inquiry, prepaid recharge, etc.:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/CommandsInterface.java
 static final int USSD_MODE_NOTIFY        = 0;  // One-shot notification
@@ -2894,23 +2758,22 @@ the user.
 To block silent call-forwarding fraud, Android 17 QPR2 restricts call-forwarding
 requests sent via `TelephonyManager.sendUssdRequest()`.  Under
 `com.android.internal.telephony.flags.restrict_send_ussd_request`
-(`frameworks/opt/telephony/flags/calling.aconfig:210-219`, enabled in
+(`frameworks/opt/telephony/flags/calling.aconfig`, enabled in
 `android17-qpr2-release`), `PhoneInterfaceManager.handleUssdRequest()` calls
 `shouldRestrictCallForwardingUssd()` before dispatching to the modem
-(`packages/services/Telephony/src/com/android/phone/PhoneInterfaceManager.java:3408-3463`).
+(`packages/services/Telephony/src/com/android/phone/PhoneInterfaceManager.java`).
 
 Deactivation, interrogation, and erasure actions remain allowed for any caller.
 Activation or registration requests fail with `TelephonyManager.USSD_ERROR_NOT_ALLOWED`
-(`-3`, `TelephonyManager.java:1399-1400`) for unprivileged callers.  Only carrier-privileged
+(`-3`, `TelephonyManager.java`) for unprivileged callers.  Only carrier-privileged
 apps, system apps, `ROLE_CALL_SCREENING` or `ROLE_DEVICE_POLICY_MANAGEMENT` holders,
 and apps on fully managed devices may send them.  Default dialers are intentionally
 excluded because dialers should place USSD codes via `TelecomManager.placeCall()`
-instead (`PhoneInterfaceManager.java:3405-3407`).
+instead (`PhoneInterfaceManager.java`).
 
 ### 36.7.10 DTMF Tones
 
 During an active call, DTMF (Dual-Tone Multi-Frequency) tones are sent through:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/voice/IRadioVoice.aidl
 void sendDtmf(in int serial, in String s);
@@ -2925,7 +2788,6 @@ allow the user to hold a key for a longer tone.
 
 A `PhoneAccount` represents a source of phone calls.  In a multi-SIM device,
 there is one PhoneAccount per SIM:
-
 ```java
 // frameworks/base/telecomm/framework/java/android/telecom/PhoneAccount.java
 ```
@@ -2937,7 +2799,6 @@ provider.  The `CallsManager` in the Telecom service evaluates:
 2. Call-specific account (if specified by the caller).
 3. Emergency call routing rules.
 4. Available network state per SIM.
-
 ```mermaid
 flowchart TD
     A["Outgoing call request"] --> B{"Account specified?"}
@@ -3008,51 +2869,51 @@ call screening, telemetry, and Mainline packaging:
 - **`CallAudioRouteController` lifecycle and per-call sessions:** `CallAudioManager`
   links `AudioModeSession` setup and teardown in `CallAudioRouteController` to
   `ON_CALL_ADDED`, `ON_CALL_REMOVED`, and `onExternalCallChanged()`
-  (`packages/services/Telecomm/src/com/android/server/telecom/CallAudioManager.java:153-161`,
-  `323-335`; `CallAudioRouteController.java:664-685`, `876-897`).  Both
+  (`packages/services/Telecomm/src/com/android/server/telecom/CallAudioManager.java`,
+  `323-335`; `CallAudioRouteController.java`, `876-897`).  Both
   `call_audio_route_rf` and `session_per_call` are enabled in
   `android17-qpr2-release`.
 - **External tethered calling:** `Connection.PROPERTY_IS_TETHERED_CALL` and
   `Call.Details.PROPERTY_IS_TETHERED_CALL`
-  (`frameworks/base/telecomm/framework/java/android/telecom/Call.java:813`,
-  `packages/modules/Telephony/telecom/framework/api/current.txt:178`) ship behind
+  (`frameworks/base/telecomm/framework/java/android/telecom/Call.java`,
+  `packages/modules/Telephony/telecom/framework/api/current.txt`) ship behind
   `android.telecom.flags.support_tethered_call_property`
-  (`packages/modules/Telephony/telecom/flags/module_flags.aconfig:162-171`,
+  (`packages/modules/Telephony/telecom/flags/module_flags.aconfig`,
   enabled in `android17-qpr2-release`).  When `Call.isExternalTetheredCall()`
   returns true
-  (`packages/services/Telecomm/src/com/android/server/telecom/Call.java:2357-2359`),
+  (`packages/services/Telecomm/src/com/android/server/telecom/Call.java`),
   `CallAudioManager` skips `ON_CALL_ADDED` physical routing.  `CallAudioModeStateMachine` bypasses `MODE_IN_CALL` and
   `MODE_IN_COMMUNICATION` and instead calls `setMode(AudioManager.MODE_NORMAL)`
-  to clear any prior `MODE_RINGTONE` (`CallAudioModeStateMachine.java:642-649`,
+  to clear any prior `MODE_RINGTONE` (`CallAudioModeStateMachine.java`,
   `748-754`).  When `call_audio_route_rf` is active (`630-632`, `738-740`), it
   skips `AudioManager.requestAudioFocus(CALL)` and sets
   `CallAudioRouteController.ACTIVE_FOCUS` (`650`, `755`).
 - **OEM call screening hook:** `OemCallScreeningSettings`
-  (`packages/services/Telecomm/src/com/android/server/telecom/OemCallScreeningSettings.java:31-100`)
+  (`packages/services/Telecomm/src/com/android/server/telecom/OemCallScreeningSettings.java`)
   stores the user preference for OEM call screening and notifies callbacks via
-  `TelecomServiceImpl` (`TelecomServiceImpl.java:3591-3674`).  `CallsManager`
+  `TelecomServiceImpl` (`TelecomServiceImpl.java`).  `CallsManager`
   checks `isOemCallScreeningServiceEnabled()` during incoming call filtering
-  (`CallsManager.java:1156-1165`) when `android.telecom.flags.oem_call_screening_hook`
+  (`CallsManager.java`) when `android.telecom.flags.oem_call_screening_hook`
   is enabled (disabled by default in `android17-qpr2-release`).
 - **`CallSessionMetrics` and SDK floor bump:** `CallSessionMetrics`
-  (`packages/services/Telecomm/src/com/android/server/telecom/metrics/CallSessionMetrics.java:24-100`)
-  and `CallSessionStats` (`CallSessionStats.java:46-179`) instrument the
+  (`packages/services/Telecomm/src/com/android/server/telecom/metrics/CallSessionMetrics.java`)
+  and `CallSessionStats` (`CallSessionStats.java`) instrument the
   `CALL_SESSION` pulled atom.  They record setup failure causes, filtering
   results, missed reasons, and initial or final audio routes.  In the Mainline
   module, `framework-telecom` bumps `min_sdk_version` to `37` when
   `RELEASE_TELECOM_MAINLINE_MODULE` is `true`
-  (`packages/modules/Telephony/telecom/framework/Android.bp:198-201`).
+  (`packages/modules/Telephony/telecom/framework/Android.bp`).
 - **QPR2 public API additions (`cp4a`):** Five Telecom public API additions ship
   enabled and `READ_ONLY` in `cp4a` under `android.telecom.flags`.
-    `DisconnectCause.REASON_UNWANTED` (`DisconnectCause.java:156`,
+    `DisconnectCause.REASON_UNWANTED` (`DisconnectCause.java`,
     `unwanted_call_indication`) marks calls disconnected as unwanted.
     `CallScreeningService.CallResponse.Builder.setRejectedAsMissed()`
-    (`CallScreeningService.java:393`, `reject_as_missed_api`) logs a rejected
+    (`CallScreeningService.java`, `reject_as_missed_api`) logs a rejected
     call as missed. `PhoneAccount.CAPABILITY_OPT_OUT_OF_PREMIUM_NETWORK`
-    (`PhoneAccount.java:564`, `opt_out_premium_network`) lets transactional VoIP
+    (`PhoneAccount.java`, `opt_out_premium_network`) lets transactional VoIP
     accounts skip automatic slice routing. `Call.Details.CAPABILITY_TRANSFER`
-    and `Call.Details.CAPABILITY_TRANSFER_CONSULTATIVE` (`Call.java:624-634`,
-    mirrored on `Connection` at `Connection.java:436, 448`,
+    and `Call.Details.CAPABILITY_TRANSFER_CONSULTATIVE` (`Call.java`,
+    mirrored on `Connection` at `Connection.java`,
     `unhide_capability_transfer`) expose 3GPP TS 24.629 call transfer support.
 
 ---
@@ -3063,7 +2924,6 @@ call screening, telemetry, and Mainline packaging:
 
 The data connection management was completely rewritten in Android 13.  The
 central class is `DataNetworkController`:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataNetworkController.java
 /**
@@ -3078,7 +2938,6 @@ public class DataNetworkController extends Handler {
 ```
 
 The data subsystem architecture:
-
 ```mermaid
 graph TD
     subgraph "DataNetworkController"
@@ -3139,7 +2998,6 @@ Key companion classes in `frameworks/opt/telephony/src/java/com/android/internal
 ### 36.8.2 DataNetworkController Events
 
 The controller uses a rich event system to drive its state machine:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataNetworkController.java
 private static final int EVENT_ADD_NETWORK_REQUEST = 2;
@@ -3164,7 +3022,6 @@ private static final int EVENT_SLICE_CONFIG_CHANGED = 24;
 ### 36.8.3 Data Call Setup Flow
 
 Setting up a mobile data connection involves multiple components:
-
 ```mermaid
 sequenceDiagram
     participant CS as ConnectivityService
@@ -3197,7 +3054,6 @@ sequenceDiagram
 ### 36.8.4 IRadioData HAL
 
 The data HAL manages PDN (Packet Data Network) connections:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/data/IRadioData.aidl
 @VintfStability
@@ -3238,7 +3094,6 @@ Key data types defined in `hardware/interfaces/radio/aidl/android/hardware/radio
 Access Point Names (APNs) define how the device connects to the carrier's
 packet network.  The `DataProfileManager` loads APNs from the Telephony
 provider database:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataProfileManager.java
 /**
@@ -3270,7 +3125,6 @@ categorized by type:
 ### 36.8.6 DataNetwork State Machine
 
 Each `DataNetwork` object manages its own state machine:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Connecting
@@ -3284,14 +3138,12 @@ stateDiagram-v2
     Disconnecting --> Disconnected : deactivateDataCall done
     Disconnected --> [*]
 ```
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataNetwork.java
 ```
 
 The `DataNetwork` creates a `TelephonyNetworkAgent` when connected, which
 registers with `ConnectivityService` to make the network available to apps:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/TelephonyNetworkAgent.java
 ```
@@ -3300,7 +3152,6 @@ registers with `ConnectivityService` to make the network available to apps:
 
 Before setting up a data call, `DataNetworkController` evaluates whether data
 is allowed.  The `DataEvaluation` class checks multiple conditions:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataEvaluation.java
 ```
@@ -3322,7 +3173,6 @@ Disallowed reasons include:
 ### 36.8.8 DataNetworkController Internal State
 
 The controller maintains extensive internal state for decision-making:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataNetworkController.java
 private final Phone mPhone;
@@ -3363,7 +3213,6 @@ private int mDataActivity = TelephonyManager.DATA_ACTIVITY_NONE;
 ```
 
 The controller also tracks IMS state for graceful IMS teardown:
-
 ```java
 private final Map<DataNetwork, Runnable> mPendingImsDeregDataNetworks = new ArrayMap<>();
 private final SparseIntArray mRegisteredImsFeaturesTransport = new SparseIntArray(2);
@@ -3373,7 +3222,6 @@ private final SparseArray<String> mImsFeaturePackageName = new SparseArray<>();
 ### 36.8.9 Data Settings Manager
 
 `DataSettingsManager` tracks user-visible data settings:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataSettingsManager.java
 ```
@@ -3392,7 +3240,6 @@ These settings are persisted in `Settings.Global` and observed by the
 
 `DataRetryManager` implements exponential backoff for failed data setup
 attempts:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataRetryManager.java
 ```
@@ -3415,7 +3262,6 @@ allowing carriers to specify:
 
 `DataStallRecoveryManager` detects and recovers from situations where a data
 connection exists but traffic is not flowing:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataStallRecoveryManager.java
 ```
@@ -3431,14 +3277,12 @@ Recovery actions escalate:
 
 The `AccessNetworksManager` decides whether data should flow over cellular
 (WWAN) or IWLAN (Wi-Fi offload):
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/AccessNetworksManager.java
 ```
 
 When a handover between transports is needed (e.g., moving from Wi-Fi to
 cellular for IMS data), the `DataNetwork` performs a seamless handover:
-
 ```mermaid
 sequenceDiagram
     participant ANM as AccessNetworksManager
@@ -3460,7 +3304,6 @@ sequenceDiagram
 
 The data stack supports NAT (Network Address Translation) keepalive to prevent
 data connections from being dropped by intermediate network equipment:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/data/IRadioData.aidl
 void startKeepalive(in int serial, in KeepaliveRequest keepalive);
@@ -3468,7 +3311,6 @@ void stopKeepalive(in int serial, in int sessionHandle);
 ```
 
 The `KeepaliveTracker` in the framework manages active keepalive sessions:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/KeepaliveTracker.java
 ```
@@ -3480,13 +3322,11 @@ connections behind NAT.
 ### 36.8.14 QoS (Quality of Service)
 
 The data stack supports QoS bearers for differentiated service:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/QosCallbackTracker.java
 ```
 
 QoS information flows from the modem through the HAL:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/data/QosSession.aidl
 // hardware/interfaces/radio/aidl/android/hardware/radio/data/Qos.aidl
@@ -3501,7 +3341,6 @@ provide differentiated treatment for voice vs. data vs. video traffic.
 
 The `AutoDataSwitchController` automatically switches the DDS (Default Data
 Subscription) to a SIM with better connectivity:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/AutoDataSwitchController.java
 ```
@@ -3516,7 +3355,6 @@ Criteria for automatic switching include:
 ### 36.8.16 Data Metrics and Analytics
 
 The telephony stack collects extensive metrics about data connections:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/metrics/MetricsCollector.java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/analytics/TelephonyAnalytics.java
@@ -3536,7 +3374,6 @@ These are reported through `TelephonyStatsLog` atoms for server-side analysis.
 
 `DataConfigManager` loads data-specific carrier configuration and provides
 it to the rest of the data stack:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/DataConfigManager.java
 ```
@@ -3558,7 +3395,6 @@ callbacks, causing `DataNetworkController`, `DataRetryManager`,
 
 `LinkBandwidthEstimator` provides real-time bandwidth estimates to
 ConnectivityService, which uses them for network selection:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/data/LinkBandwidthEstimator.java
 ```
@@ -3575,7 +3411,6 @@ when choosing between Wi-Fi and cellular.
 ### 36.8.19 5G Network Slicing
 
 Network slicing support is integrated into the data stack:
-
 ```
 // hardware/interfaces/radio/aidl/android/hardware/radio/data/SliceInfo.aidl
 // hardware/interfaces/radio/aidl/android/hardware/radio/data/SlicingConfig.aidl
@@ -3584,7 +3419,6 @@ Network slicing support is integrated into the data stack:
 ```
 
 The `DataNetworkController` processes slice config changes:
-
 ```java
 private static final int EVENT_SLICE_CONFIG_CHANGED = 24;
 ```
@@ -3595,11 +3429,11 @@ slices for QoS guarantees.
 
 Behind `com.android.internal.telephony.flags.make_metered_unmetered_configurable_for_slice_network`
 (enabled and `READ_ONLY` in `cp3a`), `DataConfigManager.getMeteredNetworkCapabilities()`
-(`DataConfigManager.java:761, 779`) makes slice metering configurable per
+(`DataConfigManager.java`) makes slice metering configurable per
 carrier instead of forcing hardcoded defaults. It reads
 `KEY_CARRIER_METERED_NETWORK_CAPABILITIES_STRINGS` and
 `KEY_CARRIER_METERED_ROAMING_NETWORK_CAPABILITIES_STRINGS`
-(`CarrierConfigManager.java:1307-1318`, `DataConfigManager.java:721-733`) and
+(`CarrierConfigManager.java`, `DataConfigManager.java`) and
 merges dynamic `DataConfig` overrides (`mDataConfig`). When the flag is on and
 no dynamic override exists, slice capabilities remain unmetered unless explicitly
 configured.
@@ -3646,7 +3480,6 @@ Inside `ConnectivityService` the UID is tracked by
 while the call is active. For each such UID the service builds the slice request
 in `getOttSlicingRequests()`
 (`packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java`):
-
 ```java
 // ConnectivityService.getOttSlicingRequests()
 // Layer 1: prefer unmetered (e.g. Wi-Fi) if available
@@ -3675,7 +3508,6 @@ network.
 The capability javadoc notes that this is a hint. A carrier that has
 not provisioned a unified-communications slice simply serves the request on its
 best available network.
-
 ```mermaid
 graph TD
     OTT["OTT app: transactional self-managed call<br/>via TelecomManager.addCall"]
@@ -3713,7 +3545,6 @@ vendor-provided RTP stack hardware through an AIDL HAL interface.
 
 ImsMedia has a three-layer stack. The layers are a framework API layer, a Java
 service layer, and a native C++ media engine backed by a vendor HAL:
-
 ```mermaid
 graph TD
     subgraph "IMS Call Stack"
@@ -3770,7 +3601,6 @@ graph TD
 
 ImsMedia supports three distinct media session types, each encapsulating
 audio, video, or real-time text:
-
 ```java
 // Source: packages/modules/ImsMedia/framework/src/android/telephony/imsmedia/ImsMediaSession.java
 public interface ImsMediaSession {
@@ -3797,7 +3627,6 @@ public interface ImsMediaSession {
 
 `ImsMediaManager` is the framework-level entry point. It binds to the
 `ImsMediaController` service and provides the `openSession()` API:
-
 ```java
 // Source: packages/modules/ImsMedia/framework/src/android/telephony/imsmedia/ImsMediaManager.java
 public class ImsMediaManager {
@@ -3832,7 +3661,6 @@ public class ImsMediaManager {
 `ImsMediaController` is an Android `Service` that runs in its own process. It
 manages all active media sessions and delegates to type-specific session
 implementations:
-
 ```java
 // Source: packages/modules/ImsMedia/service/src/com/android/telephony/imsmedia/ImsMediaController.java
 public class ImsMediaController extends Service {
@@ -3856,7 +3684,6 @@ public class ImsMediaController extends Service {
 
 The service also provides SPROP (Sequence Parameter Set) generation for H.264
 video via the native layer:
-
 ```java
 // ImsMediaController.java
 public void generateVideoSprop(VideoConfig[] videoConfigList,
@@ -3877,7 +3704,6 @@ public void generateVideoSprop(VideoConfig[] videoConfigList,
 
 The `RtpConfig` base class encapsulates all parameters needed for an RTP stream.
 It defines media direction modes and carries codec-specific sub-configurations:
-
 ```java
 // Source: packages/modules/ImsMedia/framework/src/android/telephony/imsmedia/RtpConfig.java
 public abstract class RtpConfig implements Parcelable {
@@ -3903,7 +3729,6 @@ public abstract class RtpConfig implements Parcelable {
 ```
 
 The media direction state machine:
-
 ```mermaid
 stateDiagram-v2
     [*] --> NO_FLOW : Session opened, no config
@@ -3919,7 +3744,6 @@ stateDiagram-v2
 ### 36.9.6 Audio Configuration and Codecs
 
 `AudioConfig` extends `RtpConfig` with audio-specific codec parameters:
-
 ```java
 // Source: packages/modules/ImsMedia/framework/src/android/telephony/imsmedia/AudioConfig.java
 public final class AudioConfig extends RtpConfig {
@@ -3943,7 +3767,6 @@ public final class AudioConfig extends RtpConfig {
 ```
 
 Codec negotiation typically follows this flow during VoLTE call setup:
-
 ```mermaid
 sequenceDiagram
     participant SIP as IMS SIP Stack
@@ -3969,7 +3792,6 @@ sequenceDiagram
 RTCP (Real-Time Control Protocol) runs alongside RTP, providing reception
 quality feedback. `RtcpConfig` supports standard RTCP and extended reports
 per RFC 3611:
-
 ```java
 // Source: packages/modules/ImsMedia/framework/src/android/telephony/imsmedia/RtcpConfig.java
 public final class RtcpConfig implements Parcelable {
@@ -3994,7 +3816,6 @@ public final class RtcpConfig implements Parcelable {
 ImsMedia provides real-time media quality monitoring through the
 `MediaQualityThreshold` mechanism. Applications set thresholds and receive
 callbacks when quality degrades:
-
 ```java
 // Source: packages/modules/ImsMedia/framework/src/android/telephony/imsmedia/MediaQualityThreshold.java
 public final class MediaQualityThreshold implements Parcelable {
@@ -4022,7 +3843,6 @@ session callbacks):
 ### 36.9.9 Audio Session Capabilities
 
 The `ImsAudioSession` provides rich audio-specific operations:
-
 ```java
 // Source: packages/modules/ImsMedia/framework/src/android/telephony/imsmedia/ImsAudioSession.java
 public class ImsAudioSession implements ImsMediaSession {
@@ -4045,7 +3865,6 @@ via `addConfig()` and commits to one via `confirmConfig()`.
 ### 36.9.10 Video Session
 
 `ImsVideoSession` adds video-specific operations:
-
 ```java
 // Source: packages/modules/ImsMedia/framework/src/android/telephony/imsmedia/ImsVideoSession.java
 public class ImsVideoSession implements ImsMediaSession {
@@ -4058,7 +3877,6 @@ public class ImsVideoSession implements ImsMediaSession {
 ### 36.9.11 AIDL HAL Interface
 
 The vendor-side RTP stack implements the `@VintfStability` AIDL HAL:
-
 ```
 // Source: hardware/interfaces/radio/aidl/android/hardware/radio/ims/media/IImsMedia.aidl
 @VintfStability
@@ -4091,7 +3909,6 @@ results come back through the listener callbacks.
 
 The C++ native layer (`libimsmedia`) implements the actual media processing
 pipeline as a graph of stream nodes:
-
 ```
 packages/modules/ImsMedia/service/src/com/android/telephony/imsmedia/lib/libimsmedia/core/
   audio/
@@ -4111,7 +3928,6 @@ packages/modules/ImsMedia/service/src/com/android/telephony/imsmedia/lib/libimsm
 ```
 
 Each stream type uses a graph of processing nodes connected in a pipeline:
-
 ```mermaid
 graph LR
     subgraph "Audio TX Pipeline"
@@ -4190,7 +4006,6 @@ WAP Push processing in AOSP involves three components. The inbound SMS
 handler identifies WAP Push PDUs. The `WapPushOverSms` class decodes and
 dispatches them. The optional `WapPushManager` service does
 application-ID-based routing:
-
 ```mermaid
 graph TD
     subgraph "Radio Layer"
@@ -4231,7 +4046,6 @@ graph TD
 
 `WapPushOverSms` is the central class for WAP Push processing. It implements
 `ServiceConnection` to bind to the optional `WapPushManager` service:
-
 ```java
 // Source: frameworks/opt/telephony/src/java/com/android/internal/telephony/WapPushOverSms.java
 public class WapPushOverSms implements ServiceConnection {
@@ -4257,7 +4071,6 @@ public class WapPushOverSms implements ServiceConnection {
 
 The `decodeWapPdu()` method performs the binary PDU parsing. The WSP format
 is compact but complex:
-
 ```java
 // Source: WapPushOverSms.java (simplified decode flow)
 private DecodedResult decodeWapPdu(byte[] pdu, InboundSmsHandler handler) {
@@ -4319,7 +4132,6 @@ mobile networks where every byte of SMS payload was precious.
 If the WAP Push PDU contains an `X-Wap-Application-Id` header, the system
 attempts to route it through the `WapPushManager` service. This allows
 specific applications to register for specific WAP Push content types:
-
 ```java
 // Source: WapPushOverSms.java (dispatch with app ID)
 if (result.wapAppId != null) {
@@ -4344,7 +4156,6 @@ if (result.wapAppId != null) {
 ```
 
 The `WapPushManagerParams` define the processing result flags:
-
 ```java
 // Source: frameworks/opt/telephony/src/java/com/android/internal/telephony/WapPushManagerParams.java
 public class WapPushManagerParams {
@@ -4364,7 +4175,6 @@ public class WapPushManagerParams {
 The most common WAP Push flow is MMS notification delivery. When the MIME type
 is `application/vnd.wap.mms-message`, the system directs the intent to the
 default MMS app:
-
 ```java
 // Source: WapPushOverSms.java
 Intent intent = new Intent(Intents.WAP_PUSH_DELIVER_ACTION);
@@ -4405,7 +4215,6 @@ The permission check depends on content type:
 `WapPushCache` stores metadata about received MMS notification PDUs, primarily
 the message size. This is used for satellite connectivity scenarios where
 large MMS downloads may not be feasible:
-
 ```java
 // Source: frameworks/opt/telephony/src/java/com/android/internal/telephony/WapPushCache.java
 // Caches: contentLocation + transactionId -> messageSize
@@ -4419,7 +4228,6 @@ WapPushCache.putWapMessageSize(
 
 On the receiving end, the default messaging app (e.g., `packages/apps/Messaging/`)
 registers broadcast receivers for WAP Push:
-
 ```
 // packages/apps/Messaging/src/com/android/messaging/receiver/
 MmsWapPushReceiver.java           // Receives WAP_PUSH_RECEIVED_ACTION
@@ -4432,7 +4240,6 @@ initiates the actual MMS download over HTTP from the carrier's MMSC
 (Multimedia Messaging Service Center).
 
 ### 36.10.9 End-to-End MMS Flow via WAP Push
-
 ```mermaid
 sequenceDiagram
     participant MMSC as Carrier MMSC
@@ -4506,7 +4313,6 @@ The non-terrestrial radio technology in use is one of
 (`frameworks/base/telephony/java/android/telephony/satellite/SatelliteManager.java`).
 Android 17 fills in the **NR-NTN** path (the 3GPP Release-17 5G-NR satellite
 profile) behind the `nr_ntn` flag, alongside the older NB-IoT-NTN path.
-
 ```mermaid
 graph TD
     subgraph "Apps"
@@ -4554,7 +4360,6 @@ the telephony module
 (`frameworks/opt/telephony/src/java/com/android/internal/telephony/satellite/SatelliteController.java`).
 It is a singleton `Handler` that owns the other satellite objects and arbitrates
 every enable/disable request:
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/satellite/SatelliteController.java
 public class SatelliteController extends Handler {
@@ -4585,7 +4390,6 @@ and an explicit user toggle no longer fight over the modem
 `SatelliteSessionController` is a `StateMachine` that mirrors the modem's
 satellite mode and gates datagram transfer. Its states map onto
 `SatelliteManager.SATELLITE_MODEM_STATE_*`:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Unavailable
@@ -4625,7 +4429,6 @@ Satellite messaging does not use the normal SMS/data paths. Payloads are
   link allows.
 - `DatagramReceiver` — polls the modem for pending inbound datagrams and fans
   them out to registered `SatelliteDatagramCallback`s.
-
 ```java
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/satellite/DatagramController.java
 import static android.telephony.satellite.SatelliteManager.DATAGRAM_TYPE_CHECK_PENDING_INCOMING_SMS;
@@ -4639,7 +4442,6 @@ public class DatagramController {
 ```
 
 The flow to send an SOS message:
-
 ```mermaid
 sequenceDiagram
     participant App as "Emergency UI"
@@ -4722,11 +4524,11 @@ Android 17 QPR2 extends carrier-roaming satellite orchestration and entitlement:
 
 - **`AutoModeConnectionController` (flag-gated):** Added behind
   `com.android.internal.telephony.flags.satellite_upsell_26q4`
-  (`frameworks/opt/telephony/flags/satellite.aconfig:263-272`, off by default in
+  (`frameworks/opt/telephony/flags/satellite.aconfig`, off by default in
   `android17-qpr2-release` and enabled in `trunk_staging`), this singleton `Handler`
-  is created by `SatelliteController` (`SatelliteController.java:1143-1144`).
+  is created by `SatelliteController` (`SatelliteController.java`).
   Its constructor pre-populates per-subscription attach state from the modem
-  (`AutoModeConnectionController.java:91-98`), and `setupSatelliteConnection()`
+  (`AutoModeConnectionController.java`), and `setupSatelliteConnection`
   configures satellite PLMNs and `SatelliteNetworkInfo` (`489-609`) before
   scheduling prioritized network scans (`EVENT_SET_PRIORITIZED_NETWORK_SCAN_DONE`).
   If carrier enablement returns `SATELLITE_RESULT_REQUEST_NOT_SUPPORTED` and
@@ -4734,34 +4536,34 @@ Android 17 QPR2 extends carrier-roaming satellite orchestration and entitlement:
   true (`279-282`), it falls back to SIM `EF_FPLMN` updates
   (`addOrRemoveSatellitePlmnFromSimFplmn`).
 - **TS.43 `PurchaseCapable` tracking:** `SatelliteEntitlementResponse`
-  (`packages/services/Telephony/src/com/android/phone/satellite/entitlement/SatelliteEntitlementResponse.java:64`,
+  (`packages/services/Telephony/src/com/android/phone/satellite/entitlement/SatelliteEntitlementResponse.java`,
   `140-141`) parses `"PurchaseCapable"` per PLMN into `SatelliteNetworkInfo.mPurchaseCapable`
-  (`SatelliteNetworkInfo.java:41-50`).  `SatelliteController` populates
-  `mEntitlementPlmnPurchaseCapableMapPerCarrier` (`SatelliteController.java:846`,
+  (`SatelliteNetworkInfo.java`).  `SatelliteController` populates
+  `mEntitlementPlmnPurchaseCapableMapPerCarrier` (`SatelliteController.java`,
   `5620`).  However, `SatelliteController.getPurchaseCapablePlmns()` (`2954-2957`)
   is still an unimplemented stub returning an empty list.  As a result, the upsell
   scan lookup in `SatelliteNetworkScanHelper.buildNetworkRequestForUpsellScan()`
-  (`SatelliteNetworkScanHelper.java:54-60`) and `UpsellNotificationController`
+  (`SatelliteNetworkScanHelper.java`) and `UpsellNotificationController`
   is still scaffolded and non-functional in `android17-qpr2-release`.
 - **`getAllSatellitePlmns()` and Satellite Data Saver:** `SatelliteManager.getAllSatellitePlmns()`
-  (`SatelliteManager.java:3622-3638`, gated by `satellite_26q4_apis`, enabled in
+  (`SatelliteManager.java`, gated by `satellite_26q4_apis`, enabled in
   `android17-qpr2-release`) returns all known satellite PLMNs through
-  `PhoneInterfaceManager.getAllSatellitePlmns()` (`PhoneInterfaceManager.java:12936-12945`).
+  `PhoneInterfaceManager.getAllSatellitePlmns()` (`PhoneInterfaceManager.java`).
   For data usage control, `CarrierConfigManager` adds
   `KEY_ENABLE_DATA_SAVER_ON_SATELLITE_BOOL`, `KEY_OVERRIDE_SATELLITE_AS_UNCONSTRAINED_BOOL`,
   and `KEY_ALLOW_USER_DATASAVER_TOGGLE_ON_SATELLITE_BOOL` under
-  `satellite_data_saver_mode` (`CarrierConfigManager.java:10815-10855`, off in
+  `satellite_data_saver_mode` (`CarrierConfigManager.java`, off in
   `android17-qpr2-release`), while `satellite_data_saver_mode_apis`
-  (`frameworks/opt/telephony/flags/satellite.aconfig:321-329`) reserves future
+  (`frameworks/opt/telephony/flags/satellite.aconfig`) reserves future
   Data Saver APIs.
 - **`SatelliteEntitlementStatus` listener contract:**
   `SatelliteEntitlementStatus`
-  (`frameworks/base/telephony/java/android/telephony/satellite/SatelliteEntitlementStatus.java:31-60`),
+  (`frameworks/base/telephony/java/android/telephony/satellite/SatelliteEntitlementStatus.java`),
   flagged under `satellite_upsell_26q4` (enabled and `READ_WRITE` in
   `trunk_staging`), packages `isEnabled()`, `getDataMode()`, and
   `getVoiceStatus()`. When `satelliteUpsell26q4()` is active,
   `SatelliteController.handleSatelliteEntitlementStatusUpdated()`
-  (`SatelliteController.java:5636-5646`) dispatches instances via `Phone` and
+  (`SatelliteController.java`) dispatches instances via `Phone` and
   `TelephonyRegistry` to `TelephonyCallback.SatelliteEntitlementStatusListener`.
 
 ---
@@ -4784,7 +4586,6 @@ The module builds the `ImsStack` APK as a privileged, platform-signed,
 dependency. As a result, `libimsstack` is installed alongside the APK. It is not
 bundled into the APK via `jni_libs`
 (`packages/modules/ImsStack/java/Android.bp`):
-
 ```
 android_app {
     name: "ImsStack",
@@ -4813,7 +4614,6 @@ privileged permissions that an ordinary app could never hold. These include
 
 The app's service is declared on the standard IMS action so `ImsResolver` can
 discover and bind it exactly like any vendor IMS service:
-
 ```xml
 <!-- packages/modules/ImsStack/java/AndroidManifest.xml -->
 <service android:name=".imsservice.ImsService" ... >
@@ -4827,7 +4627,6 @@ discover and bind it exactly like any vendor IMS service:
 `android.telephony.ims.ImsService` and creates `MmTelFeature` and `RcsFeature`
 instances on demand — the same features the framework expects from any IMS
 provider (`packages/modules/ImsStack/java/src/com/android/imsstack/imsservice/ImsService.java`):
-
 ```java
 // packages/modules/ImsStack/java/src/com/android/imsstack/imsservice/ImsService.java
 public class ImsService extends android.telephony.ims.ImsService {
@@ -4844,7 +4643,6 @@ and `ImsMmTelService` implements the call/SMS/registration surface
 (`packages/modules/ImsStack/java/src/com/android/imsstack/imsservice/mmtel/ImsMmTelService.java`).
 
 ### 36.12.3 Layered Internals
-
 ```mermaid
 graph TD
     Framework["ImsResolver / ImsServiceController<br/>(frameworks/opt/telephony)"]
@@ -4918,28 +4716,27 @@ Android 17 QPR2 adds a hidden diagnostics subsystem inside `packages/modules/Ims
 Privileged system tools can inspect SIP, call-state, and registration events
 without exposing raw subscriber PII.  The client entry point is
 `ImsStackDiagnosticsManager`
-(`packages/modules/ImsStack/framework/src/android/telephony/ims/diagnostics/ImsStackDiagnosticsManager.java:48-53`),
+(`packages/modules/ImsStack/framework/src/android/telephony/ims/diagnostics/ImsStackDiagnosticsManager.java`),
 which binds `ImsDiagnosticService` (`com.android.imsstack.diagnostics.ImsDiagnosticService`,
-`packages/modules/ImsStack/java/src/com/android/imsstack/diagnostics/ImsDiagnosticService.java:33`)
-over `IImsDiagnosticService`.  `packages/modules/ImsStack/java/AndroidManifest.xml:142-151`
+`packages/modules/ImsStack/java/src/com/android/imsstack/diagnostics/ImsDiagnosticService.java`)
+over `IImsDiagnosticService`.  `packages/modules/ImsStack/java/AndroidManifest.xml`
 guards the service with the `signatureOrSystem` permission
 `com.android.imsstack.permission.IMS`.
 
 Inside `com.android.imsstack`, `ImsMetricsLogger`
-(`packages/modules/ImsStack/java/src/com/android/imsstack/metrics/ImsMetricsLogger.java:46-117`)
+(`packages/modules/ImsStack/java/src/com/android/imsstack/metrics/ImsMetricsLogger.java`)
 forwards `ImsCallDiagnosticsInfo`, `ImsRegistrationDiagnosticsInfo`, and
 `ImsSipDiagnosticsInfo` events to `ImsDiagnosticService`.  Before calling
 `notifySipEvent()`, `ImsMetricsLogger.logSipMessage()` invokes
 `SipMessageProcessor.processSipMessage()`
-(`packages/modules/ImsStack/java/src/com/android/imsstack/diagnostics/util/SipMessageProcessor.java:103-141`).
+(`packages/modules/ImsStack/java/src/com/android/imsstack/diagnostics/util/SipMessageProcessor.java`).
 That helper runs a **Parse-Then-Mask** pipeline backed by `SipPiiMasker`
-(`SipPiiMasker.java:28-117`) and returns `ImsSipDiagnosticsInfo`.  It splits the
+(`SipPiiMasker.java`) and returns `ImsSipDiagnosticsInfo`.  It splits the
 SIP start line, headers, and SDP or non-SDP body first.  Then it masks URIs,
 IPv4/IPv6/MAC addresses, Call-IDs, IMSI/IMEI/location headers, and SDP
 `c=`/`o=`/`e=`/`p=` lines.
 
 #### Parse-Then-Mask IMS diagnostics pipeline
-
 ```mermaid
 flowchart LR
     IML["ImsMetricsLogger"] -->|"raw SIP"| SMP["SipMessageProcessor<br/>(parse start line, headers, body)"]
@@ -4975,7 +4772,6 @@ telephony side, `GbaManager` is the client. It binds the configured GBA service,
 forwards `GbaAuthRequest`s, and tracks the binding across deaths and config
 changes
 (`frameworks/opt/telephony/src/java/com/android/internal/telephony/GbaManager.java`).
-
 ```mermaid
 sequenceDiagram
     participant Caller as "IMS / XCAP client"
@@ -5066,7 +4862,6 @@ typed `IImsMmTelFeature` / `IImsRcsFeature` interfaces and keep callback
 registration in sync across the binder boundary
 (`frameworks/opt/net/ims/src/java/com/android/ims/FeatureConnection.java`,
 `MmTelFeatureConnection.java`, `RcsFeatureConnection.java`).
-
 ```mermaid
 graph TD
     subgraph "Telephony (frameworks/opt/telephony)"
@@ -5131,7 +4926,6 @@ cellular-vs-IWLAN-vs-NR-SA list per APN. It combines cellular service state, the
 IWLAN reachability that `IwlanNetworkStatusTracker` tracks, and carrier policy
 (`packages/services/QualifiedNetworksService/src/com/android/telephony/qns/QualifiedNetworksServiceImpl.java`,
 `AccessNetworkEvaluator.java`, `IwlanNetworkStatusTracker.java`).
-
 ```mermaid
 sequenceDiagram
     participant DNC as "DataNetworkController"
@@ -5168,14 +4962,14 @@ In Android 17 QPR2, ONS moves out of the standalone platform app
 (`packages/services/AlternativeNetworkAccess`) into the `com.android.telephonycore`
 Mainline APEX under `packages/modules/Telephony/ons/`.
 
-The Mainline module packages `ons-lib` (`packages/modules/Telephony/ons/Android.bp:34-63`),
+The Mainline module packages `ons-lib` (`packages/modules/Telephony/ons/Android.bp`),
 which hosts `com.android.internal.telephony.ons.OpportunisticNetworkService`,
 `ONSNetworkScanCtlr`, `ONSProfileSelector`, `ONSConfigInput`, and `OnsMetricsStats`.
 (`ONSAutoBoot.java` in that directory is an empty stub file.)  Unlike the legacy
 `packages/services/AlternativeNetworkAccess` service started by `ONSAutoBoot`,
 Mainline ONS starts through `TelephonyServicesInitializer.initialize(Context)`
 during phone process startup
-(`packages/modules/Telephony/framework/java/android/telephony/TelephonyServicesInitializer.java:77-117`,
+(`packages/modules/Telephony/framework/java/android/telephony/TelephonyServicesInitializer.java`,
 `142-148`).  It checks `Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2`
 and `com.android.internal.telephony.flags.use_ons_mainline` (enabled in
 `android17-qpr2-release`).  When active, it loads
@@ -5185,11 +4979,11 @@ invokes `OpportunisticNetworkService.initialize(Context)`.
 When `com.android.telephony.flags.enable_ons_mainline_api` (also enabled in
 `android17-qpr2-release`) is set, `TelephonyServicesInitializer.registerServiceWrappers()`
 registers `Context.TELEPHONY_ONS_SERVICE` backed by `OpportunisticNetworkManager`
-(`packages/modules/Telephony/ons/framework/java/android/telephony/OpportunisticNetworkManager.java:46-49`).
+(`packages/modules/Telephony/ons/framework/java/android/telephony/OpportunisticNetworkManager.java`).
 In the legacy `packages/services/AlternativeNetworkAccess` tree, `ONSAutoBoot`
-(`ONSAutoBoot.java:38-41`), `ONSProfileResultReceiver`
-(`ONSProfileResultReceiver.java:43-46`), and `OpportunisticNetworkService`
-(`OpportunisticNetworkService.java:561-589`) exit early whenever
+(`ONSAutoBoot.java`), `ONSProfileResultReceiver`
+(`ONSProfileResultReceiver.java`), and `OpportunisticNetworkService`
+(`OpportunisticNetworkService.java`) exit early whenever
 `Flags.useOnsMainline()` is true.  `ONSProfileDownloader` and
 `ONSProfileActivator` are removed from the ONS codebases.
 
@@ -5227,19 +5021,19 @@ Android 17 QPR2 adds two capabilities to `CellBroadcastReceiver`:
 
 - **Dynamic regional configuration (`DynamicConfigManager`):** This feature sits
   behind `com.android.cellbroadcastreceiver.flags.enable_dynamic_config_update`
-  (`packages/apps/CellBroadcastReceiver/flags/cellbroadcastreceiver_flags.aconfig:24-29`).
+  (`packages/apps/CellBroadcastReceiver/flags/cellbroadcastreceiver_flags.aconfig`).
   The flag is off by default in `android17-qpr2-release` and enabled in
   `trunk_staging`.  `DynamicConfigManager.getConfigProviderPackage()`
-  (`packages/apps/CellBroadcastReceiver/src/com/android/cellbroadcastreceiver/DynamicConfigManager.java:613-660`)
+  (`packages/apps/CellBroadcastReceiver/src/com/android/cellbroadcastreceiver/DynamicConfigManager.java`)
   queries `PackageManager.MATCH_SYSTEM_ONLY` for `ACTION_CB_DYNAMIC_CONFIG_REQUEST`
   to resolve a single system `BroadcastReceiver` package for config updates.
   `DynamicConfigManager` caches regional protobuf overrides
   (`cellbroadcast_dynamic_config.pb`) in `DynamicConfigCache` and validates live
   updates delivered to `CellBroadcastConfigReceiver` via
-  `ACTION_UPDATE_CELLBROADCAST_CONFIG` (`DynamicConfigManager.java:67-172`,
+  `ACTION_UPDATE_CELLBROADCAST_CONFIG` (`DynamicConfigManager.java`,
   `570-611`).
 - **Server-based WEA alert translation:** `CellBroadcastTranslateManager`
-  (`CellBroadcastTranslateManager.java:68-123`, `835-848`, `957-980`) adds
+  (`CellBroadcastTranslateManager.java`, `835-848`, `957-980`) adds
   intent-based server translation alongside on-device `TranslationManager` and
   `TextClassifier` support.  It dispatches `ACTION_CB_TRANSLATION_REQUEST` with
   `EXTRA_TRANSLATION_AUTH_TOKEN` to a system receiver resolved via
@@ -5271,10 +5065,10 @@ offered to the user.
 Underneath `ImsEntitlementApi`, the shared `frameworks/libs/service_entitlement/`
 library implements the TS.43 HTTP, EAP-AKA, and OIDC protocol client in
 `ServiceEntitlement`
-(`frameworks/libs/service_entitlement/java/com/android/libraries/entitlement/ServiceEntitlement.java:38,219-358`).
+(`frameworks/libs/service_entitlement/java/com/android/libraries/entitlement/ServiceEntitlement.java`).
 Alongside VoLTE, VoWiFi, and SMSoIP queries, `ServiceEntitlement.performEsimOdsa()`
-(`ServiceEntitlement.java:300-358`) and `EsimOdsaOperation`
-(`EsimOdsaOperation.java:36-77`) drive TS.43 On-Device Service Activation (ODSA).
+(`ServiceEntitlement.java`) and `EsimOdsaOperation`
+(`EsimOdsaOperation.java`) drive TS.43 On-Device Service Activation (ODSA).
 They support both `APP_ODSA_COMPANION` and `APP_ODSA_PRIMARY` eSIM flows. Typed
 operation models under
 `frameworks/libs/service_entitlement/java/com/android/libraries/entitlement/odsa/`
@@ -5339,7 +5133,6 @@ and launches the matching UI. The matching UI is `StkDialogActivity` for
 answers (or a command completes), the result flows back through `StkAppService`
 to `CatService.sendTerminalResponse`. That method encodes the terminal response
 and returns it to the card over RIL.
-
 ```mermaid
 sequenceDiagram
     participant Card as "UICC (SIM card)"
@@ -5379,60 +5172,60 @@ Section 36.14.2 explained how `QualifiedNetworksService` selects IWLAN vs.
 cellular per APN. When `AccessNetworksManager` routes a PDN over IWLAN, the
 telephony data stack binds `packages/services/Iwlan` (package
 `com.google.android.iwlan`, running under `android.uid.system`). Its manifest
-declares `IwlanDataService` (`IwlanDataService.java:101`) for
+declares `IwlanDataService` (`IwlanDataService.java`) for
 `android.telephony.data.DataService` and `IwlanNetworkService`
-(`IwlanNetworkService.java:54`) for `android.telephony.NetworkService`
-(`packages/services/Iwlan/AndroidManifest.xml:25-39`).
+(`IwlanNetworkService.java`) for `android.telephony.NetworkService`
+(`packages/services/Iwlan/AndroidManifest.xml`).
 
 `IwlanDataService` delegates PDN tunnel bringup and teardown to
 `EpdgTunnelManager`
-(`packages/services/Iwlan/src/com/google/android/iwlan/epdg/EpdgTunnelManager.java:118,711-738,1019-1039`).
+(`packages/services/Iwlan/src/com/google/android/iwlan/epdg/EpdgTunnelManager.java`).
 `EpdgTunnelManager` establishes IKEv2 and IPsec tunnels using
 `android.net.ipsec.ike.IkeSession` and `IpSecManager` (see Chapter 35, Section
 35.6.8, on `packages/modules/IPsec`). Before opening a session, `EpdgSelector`
-(`EpdgSelector.java:89,1140-1273`) builds a candidate ePDG IP list from PCO
+(`EpdgSelector.java`) builds a candidate ePDG IP list from PCO
 data, static carrier config, and DNS lookups. Alongside standard A/AAAA lookups,
-`EpdgSelector` calls `NaptrDnsResolver` (`NaptrDnsResolver.java:48,78`,
+`EpdgSelector` calls `NaptrDnsResolver` (`NaptrDnsResolver.java`,
 `QUERY_TYPE_NAPTR = 35`) for visited-country discovery; the package also provides
-`SrvDnsResolver` (`SrvDnsResolver.java:55,75`, `QUERY_TYPE_SRV = 33`) on top of
+`SrvDnsResolver` (`SrvDnsResolver.java`, `QUERY_TYPE_SRV = 33`) on top of
 `android.net.DnsResolver`.
 
 Two supporting components handle failures and 5G slicing:
 
 - **`ErrorPolicyManager`**
-  (`packages/services/Iwlan/src/com/google/android/iwlan/ErrorPolicyManager.java:59,209-310`):
+  (`packages/services/Iwlan/src/com/google/android/iwlan/ErrorPolicyManager.java`):
   Tracks per-APN error state (`reportIwlanError()`, `canBringUpTunnel()`) and
   translates IKEv2 protocol and transport errors into `DataFailCause` codes and
   carrier-configured backoff durations.
 - **5G S-NSSAI slicing**: When the ePDG returns an `Ike3gppN1ModeInformation`
   payload, `EpdgTunnelManager.processIke3gppData()`
-  (`EpdgTunnelManager.java:2562-2572`) extracts the S-NSSAI bytes.
+  (`EpdgTunnelManager.java`) extracts the S-NSSAI bytes.
   `NetworkSliceSelectionAssistanceInformation.getSliceInfo()`
-  (`NetworkSliceSelectionAssistanceInformation.java:9,30-82`) then decodes 3GPP
+  (`NetworkSliceSelectionAssistanceInformation.java`) then decodes 3GPP
   TS 24.501 SST, SD, and mapped HPLMN fields into `NetworkSliceInfo`.
 
 ### 36.14.9 MmsService -- Background MMS Transport
 
-`packages/services/Mms` implements `MmsService` (`MmsService.java:98,223-366`),
+`packages/services/Mms` implements `MmsService` (`MmsService.java`),
 which runs in `com.android.phone` and exposes the `IMms` Binder interface used
 by `SmsManager` and messaging apps (Section 36.4.6). `MmsService` separates
 outbound and inbound work across dedicated executor pools (`QUEUE_INDEX_SEND`
 and `QUEUE_INDEX_DOWNLOAD`) and processes each operation as an `MmsRequest`
-(`MmsRequest.java:58,189`). `SendRequest` (`SendRequest.java:60,86-109`) POSTs
+(`MmsRequest.java`). `SendRequest` (`SendRequest.java`) POSTs
 composed PDUs to the MMSC, while `DownloadRequest`
-(`DownloadRequest.java:55,77-97`) GETs retrieved messages from the content
+(`DownloadRequest.java`) GETs retrieved messages from the content
 location URL.
 
 Each `MmsRequest` coordinates three support classes in
 `packages/services/Mms/src/com/android/mms/service/`:
 
-- **`MmsNetworkManager`** (`MmsNetworkManager.java:46,285-308`): Requests a
+- **`MmsNetworkManager`** (`MmsNetworkManager.java`): Requests a
   network with `NET_CAPABILITY_MMS` over `TRANSPORT_CELLULAR` or
-  `TRANSPORT_SATELLITE`. It binds an `MmsHttpClient` (`MmsHttpClient.java:59,95-120`)
+  `TRANSPORT_SATELLITE`. It binds an `MmsHttpClient` (`MmsHttpClient.java`)
   that bypasses private DNS so carrier-private MMSC hostnames resolve.
-- **`ApnSettings`** (`ApnSettings.java:37,92-119`): Queries
+- **`ApnSettings`** (`ApnSettings.java`): Queries
   `Telephony.Carriers.SIM_APN_URI` for MMSC URL and MMS proxy settings.
-- **`MmsConfigManager`** (`MmsConfigManager.java:41,62-120`): Caches per-SIM
+- **`MmsConfigManager`** (`MmsConfigManager.java`): Caches per-SIM
   carrier MMS limits and refreshes them on `ACTION_CARRIER_CONFIG_CHANGED`.
 
 ---
@@ -5442,7 +5235,6 @@ Each `MmsRequest` coordinates three support classes in
 ### Exercise 36-1: Inspect the Telephony Service with dumpsys
 
 Connect to a device or emulator and dump the telephony state:
-
 ```bash
 # Full telephony dump (very long)
 adb shell dumpsys telephony.registry
@@ -5460,7 +5252,6 @@ adb shell dumpsys telephony.registry | grep "mSignalStrength"
 ### Exercise 36-2: Explore RIL Communication with Logcat
 
 The RIL logs every request and response.  Filter for the `RILJ` tag:
-
 ```bash
 # Watch RIL solicited requests and responses
 adb logcat -b radio -s RILJ:V
@@ -5470,7 +5261,6 @@ adb logcat -b radio | grep -E "RILJ|RIL_REQUEST|RIL_UNSOL"
 ```
 
 Try triggering events and watch the logs:
-
 ```bash
 # Toggle airplane mode
 adb shell cmd connectivity airplane-mode enable
@@ -5487,7 +5277,6 @@ adb shell cmd connectivity airplane-mode disable
 ### Exercise 36-3: Query Telephony State Programmatically
 
 Write a simple ADB shell command to explore telephony state:
-
 ```bash
 # Get IMEI
 adb shell cmd phone get-imei
@@ -5506,7 +5295,6 @@ adb shell dumpsys telephony.registry | grep -A5 ImsRegistration
 ```
 
 ### Exercise 36-4: Examine SIM Card Status
-
 ```bash
 # SIM state
 adb shell dumpsys telephony.registry | grep -A3 "mSimState"
@@ -5519,7 +5307,6 @@ adb shell content query --uri content://telephony/siminfo
 ```
 
 ### Exercise 36-5: Trace a Data Connection Setup
-
 ```bash
 # Watch DataNetworkController logs
 adb logcat -b radio -s DataNetworkController:V
@@ -5540,7 +5327,6 @@ adb shell svc data enable
 ### Exercise 36-6: Read the AIDL HAL Definitions
 
 Explore the radio HAL AIDL interfaces directly:
-
 ```bash
 # List all radio HAL interface files
 find hardware/interfaces/radio/aidl/ -name "*.aidl" | sort
@@ -5558,7 +5344,6 @@ cat hardware/interfaces/radio/aidl/android/hardware/radio/voice/Call.aidl
 ### Exercise 36-7: Simulate an Incoming SMS (Emulator Only)
 
 On the Android Emulator, you can inject SMS through the emulator console:
-
 ```bash
 # Connect to the emulator console
 telnet localhost 5554
@@ -5571,7 +5356,6 @@ adb logcat -b radio -s InboundSmsHandler:V GsmInboundSmsHandler:V
 ```
 
 ### Exercise 36-8: Inspect Carrier Configuration
-
 ```bash
 # Dump carrier config for slot 1 (omit the key to print all values)
 adb shell cmd phone cc get-value -s 1
@@ -5583,7 +5367,6 @@ adb shell cmd phone cc get-value -s 1 carrier_supports_ss_over_ut_bool
 ```
 
 ### Exercise 36-9: Monitor IMS Registration
-
 ```bash
 # IMS registration state
 adb shell dumpsys telephony.registry | grep -A5 ImsRegistration
@@ -5597,7 +5380,6 @@ adb shell svc wifi enable
 ```
 
 ### Exercise 36-10: Explore the UICC Object Hierarchy
-
 ```bash
 # Dump the UICC controller state
 adb shell dumpsys phone | grep -A 100 "UiccController"
@@ -5613,7 +5395,6 @@ adb shell dumpsys phone | grep -A 20 "SIMRecords"
 ```
 
 The dump shows the complete UICC object tree:
-
 ```
 UiccController:
   mUiccSlots[0]:
@@ -5628,7 +5409,6 @@ UiccController:
 ```
 
 ### Exercise 36-11: Monitor Data Network Lifecycle
-
 ```bash
 # Watch data network creation and teardown
 adb logcat -b radio -s DataNetwork:V DataNetworkController:V
@@ -5648,7 +5428,6 @@ adb shell svc data enable
 ```
 
 ### Exercise 36-12: Inspect APN Configuration
-
 ```bash
 # List all APNs for the current carrier
 adb shell content query --uri content://telephony/carriers --where "current=1"
@@ -5665,7 +5444,6 @@ adb shell dumpsys phone | grep -A 30 "DataProfileManager"
 ```
 
 ### Exercise 36-13: Test Emergency Number Recognition
-
 ```bash
 # List all emergency numbers
 adb shell dumpsys phone | grep -A 20 EmergencyNumberTracker
@@ -5678,7 +5456,6 @@ adb shell dumpsys phone | grep -A 20 EmergencyNumberTracker
 ```
 
 ### Exercise 36-14: Explore Multi-SIM Configuration
-
 ```bash
 # Check the logical-to-physical SIM slot mapping
 adb shell cmd phone get-sim-slots-mapping
@@ -5696,7 +5473,6 @@ adb shell dumpsys phone | grep -A 20 "PhoneSwitcher"
 ```
 
 ### Exercise 36-15: Trace IMS Registration
-
 ```bash
 # Watch the complete IMS registration sequence
 adb logcat -b radio -s ImsResolver:V ImsServiceController:V \
@@ -5714,7 +5490,6 @@ adb shell cmd phone cc set-value -s 1 carrier_wfc_ims_available_bool true
 ```
 
 ### Exercise 36-16: Analyze Signal Strength
-
 ```bash
 # Get current signal strength
 adb shell dumpsys telephony.registry | grep -A 20 "mSignalStrength"
@@ -5730,7 +5505,6 @@ adb logcat -b radio -s SignalStrengthController:V
 ```
 
 ### Exercise 36-17: Examine Carrier Config Keys
-
 ```bash
 # List all known carrier config keys (get-value with no key prints everything)
 adb shell cmd phone cc get-value -s 1 | head -100
@@ -5749,7 +5523,6 @@ adb shell cmd phone cc clear-values -s 1
 ```
 
 ### Exercise 36-18: Dump the Complete Phone State
-
 ```bash
 # The phone dumpsys provides an enormous amount of state information.
 # Here are key sections to examine:
@@ -5783,7 +5556,6 @@ grep -A 50 "CarrierConfigLoader" /tmp/phone_dump.txt
 ### Exercise 36-19: Observe the Radio HAL with Vendor Logs
 
 On userdebug or eng builds, the vendor radio HAL often provides its own logs:
-
 ```bash
 # Watch vendor radio logs
 adb logcat -b radio | grep -i "radio"
@@ -5804,7 +5576,6 @@ adb shell dumpsys -l | grep radio
 ### Exercise 36-20: Simulate Network Changes on Emulator
 
 The Android Emulator provides console commands for network simulation:
-
 ```bash
 # Connect to emulator console
 telnet localhost 5554
@@ -5863,7 +5634,6 @@ Follow the code path of an outgoing voice call through the AOSP source:
    call state
 
 The key files to read for this trace:
-
 ```
 packages/services/Telecomm/src/com/android/server/telecom/CallsManager.java
 packages/services/Telephony/src/com/android/services/telephony/TelephonyConnectionService.java
@@ -5877,7 +5647,6 @@ hardware/interfaces/radio/aidl/android/hardware/radio/voice/IRadioVoice.aidl
 
 When a data request arrives, the `DataNetworkController` runs through a
 comprehensive evaluation.  Trace this by watching the logs:
-
 ```bash
 # Enable verbose data logging
 adb logcat -b radio -s DataNetworkController:V DataEvaluation:V
@@ -5889,7 +5658,6 @@ adb shell svc data enable
 ```
 
 The log output reveals the evaluation process:
-
 ```
 DataNetworkController: onAddNetworkRequest: INTERNET
 DataNetworkController: findBestDataProfileForRequest: INTERNET
@@ -5907,7 +5675,6 @@ DataNetworkController: Creating DataNetwork for INTERNET
 ### Exercise 36-23: Build and Run Telephony Unit Tests
 
 The telephony stack has an extensive unit test suite:
-
 ```bash
 # Run all frameworks/opt/telephony unit tests
 cd frameworks/opt/telephony
@@ -5931,7 +5698,6 @@ atest --verbose FrameworksTelephonyTests
 ### Exercise 36-24: Explore the Telephony Shell Command
 
 The `cmd phone` shell command provides a rich CLI for telephony exploration:
-
 ```bash
 # List all available subcommands
 adb shell cmd phone help
@@ -5987,7 +5753,6 @@ modernization of even the most critical subsystems.
 
 To fully appreciate the architecture, consider the complete flow of an
 outgoing voice call:
-
 ```mermaid
 graph TD
     A["1. User taps Dial"] --> B["2. Dialer calls TelecomManager.placeCall()"]
@@ -6114,7 +5879,6 @@ The telephony stack embodies several design principles worth noting:
 ### Directory Structure Reference
 
 The telephony source tree follows a logical organization:
-
 ```
 frameworks/
   base/telephony/java/android/telephony/

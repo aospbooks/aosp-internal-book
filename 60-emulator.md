@@ -29,7 +29,6 @@ device" means when there is no physical hardware.
 The Android Emulator is built on a custom fork of QEMU, the open-source
 machine emulator and virtualizer. When a developer types `emulator` at the
 command line, the following layered architecture comes into play:
-
 ```
 Host machine (Linux/macOS/Windows)
   |
@@ -77,7 +76,6 @@ HAXM (Hardware Accelerated Execution Manager) or Windows Hypervisor Platform
 (WHPX) serves the same role.
 
 ### 60.1.3 High-Level Data Flow
-
 ```mermaid
 graph TB
     subgraph "Host Machine"
@@ -132,7 +130,6 @@ expects to find.
 
 The emulator defines several product targets, listed in
 `device/generic/goldfish/AndroidProducts.mk`:
-
 ```makefile
 # Source: device/generic/goldfish/AndroidProducts.mk
 PRODUCT_MAKEFILES := \
@@ -168,7 +165,6 @@ However, the name persists in the AOSP source tree.
 ### 60.2.1 Product Configuration Hierarchy
 
 The Goldfish product configuration follows a layered inheritance pattern:
-
 ```mermaid
 graph TD
     PHONE["phone.mk"] --> HANDHELD["handheld.mk"]
@@ -190,7 +186,6 @@ graph TD
 
 The root configuration file is `device/generic/goldfish/product/generic.mk`,
 which establishes the core emulator device. From its contents:
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk (selected lines)
 PRODUCT_VENDOR_PROPERTIES += \
@@ -220,7 +215,6 @@ architecture variant has its own directory:
 
 All of them inherit from `board/BoardConfigCommon.mk`, which establishes
 shared board-level settings:
-
 ```makefile
 # Source: device/generic/goldfish/board/BoardConfigCommon.mk (key excerpts)
 TARGET_BOOTLOADER_BOARD_NAME := goldfish_$(TARGET_ARCH)
@@ -260,7 +254,6 @@ The heart of the Goldfish device platform is its collection of HAL
 (Hardware Abstraction Layer) implementations. These are located under
 `device/generic/goldfish/hals/` and provide the bridge between Android's
 hardware interfaces and the emulator's virtual devices.
-
 ```mermaid
 graph LR
     subgraph "Android Framework"
@@ -332,7 +325,6 @@ includes:
   audio routing.
 
 From `device/generic/goldfish/hals/audio/primary_device.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/audio/primary_device.cpp
 constexpr size_t kInBufferDurationMs = 15;
@@ -356,7 +348,6 @@ Return<Result> Device::setMasterVolume(float volume) {
 ```
 
 The audio latency configuration is set in the product makefile:
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 PRODUCT_VENDOR_PROPERTIES += \
@@ -385,7 +376,6 @@ multiple camera sources:
 
 The communication with the QEMU host happens through the `qemu_channel`
 abstraction. From `device/generic/goldfish/hals/camera/qemu_channel.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/camera/qemu_channel.cpp
 const char kServiceName[] = "camera";
@@ -414,7 +404,6 @@ int qemuRunQuery(const int fd,
 
 The camera provider uses an ID scheme with the prefix
 `device@1.1/internal/`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/camera/CameraProvider.cpp
 constexpr char kCameraIdPrefix[] = "device@1.1/internal/";
@@ -436,7 +425,6 @@ QEMU's sensor protocol.
 
 **Sensor List:** The full list of emulated sensors is defined in
 `device/generic/goldfish/hals/sensors/sensor_list.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/sensors/sensor_list.cpp
 const char* const kQemuSensorName[] = {
@@ -484,7 +472,6 @@ This gives us 20 virtual sensors including:
 **Communication Protocol:** The sensor HAL communicates with QEMU using a
 simple text-based protocol over the QEMU pipe. From
 `device/generic/goldfish/hals/sensors/multihal_sensors_qemu.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/sensors/multihal_sensors_qemu.cpp
 bool MultihalSensors::setSensorsReportingImpl(SensorsTransport& st,
@@ -515,7 +502,6 @@ The protocol commands include:
 **Parsing sensor events:** When the host sends sensor data, the guest parses
 text messages like `acceleration:9.8:0.0:0.1`. The parsing is done in
 `parseQemuSensorEventLocked`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/sensors/multihal_sensors_qemu.cpp
 void MultihalSensors::parseQemuSensorEventLocked(QemuSensorsProtocolState* state) {
@@ -539,7 +525,6 @@ void MultihalSensors::parseQemuSensorEventLocked(QemuSensorsProtocolState* state
 
 The architecture uses a dedicated listener thread (`qemuSensorListenerThread`)
 and a batch thread (`batchThread`) for continuous-mode sensors:
-
 ```mermaid
 sequenceDiagram
     participant EU as Emulator UI
@@ -563,7 +548,6 @@ sequenceDiagram
 
 The GNSS (Global Navigation Satellite System) HAL provides virtual GPS data.
 The key class is `GnssHwConn` which opens a QEMU pipe to the "gps" service:
-
 ```cpp
 // Source: device/generic/goldfish/hals/gnss/GnssHwConn.cpp
 GnssHwConn::GnssHwConn(IDataSink& sink) {
@@ -602,7 +586,6 @@ through QEMU's GPS service and through the pipe. It then goes into
 `LocationManager`.
 
 The GNSS device node is created via a symlink in the init script:
-
 ```
 # Source: device/generic/goldfish/init/init.ranchu.rc
 on property:vendor.qemu.vport.gnss=*
@@ -611,7 +594,6 @@ on property:vendor.qemu.vport.gnss=*
 
 The corresponding SELinux policy grants the GNSS HAL access to vsock
 sockets:
-
 ```
 # Source: device/generic/goldfish/sepolicy/vendor/hal_gnss_default.te
 vndbinder_use(hal_gnss_default);
@@ -634,7 +616,6 @@ The radio HAL implements the full suite of telephony AIDL interfaces:
 
 The radio HAL communicates with a modem simulator using AT commands over a
 channel. From `device/generic/goldfish/hals/radio/RadioModem.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/radio/RadioModem.cpp
 constexpr char kBasebandversion[] = "1.0.0.0";
@@ -649,7 +630,6 @@ ScopedAStatus RadioModem::getBasebandVersion(const int32_t serial) {
 
 The AT command interface uses a request-response pattern with an `AtChannel`
 abstraction:
-
 ```cpp
 // Source: device/generic/goldfish/hals/radio/RadioModem.cpp
 ScopedAStatus RadioModem::getImei(const int32_t serial) {
@@ -684,7 +664,6 @@ ScopedAStatus RadioModem::getImei(const int32_t serial) {
 
 The radio HAL also supports 5G NR, LTE, TD-SCDMA, CDMA, EVDO, GSM, and WCDMA
 network types as configured in the product makefile:
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 # NR 5G, LTE, TD-SCDMA, CDMA, EVDO, GSM and WCDMA
@@ -694,19 +673,18 @@ PRODUCT_VENDOR_PROPERTIES += ro.telephony.default_network=33
 In Android 17 QPR2, the Goldfish radio HAL adds Dual-SIM Dual-Standby (DSDS)
 and eSIM probing support:
 
-- **Dual-SIM profiles**: `device/generic/goldfish/product/generic.mk:130-131`
+- **Dual-SIM profiles**: `device/generic/goldfish/product/generic.mk`
   installs `iccprofile_for_sim1.xml` alongside `iccprofile_for_sim0.xml`.
 
 - **First-port vsock parsing and virtio-console fallback**:
-  `device/generic/goldfish/hals/radio/main.cpp:283-295` guards
+  `device/generic/goldfish/hals/radio/main.cpp` guards
   `ro.boot.modem_simulator_ports` with `#ifdef ON_CUTTLEFISH`. It uses
   `std::strtol` to parse only the first port from a comma-separated string
-  (such as `"9600,9601"`). It falls back to `vendor.qemu.vport.modem`
-  (`lines 296-299`) and calls `cfmakeraw()` on TTY channels (`lines 254-266`).
+  (such as `"9600,9601"`). It falls back to `vendor.qemu.vport.modem` and calls `cfmakeraw` on TTY channels.
 
-- **eSIM ATR and EID queries**: `AtQueryHelper.cpp:32-57` and `atCmds.h:71-72`
+- **eSIM ATR and EID queries**: `AtQueryHelper.cpp` and `atCmds.h`
   query `AT+CATR` and `AT+CEID` so `RadioConfig::getSimSlotsStatus()`
-  (`RadioConfig.cpp:92-97`) populates mock ATR and EID values.
+  (`RadioConfig.cpp`) populates mock ATR and EID values.
 
 #### 60.2.3.6 Fingerprint HAL
 
@@ -714,7 +692,6 @@ and eSIM probing support:
 
 The fingerprint HAL is a relatively simple implementation that provides
 AIDL `IFingerprint` service. From `device/generic/goldfish/hals/fingerprint/fingerprint_hal.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/fingerprint/fingerprint_hal.cpp
 constexpr char HW_COMPONENT_ID[] = "FingerprintSensor";
@@ -747,8 +724,8 @@ scanner that triggers authentication events through this HAL.
 The hardware composer HAL has the richest implementation of all the
 emulator HALs. In Android 17 QPR2, `android.hardware.graphics.composer3-service.ranchu`
 targets Composer3 V6 (`android.hardware.graphics.composer3-V6-ndk` in
-`device/generic/goldfish/hals/hwc3/Android.bp:38`) and implements
-`ComposerClient::getDisplayKnownVsyncSample()` (`ComposerClient.cpp:715-722`,
+`device/generic/goldfish/hals/hwc3/Android.bp`) and implements
+`ComposerClient::getDisplayKnownVsyncSample()` (`ComposerClient.cpp`,
 returning `HWC3::Error::Unsupported`). It supports four composition backends,
 selected in `Device::getComposer` (`device/generic/goldfish/hals/hwc3/Device.cpp`):
 HostFrameComposer, GuestFrameComposer, ClientFrameComposer, and
@@ -760,7 +737,7 @@ NoOpFrameComposer. The two main ones are:
 2. **GuestFrameComposer** -- performs composition within the guest using DRM
    (Direct Rendering Manager) and libyuv.
 
-In `Display::setPowerMode()` (`device/generic/goldfish/hals/hwc3/Display.cpp:694-711`),
+In `Display::setPowerMode()` (`device/generic/goldfish/hals/hwc3/Display.cpp`),
 Goldfish forwards display power mode transitions to the host via
 `rcEnc->rcSetDisplayPowerMode()` when `rcEnc->hasHWCDisplayPowerMode()` is true.
 On Cuttlefish, it writes `VIRTUAL_DEVICE_DISPLAY_POWER_MODE_CHANGED` to
@@ -768,7 +745,6 @@ On Cuttlefish, it writes `VIRTUAL_DEVICE_DISPLAY_POWER_MODE_CHANGED` to
 
 The host frame composer uses the gfxstream protocol to send composition
 commands to the emulator process:
-
 ```cpp
 // Source: device/generic/goldfish/hals/hwc3/HostFrameComposer.cpp
 #include "gfxstream/guest/goldfish_sync.h"
@@ -790,7 +766,6 @@ static bool isMinigbmFromProperty() {
 
 The guest frame composer is used as a fallback when host rendering is
 unavailable:
-
 ```cpp
 // Source: device/generic/goldfish/hals/hwc3/GuestFrameComposer.cpp
 #include "Drm.h"
@@ -827,7 +802,6 @@ The extensive list of DRM-related source files shows this: `Drm.cpp`, `DrmClient
 
 The graphics allocator handles buffer allocation for both CPU and GPU
 use. From `device/generic/goldfish/hals/gralloc/allocator.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/gralloc/allocator.cpp
 struct GoldfishAllocator : public BnAllocator {
@@ -858,7 +832,6 @@ buffers**. CPU buffers are allocated in guest memory via
 `GoldfishAddressSpaceBlock`. GPU buffers are represented as color buffers on
 the host. When a buffer needs GPU access, the allocator
 creates a host-side color buffer through the render control encoder:
-
 ```cpp
 // Source: device/generic/goldfish/hals/gralloc/allocator.cpp
 if (needGpuBuffer(req.usage)) {
@@ -880,7 +853,6 @@ if (needGpuBuffer(req.usage)) {
 The allocator supports a wide range of pixel formats including RGBA_8888,
 RGB_565, RGBA_FP16, RGBA_1010102, YV12, YCBCR_420_888, and YCBCR_P010.
 The mapper library suffix is "ranchu":
-
 ```cpp
 ndk::ScopedAStatus getIMapperLibrarySuffix(std::string* outResult) override {
     *outResult = "ranchu";
@@ -892,7 +864,6 @@ ndk::ScopedAStatus getIMapperLibrarySuffix(std::string* outResult) override {
 
 The emulator's boot process is controlled by init scripts in
 `device/generic/goldfish/init/`. The primary script is `init.ranchu.rc`:
-
 ```
 # Source: device/generic/goldfish/init/init.ranchu.rc (key sections)
 on early-init
@@ -934,7 +905,6 @@ Several services are defined for emulator-specific functionality:
 - **`bt_vhci_forwarder`** -- forwards Bluetooth HCI traffic.
 
 The rendering subsystem default is established at `early-init`:
-
 ```
 # Source: device/generic/goldfish/init/init.ranchu.rc
 setprop ro.hardware.egl ${ro.boot.hardwareegl:-emulation}
@@ -967,7 +937,6 @@ Key policy files:
 | `goldfish_ip.te` | Network configuration |
 
 From `device/generic/goldfish/sepolicy/vendor/qemu_props.te`:
-
 ```
 # Source: device/generic/goldfish/sepolicy/vendor/qemu_props.te
 type qemu_props, domain;
@@ -1000,7 +969,6 @@ Here is a categorized breakdown from
 `device/generic/goldfish/product/generic.mk`:
 
 **Core Graphics Stack:**
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 PRODUCT_PACKAGES += \
@@ -1016,7 +984,6 @@ Driver) for the emulator. `libandroidemu` and the OpenGL codec/system
 libraries implement the guest-side portion of the GPU emulation pipeline.
 
 **OpenGL ES Emulation Libraries:**
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 PRODUCT_PACKAGES += \
@@ -1043,7 +1010,6 @@ These libraries work in pairs:
 - `lib*_angle` -- ANGLE-based implementation for Vulkan-backed GLES
 
 **Media Codecs:**
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 PRODUCT_PACKAGES += \
@@ -1059,7 +1025,6 @@ decoder libraries declared in
 `libcodec2_goldfish_hevcdec`, and `libcodec2_goldfish_vpxdec`.
 
 **Compliance HALs ("Hello, world!" implementations):**
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 PRODUCT_PACKAGES += \
@@ -1077,19 +1042,19 @@ PRODUCT_PACKAGES += \
 These minimal implementations satisfy CTS requirements. They provide the AIDL
 service interfaces that the framework expects without real hardware operations.
 In Android 17 QPR2, Goldfish removes the NNAPI HAL (`com.android.hardware.neuralnetworks`)
-from `device/generic/goldfish/product/generic.mk:279-288`.
+from `device/generic/goldfish/product/generic.mk`.
 
 Android 17 QPR2 also updates Goldfish HAL and feature declarations in
 `device/generic/goldfish/product/generic.mk` and `versions.mk`:
 
 - **Bluetooth Channel Sounding**: Installs
-  `android.hardware.bluetooth.ranging-service.default` (`generic.mk:169`) and
-  `android.hardware.bluetooth_le.channel_sounding.xml` (`generic.mk:360`).
+  `android.hardware.bluetooth.ranging-service.default` (`generic.mk`) and
+  `android.hardware.bluetooth_le.channel_sounding.xml` (`generic.mk`).
 
 - **Graphics and API level**: Advertises Vulkan 1.4
-  (`android.hardware.vulkan.version-1_4.xml`, `generic.mk:369`), OpenGL ES AEP
-  (`android.hardware.opengles.aep.xml`, `generic.mk:372`), and sets
-  `PRODUCT_SHIPPING_API_LEVEL := 37` (`versions.mk:16`).
+  (`android.hardware.vulkan.version-1_4.xml`, `generic.mk`), OpenGL ES AEP
+  (`android.hardware.opengles.aep.xml`, `generic.mk`), and sets
+  `PRODUCT_SHIPPING_API_LEVEL := 37` (`versions.mk`).
 
 **Conditional Package Selection:**
 
@@ -1120,7 +1085,6 @@ only specific subsystems are needed.
 The goldfish-pipe is the central communication mechanism between the Android
 guest and the QEMU host. It is a virtual device that provides a bidirectional
 byte-stream interface, similar to a Unix pipe but crossing the VM boundary.
-
 ```mermaid
 graph LR
     subgraph "Guest (Android)"
@@ -1160,7 +1124,6 @@ is `/dev/goldfish_pipe_dprctd`.
 The `qemud` layer adds multiplexing on top of the raw pipe. Multiple logical
 channels can be opened through a single pipe connection. From
 `device/generic/goldfish/hals/lib/qemud/qemud.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/lib/qemud/qemud.cpp
 int qemud_channel_open(const char* name) {
@@ -1222,7 +1185,6 @@ The sensors HAL has a sophisticated multi-threaded architecture that merits
 detailed examination. The `MultihalSensors` class header
 (`device/generic/goldfish/hals/sensors/include/multihal_sensors.h`) reveals
 the internal structure:
-
 ```cpp
 // Source: device/generic/goldfish/hals/sensors/include/multihal_sensors.h
 struct MultihalSensors : public ahs21::implementation::ISensorsSubHal {
@@ -1293,7 +1255,6 @@ The threading model has three threads:
 
 The epoll-based listener thread implementation from
 `device/generic/goldfish/hals/sensors/multihal_sensors_epoll.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/sensors/multihal_sensors_epoll.cpp
 bool MultihalSensors::qemuSensorListenerThreadImpl(
@@ -1334,7 +1295,6 @@ The `kCMD_RESTART` command is sent when the batch interval changes and the
 transport needs to be reconfigured. The `kCMD_QUIT` command is sent during
 shutdown. This design allows the sensor listener to be restarted without
 tearing down the entire HAL.
-
 ```mermaid
 graph TB
     subgraph "MultihalSensors Threads"
@@ -1377,9 +1337,8 @@ graph TB
 The HWC3 HAL discovers displays by querying the QEMU host through the render
 control encoder. From
 `device/generic/goldfish/hals/hwc3/DisplayFinder.cpp`:
-
 ```cpp
-// Source: device/generic/goldfish/hals/hwc3/DisplayFinder.cpp:30-44
+// Source: device/generic/goldfish/hals/hwc3/DisplayFinder.cpp
 uint32_t getVsyncHzFromProperty() {
     static constexpr const auto kVsyncProp = "ro.boot.qemu.vsync";
 
@@ -1437,7 +1396,7 @@ The display finder queries the host for:
 When the host supports multiple display configurations (multi-config mode),
 the display finder enumerates all available configurations and presents them
 to SurfaceFlinger through the HWC3 interface. Both `findGoldfishPrimaryDisplay()`
-(`DisplayFinder.cpp:51`) and `findGoldfishSecondaryDisplays()` (`DisplayFinder.cpp:159`)
+(`DisplayFinder.cpp`) and `findGoldfishSecondaryDisplays` (`DisplayFinder.cpp`)
 call `getVsyncHzFromProperty()`, so secondary displays honor `ro.boot.qemu.vsync`.
 
 ### 60.3.4 The Audio Write Thread
@@ -1445,7 +1404,6 @@ call `getVsyncHzFromProperty()`, so secondary displays honor `ro.boot.qemu.vsync
 The audio HAL's output stream uses a dedicated write thread with FMQ (Fast
 Message Queue) for low-latency communication with AudioFlinger. From
 `device/generic/goldfish/hals/audio/stream_out.cpp`:
-
 ```cpp
 // Source: device/generic/goldfish/hals/audio/stream_out.cpp
 class WriteThread : public IOThread {
@@ -1480,7 +1438,6 @@ AudioFlinger process and the HAL service process using shared memory.
 
 The emulator setup script manages power state through wake locks. From
 `device/generic/goldfish/init/init.setup.ranchu.sh`:
-
 ```bash
 # Source: device/generic/goldfish/init/init.setup.ranchu.sh
 allowsuspend=`getprop ro.boot.qemu.allowsuspend`
@@ -1505,7 +1462,6 @@ which is useful for testing power management behavior.
 The `qemu-props` service (`device/generic/goldfish/qemu-props/qemu-props.cpp`)
 is one of the first services started during emulator boot. It reads properties
 from the emulator host and sets them as Android system properties:
-
 ```cpp
 // Source: device/generic/goldfish/qemu-props/qemu-props.cpp
 constexpr char kBootPropertiesService[] = "boot-properties";
@@ -1552,7 +1508,6 @@ int setBootProperties() {
 After setting properties, the service enters a heartbeat loop, periodically
 sending "heartbeat" messages to the `QemuMiscPipe` service. This allows the
 emulator host to detect if the guest is alive and responsive:
-
 ```cpp
 // Source: device/generic/goldfish/qemu-props/qemu-props.cpp
 int main(const int argc, const char* argv[]) {
@@ -1590,7 +1545,6 @@ the emulator host sends text-based sensor events through the QEMU pipe. Examples
 are tilting the virtual device, changing proximity, and adjusting the light level.
 
 The sensor data flow:
-
 ```mermaid
 sequenceDiagram
     participant USER as User / Extended Controls
@@ -1612,7 +1566,6 @@ sequenceDiagram
 
 The sensor HAL adds calibration noise to uncalibrated sensor values to pass
 CTS (Compatibility Test Suite):
-
 ```cpp
 // Source: device/generic/goldfish/hals/sensors/multihal_sensors_qemu.cpp
 } else if (const char* values = testPrefix(buf, end,
@@ -1658,7 +1611,6 @@ Camera data transfer uses the same qemud protocol, with a query-response
 pattern. The camera is selected when its channel is opened -- the guest opens
 a qemud channel named `camera:name=<camera>` -- and the subsequent queries
 carry no arguments:
-
 ```
 Guest -> Host: "list"       (on the "camera" factory channel)
 Host -> Guest: "ok:<camera_list>"
@@ -1685,9 +1637,8 @@ radio HAL via AT commands. The emulator supports:
 - Multiple radio access technologies (5G NR, LTE, GSM, etc.)
 
 SIM profiles are pre-configured:
-
 ```makefile
-# Source: device/generic/goldfish/product/generic.mk:127-132
+# Source: device/generic/goldfish/product/generic.mk
 PRODUCT_COPY_FILES += \
     device/generic/goldfish/hals/radio/data/apns-conf.xml:$(TARGET_COPY_OUT_VENDOR)/etc/apns/apns-conf.xml \
     device/generic/goldfish/hals/radio/data/iccprofile_for_sim0.xml:data/misc/modem_simulator/iccprofile_for_sim0.xml \
@@ -1699,7 +1650,6 @@ PRODUCT_COPY_FILES += \
 
 GPU emulation is one of the most architecturally complex parts of the
 emulator. The system supports three rendering modes:
-
 ```mermaid
 graph TB
     subgraph "Rendering Modes"
@@ -1732,7 +1682,6 @@ graph TB
 ```
 
 **Guest-side libraries** (installed into the system image):
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 PRODUCT_PACKAGES += \
@@ -1762,7 +1711,6 @@ implementation on top of Vulkan. This is useful for hosts that have Vulkan
 but not native OpenGL drivers (common on newer macOS systems).
 
 The graphics rendering mode is selected via boot properties:
-
 ```
 # Source: device/generic/goldfish/init/init.ranchu.rc
 setprop ro.hardware.egl ${ro.boot.hardwareegl:-emulation}
@@ -1778,22 +1726,22 @@ by the emulator's window.
 In Android 17 QPR2, Gfxstream (`hardware/google/gfxstream`) and Mesa3D
 (`external/mesa3d`) add several transport and Vulkan updates:
 
-- **Display power mode control**: `hardware/google/gfxstream/host/render_control.cpp:1400-1417`
-  and `renderControl_opcodes.h:92` add `rcSetDisplayPowerMode` (`OP_rcSetDisplayPowerMode`)
+- **Display power mode control**: `hardware/google/gfxstream/host/render_control.cpp`
+  and `renderControl_opcodes.h` add `rcSetDisplayPowerMode` (`OP_rcSetDisplayPowerMode`)
   and `rcGetDisplayPowerMode` commands.
 
-- **Protected memory and feature metadata**: `host/features/include/gfxstream/host/features.h:89-115,441-451`
+- **Protected memory and feature metadata**: `host/features/include/gfxstream/host/features.h`
   adds `U32FeatureInfo`, `VulkanVersionFeatureInfo` (`GuestVulkanMaxApiVersion`),
-  and `VulkanProtectedMemoryEmulation`. `vk_emulated_physical_device_queue.cpp:41-53`
-  and `vk_decoder_global_state.cpp:2057` expose `VK_QUEUE_PROTECTED_BIT` and
+  and `VulkanProtectedMemoryEmulation`. `vk_emulated_physical_device_queue.cpp`
+  and `vk_decoder_global_state.cpp` expose `VK_QUEUE_PROTECTED_BIT` and
   `VK_EXT_pipeline_protected_access` when emulation is enabled.
 
-- **Vulkan 1.4.350 and macOS Metal host builds**: `third_party/vulkan/include/vulkan/vulkan_core.h:69`
-  updates headers to `VK_HEADER_VERSION 350`. Meson (`meson.build:86`), CMake
-  (`CMakeLists.txt:103`), and Bazel (`build_variables.bzl:46`) add
+- **Vulkan 1.4.350 and macOS Metal host builds**: `third_party/vulkan/include/vulkan/vulkan_core.h`
+  updates headers to `VK_HEADER_VERSION 350`. Meson (`meson.build`), CMake
+  (`CMakeLists.txt`), and Bazel (`build_variables.bzl`) add
   `VK_USE_PLATFORM_METAL_EXT` for macOS host builds.
 
-- **Mesa3D guest format mapping**: `external/mesa3d/src/gfxstream/guest/vulkan_enc/vk_format_info.h:42-44`
+- **Mesa3D guest format mapping**: `external/mesa3d/src/gfxstream/guest/vulkan_enc/vk_format_info.h`
   maps `DRM_FORMAT_ARGB8888` and `DRM_FORMAT_XRGB8888` to `VK_FORMAT_B8G8R8A8_UNORM`.
 
 ---
@@ -1806,7 +1754,6 @@ The emulator implements a virtual network that provides internet connectivity
 to the guest while isolating it from the host's physical network. The
 architecture uses a QEMU user-mode networking stack (SLIRP) by default, with
 an optional TAP-based networking mode for advanced use cases.
-
 ```mermaid
 graph TB
     subgraph "Guest Android"
@@ -1854,7 +1801,6 @@ Each emulator instance is assigned a unique IP address range:
 Modern emulator builds use VirtIO WiFi instead of the legacy `eth0` interface.
 The networking script from
 `device/generic/goldfish/init/init.net.ranchu.sh` handles this:
-
 ```bash
 # Source: device/generic/goldfish/init/init.net.ranchu.sh
 wifi_virtio=`getprop ro.boot.qemu.virtiowifi`
@@ -1870,7 +1816,6 @@ esac
 When VirtIO WiFi is enabled, the `mac80211_hwsim` kernel module creates a
 simulated WiFi radio. The `wpa_supplicant` service manages this virtual
 interface:
-
 ```
 # Source: device/generic/goldfish/init/init.ranchu.rc
 service wpa_supplicant /vendor/bin/hw/wpa_supplicant \
@@ -1883,7 +1828,6 @@ service wpa_supplicant /vendor/bin/hw/wpa_supplicant \
 ```
 
 The VirtIO WiFi setup is triggered conditionally:
-
 ```
 # Source: device/generic/goldfish/init/init.ranchu.rc
 on post-fs-data && property:ro.boot.qemu.virtiowifi=1
@@ -1899,7 +1843,6 @@ ADB uses port forwarding to communicate with the guest:
 - **ADB port**: 5555 (first instance), 5557 (second), etc.
 
 Port forwarding is configured through the emulator console:
-
 ```
 # Forward host port 8080 to guest port 80
 redir add tcp:8080:80
@@ -1916,7 +1859,6 @@ instance as a connected device.
 
 The networking script supports a secondary interface (`eth1`) for
 inter-emulator communication:
-
 ```bash
 # Source: device/generic/goldfish/init/init.net.ranchu.sh
 # set up the second interface (for inter-emulator connections)
@@ -1937,7 +1879,6 @@ a shared network. Each instance gets a unique IP on the `eth1` interface.
 
 Bluetooth is emulated through VirtIO console devices. The init script creates
 a symlink for the Bluetooth device:
-
 ```
 # Source: device/generic/goldfish/init/init.ranchu.rc
 on property:vendor.qemu.vport.bluetooth=*
@@ -1976,7 +1917,6 @@ The emulator has gone through two major kernel generations:
 
 The migration from custom Goldfish devices to standard VirtIO devices was a
 major architectural improvement:
-
 ```mermaid
 graph TB
     subgraph "Legacy Goldfish"
@@ -2029,7 +1969,6 @@ In `device/generic/goldfish/board/kernel/arm64.mk` it names just
 The Cuttlefish board configuration -- which uses a separate prebuilt kernel
 tree under `kernel/prebuilts/` -- shows a fuller set of required ramdisk
 modules:
-
 ```makefile
 # Source: device/google/cuttlefish/shared/BoardConfig.mk
 RAMDISK_KERNEL_MODULES ?= \
@@ -2060,9 +1999,8 @@ to boot. Additional modules loaded later include:
 In Android 17 QPR2, `device/google/cuttlefish/shared/BoardConfig.mk` bumps
 `DEFAULT_TARGET_KERNEL_USE` to `6.18` and drops the legacy
 `CLOCKWORK_EMULATOR_PRODUCT` branch:
-
 ```makefile
-# Source: device/google/cuttlefish/shared/BoardConfig.mk:25-39
+# Source: device/google/cuttlefish/shared/BoardConfig.mk
 DEFAULT_TARGET_KERNEL_USE := 6.18
 
 ifneq (,$(findstring cf_gwear_arm,$(PRODUCT_NAME)))
@@ -2082,7 +2020,7 @@ endif
 
 The default for a generic phone target is `6.18`. Older form factors stay
 pinned to long-term kernels (Wear OS on `6.6` and x86 TV on `6.1`). On `arm64`,
-`shared/BoardConfig.mk:141-144` also stages `pkvm_iommu_temp.ko` in
+`shared/BoardConfig.mk` also stages `pkvm_iommu_temp.ko` in
 `BOARD_VENDOR_RAMDISK_KERNEL_MODULES` to support nested pKVM. The **desktop**
 target reads its version and directory from `RELEASE_KERNEL_CUTTLEFISH_*`
 release-config variables and uses a desktop-specific kernel tree.
@@ -2091,7 +2029,6 @@ Note that the `filter` guards below match the
 non-AOSP product names `cf_x86_64_desktop` / `cf_arm64_desktop` exactly. So
 the AOSP `aosp_cf_x86_64_desktop` product falls through to the shared
 `kernel/prebuilts/` branch:
-
 ```makefile
 # Source: device/google/cuttlefish/shared/BoardConfig.mk
 ifneq (,$(filter cf_x86_64_desktop cf_arm64_desktop,$(PRODUCT_NAME)))
@@ -2113,7 +2050,6 @@ kernel modules built specifically for virtual device use.
 ### 60.5.5 ZRAM and Memory Configuration
 
 The Ranchu kernel enables zram for memory compression:
-
 ```
 # Source: device/generic/goldfish/init/init.ranchu.rc
 on early-init
@@ -2148,7 +2084,6 @@ cloud gaming, and development on remote machines.
 **Location:** `device/google/cuttlefish/`
 
 ### 60.6.2 Architecture Comparison
-
 ```mermaid
 graph TB
     subgraph "Goldfish / Ranchu"
@@ -2240,15 +2175,14 @@ desktop makefiles in QPR2. Its product makefile
 `device/google/cuttlefish/shared/desktop/common_x86.mk` and
 `aosp_device_vendor.mk`. It sets `PRODUCT_MODEL := Cuttlefish AOSP x86_64
 Desktop`, installs `DocumentsUIDesktopCuttlefishOverlay` and
-`MediaProviderDesktopCuttlefishOverlay` (`aosp_cf.mk:67-69`), and models an
-external webcam (`shared/desktop/aosp_device_vendor.mk:34-35`).
+`MediaProviderDesktopCuttlefishOverlay` (`aosp_cf.mk`), and models an
+external webcam (`shared/desktop/aosp_device_vendor.mk`).
 
 `device/google/cuttlefish/shared/desktop/common.mk` inherits `desktop_common.mk`
 and `desktop_system.mk` instead of handheld makefiles. It enables HSUM
-(`PRODUCT_USE_HSUM := true`, line 28) and adds `Launcher3QuickStep` (line 110).
+(`PRODUCT_USE_HSUM := true`) and adds `Launcher3QuickStep`.
 `shared/desktop/config_desktop.json` also adds a `dock` button alongside
 `open_lid` and `close_lid`.
-
 ```makefile
 # Source: device/google/cuttlefish/vsoc_x86_64_only/desktop/aosp_cf.mk
 PRODUCT_NAME := aosp_cf_x86_64_desktop
@@ -2311,7 +2245,6 @@ front-end, Debian packaging, and `adb_connector` moved to the separate
 (`console_forwarder`, `casimir_control_server`, `cvd_import_locations`,
 `tcp_connector`, and `vhost_user_input`) remain as stubs in AOSP. The first
 lines of `device/google/cuttlefish/README.md` point developers there:
-
 ```
 # Source: device/google/cuttlefish/README.md
 For all host tools development please refer to
@@ -2382,7 +2315,6 @@ Notable Cuttlefish-specific kernel parameters:
 ### 60.6.6 Getting Started with Cuttlefish
 
 From the official `device/google/cuttlefish/README.md`:
-
 ```bash
 # 1. Ensure KVM is available
 grep -c -w "vmx\|svm" /proc/cpuinfo
@@ -2420,7 +2352,6 @@ for a virtual device. The modules are split between ramdisk (first-stage init)
 and vendor partition (second-stage init):
 
 **Ramdisk modules (required for boot):**
-
 ```makefile
 # Source: device/google/cuttlefish/shared/BoardConfig.mk
 RAMDISK_KERNEL_MODULES ?= \
@@ -2444,7 +2375,6 @@ These modules must be available in first-stage init because:
 - `virtio-rng.ko` -- random number generation (required for crypto init)
 
 **Transport modules:**
-
 ```makefile
 # Source: device/google/cuttlefish/shared/BoardConfig.mk
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES += \
@@ -2459,7 +2389,6 @@ PCI bus. This is the case for QEMU on x86. On ARM, VirtIO
 MMIO transport (`virtio_mmio.ko`) may be used instead.
 
 **WiFi modules (mac80211 stack):**
-
 ```makefile
 # Source: device/google/cuttlefish/shared/BoardConfig.mk
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES += \
@@ -2476,7 +2405,6 @@ creating unwanted radios; the actual radio creation is done later by the
 `mac80211_create_radios` tool.
 
 ### 60.6.8 Cuttlefish vs Goldfish: Architectural Differences
-
 ```mermaid
 graph TB
     subgraph "Goldfish Architecture"
@@ -2545,7 +2473,6 @@ constructs the crosvm command line with all virtio device parameters.
 #### Virtio Device Map
 
 Every I/O device exposed to the guest is a virtio device over PCI transport:
-
 ```mermaid
 graph TB
     subgraph Guest["Cuttlefish Guest VM"]
@@ -2580,9 +2507,8 @@ graph TB
 ```
 
 #### PCI Slot Assignments
-
 ```cpp
-// Source: device/google/cuttlefish/host/libs/vm_manager/vm_manager.h:79-91
+// Source: device/google/cuttlefish/host/libs/vm_manager/vm_manager.h
 static constexpr int kMaxDisks = 3;
 static const int kDefaultNumBootDevices = 2;
 static constexpr const int kNetPciDeviceNum = 1;   // Network on PCI slot 1
@@ -2603,7 +2529,6 @@ Cuttlefish uses the **vhost-user** protocol to run device backends as separate
 host processes, rather than inside the crosvm process. This gives better
 isolation and independent restartability. It also lets device backends be
 written in different languages (the input device is in Rust, the audio server in C++).
-
 ```mermaid
 graph LR
     subgraph crosvm["crosvm process"]
@@ -2616,9 +2541,8 @@ graph LR
 
     VQ <-->|"Unix socket<br/>vhost-user protocol"| DEV
 ```
-
 ```cpp
-// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_builder.h:71-72
+// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_builder.h
 void AddVhostUser(const std::string& type, const std::string& socket_path,
                   int max_queue_size = 256);
 ```
@@ -2643,9 +2567,8 @@ as `/dev/hvcN` in the guest. In Android 17 the map grew to 20 ports
 (`/dev/hvc0` through `/dev/hvc19`). The ports are allocated in a fixed order in
 `crosvm_manager.cpp`. Even ports whose feature is disabled get a sink port, so
 the PCI device IDs stay stable:
-
 ```cpp
-// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp:783-962
+// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp
 ```
 
 | Port | Guest Device | Host Endpoint | Purpose |
@@ -2675,13 +2598,12 @@ Two updates stand out in Android 17 and QPR2. The single sensors port that used
 to sit at `/dev/hvc13` split into a **control** channel (`/dev/hvc18`) and a
 **data** channel (`/dev/hvc19`). In QPR2, `/dev/hvc13` now carries the **Weaver**
 channel (`weaver_fifo_vm.out` and `weaver_fifo_vm.in` in
-`crosvm_manager.cpp:914-917`).
+`crosvm_manager.cpp`).
 
 Each HVC port is backed by either a pipe or a Unix socket on the host side. The
 builder exposes four helpers, all of which take string FIFO/socket paths:
-
 ```cpp
-// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_builder.h:42-45
+// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_builder.h
 void AddHvcSink();                                            // null device (unused port)
 void AddHvcReadOnly(const std::string& output, bool console = false); // one-way (kernel logs)
 void AddHvcReadWrite(const std::string& output, const std::string& input); // bidirectional
@@ -2713,7 +2635,6 @@ Whether the Virtio GPU worker runs in-process or as a separate
 `--gpu_vhost_user_mode={auto, on, off}`.
 
 #### Display Architecture
-
 ```mermaid
 graph LR
     subgraph Guest["Guest VM"]
@@ -2740,9 +2661,8 @@ The Wayland compositor receives rendered frames and can forward them to:
 
 - **WebRTC** — streaming to a browser (cloud use case)
 - **Local display** — direct rendering on the host screen
-
 ```cpp
-// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp:474-495
+// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp
 // Display configuration with width, height, DPI, and refresh rate
 // Frames sent via Wayland socket to compositor
 ```
@@ -2753,7 +2673,6 @@ The Wayland compositor receives rendered frames and can forward them to:
 
 Cuttlefish creates TAP (network tap) devices on the host for each network
 interface, bridging guest virtio-net to the host network:
-
 ```mermaid
 graph LR
     subgraph Guest["Guest VM"]
@@ -2773,9 +2692,8 @@ graph LR
     VN2 <--> TAP2
     VN3 <--> TAP3
 ```
-
 ```cpp
-// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp:707-727
+// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp
 // Mobile TAP:   PCI 00:01:01
 // Ethernet TAP: PCI 00:01:02
 // WiFi TAP:     auto-assigned PCI (optional)
@@ -2788,7 +2706,6 @@ Cuttlefish supports two WiFi simulation modes:
 1. **TAP bridge** — simple network bridging (no WiFi-specific behavior)
 2. **mac80211_hwsim** — kernel module that simulates 802.11 radios, enabling
    real WiFi scanning, association, and WPA authentication within the VM
-
 ```cpp
 // Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp
 // WiFi via mac80211_hwsim when config.virtio_mac80211_hwsim() is true
@@ -2798,9 +2715,8 @@ Cuttlefish supports two WiFi simulation modes:
 
 When enabled, `vhost-net` moves network packet processing from crosvm
 userspace into the host kernel, significantly improving network throughput:
-
 ```cpp
-// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp:596-598
+// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp
 if (instance.vhost_net()) {
     crosvm_cmd.Cmd().AddParameter("--vhost-net");
 }
@@ -2812,7 +2728,6 @@ The guest-side HALs that bridge Android's HAL interfaces to host-side daemons
 (via virtio devices, vsock, or HVC serial ports) live under
 `device/google/cuttlefish/guest/hals/`. The set shifted in Android 17. The
 directories present in the 17 tree are:
-
 ```
 device/google/cuttlefish/guest/hals/
 ├── audio/           # virtio-snd / audio server
@@ -2860,7 +2775,6 @@ The NPU HAL is one of the genuinely new guest HALs. It is written in Rust and
 implements the `android.hardware.npu` scheduling interface. It registers an
 `IScheduling/default` service so that Cuttlefish exposes an NPU-capable surface
 to test the NPU framework path:
-
 ```rust
 // Source: device/google/cuttlefish/guest/hals/npu/main.rs
 //! This implements the NPU Scheduling Service for Cuttlefish.
@@ -2868,7 +2782,6 @@ use android_hardware_npu::aidl::android::hardware::npu::IScheduling::{
     BnScheduling, IScheduling};
 const LOG_TAG: &str = "android.hardware.npu";
 ```
-
 ```xml
 <!-- Source: device/google/cuttlefish/guest/hals/npu/android.hardware.npu-service.xml -->
 <fqname>IScheduling/default</fqname>
@@ -2878,7 +2791,6 @@ const LOG_TAG: &str = "android.hardware.npu";
 
 The camera HAL streams frames from the host via vsock, allowing the host
 webcam to appear as the guest's camera:
-
 ```cpp
 // Source: device/google/cuttlefish/guest/hals/camera/vsock_camera_server.cpp
 // Receives MJPEG/H264 frames from host over vsock
@@ -2890,7 +2802,6 @@ webcam to appear as the guest's camera:
 The light HAL is implemented in Rust. Its entry point registers an `ILights`
 binder service, and the `lights` module implements the interface that controls
 the notification LED, backlight, and similar indicators:
-
 ```rust
 // Source: device/google/cuttlefish/guest/hals/light/main.rs
 //! This implements the Lights Service for Cuttlefish.
@@ -2911,7 +2822,6 @@ configuration requires (the VMM plus the display, modem, GNSS, sensor,
 security, logging, and input daemons):
 
 #### Cuttlefish host microservice process tree
-
 ```mermaid
 graph TB
     subgraph HOST["Cuttlefish Host Processes"]
@@ -2973,9 +2883,8 @@ Vsock (Virtual Sockets) is the primary general-purpose communication channel
 between the Cuttlefish host and guest. Unlike HVC ports (which are
 point-to-point serial channels), vsock supports arbitrary TCP-like connections
 with multiplexed ports:
-
 ```cpp
-// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp:756-766
+// Source: device/google/cuttlefish/host/libs/vm_manager/crosvm_manager.cpp
 if (instance.vsock_guest_cid() >= 2) {
     if (instance.vhost_user_vsock()) {
         // vhost-user vsock (separate process)
@@ -3001,7 +2910,6 @@ Guest components that use vsock include:
 
 Cuttlefish can run multiple virtual devices simultaneously on a single host,
 each with its own set of TAP devices, vsock CID, HVC ports, and display:
-
 ```bash
 # Launch 3 concurrent Cuttlefish instances
 launch_cvd --num_instances=3
@@ -3026,7 +2934,6 @@ Snapshots are one of the most powerful features of the Android Emulator. They
 capture the complete state of the virtual machine: CPU registers, memory
 contents, device state, and disk state. They save this state to a file that can be
 restored later.
-
 ```mermaid
 graph LR
     subgraph "Snapshot Save"
@@ -3109,7 +3016,6 @@ The emulator supports multiple virtual displays, enabling developers to test
 multi-screen scenarios. The `MultiDisplayProvider` package
 (`device/generic/goldfish/MultiDisplayProvider/`) manages display
 configuration on the guest side:
-
 ```makefile
 # Source: device/generic/goldfish/product/multidisplay.mk
 PRODUCT_PACKAGES += MultiDisplayProvider
@@ -3122,7 +3028,6 @@ PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += \
 
 The input device configuration supports up to 11 multi-touch input
 devices (for 11 virtual displays):
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 PRODUCT_COPY_FILES += \
@@ -3149,7 +3054,6 @@ configurations for foldable form factors:
 The sensors HAL supports three hinge angle sensors (hinge-angle0,
 hinge-angle1, hinge-angle2), enabling simulation of devices with multiple
 hinges:
-
 ```cpp
 // Source: device/generic/goldfish/hals/sensors/sensor_list.cpp
 {
@@ -3166,7 +3070,6 @@ hinges:
 
 The foldable emulation uses the existing device state framework. When the
 user adjusts the hinge angle in the emulator UI, the change flows through:
-
 ```mermaid
 sequenceDiagram
     participant UI as Emulator UI
@@ -3187,7 +3090,6 @@ sequenceDiagram
 
 The emulator supports Wear OS form factors with rotary input simulation.
 The input device configuration file for rotary input:
-
 ```
 # Referenced from product/generic.mk
 device/generic/goldfish/input/virtio_input_rotary.idc
@@ -3213,7 +3115,6 @@ behavior.
 **Product properties:**
 These are baked into the system image at build time. From
 `device/generic/goldfish/product/generic.mk`:
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 PRODUCT_VENDOR_PROPERTIES += \
@@ -3274,7 +3175,6 @@ directory and in the device source tree. From
 | `config.ini.tv` | Android TV config |
 
 The phone product configuration copies these files to the output:
-
 ```makefile
 # Source: device/generic/goldfish/product/phone.mk
 PRODUCT_COPY_FILES += \
@@ -3286,7 +3186,6 @@ PRODUCT_COPY_FILES += \
 
 The emulator supports multiple display layout configurations for different
 device form factors:
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 PRODUCT_COPY_FILES += \
@@ -3307,9 +3206,8 @@ These XML files configure display properties like:
 
 In Android 17 QPR2, Goldfish migrates both UWB and NFC from fixed `/dev/hvc*`
 ports to dynamic `virtserialport` discovery in `init.ranchu.rc`:
-
 ```
-# Source: device/generic/goldfish/init/init.ranchu.rc:227-238
+# Source: device/generic/goldfish/init/init.ranchu.rc
 on property:vendor.qemu.vport.uwb=*
     symlink ${vendor.qemu.vport.uwb} /dev/uwb0
     start vendor.uwb_hal
@@ -3324,7 +3222,7 @@ on property:vendor.qemu.vport.nfc=*
     start nfc_hal_service
 ```
 
-`device/generic/goldfish/product/generic.mk:187,197` sets
+`device/generic/goldfish/product/generic.mk` sets
 `ro.vendor.uwb.dev=/dev/uwb0` and `ro.vendor.nfc.dev=/dev/nfc_nci`, matching the
 symlinks created when `qemu-props` discovers the virtio-serial ports.
 
@@ -3332,7 +3230,6 @@ symlinks created when `qemu-props` discovers the virtio-serial ports.
 
 Thread network support is provided through a simulated RCP (Radio
 Co-Processor):
-
 ```makefile
 # Source: device/generic/goldfish/product/generic.mk
 ifneq ($(EMULATOR_VENDOR_NO_THREADNETWORK), true)
@@ -3372,7 +3269,6 @@ between host commands and ad-hoc guest scripts. Android 17 consolidates it into
 a single guest binary, `vkms_controller`, that drives the kernel's VKMS
 (Virtual Kernel Mode Setting) ConfigFS interface directly. The host CLI becomes
 a thin, stateless proxy that simply runs `adb shell vkms_controller ...`.
-
 ```cpp
 // Source: device/google/cuttlefish/guest/commands/vkms_controller/main.cpp
 namespace cuttlefish {
@@ -3404,7 +3300,6 @@ under `/data/vendor/vkms`. It supports four commands:
 - `list-displays` resolves the current display topology.
 
 It is installed via `device/google/cuttlefish/shared/device.mk`:
-
 ```makefile
 # Source: device/google/cuttlefish/shared/device.mk
 PRODUCT_PACKAGES += \
@@ -3415,7 +3310,6 @@ PRODUCT_PACKAGES += \
 The data flow when a test or the host CLI reconfigures displays:
 
 #### Display reconfiguration through vkms_controller
-
 ```mermaid
 sequenceDiagram
     participant CLI as Host CLI / Tradefed
@@ -3442,7 +3336,6 @@ simulator, GNSS proxy, secure_env, and so on. The answer is
 in early 2024, and per-executable policy coverage has expanded since. It wraps
 those host processes in seccomp-based sandboxes built on Google's
 sandboxed-api / sandbox2 library.
-
 ```cpp
 // Source: device/google/cuttlefish/host/commands/process_sandboxer/main.cpp
 #include <sandboxed_api/util/fileops.h>
@@ -3486,7 +3379,6 @@ Android 17. The orchestrating `cvd` front-end and the Debian packaging are no
 longer part of the `device/google/cuttlefish` tree in AOSP; they moved to the
 standalone `github.com/google/android-cuttlefish` repository. The README now
 opens by pointing developers there:
-
 ```
 # Source: device/google/cuttlefish/README.md
 For all host tools development please refer to
@@ -3498,7 +3390,6 @@ built from this tree still provides `launch_cvd` and `stop_cvd`. The
 `launch_cvd` symlink resolves to `cvd_internal_start`, built from
 `device/google/cuttlefish/host/commands/start/`. The README's getting-started
 flow uses these tools:
-
 ```bash
 # Source: device/google/cuttlefish/README.md (paraphrased flow)
 mkdir cf && cd cf
@@ -3532,44 +3423,43 @@ Cuttlefish adds two media and camera HALs in QPR2:
 
 - **Vendor Codec2 HEVC HAL**: `device/google/cuttlefish/guest/hals/codec2/`
   adds the standalone vendor AIDL daemon `android.hardware.media.c2-service-cuttlefish`
-  (`Android.bp:21-61`, `.rc:15-21`). `CuttlefishComponentStore`
-  (`CuttlefishComponentStore.cpp:30-92`) configures `ion-usage` and `dmabuf-usage`
+  (`Android.bp`, `.rc`). `CuttlefishComponentStore`
+  (`CuttlefishComponentStore.cpp`) configures `ion-usage` and `dmabuf-usage`
   params (`system-uncached` and `system` heaps) and registers `c2.cuttlefish.hevc.decoder`.
 
-    In `hevc/C2CuttlefishHevcDec.cpp:43,1252` and
-    `shared/config/media_codecs.xml:89-100`, the decoder is marked
+    In `hevc/C2CuttlefishHevcDec.cpp` and
+    `shared/config/media_codecs.xml`, the decoder is marked
     `software-codec`. It supports `dynamic-color-aspects` and up to 32
     concurrent instances, with performance entries in
-    `media_codecs_performance.xml:154`.
-    `StoreInterface::setDmaBufUsage()` (`CuttlefishComponentStore.cpp:43-54`) picks
+    `media_codecs_performance.xml`.
+    `StoreInterface::setDmaBufUsage()` (`CuttlefishComponentStore.cpp`) picks
     `"system-uncached"` unless the caller sets `CPU_READ` or `CPU_WRITE`, falling
-    back to `"system"`. `setIonUsage()` sets `heapMask = ~0` (`lines 36-41`),
-    and `media_codecs.xml:91-97` limits resolution to `4096x4096` and
+    back to `"system"`. `setIonUsage()` sets `heapMask = ~0`,
+    and `media_codecs.xml` limits resolution to `4096x4096` and
     `concurrent-instances` to `32`.
 
 - **`virtio-media` V4L2 camera provider**: `device/google/cuttlefish/guest/hals/virtio_media/`
   adds `android.hardware.camera.provider-virtio-media-service-impl`
-  (`src/provider/Android.bp:17-50`). `ExternalCameraProvider`
-  (`ExternalCameraProvider.cpp:47,74-150`) monitors V4L2 nodes and registers
+  (`src/provider/Android.bp`). `ExternalCameraProvider`
+  (`ExternalCameraProvider.cpp`) monitors V4L2 nodes and registers
   `device@<version>/internal/<id>` devices.
 
-    `VirtioMediaCameraDeviceSession` (`src/device/VirtioMediaCameraDeviceSession.h:42-100`)
+    `VirtioMediaCameraDeviceSession` (`src/device/VirtioMediaCameraDeviceSession.h`)
     implements `BnCameraDeviceSession` with multi-planar and concurrent-camera
     support. The service ships inside the `com.google.emulated.camera.provider.hal.v4l2`
-    APEX (`virtio_media/Android.bp:28-43`).
+    APEX (`virtio_media/Android.bp`).
 
 ### 60.9.2 Rust Weaver HAL, KeyMint V6, and Native OMAPI
 
 Cuttlefish expands its Rust security stack while retiring legacy services:
 
 - **Rust Weaver HAL and `secure_env` TA**: `device/google/cuttlefish/guest/hals/weaver/`
-  implements `android.hardware.weaver-service.cuttlefish` (`Android.bp:20-35`),
-  packaged in the `com.android.hardware.weaver.cf` APEX (`lines 50-67`). The
-  guest service opens `/dev/hvc13` in raw mode (`src/main.rs:26,44-86`) and
-  exchanges CBOR messages with the host TA (`host/commands/secure_env/weaver/lib.rs:29-100`).
+  implements `android.hardware.weaver-service.cuttlefish` (`Android.bp`),
+  packaged in the `com.android.hardware.weaver.cf` APEX. The
+  guest service opens `/dev/hvc13` in raw mode (`src/main.rs`) and
+  exchanges CBOR messages with the host TA (`host/commands/secure_env/weaver/lib.rs`).
 
 #### Cuttlefish Weaver HAL and secure_env TA path
-
 ```mermaid
 flowchart LR
     FWK["Framework / LockSettings"] -->|"IWeaver/default"| HAL["android.hardware.weaver-service.cuttlefish<br/>(guest APEX)"]
@@ -3578,16 +3468,16 @@ flowchart LR
     TA --> STORE["JsonSlotStorage<br/>(64 slots)"]
 ```
 
-- **KeyMint V6 and Native OMAPI**: `device/google/cuttlefish/host/commands/secure_env/rust/lib.rs:125-126`
+- **KeyMint V6 and Native OMAPI**: `device/google/cuttlefish/host/commands/secure_env/rust/lib.rs`
   adds `KeyMintHalVersion::V6` alongside `V5` in `allowed_aidl_versions`.
-  `guest/hals/keymint/rust/Android.bp:98-114` moves `init_rc` into `prebuilts`
+  `guest/hals/keymint/rust/Android.bp` moves `init_rc` into `prebuilts`
   for `com.android.hardware.keymint.rust_cf_guest_trusty_nonsecure`, matching the
-  hermetic `prebuilt_etc` pattern at lines 40-44 and 81-96.
-  `shared/device.mk:659-661` binds `build/release/native_omapi/release_config_map.textproto`.
+  hermetic `prebuilt_etc` pattern.
+  `shared/device.mk` binds `build/release/native_omapi/release_config_map.textproto`.
   `RELEASE_NATIVE_OMAPI_CUTTLEFISH` is `false` by default and `true` in
   `trunk_staging`.
 
-- **Removed or disabled components**: `shared/device.mk:436-444` removes the
+- **Removed or disabled components**: `shared/device.mk` removes the
   default `TRUSTY_SYSTEM_VM` assignment (disabling Trusty VM on Cuttlefish
   unless opted in) and removes `com.android.hardware.neuralnetworks`.
   `shared/minidroid/device.mk` also drops `mdnsd`.
@@ -3597,24 +3487,24 @@ flowchart LR
 Cuttlefish adds nested pKVM provisioning for `arm64` guests and native
 EFI system partition generation:
 
-- **Nested pKVM (`--enable_pkvm`)**: Passing `--enable_pkvm` (`assemble_cvd/flags.cc:478,1835-1841`,
+- **Nested pKVM (`--enable_pkvm`)**: Passing `--enable_pkvm` (`assemble_cvd/flags.cc`,
   restricted to `crosvm` on `arm64`) passes `--nested=on` to `crosvm`
-  (`crosvm_manager.cpp:583-585`). To avoid shadow stage-2 invalidation
-  overhead, `crosvm_manager.cpp:652-657` disables `virtio-pmem`.
+  (`crosvm_manager.cpp`). To avoid shadow stage-2 invalidation
+  overhead, `crosvm_manager.cpp` disables `virtio-pmem`.
 
-    `host/libs/config/kernel_args.cpp:111-115` appends `kvm-arm.mode=protected`
-    and `kvm-arm.protected_modules=pkvm_iommu_temp`. `shared/BoardConfig.mk:141-144`
+    `host/libs/config/kernel_args.cpp` appends `kvm-arm.mode=protected`
+    and `kvm-arm.protected_modules=pkvm_iommu_temp`. `shared/BoardConfig.mk`
     stages `pkvm_iommu_temp.ko` in `BOARD_VENDOR_RAMDISK_KERNEL_MODULES`.
 
 - **`pvmfw` and native `android_esp`**: Phone targets enable `pvmfw`
-  (`PRODUCT_BUILD_PVMFW_IMAGE := true` in `shared/phone/device_vendor.mk:85`)
+  (`PRODUCT_BUILD_PVMFW_IMAGE := true` in `shared/phone/device_vendor.mk`)
   with a 1 MiB partition (`BOARD_PVMFWIMAGE_PARTITION_SIZE := 1048576` in
-  `shared/BoardConfig.mk:269-275`). An A/B `pvmfw` OTA entry stays commented
-  out at lines 514-517.
+  `shared/BoardConfig.mk`). An A/B `pvmfw` OTA entry stays commented
+  out.
 
-    `shared/BoardConfig.mk:529-530` configures a 16 MiB `vfat:16` `android_esp`
-    image (`PRODUCT_BUILD_ANDROID_ESP_IMAGE := true` in `shared/device.mk:664-667`).
-    `assemble_cvd/disk_flags.cc:528-544` places `android_esp` first in EFI
+    `shared/BoardConfig.mk` configures a 16 MiB `vfat:16` `android_esp`
+    image (`PRODUCT_BUILD_ANDROID_ESP_IMAGE := true` in `shared/device.mk`).
+    `assemble_cvd/disk_flags.cc` places `android_esp` first in EFI
     composite disks.
 
 ### 60.9.4 Netsim Cellular and NFC Integration
@@ -3628,44 +3518,44 @@ However, `tools/netsim/CMakeLists.txt` still defines CMake targets for
 Casimir NFC bridge, a pure-Rust `slirp` network engine, and Bluetooth Channel
 Sounding.
 
-On Cuttlefish, `--netsim_modem` (`assemble_cvd/flags.cc:242,2010-2015`)
+On Cuttlefish, `--netsim_modem` (`assemble_cvd/flags.cc`)
 routes cellular traffic to `netsimd` and disables standalone `modem_simulator`.
-`NetsimServer` (`run_cvd/launch/netsim_server.cpp:232-261`) opens
+`NetsimServer` (`run_cvd/launch/netsim_server.cpp`) opens
 `SharedFD::VsockServer` sockets per modem port and passes `"kind":"CELLULAR"`
 chips to `netsimd`.
 
 By contrast, `CF_DEFAULTS_NETSIM_NFC` stays `false`
-(`assemble_cvd/flags_defaults.h:174`) after an earlier flip to `true` was
+(`assemble_cvd/flags_defaults.h`) after an earlier flip to `true` was
 reverted. `EnableNetsimNfc()` still gates `--grpc_uds_path` in
-`netsim_server.cpp:119-122`.
+`netsim_server.cpp`.
 
 ### 60.9.5 QEMU Trusty 6.18 GKI and Extended Target
 
 `device/generic/trusty/` upgrades its kernel baseline and adds an AVF-enabled
 extended target:
 
-- **6.18 GKI kernel and `memshare_vm`**: `device/generic/trusty/BoardConfigCommon.mk:48,95-97`
+- **6.18 GKI kernel and `memshare_vm`**: `device/generic/trusty/BoardConfigCommon.mk`
   switches to `TARGET_KERNEL_USE ?= 6.18` and includes `pkvm-dma-buf-heap.ko`
-  in `RAMDISK_TRUSTY_MODULES`. `custom_vm/memshare_vm/memshare_vm_vendor.mk:22-37`
+  in `RAMDISK_TRUSTY_MODULES`. `custom_vm/memshare_vm/memshare_vm_vendor.mk`
   wires `memshare_vm` (off by default via
   `ro.boot.vendor.apex.com.google.trusty.memshare_vm=none`).
 
-    `IVmCapabilitiesService` (`custom_vm/capabilities_service/default/src/aidl.rs:36-85`)
+    `IVmCapabilitiesService` (`custom_vm/capabilities_service/default/src/aidl.rs`)
     issues `PKVM_VENDOR_IOCTL_ENABLE_SMC` on `/dev/pkvm_dma_buf_heap`.
     `memshare_launcher` delegates console and log redirection to `virtmgr`
-    (`custom_vm/launcher/src/main_vendor.rs:203`, `main_system.rs:216`).
+    (`custom_vm/launcher/src/main_vendor.rs`, `main_system.rs`).
 
     For HwCrypto buffer sharing,
-    `device/generic/trusty/custom_vm/memshare_vm/aidl/android/trusty/hwcrypto/android/hardware/security/see/hwcrypto/ext/IMemShareContext.aidl:20-23`
+    `device/generic/trusty/custom_vm/memshare_vm/aidl/android/trusty/hwcrypto/android/hardware/security/see/hwcrypto/ext/IMemShareContext.aidl`
     defines the `IMemShareContext` binder extension. Its `createContext()` method
     accepts `input_token`, `input_size`, `output_token`, and `output_size` and
     returns an `ICryptoOperationContext`. Clients obtain `IMemShareContext` via
     `AIBinder_getExtension()` on `IHwCryptoKey/drm`, pass portable tokens from
     `IMemoryBufferShare/hwcrypto`, and submit `CryptoOperationSet` commands to
-    `IHwCryptoOperations` (`hwcrypto_memshare_test.cpp:74-101,162-217`).
+    `IHwCryptoOperations` (`hwcrypto_memshare_test.cpp`).
 
 - **`qemu_trusty_extended_arm64` and hermetic TEE APEXes**:
-  `device/generic/trusty/trusty_extended/qemu_trusty_extended_arm64.mk:15-108`
+  `device/generic/trusty/trusty_extended/qemu_trusty_extended_arm64.mk`
   adds a target combining `qemu_trusty_base.mk`, AVF
   (`packages/modules/Virtualization/apex/product_packages.mk`),
   `PRODUCT_BUILD_PVMFW_IMAGE := true`, `drm_hwcomposer`, `minigbm`, and
@@ -3676,12 +3566,12 @@ extended target:
     `.rc` file as an `installable: false` `prebuilt_etc` module in `prebuilts`
     and launches its daemon from `/apex/<apex>/bin/hw/`. Gatekeeper ships in
     `com.android.hardware.gatekeeper.trusty_tee`
-    (`com.android.hardware.gatekeeper/Android.bp:30-44`), KeyMint ships in
+    (`com.android.hardware.gatekeeper/Android.bp`), KeyMint ships in
     `com.android.hardware.keymint.trusty_tee` and `.cpp`
-    (`com.android.hardware.keymint/Android.bp:34-66`), and HwCrypto ships
+    (`com.android.hardware.keymint/Android.bp`), and HwCrypto ships
     shared-secret variants under
-    `com.android.hardware.security.see.hwcrypto/Android.bp:30-67`.
-    `qemu_trusty_base.mk:208-210` also adds `ENABLE_WV_VM_DECRYPTION` for
+    `com.android.hardware.security.see.hwcrypto/Android.bp`.
+    `qemu_trusty_base.mk` also adds `ENABLE_WV_VM_DECRYPTION` for
     `widevine-vm` decryption builds.
 
 ### 60.9.6 Automotive Emulator (`device/generic/car`) Parity
@@ -3690,24 +3580,24 @@ extended target:
 Android 17 QPR2 virtual-device stack across three areas:
 
 - **VHAL `vsock` transport (`EmulatorVsockComm`)**:
-  `device/generic/car/emulator/Conn/VsockComm/Android.bp:19-36` defines the
-  vendor `EmulatorVsockComm` library (`VsockComm.cpp:32`), which connects to
+  `device/generic/car/emulator/Conn/VsockComm/Android.bp` defines the
+  vendor `EmulatorVsockComm` library (`VsockComm.cpp`), which connects to
   `VMADDR_CID_HOST` on default port `5000` over `AF_VSOCK`. `VehicleEmulator`
-  links `EmulatorVsockComm` (`vhal_aidl/VehicleEmulator/Android.bp:32`) and
+  links `EmulatorVsockComm` (`vhal_aidl/VehicleEmulator/Android.bp`) and
   starts `VsockComm` alongside `PipeComm` when `hal->isInQemu()` is true
-  (`VehicleEmulator.cpp:52-59`).
+  (`VehicleEmulator.cpp`).
 
 - **`SampleRearViewService` RRO**:
-  `device/generic/car/emulator/rro_overlays/SampleRearViewServiceOverlay/Android.bp:19-25`
+  `device/generic/car/emulator/rro_overlays/SampleRearViewServiceOverlay/Android.bp`
   defines `SampleRearViewServiceOverlayEmulator` (`product_specific: true`),
-  included by `car_emulator_product.mk:26`. Its manifest targets
-  `com.google.android.car.samplerearviewservice` (`AndroidManifest.xml:16-20`,
+  included by `car_emulator_product.mk`. Its manifest targets
+  `com.google.android.car.samplerearviewservice` (`AndroidManifest.xml`,
   priority `5000`, `android:isStatic="true"`) and sets
-  `config_defaultRearViewServiceEnabled` to `true` (`res/values/config.xml:17`).
+  `config_defaultRearViewServiceEnabled` to `true` (`res/values/config.xml`).
 
 - **5.0 GB `super` partition on `emulator_car64`**:
-  `device/generic/car/emulator_car64_x86_64/BoardConfig.mk:27-31` and
-  `device/generic/car/emulator_car64_arm64/BoardConfig.mk:27-31` (plus their
+  `device/generic/car/emulator_car64_x86_64/BoardConfig.mk` and
+  `device/generic/car/emulator_car64_arm64/BoardConfig.mk` (plus their
   `*_16k` variants) expand the partition container. They set
   `BOARD_SUPER_PARTITION_SIZE := 5377097728` and
   `BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE = 5368709120` (5.0 GB) to fit the
@@ -3721,7 +3611,6 @@ This section walks through building a custom emulator image from source and
 launching it.
 
 ### 60.10.1 Building the Emulator System Image
-
 ```bash
 # Step 1: Set up the build environment
 cd /path/to/aosp
@@ -3751,7 +3640,6 @@ The build produces images in `$ANDROID_PRODUCT_OUT/`:
 | `vendor_boot.img` | Vendor boot image |
 
 ### 60.10.2 Launching with the Emulator
-
 ```bash
 # Launch the emulator with the built images
 emulator
@@ -3767,7 +3655,6 @@ emulator \
 ```
 
 ### 60.10.3 Building and Launching Cuttlefish
-
 ```bash
 # Step 1: Choose Cuttlefish target
 lunch aosp_cf_x86_64_phone-userdebug
@@ -3791,7 +3678,6 @@ adb shell
 
 To add a custom HAL implementation to the emulator, modify the product
 makefile:
-
 ```makefile
 # In your custom product .mk file
 $(call inherit-product, device/generic/goldfish/product/phone.mk)
@@ -3808,7 +3694,6 @@ PRODUCT_VENDOR_PROPERTIES += \
 #### Modifying Init Behavior
 
 Create a custom init RC file and add it to the product:
-
 ```makefile
 PRODUCT_COPY_FILES += \
     my/custom/init.custom.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.custom.rc
@@ -3817,7 +3702,6 @@ PRODUCT_COPY_FILES += \
 #### Modifying SELinux Policy
 
 Add custom SELinux policy:
-
 ```makefile
 BOARD_VENDOR_SEPOLICY_DIRS += my/custom/sepolicy
 ```
@@ -3825,7 +3709,6 @@ BOARD_VENDOR_SEPOLICY_DIRS += my/custom/sepolicy
 ### 60.10.5 Debugging the Emulator
 
 #### Kernel Logs
-
 ```bash
 # View kernel logs from the emulator
 adb shell dmesg
@@ -3835,7 +3718,6 @@ adb logcat -b kernel
 ```
 
 #### HAL Debugging
-
 ```bash
 # Enable verbose logging for sensors HAL
 adb shell setprop log.tag.SensorsHAL VERBOSE
@@ -3848,7 +3730,6 @@ adb shell dumpsys hwservicemanager
 ```
 
 #### GPU Debugging
-
 ```bash
 # Check which rendering mode is active
 adb shell getprop ro.hardware.egl
@@ -3863,7 +3744,6 @@ adb shell setprop debug.angle.feature_overrides_enabled ...
 ```
 
 #### Network Debugging
-
 ```bash
 # Check network configuration inside the guest
 adb shell ip addr show
@@ -3882,7 +3762,6 @@ adb forward tcp:8080 tcp:8080
 ### 60.10.6 Performance Tuning
 
 #### CPU and Memory
-
 ```bash
 # Launch with more resources
 emulator -memory 8192 -cores 8
@@ -3893,7 +3772,6 @@ hw.cpu.ncore=8
 ```
 
 #### GPU Acceleration
-
 ```bash
 # Host GPU (fastest, requires compatible host GPU)
 emulator -gpu host
@@ -3909,7 +3787,6 @@ emulator -gpu guest
 ```
 
 #### Disk Performance
-
 ```bash
 # Use SSD-backed storage for the AVD directory
 # The emulator heavily uses random I/O for disk images
@@ -3921,7 +3798,6 @@ emulator -gpu guest
 ### 60.10.7 Advanced: Running Multiple Instances
 
 #### Emulator
-
 ```bash
 # First instance (default ports)
 emulator -avd Phone1 &
@@ -3937,7 +3813,6 @@ adb devices
 ```
 
 #### Cuttlefish
-
 ```bash
 # Launch 3 instances at once
 launch_cvd --num_instances=3
@@ -3949,7 +3824,6 @@ launch_cvd --num_instances=3
 ```
 
 ### 60.10.8 Advanced: Custom Kernel
-
 ```bash
 # Step 1: Check out the kernel source
 repo init -u https://android.googlesource.com/kernel/manifest \
@@ -3969,7 +3843,6 @@ emulator -kernel /path/to/bzImage \
 
 When building an emulator image, the product configuration follows a specific
 chain of inheritance. Let us trace through the x86_64 phone target:
-
 ```
 sdk_phone64_x86_64.mk
   -> phone.mk
@@ -4003,7 +3876,6 @@ appropriate base.
 One of the most useful aspects of the emulator for platform developers is
 the ability to test HAL implementations. Here is a workflow for testing a
 modified sensors HAL:
-
 ```bash
 # Step 1: Make changes to the sensors HAL
 # Edit device/generic/goldfish/hals/sensors/multihal_sensors.cpp
@@ -4027,7 +3899,6 @@ adb shell dumpsys sensorservice
 ```
 
 For the camera HAL:
-
 ```bash
 # Rebuild camera provider
 m android.hardware.camera.provider.ranchu
@@ -4050,7 +3921,6 @@ To debug the communication between guest HALs and the QEMU host, several
 techniques are available:
 
 **1. Logcat filtering:**
-
 ```bash
 # Sensor HAL messages
 adb logcat -s goldfish:V MultihalSensors:V
@@ -4066,7 +3936,6 @@ adb logcat -s RadioModem:V AtChannel:V
 ```
 
 **2. Strace on HAL services:**
-
 ```bash
 # Find the HAL process
 adb shell ps -A | grep sensors
@@ -4079,7 +3948,6 @@ adb shell strace -p <pid> -e trace=read,write,ioctl -s 256
 
 From the emulator console (telnet to the console port), you can inspect
 the state of virtual devices:
-
 ```
 # Show device tree
 info qtree
@@ -4095,7 +3963,6 @@ info ioports
 
 For CI/CD scenarios where boot time and image size matter, the "slim"
 emulator variant strips out unnecessary components:
-
 ```bash
 # Build a slim image
 lunch sdk_slim_x86_64-userdebug
@@ -4110,7 +3977,6 @@ smaller system image that boots faster.
 ### 60.10.13 Running CTS on the Emulator
 
 The emulator is a supported CTS (Compatibility Test Suite) target:
-
 ```bash
 # Step 1: Launch emulator with CTS-compatible settings
 emulator -gpu host -memory 4096 -cores 4
@@ -4137,7 +4003,6 @@ is specifically designed for CTS compliance.
 ### 60.10.14 Emulator Console Commands
 
 The emulator exposes a telnet-based console for direct control:
-
 ```bash
 # Connect to the console
 telnet localhost 5554

@@ -56,7 +56,6 @@ are both legal and technical:
 ### 7.1.2 Source Tree Layout
 
 The Bionic C library source lives at:
-
 ```
 bionic/libc/
 ```
@@ -121,8 +120,7 @@ roughly 240 source files implementing everything from `malloc()` to
 
 - `malloc_common.cpp` -- Dispatch layer for the allocator
 
-From `bionic/libc/bionic/malloc_common.cpp` (lines 67-77):
-
+From `bionic/libc/bionic/malloc_common.cpp`:
 ```cpp
 extern "C" void* calloc(size_t n_elements, size_t elem_size) {
   auto dispatch_table = GetDispatchTable();
@@ -153,11 +151,9 @@ Every allocator entry point routes through the same pattern. `reallocarray`
 (historically a thin wrapper) is now a full dispatch-table member alongside
 `malloc`, `calloc`, `realloc`, and `memalign`. The C23 sized deallocators
 `free_sized` and `free_aligned_sized` also dispatch through it
-(`bionic/libc/include/stdlib.h:184,191`, API 37;
-`bionic/libc/bionic/malloc_common.cpp:89-107`). Debug and hooked allocators
-can intercept all of them. From `bionic/libc/bionic/malloc_common.cpp` (lines
-232-239):
-
+(`bionic/libc/include/stdlib.h`, API 37;
+`bionic/libc/bionic/malloc_common.cpp`). Debug and hooked allocators
+can intercept all of them. From `bionic/libc/bionic/malloc_common.cpp`:
 ```cpp
 extern "C" void* reallocarray(void* old_mem, size_t item_count, size_t item_size) {
   auto dispatch_table = GetDispatchTable();
@@ -176,8 +172,7 @@ by memory-pressure responders: `M_PURGE` returns idle memory to the kernel
 fast, non-blocking partial purge meant to be called frequently. It was added in
 API 37 for Android 17 (see Section 7.7.3 for `M_PURGE_FAST` and `ActivityThread`
 purging). Platform callers also use `android_mallopt()`
-(`bionic/libc/platform/bionic/malloc.h`), which adds `M_GET_FAULT_INFORMATION`
-(line 118) in Android 17 QPR2 to retrieve Scudo fault-error reports.
+(`bionic/libc/platform/bionic/malloc.h`), which adds `M_GET_FAULT_INFORMATION` in Android 17 QPR2 to retrieve Scudo fault-error reports.
 
 **System call wrappers:**
 
@@ -204,8 +199,7 @@ in libc.so's `.init_array`, so it runs first among all initializers. This
 function, defined in `bionic/libc/bionic/libc_init_dynamic.cpp`, therefore
 runs before any other shared library initializer:
 
-From `bionic/libc/bionic/libc_init_dynamic.cpp` (lines 29-42):
-
+From `bionic/libc/bionic/libc_init_dynamic.cpp`:
 ```cpp
 /*
  * This source files provides two important functions for dynamic
@@ -222,7 +216,6 @@ From `bionic/libc/bionic/libc_init_dynamic.cpp` (lines 29-42):
 ```
 
 The initialization sequence is:
-
 ```mermaid
 sequenceDiagram
     participant Kernel
@@ -258,8 +251,7 @@ The `__libc_preinit_impl` function performs these critical steps:
    library load/unload events. (`__libc_init` registers the MTE stack-remapping
    callback, `memtag_stack_dlopen_callback`, later.)
 
-From `bionic/libc/bionic/libc_init_common.cpp` (lines 58-61):
-
+From `bionic/libc/bionic/libc_init_common.cpp`:
 ```cpp
 __LIBC_HIDDEN__ constinit WriteProtected<libc_globals> __libc_globals;
 __LIBC_HIDDEN__ constinit _Atomic(bool) __libc_memtag_stack;
@@ -276,10 +268,10 @@ table. (The linker guards its own internal data with a separate mechanism,
 
 Statically-linked executables initialize through `bionic/libc/bionic/libc_init_static.cpp`
 instead of the dynamic linker. After running static IFUNC resolvers,
-`apply_gnu_relro()` (`libc_init_static.cpp:103-128`) marks `PT_GNU_RELRO` pages
+`apply_gnu_relro()` (`libc_init_static.cpp`) marks `PT_GNU_RELRO` pages
 read-only with `mprotect()`, aborting if protection fails. In Android 17 QPR2,
 64-bit static binaries also call `mseal(relro, relro_size, 0)` on that range
-(`libc_init_static.cpp:121-126`), ignoring `ENOSYS` on older kernels. Sealing
+(`libc_init_static.cpp`), ignoring `ENOSYS` on older kernels. Sealing
 prevents later `mprotect()` or `munmap()` calls from making RELRO writable
 again.
 
@@ -290,8 +282,7 @@ has a **Thread Control Block (TCB)** accessible via a dedicated register
 (TPIDR_EL0 on AArch64, FS segment on x86-64). The file
 `bionic/libc/private/bionic_tls.h` defines the TCB layout.
 
-From `bionic/libc/bionic/pthread_create.cpp` (lines 62-71):
-
+From `bionic/libc/bionic/pthread_create.cpp`:
 ```cpp
 __attribute__((no_stack_protector))
 void __init_tcb_stack_guard(bionic_tcb* tcb) {
@@ -335,8 +326,7 @@ On AArch64, functions like `memcpy`, `memset`,
 `strcmp`, and `strlen` are dispatched at program startup via GNU IFUNC resolvers. The resolver examines
 CPU capabilities and selects the optimal implementation.
 
-From `bionic/libc/arch-arm64/ifuncs.cpp` (lines 37-50, 70-82):
-
+From `bionic/libc/arch-arm64/ifuncs.cpp`:
 ```cpp
 inline int implementer(uint64_t midr_el1) { return (midr_el1 >> 24) & 0xff; }
 inline int variant(uint64_t midr_el1) { return (midr_el1 >> 20) & 0xf; }
@@ -379,7 +369,6 @@ This code reveals four `memcpy` implementations for AArch64:
    AArch64, but present for completeness).
 
 Similarly, `memchr` has MTE-aware and standard variants:
-
 ```cpp
 DEFINE_IFUNC_FOR(memchr) {
   if (arg->_hwcap2 & HWCAP2_MTE) {
@@ -429,13 +418,13 @@ Cortex-A9, Cortex-A55, Krait, and Kryo, selected at runtime via IFUNC
 resolvers. Android 17 QPR2 retired ARMv7 IFUNC dispatch (`ifuncs.cpp`),
 removed the standalone `memcpy.S`, and dropped `kuser_helper` usage. Instead,
 `bionic/libc/Android.bp` statically compiles one shared set of ARMv7 routines.
-Lines 1170-1196 pair Cortex-A15 string routines with Cortex-A7 `memset.S` and
-generic `memcmp.S`, while `libc_fortify` (lines 701-712) adds Cortex-A53 FORTIFY
+ pair Cortex-A15 string routines with Cortex-A7 `memset.S` and
+generic `memcmp.S`, while `libc_fortify` adds Cortex-A53 FORTIFY
 checks.
 `memcpy` is aliased to `memmove` at
-`bionic/libc/arch-arm/cortex-a15/string/memmove.S:289`.
+`bionic/libc/arch-arm/cortex-a15/string/memmove.S`.
 Thread-pointer reads use `mrc p15, 0, r0, c13, c0, 3` directly
-(`bionic/libc/arch-arm/bionic/__aeabi_read_tp.S:46`), and `atomics_arm.c`
+(`bionic/libc/arch-arm/bionic/__aeabi_read_tp.S`), and `atomics_arm.c`
 uses compiler `__sync_*` builtins rather than kernel helper traps.
 
 ### 7.1.7 Upstream Code and the BSD Heritage
@@ -475,8 +464,7 @@ C++ templates over a `VectorTraits` interface and instantiated per vector type.
 The templates are compiled against Google's Highway SIMD library
 (`external/google-highway`), which is pulled in header-only:
 
-From `bionic/libc/portable-simd/portable_simd_detail.h` (lines 88-92):
-
+From `bionic/libc/portable-simd/portable_simd_detail.h`:
 ```cpp
 #include <hwy/highway.h>
 
@@ -509,8 +497,7 @@ system properties without IPC overhead.
 
 `__libc_init_common()` initializes the property area:
 
-From `bionic/libc/bionic/libc_init_common.cpp` (line 54):
-
+From `bionic/libc/bionic/libc_init_common.cpp`:
 ```cpp
 extern "C" int __system_properties_init(void);
 ```
@@ -543,11 +530,11 @@ Bionic incorporates several memory safety features that have no glibc equivalent
 On Armv8.5-A and later hardware, Bionic supports MTE for both heap and stack
 memory. The `note_memtag_heap_async.S` and `note_memtag_heap_sync.S` files in
 `arch-arm64/bionic/` contain ELF notes that request MTE for heap allocations.
-In Android 17 QPR2, `bionic/libc/bionic/libc_init_mte.cpp` (lines 144-172)
+In Android 17 QPR2, `bionic/libc/bionic/libc_init_mte.cpp`
 adds a `+no_track_malloc_stacks` option suffix for `MEMTAG_OPTIONS` and
 `arm64.memtag.*` system properties. When set, Bionic leaves
-`memtag_tracks_malloc_stacks` false (`libc_init_mte.cpp:221-224`,
-`bionic/libc/bionic/heap_tagging.cpp:45-51`), letting `SYNC` and `ASYNC` MTE
+`memtag_tracks_malloc_stacks` false (`libc_init_mte.cpp`,
+`bionic/libc/bionic/heap_tagging.cpp`), letting `SYNC` and `ASYNC` MTE
 run without Scudo allocation stack-trace overhead.
 
 **Scudo hardened allocator:**
@@ -555,8 +542,8 @@ Bionic's default allocator is Scudo, a security-hardened allocator that provides
 guard pages, quarantine zones, and integrity checks. The dispatch mechanism in
 `malloc_common.cpp` lets debug allocators transparently replace Scudo. In
 Android 17 QPR2, `android_mallopt(M_GET_FAULT_INFORMATION, ...)`
-(`bionic/libc/platform/bionic/malloc.h:118-145`,
-`bionic/libc/bionic/android_mallopt.cpp:74-123,161-172`) lets crash handlers
+(`bionic/libc/platform/bionic/malloc.h`,
+`bionic/libc/bionic/android_mallopt.cpp`) lets crash handlers
 query `__scudo_get_fault_error_info()` for up to three allocation or
 deallocation fault reports with 64-frame stack traces.
 
@@ -572,7 +559,6 @@ functions.
 **Tagged pointers:**
 Bionic can tag the top byte of heap pointers (Top-Byte Ignore / TBI on ARM)
 to detect certain classes of memory corruption. It can do this even without MTE hardware.
-
 ```mermaid
 graph TD
     A[malloc call] --> B{Dispatch Table?}
@@ -604,7 +590,6 @@ has two parts. The thin assembly stubs transition from user mode to kernel
 mode. The C wrapper functions provide the POSIX API.
 
 The system call interface has three layers:
-
 ```mermaid
 graph TD
     A["Application Code<br/>(e.g., open(), read())"] --> B["Bionic C Wrapper<br/>(bionic/libc/bionic/*.cpp)"]
@@ -626,8 +611,7 @@ file:
 
 **Source file:** `bionic/libc/SYSCALLS.TXT`
 
-From `bionic/libc/SYSCALLS.TXT` (lines 1-14):
-
+From `bionic/libc/SYSCALLS.TXT`:
 ```
 # This file is used to automatically generate bionic's system call stubs.
 #
@@ -702,13 +686,11 @@ automatically.
 The `gensyscalls.py` script (`bionic/libc/tools/gensyscalls.py`) reads
 SYSCALLS.TXT and generates architecture-specific assembly stubs. The supported
 architectures are:
-
 ```python
 SupportedArchitectures = [ "arm", "arm64", "riscv64", "x86", "x86_64" ]
 ```
 
 **ARM 32-bit stub (4 or fewer register arguments):**
-
 ```asm
 ENTRY(%(func)s)
     mov     ip, r7
@@ -726,7 +708,6 @@ Interrupt) instruction traps into the kernel. The stub saves and restores r7
 (which is the frame pointer in Thumb mode) to avoid corrupting the call stack.
 The `DO_SYSCALL_RETURN` macro (`bionic/libc/private/bionic_asm_arm.h`) expands
 to:
-
 ```asm
     cmn     r0, #(MAX_ERRNO + 1)
     bxls    lr
@@ -738,8 +719,7 @@ otherwise `__set_errno_internal` negates the value and stores it in `errno`.
 
 **AArch64 syscall function:**
 
-From `bionic/libc/arch-arm64/bionic/syscall.S` (lines 31-46):
-
+From `bionic/libc/arch-arm64/bionic/syscall.S`:
 ```asm
 ENTRY(syscall)
     // Move the syscall number up.
@@ -763,7 +743,6 @@ This is the generic `syscall()` function for AArch64. The system call number
 goes in x8, and up to six arguments go in x0-x5. The `SVC #0` instruction
 enters the kernel. The `DO_SYSCALL_RETURN` macro, defined in
 `bionic/libc/private/bionic_asm_arm64.h`, expands to:
-
 ```asm
 cmp     x0, #-MAX_ERRNO
 b.hs    __set_errno_internal
@@ -787,15 +766,15 @@ kill(), tgkill()
 __execveat:execveat(), clone(), _exit()
 ```
 
-Android 17 QPR2 adds `__execveat:execveat()` (`bionic/libc/SYSCALLS.TXT:75`)
-and `membarrier()` (`bionic/libc/SYSCALLS.TXT:395`), exposed at API level 38
-(`__INTRODUCED_IN(38)`) in `bionic/libc/include/unistd.h:185` and
-`bionic/libc/include/sys/membarrier.h:53`. Both `execve()` and `fexecve()` now
-delegate to `execveat()` (`bionic/libc/bionic/exec.cpp:49-62,195-197`), which
+Android 17 QPR2 adds `__execveat:execveat()` (`bionic/libc/SYSCALLS.TXT`)
+and `membarrier()` (`bionic/libc/SYSCALLS.TXT`), exposed at API level 38
+(`__INTRODUCED_IN(38)`) in `bionic/libc/include/unistd.h` and
+`bionic/libc/include/sys/membarrier.h`. Both `execve()` and `fexecve()` now
+delegate to `execveat()` (`bionic/libc/bionic/exec.cpp`), which
 ignores `BIONIC_SIGNAL_PROFILER` and `BIONIC_SIGNAL_ART_PROFILER` before
 executing. Because libc no longer emits a separate `execve` stub in
 `SYSCALLS.TXT`, `execve` is explicitly listed in
-`bionic/libc/SECCOMP_ALLOWLIST_APP.TXT:67` for compatibility with direct
+`bionic/libc/SECCOMP_ALLOWLIST_APP.TXT` for compatibility with direct
 callers.
 
 **File descriptors:**
@@ -861,7 +840,6 @@ dynamic linker explicitly loads the VDSO (see Section 7.3).
 
 The system call interface differs significantly between 32-bit and 64-bit
 platforms:
-
 ```mermaid
 graph LR
     subgraph "LP32 (32-bit)"
@@ -893,9 +871,8 @@ for 64-bit arguments. The SYSCALLS.TXT generator handles the ABI requirements
 automatically, including ARM's constraint that 64-bit argument pairs must start
 on an even-numbered register.
 
-The time64 variants (lines 76-91 of `SECCOMP_ALLOWLIST_COMMON.TXT`) are
+The time64 variants (`SECCOMP_ALLOWLIST_COMMON.TXT`) are
 particularly notable:
-
 ```
 clock_gettime64(clockid_t, timespec64*) lp32
 clock_settime64(clockid_t, const timespec64*) lp32
@@ -928,13 +905,11 @@ The seccomp policy is built from multiple text files:
 | `SECCOMP_PRIORITY.TXT` | Syscalls to check first (hot path optimization) |
 
 **The formula for the final policy:**
-
 ```
 Final Allowlist = SYSCALLS.TXT - BLOCKLIST + ALLOWLIST
 ```
 
-From `bionic/libc/SECCOMP_BLOCKLIST_APP.TXT` (lines 1-7):
-
+From `bionic/libc/SECCOMP_BLOCKLIST_APP.TXT`:
 ```
 # The final seccomp allowlist is SYSCALLS.TXT - SECCOMP_BLOCKLIST.TXT
 #   + SECCOMP_ALLOWLIST.TXT
@@ -946,7 +921,6 @@ From `bionic/libc/SECCOMP_BLOCKLIST_APP.TXT` (lines 1-7):
 
 The `SECCOMP_BLOCKLIST_APP.TXT` file removes dangerous system calls
 from app processes:
-
 ```
 # Syscalls to modify IDs.
 setgid32(gid_t)     lp32
@@ -972,7 +946,6 @@ These are system calls that exist in SYSCALLS.TXT (because system daemons need
 them) but are too dangerous for unprivileged app processes.
 
 **The common blocklist** (`SECCOMP_BLOCKLIST_COMMON.TXT`) adds:
-
 ```
 swapon(const char*, int) all
 swapoff(const char*) all
@@ -981,7 +954,6 @@ swapoff(const char*) all
 **The app allowlist** (`SECCOMP_ALLOWLIST_APP.TXT`) re-enables
 specific calls that apps need but are not in the base SYSCALLS.TXT set, often
 for backward compatibility:
-
 ```
 # Needed for debugging 32-bit Chrome
 pipe(int pipefd[2])  lp32
@@ -999,8 +971,7 @@ exists.
 
 **Priority optimization:**
 
-From `bionic/libc/SECCOMP_PRIORITY.TXT` (lines 9-10):
-
+From `bionic/libc/SECCOMP_PRIORITY.TXT`:
 ```
 futex
 ioctl
@@ -1021,8 +992,7 @@ specialization. `SpecializeCommon()` in
 the uid. The file `bionic/libc/seccomp/seccomp_policy.cpp` implements those
 filter-installation functions.
 
-From `bionic/libc/seccomp/seccomp_policy.cpp` (lines 33-94):
-
+From `bionic/libc/seccomp/seccomp_policy.cpp`:
 ```cpp
 #if defined __arm__ || defined __aarch64__
 #define PRIMARY_ARCH AUDIT_ARCH_AARCH64
@@ -1046,8 +1016,7 @@ The filter handles dual-architecture systems (e.g., a 64-bit kernel running
 32-bit apps). It checks the architecture field in the seccomp data structure
 and jumps to the appropriate filter:
 
-From `bionic/libc/seccomp/seccomp_policy.cpp` (lines 128-141):
-
+From `bionic/libc/seccomp/seccomp_policy.cpp`:
 ```cpp
 static size_t ValidateArchitectureAndJumpIfNeeded(filter& f) {
     f.push_back(BPF_STMT(BPF_LD|BPF_W|BPF_ABS, arch_nr));
@@ -1059,7 +1028,6 @@ static size_t ValidateArchitectureAndJumpIfNeeded(filter& f) {
 ```
 
 **The BPF program structure:**
-
 ```mermaid
 graph TD
     A[System Call Entry] --> B{Check Architecture}
@@ -1095,8 +1063,7 @@ Three separate filter profiles are generated:
 The filters are compiled from C structures into BPF bytecode and installed
 using `prctl(PR_SET_SECCOMP)`:
 
-From `bionic/libc/seccomp/seccomp_policy.cpp` (lines 193-199):
-
+From `bionic/libc/seccomp/seccomp_policy.cpp`:
 ```cpp
 static bool install_filter(filter const& f) {
     struct sock_fprog prog = {
@@ -1117,8 +1084,7 @@ Dynamic Shared Object (VDSO). This is a tiny shared library that the kernel maps
 into the address space of every process. Bionic's dynamic linker explicitly
 locates and links the VDSO.
 
-From `bionic/linker/linker_main.cpp` (lines 184-205):
-
+From `bionic/linker/linker_main.cpp`:
 ```cpp
 static void add_vdso() {
   ElfW(Ehdr)* ehdr_vdso = reinterpret_cast<ElfW(Ehdr)*>(
@@ -1173,7 +1139,7 @@ on 32-bit) is responsible for loading every dynamically-linked executable and
 shared library on Android. It is the first user-space code to execute after the
 kernel maps a new process. Its correct operation is essential for every native
 binary on the system. Alongside the main binary and `linker.recovery`, Android
-17 QPR2 adds `linker.ota_recovery` (`bionic/linker/Android.bp:459-467`, with
+17 QPR2 adds `linker.ota_recovery` (`bionic/linker/Android.bp`, with
 `ota_recovery_ramdisk: true` and `stem: "linker"`) for lightweight OTA recovery
 ramdisks.
 
@@ -1217,8 +1183,7 @@ The solution is a two-phase initialization:
 The `linker_main` function in `bionic/linker/linker_main.cpp` orchestrates the
 entire linking process.
 
-From `bionic/linker/linker_main.cpp` (lines 297-525):
-
+From `bionic/linker/linker_main.cpp`:
 ```cpp
 static ElfW(Addr) linker_main(KernelArgumentBlock& args,
                                const char* exe_to_load) {
@@ -1238,7 +1203,6 @@ static ElfW(Addr) linker_main(KernelArgumentBlock& args,
 ```
 
 The function proceeds through these phases:
-
 ```mermaid
 graph TD
     A["__linker_init<br/>(Self-relocate)"] --> B["linker_main()"]
@@ -1269,7 +1233,6 @@ graph TD
 ```
 
 **Phase 1: Environment and Security**
-
 ```cpp
   // These should have been sanitized by __libc_init_AT_SECURE, but the
   // test doesn't cost us anything.
@@ -1288,8 +1251,7 @@ process.
 
 **Phase 2: Executable Initialization**
 
-From `bionic/linker/linker_main.cpp` (lines 340-358):
-
+From `bionic/linker/linker_main.cpp`:
 ```cpp
   const ExecutableInfo exe_info = exe_to_load ?
       load_executable(exe_to_load) :
@@ -1319,7 +1281,6 @@ from a custom block allocator (`LinkerTypeAllocator<soinfo>`) that maps memory
 in page-sized blocks, enabling write-protection via `ProtectedDataGuard`.
 
 **Phase 3: Namespace Initialization and Dependency Loading**
-
 ```cpp
   std::vector<android_namespace_t*> namespaces =
       init_default_namespaces(exe_info.path.c_str());
@@ -1348,7 +1309,6 @@ functions. The `find_libraries` function then performs a breadth-first
 dependency walk, loading each library and adding it to the appropriate namespace.
 
 **Phase 4: Constructor Invocation and Handoff**
-
 ```cpp
   si->call_pre_init_constructors();
   si->call_constructors();
@@ -1367,8 +1327,7 @@ The `soinfo` structure is the linker's representation of a loaded shared
 library. Every library -- including the executable itself, the linker, and the
 VDSO -- has one.
 
-From `bionic/linker/linker_soinfo.h` (lines 157-248):
-
+From `bionic/linker/linker_soinfo.h`:
 ```cpp
 struct soinfo {
   const ElfW(Phdr)* phdr;
@@ -1452,8 +1411,7 @@ of reading and mapping ELF files into memory.
 
 **Reading an ELF file:**
 
-From `bionic/linker/linker_phdr.cpp` (lines 171-208):
-
+From `bionic/linker/linker_phdr.cpp`:
 ```cpp
 bool ElfReader::Read(const char* name, int fd, off64_t file_offset,
                      off64_t file_size) {
@@ -1480,7 +1438,6 @@ bool ElfReader::Read(const char* name, int fd, off64_t file_offset,
 ```
 
 The Read phase performs validation and reads metadata:
-
 ```mermaid
 graph TD
     A["ReadElfHeader()"] --> B["VerifyElfHeader()"]
@@ -1502,8 +1459,7 @@ graph TD
 
 **ELF header verification:**
 
-From `bionic/linker/linker_phdr.cpp` (lines 271-340):
-
+From `bionic/linker/linker_phdr.cpp`:
 ```cpp
 bool ElfReader::VerifyElfHeader() {
   if (memcmp(header_.e_ident, ELFMAG, SELFMAG) != 0) {
@@ -1539,7 +1495,6 @@ bool ElfReader::VerifyElfHeader() {
 
 The `GetTargetElfMachine()` function returns the expected ELF machine type
 based on the compile-time architecture:
-
 ```cpp
 static int GetTargetElfMachine() {
 #if defined(__arm__)
@@ -1559,8 +1514,7 @@ static int GetTargetElfMachine() {
 Note that the linker requires `e_type == ET_DYN`. This means Android only loads
 Position-Independent Executables (PIE). Non-PIE support was dropped in API level
 21 for security (ASLR effectiveness). For the main executable, the check lives
-in `bionic/linker/linker_main.cpp` (around line 424):
-
+in `bionic/linker/linker_main.cpp`:
 ```cpp
 if (elf_hdr->e_type != ET_DYN) {
     __linker_error("error: %s: Android only supports position-independent "
@@ -1570,8 +1524,7 @@ if (elf_hdr->e_type != ET_DYN) {
 
 **Loading segments into memory:**
 
-From `bionic/linker/linker_phdr.cpp` (lines 211-238):
-
+From `bionic/linker/linker_phdr.cpp`:
 ```cpp
 bool ElfReader::Load(address_space_params* address_space) {
   CHECK(did_read_);
@@ -1609,8 +1562,7 @@ The Load phase:
 
 **Address space reservation with ASLR enhancement:**
 
-From `bionic/linker/linker_phdr.cpp` (lines 591-643):
-
+From `bionic/linker/linker_phdr.cpp`:
 ```cpp
 static void* ReserveWithAlignmentPadding(size_t size, size_t mapping_align,
                                          size_t start_align,
@@ -1654,8 +1606,7 @@ runtime.
 
 A central concept in ELF loading is the **load bias**:
 
-From the documentation comment in `bionic/linker/linker_phdr.cpp` (lines 74-149):
-
+From the documentation comment in `bionic/linker/linker_phdr.cpp`:
 ```
 An ELF file's program header table contains one or more PT_LOAD
 segments, which corresponds to portions of the file that need to
@@ -1679,15 +1630,13 @@ The load bias is the difference between where the first segment was actually
 mapped and where it "wanted" to be (its p_vaddr). Since all segments maintain
 their relative positions, adding the load bias to any p_vaddr gives the actual
 memory address:
-
 ```
 actual_address = p_vaddr + load_bias
 ```
 
 The calculation:
 
-From `bionic/linker/linker_phdr.cpp` (lines 516-553):
-
+From `bionic/linker/linker_phdr.cpp`:
 ```cpp
 size_t phdr_table_get_load_size(const ElfW(Phdr)* phdr_table,
                                  size_t phdr_count,
@@ -1721,8 +1670,7 @@ size_t phdr_table_get_load_size(const ElfW(Phdr)* phdr_table,
 Android is transitioning from 4KiB to 16KiB page sizes. The linker includes
 compatibility logic for loading 4KiB-aligned libraries on 16KiB-page devices:
 
-From `bionic/linker/linker_phdr.cpp` (lines 194-206):
-
+From `bionic/linker/linker_phdr.cpp`:
 ```cpp
 auto compat_prop_val =
     ::android::base::GetProperty("bionic.linker.16kb.app_compat.enabled", "false");
@@ -1760,8 +1708,7 @@ R-X / RW permissions. A single 16KiB page may straddle both a code segment and a
 data segment. When the loader cannot honor the segment permissions exactly, it warns
 and falls back to mapping the straddling region as RWX:
 
-From `bionic/linker/linker_phdr_16kib_compat.cpp` (lines 392-395):
-
+From `bionic/linker/linker_phdr_16kib_compat.cpp`:
 ```cpp
 void ElfReader::SetupRWXAppCompat() {
   // Warn and fallback to RWX mapping
@@ -1775,11 +1722,11 @@ straddling region writable-and-executable. It protects the inner pages of a
 segment as precisely as alignment allows, and restores tighter permissions once
 relocation finishes. In Android 17 QPR2,
 `soinfo::protect_16kib_app_compat_rwx_mode()`
-(`bionic/linker/linker_phdr_16kib_compat.cpp:595-628`) replaces the earlier
+(`bionic/linker/linker_phdr_16kib_compat.cpp`) replaces the earlier
 `protect_16kib_app_compat_middle_pages()` helper. It computes all inner-page
 protections in one pass via `calculate_app_compat_page_prots()`, merges
 contiguous runs, and calls `mprotect()`. The `RWX_MiddlePageProtection`
-regression test (`bionic/tests/page_size_16kib_compat_test.cpp:92`) guards this
+regression test (`bionic/tests/page_size_16kib_compat_test.cpp`) guards this
 behavior.
 
 ### 7.3.8 Relocation Processing
@@ -1790,8 +1737,7 @@ addresses of these symbols are not known until load time.
 
 The relocation engine is in `bionic/linker/linker_relocate.cpp`.
 
-From `bionic/linker/linker_relocate.cpp` (lines 63-95):
-
+From `bionic/linker/linker_relocate.cpp`:
 ```cpp
 class Relocator {
  public:
@@ -1817,14 +1763,13 @@ class Relocator {
 ```
 
 The `Relocator` class maintains state for processing a library's relocations.
-The symbol cache (lines 78-81) is a critical optimization. Many relocations in
+The symbol cache is a critical optimization. Many relocations in
 a library reference the same symbol, and the cache avoids repeated hash table
 lookups.
 
 **Relocation modes:**
 
-From `bionic/linker/linker_relocate.cpp` (lines 132-139):
-
+From `bionic/linker/linker_relocate.cpp`:
 ```cpp
 enum class RelocMode {
   // Fast path for JUMP_SLOT relocations.
@@ -1842,14 +1787,13 @@ optimized fast paths that handle the vast majority of relocations. The
 `General` mode handles rare cases like TLS relocations, 16KiB compat text
 protection toggling, IFUNCs, and statistics. Android 17 QPR2 removed all
 text relocation (`DT_TEXTREL` / `DF_TEXTREL`) support. In
-`bionic/linker/linker.cpp` (lines 3075-3077 and 3088-3091),
+`bionic/linker/linker.cpp`,
 `soinfo::prelink_image()` now rejects any binary with text relocations
 unconditionally.
 
 **Processing a single relocation:**
 
-From `bionic/linker/linker_relocate.cpp` (lines 163-176):
-
+From `bionic/linker/linker_relocate.cpp`:
 ```cpp
 template <RelocMode Mode>
 static bool process_relocation_impl(Relocator& relocator,
@@ -1881,8 +1825,7 @@ For each relocation entry, the linker:
 
 **Symbol lookup with caching:**
 
-From `bionic/linker/linker_relocate.cpp` (lines 100-130):
-
+From `bionic/linker/linker_relocate.cpp`:
 ```cpp
 static inline bool lookup_symbol(Relocator& relocator, uint32_t r_sym,
                                   const char* sym_name,
@@ -1926,7 +1869,6 @@ which allows libraries to export multiple versions of the same symbol. This is
 how libc can evolve its API without breaking backward compatibility.
 
 **Relocation statistics:**
-
 ```cpp
 void print_linker_stats() {
   LD_DEBUG(statistics,
@@ -1953,8 +1895,7 @@ its name. The linker supports two hash table formats:
 2. **GNU hash** (`DT_GNU_HASH`) -- A more efficient format that uses a Bloom
    filter for fast rejection
 
-From `bionic/linker/linker_soinfo.h` (lines 80-98):
-
+From `bionic/linker/linker_soinfo.h`:
 ```cpp
 struct SymbolLookupLib {
   uint32_t gnu_maskwords_ = 0;
@@ -1994,7 +1935,6 @@ libraries without examining the hash chains.
 **Symbol lookup order:**
 
 The `SymbolLookupList` class defines the order in which libraries are searched:
-
 ```cpp
 class SymbolLookupList {
   std::vector<SymbolLookupLib> libs_;
@@ -2016,8 +1956,7 @@ dependencies).
 When the linker needs to load a library (either from DT_NEEDED or dlopen), it
 searches multiple locations in a defined order.
 
-From `bionic/linker/linker.cpp` (lines 1051-1082):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 static int open_library(android_namespace_t* ns,
                         ZipArchiveCache* zip_archive_cache,
@@ -2054,7 +1993,6 @@ static int open_library(android_namespace_t* ns,
 ```
 
 The search order is:
-
 ```mermaid
 graph TD
     A["Library name<br/>(e.g., libfoo.so)"] --> B{Contains '/'?}
@@ -2076,9 +2014,7 @@ graph TD
 **Loading from APK files (ZIP):**
 
 A unique feature of Android's linker is the ability to load shared libraries
-directly from APK files (which are ZIP archives). From `bionic/linker/linker.cpp`
-(lines 927-996):
-
+directly from APK files (which are ZIP archives). From `bionic/linker/linker.cpp`:
 ```cpp
 static int open_library_in_zipfile(ZipArchiveCache* zip_archive_cache,
                                     const char* const input_path,
@@ -2117,8 +2053,7 @@ The `find_libraries` function (in `linker.cpp`) performs a breadth-first walk
 of the dependency tree. The BFS order ensures that dependencies are loaded
 before the libraries that need them.
 
-From `bionic/linker/linker.cpp` (lines 703-741):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 template<typename F>
 static bool walk_dependencies_tree(soinfo* root_soinfo, F action) {
@@ -2172,8 +2107,7 @@ allow the walker to be used for both search (stop when found) and traversal
 Applications interact with the linker at runtime through the `dl*` family of
 functions. These are exposed through `dlfcn.cpp`:
 
-From `bionic/linker/dlfcn.cpp` (lines 49-99):
-
+From `bionic/linker/dlfcn.cpp`:
 ```cpp
 extern "C" {
 android_namespace_t* __loader_android_create_namespace(
@@ -2225,8 +2159,7 @@ and searches that namespace for the requested library.
 
 The linker protects its internal data structures against corruption:
 
-From `bionic/linker/linker.cpp` (lines 468-491):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 ProtectedDataGuard::ProtectedDataGuard() {
   if (ref_count_++ == 0) {
@@ -2262,8 +2195,7 @@ code.
 
 The linker reads its configuration from one of several locations:
 
-From `bionic/linker/linker.cpp` (lines 98-103):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 static const char* const kLdConfigArchFilePath =
     "/system/etc/ld.config." ABI_STRING ".txt";
@@ -2280,7 +2212,6 @@ produced by the `linkerconfig` tool (see Section 7.4). This file defines
 namespaces, their search paths, permitted paths, and inter-namespace links.
 
 The configuration file format uses INI-style sections:
-
 ```ini
 [default]
 namespace.default.search.paths = /system/${LIB}
@@ -2299,7 +2230,6 @@ directives.
 ### 7.3.15 The Complete ELF Loading Pipeline
 
 Here is the complete pipeline from `dlopen("libfoo.so")` to execution:
-
 ```mermaid
 graph TD
     A["dlopen('libfoo.so', RTLD_NOW)"] --> B["Determine caller namespace"]
@@ -2350,8 +2280,7 @@ different sets of libraries so they cannot see each other's symbols.
 
 ### 7.4.2 The android_namespace_t Structure
 
-From `bionic/linker/linker_namespaces.h` (lines 72-183):
-
+From `bionic/linker/linker_namespaces.h`:
 ```cpp
 struct android_namespace_t {
   const char* get_name() const { return name_.c_str(); }
@@ -2398,7 +2327,6 @@ Key concepts:
 
 - **Namespace links**: Libraries from one namespace can be made visible to
   another through links. Each link specifies which libraries are shared:
-
 ```cpp
 struct android_namespace_link_t {
   android_namespace_t* linked_namespace_;
@@ -2420,7 +2348,6 @@ struct android_namespace_link_t {
 The standard Android namespace topology looks like this:
 
 #### Standard Android linker namespace topology
-
 ```mermaid
 graph TD
     subgraph "System Section"
@@ -2460,8 +2387,7 @@ graph TD
 
 The VNDK (Vendor NDK) defines four categories of libraries:
 
-From `build/soong/cc/vndk.go` (lines 23-29):
-
+From `build/soong/cc/vndk.go`:
 ```go
 const (
     llndkLibrariesTxt       = "llndk.libraries.txt"
@@ -2482,8 +2408,7 @@ const (
 The `VndkProperties` structure in the build system defines how a library
 declares its VNDK membership:
 
-From `build/soong/cc/vndk.go` (lines 45-76):
-
+From `build/soong/cc/vndk.go`:
 ```go
 type VndkProperties struct {
     Vndk struct {
@@ -2510,7 +2435,6 @@ image was compiled against.  That package is the `com.android.vndk` module under
 `packages/modules/vndk`.  Its `apex/apex_manifest.json` names it
 `com.android.vndk`, and `apex/Android.bp` declares one `apex_vndk` bundle per
 supported VNDK version, for example:
-
 ```
 apex_vndk {
     name: "com.android.vndk.v34",
@@ -2521,7 +2445,7 @@ apex_vndk {
 ```
 
 `apex_vndk` is a dedicated Soong module type.  The header comment in
-`build/soong/apex/vndk.go` (lines 30-32) says it "creates a special variant
+`build/soong/apex/vndk.go` says it "creates a special variant
 of apex modules which contains only VNDK libraries". When `vndk_version` is
 set, the VNDK libraries of that version are gathered automatically. When
 it is omitted, the `current` versions are used.  Each bundle therefore
@@ -2552,8 +2476,7 @@ The `system/linkerconfig/` tool generates the linker configuration at boot
 time. It is invoked by init during the early boot sequence and produces
 `/linkerconfig/ld.config.txt`.
 
-From `system/linkerconfig/main.cc` (lines 33-43):
-
+From `system/linkerconfig/main.cc`:
 ```cpp
 #include "linkerconfig/apex.h"
 #include "linkerconfig/apexconfig.h"
@@ -2588,8 +2511,7 @@ in `system/linkerconfig/contents/namespace/`:
 Every namespace needs access to the core Bionic libraries. This is configured
 by the `AddStandardSystemLinks` function:
 
-From `system/linkerconfig/contents/common/system_links.cc` (lines 29-62):
-
+From `system/linkerconfig/contents/common/system_links.cc`:
 ```cpp
 const std::vector<std::string> kBionicLibs = {
     "libc.so",
@@ -2617,8 +2539,7 @@ be unavailable.
 The system (default) namespace for framework code is configured in
 `system/linkerconfig/contents/namespace/systemdefault.cc`.
 
-From `system/linkerconfig/contents/namespace/systemdefault.cc` (lines 31-77):
-
+From `system/linkerconfig/contents/namespace/systemdefault.cc`:
 ```cpp
 void SetupSystemPermittedPaths(Namespace* ns) {
   std::string product = Var("PRODUCT");
@@ -2661,7 +2582,6 @@ void SetupSystemPermittedPaths(Namespace* ns) {
 ```
 
 Note the explicit comment about VNDK isolation:
-
 ```cpp
   // We can't have entire /system/${LIB} as permitted paths because
   // doing so makes it possible to load libs in /system/${LIB}/vndk*
@@ -2678,8 +2598,7 @@ mixing.
 
 Vendor processes run in their own namespace with strict isolation:
 
-From `system/linkerconfig/contents/namespace/vendordefault.cc` (lines 35-68):
-
+From `system/linkerconfig/contents/namespace/vendordefault.cc`:
 ```cpp
 Namespace BuildVendorNamespace(const Context& ctx,
                                 const std::string& name) {
@@ -2723,8 +2642,7 @@ The vendor namespace:
 
 The VNDK namespace is where versioned VNDK libraries live:
 
-From `system/linkerconfig/contents/namespace/vndk.cc` (lines 30-63):
-
+From `system/linkerconfig/contents/namespace/vndk.cc`:
 ```cpp
 Namespace BuildVndkNamespace([[maybe_unused]] const Context& ctx,
                               [[maybe_unused]] VndkUserPartition vndk_user) {
@@ -2794,8 +2712,7 @@ namespace-aware logic executes:
 
 The accessibility check:
 
-From `bionic/linker/linker.cpp` (lines 1148-1170):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
   if ((fs_stat.f_type != TMPFS_MAGIC) && (!ns->is_accessible(realpath))) {
     const char* needed_or_dlopened_by = task->get_needed_by() == nullptr ?
@@ -2820,8 +2737,7 @@ directory on the library search path.
 Applications and the framework can create new namespaces at runtime through
 the `android_create_namespace` API:
 
-From `bionic/linker/dlfcn.cpp` (lines 51-57):
-
+From `bionic/linker/dlfcn.cpp`:
 ```cpp
 android_namespace_t* __loader_android_create_namespace(
     const char* name,
@@ -2839,7 +2755,7 @@ appropriate isolation. Each app gets its own namespace that can see:
 - The app's own native libraries (from the APK)
 - LL-NDK libraries (via link to system namespace)
 - VNDK-SP libraries, but only for unbundled *vendor* apps (linked to `vndk`)
-  and unbundled *product* apps (`art/libnativeloader/library_namespaces.cpp:396-417`).
+  and unbundled *product* apps (`art/libnativeloader/library_namespaces.cpp`).
   `libnativeloader` still checks for `vndk_product`, though `system/linkerconfig`
   no longer generates that namespace (Section 7.4.10). An ordinary app gets no
   VNDK link at all.
@@ -2850,8 +2766,7 @@ appropriate isolation. Each app gets its own namespace that can see:
 The linker defines default library search paths based on the device's
 configuration:
 
-From `bionic/linker/linker.cpp` (lines 105-154):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 #if defined(__LP64__)
 static const char* const kSystemLibDir     = "/system/lib64";
@@ -2905,7 +2820,6 @@ enabled.
 
 Here is a concrete example of how namespace isolation works for a vendor
 process on a Treble-compliant device:
-
 ```mermaid
 graph TD
     subgraph "Vendor Process (/vendor/bin/camera_server)"
@@ -2965,8 +2879,7 @@ In this scenario:
 The VNDK system is evolving. Recent AOSP versions include a `--deprecate_vndk`
 flag in linkerconfig:
 
-From `system/linkerconfig/main.cc` (lines 62-63):
-
+From `system/linkerconfig/main.cc`:
 ```cpp
     {"deprecate_vndk", no_argument, 0, 'd'},
 ```
@@ -2987,7 +2900,6 @@ When the linker encounters a `DT_NEEDED` entry or `dlopen` call, the complete
 decision process is:
 
 #### Library loading and namespace accessibility decision tree
-
 ```mermaid
 graph TD
     A["Need library: libfoo.so"] --> B{Name contains '/'?}
@@ -3029,8 +2941,7 @@ The `LoadSegments()` method in the ElfReader class iterates over every PT_LOAD
 program header and maps the corresponding file region into the reserved address
 space.
 
-From `bionic/linker/linker_phdr.cpp` (lines 987-1086):
-
+From `bionic/linker/linker_phdr.cpp`:
 ```cpp
 bool ElfReader::LoadSegments() {
   size_t seg_align = should_use_16kib_app_compat_ ?
@@ -3105,8 +3016,7 @@ Each PT_LOAD segment goes through four sub-operations:
 
 **MapSegment in detail:**
 
-From `bionic/linker/linker_phdr.cpp` (lines 868-893):
-
+From `bionic/linker/linker_phdr.cpp`:
 ```cpp
 bool ElfReader::MapSegment(size_t seg_idx, size_t len) {
   const ElfW(Phdr)* phdr = &phdr_table_[seg_idx];
@@ -3159,8 +3069,7 @@ ELF was built for. Then the gap between segments would be mapped as separate
 VMAs (Virtual Memory Areas), which use kernel slab memory. When the segments
 are contiguous, the kernel can merge them into a single VMA:
 
-From `bionic/linker/linker_phdr.cpp` (lines 817-866):
-
+From `bionic/linker/linker_phdr.cpp`:
 ```cpp
 static inline void _extend_load_segment_vma(
     const ElfW(Phdr)* phdr_table, size_t phdr_count,
@@ -3204,8 +3113,7 @@ The `find_libraries` function is the workhorse of dependency resolution. It
 implements a multi-phase algorithm that handles circular dependencies,
 cross-namespace loading, and load shuffling for ASLR.
 
-From `bionic/linker/linker.cpp` (lines 1370-1423):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 static bool find_library_internal(android_namespace_t* ns,
                                   LoadTask* task,
@@ -3249,7 +3157,6 @@ static bool find_library_internal(android_namespace_t* ns,
 The three phases form an ordered fallback chain:
 
 #### Three-phase fallback flow in find_library_internal
-
 ```mermaid
 graph TD
     A["find_library_internal()"] --> B{"Already loaded<br/>by soname?"}
@@ -3273,8 +3180,7 @@ graph TD
 After all LoadTasks have been created but before they are loaded, the linker
 shuffles the load order:
 
-From `bionic/linker/linker.cpp` (lines 1535-1543):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 static void shuffle(std::vector<LoadTask*>* v) {
   if (!__libc_arc4random_ready()) return;
@@ -3300,8 +3206,7 @@ The linker uses two strategies to detect if a library is already loaded:
 
 **By inode (strongest):**
 
-From `bionic/linker/linker.cpp` (lines 1106-1137):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 static bool find_loaded_library_by_inode(android_namespace_t* ns,
                                           const struct stat& file_stat,
@@ -3331,7 +3236,6 @@ static bool find_loaded_library_by_inode(android_namespace_t* ns,
 ```
 
 **By realpath (fallback):**
-
 ```cpp
 static bool find_loaded_library_by_realpath(android_namespace_t* ns,
                                              const char* realpath,
@@ -3352,7 +3256,7 @@ the linker translates an absolute path to its sanitized counterpart, it checks
 whether a library is already loaded under the untranslated path. Separately,
 when `/proc` is not mounted (early boot), `realpath_fd()` cannot resolve a
 canonical path. In that case the linker uses the given path as the
-library's realpath (`bionic/linker/linker.cpp`, lines 988 and 1023).
+library's realpath (`bionic/linker/linker.cpp`).
 
 ### 7.4.21 DT_NEEDED Processing and DT_RUNPATH
 
@@ -3360,8 +3264,7 @@ When a library is first loaded, the linker scans its `.dynamic` section for
 DT_NEEDED entries (libraries it depends on) and DT_RUNPATH (additional search
 paths):
 
-From `bionic/linker/linker.cpp` (lines 1191-1220):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
   const ElfReader& elf_reader = task->get_elf_reader();
   for (const ElfW(Dyn)* d = elf_reader.dynamic();
@@ -3403,8 +3306,7 @@ The linker maintains a debug data structure that GDB uses to discover loaded
 libraries. This is the `link_map` structure, part of the standard ELF debugging
 interface.
 
-From `bionic/linker/linker_main.cpp` (lines 207-215):
-
+From `bionic/linker/linker_main.cpp`:
 ```cpp
 static void init_link_map_head(soinfo& info) {
   auto& map = info.link_map_head;
@@ -3425,8 +3327,7 @@ When a library is loaded or unloaded, the linker calls `notify_gdb_of_load`
 or `notify_gdb_of_unload`. These functions update the `r_debug` state and
 trigger a breakpoint that GDB can catch:
 
-From `bionic/linker/linker.cpp` (lines 274-295):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 static void notify_gdb_of_load(soinfo* info) {
   if (info->is_linker() || info->is_main_executable()) {
@@ -3450,8 +3351,7 @@ static void notify_gdb_of_load(soinfo* info) {
 The linker maintains a CFI shadow -- a data structure that enables
 LLVM's Control Flow Integrity checks at runtime:
 
-From `bionic/linker/linker.cpp` (lines 173-177):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 static CFIShadowWriter g_cfi_shadow;
 
@@ -3463,8 +3363,7 @@ CFIShadowWriter* get_cfi_shadow() {
 After all libraries are loaded and linked, the linker initializes the CFI
 shadow:
 
-From `bionic/linker/linker_main.cpp` (line 503):
-
+From `bionic/linker/linker_main.cpp`:
 ```cpp
 if (!get_cfi_shadow()->InitialLinkDone(solist_get_head()))
     __linker_cannot_link(g_argv[0]);
@@ -3482,8 +3381,7 @@ The linker manages ELF TLS (Thread-Local Storage) for all loaded libraries.
 TLS variables declared with `__thread` or `thread_local` in C/C++ require
 per-thread copies, and the linker allocates and initializes these.
 
-From `bionic/linker/linker_tls.h` (lines 36-65):
-
+From `bionic/linker/linker_tls.h`:
 ```cpp
 void linker_setup_exe_static_tls(const char* progname);
 void linker_finalize_static_tls();
@@ -3535,8 +3433,7 @@ The three TLSDESC resolvers handle different cases:
 On AArch64 hardware with MTE (Memory Tagging Extension), the linker can tag
 global variables in loaded libraries:
 
-From `bionic/linker/linker_soinfo.h` (line 70):
-
+From `bionic/linker/linker_soinfo.h`:
 ```cpp
 #define FLAG_GLOBALS_TAGGED   0x00000800 // globals have been tagged by MTE
 ```
@@ -3545,8 +3442,7 @@ The `apply_memtag_if_mte_globals` method (used during relocation) checks if a
 relocation target address falls within a tagged global region and applies the
 appropriate tag. This catches buffer overflows on global variables at runtime.
 
-From `bionic/linker/linker_relocate.cpp` (line 169):
-
+From `bionic/linker/linker_relocate.cpp`:
 ```cpp
 void* const rel_target = reinterpret_cast<void*>(
     relocator.si->apply_memtag_if_mte_globals(
@@ -3585,8 +3481,7 @@ showing AT_PHDR, AT_ENTRY, AT_BASE, AT_HWCAP, etc.
 
 **linker logging:**
 
-From `bionic/linker/linker_main.cpp` (lines 508-513):
-
+From `bionic/linker/linker_main.cpp`:
 ```cpp
 if (g_linker_debug_config.timing) {
     gettimeofday(&t1, nullptr);
@@ -3606,8 +3501,7 @@ leakage from privileged processes.
 Android's linker includes a built-in `ldd` equivalent. When invoked as
 `linker64 --list /path/to/binary`, the linker sets the `g_is_ldd` flag:
 
-From `bionic/linker/linker_main.cpp` (lines 489-492):
-
+From `bionic/linker/linker_main.cpp`:
 ```cpp
   // Exit early for ldd. We don't want to run the code that was loaded,
   // so skip the constructor calls. Skip CFI setup because it would call
@@ -3622,7 +3516,6 @@ tree without executing any library code.
 ### 7.4.28 Linker Namespace Lifecycle
 
 Namespaces have a defined lifecycle during process startup and at runtime:
-
 ```mermaid
 sequenceDiagram
     participant LM as linker_main()
@@ -3684,7 +3577,6 @@ Musl solves these problems:
 ### 7.5.2 Musl Source and Version
 
 Musl lives at `external/musl/` in the AOSP tree:
-
 ```
 external/musl/
 ├── Android.bp              # Build rules
@@ -3716,7 +3608,6 @@ differences between musl's upstream behavior and AOSP's requirements.
 ### 7.5.3 Enabling Musl for Host Builds
 
 Musl is activated through the `USE_HOST_MUSL` environment variable:
-
 ```bash
 # Enable musl for host tool compilation
 export USE_HOST_MUSL=true
@@ -3724,19 +3615,17 @@ m aapt2   # Now compiled against musl instead of glibc
 ```
 
 The build system plumbing flows through several layers:
-
 ```mermaid
 flowchart LR
     ENV["USE_HOST_MUSL=true"] --> MK["soong_config.mk"]
-    MK --> SOONG["Soong HostMusl<br/>variable.go:263"]
+    MK --> SOONG["Soong HostMusl<br/>variable.go"]
     SOONG --> TC["Toolchain selection<br/>linuxMuslX8664"]
     TC --> FLAGS["Compiler flags<br/>-DANDROID_HOST_MUSL<br/>-nostdlibinc"]
     TC --> LINK["Linker flags<br/>-nostdlib<br/>--sysroot /dev/null"]
     TC --> CRT["CRT objects<br/>libc_musl_crtbegin_*"]
 ```
-
 ```go
-// Source: build/soong/android/config.go:2523
+// Source: build/soong/android/config.go
 func (c *config) UseHostMusl() bool {
     return Bool(c.productVariables.HostMusl)
 }
@@ -3746,18 +3635,16 @@ func (c *config) UseHostMusl() bool {
 
 When musl is enabled, Soong selects dedicated toolchain factories that
 override the default glibc-based host compilation:
-
 ```go
-// Source: build/soong/cc/config/x86_linux_host.go:43
+// Source: build/soong/cc/config/x86_linux_host.go
 var linuxMuslCflags = []string{
     "-DANDROID_HOST_MUSL",
     "-nostdlibinc",
     "--sysroot /dev/null",
 }
 ```
-
 ```go
-// Source: build/soong/cc/config/x86_linux_host.go:66
+// Source: build/soong/cc/config/x86_linux_host.go
 var linuxMuslLdflags = []string{
     "-nostdlib",
     "--sysroot /dev/null",
@@ -3782,9 +3669,8 @@ Musl supports four host architectures, each with a dedicated LLVM triple:
 #### CRT Objects
 
 Musl provides its own C runtime startup objects, defined in `Android.bp`:
-
 ```
-// Source: external/musl/Android.bp:460-505
+// Source: external/musl/Android.bp
 libc_musl_crtbegin_dynamic  → Dynamic executable startup
 libc_musl_crtbegin_static   → Static executable startup
 libc_musl_crtbegin_so       → Shared library startup
@@ -3793,9 +3679,8 @@ libc_musl_crtend_so         → Shared library cleanup
 ```
 
 #### Default Shared Libraries
-
 ```go
-// Source: build/soong/cc/config/x86_linux_host.go:115
+// Source: build/soong/cc/config/x86_linux_host.go
 var MuslDefaultSharedLibraries = []string{"libc_musl"}
 ```
 
@@ -3807,7 +3692,6 @@ library. All host tools link against it instead.
 The prebuilt Clang toolchain includes musl runtime libraries for all supported
 architectures (under the current default toolchain directory,
 `clang-<version>`):
-
 ```
 prebuilts/clang/host/linux-x86/clang-r596125/musl/
 ├── lib/
@@ -3822,9 +3706,8 @@ prebuilts/clang/host/linux-x86/clang-r596125/musl/
 
 Interestingly, musl reuses some headers from Bionic's kernel UAPI layer. The
 build system generates a musl sysroot that includes Bionic's kernel headers:
-
 ```java
-// Source: bionic/libc/Android.bp:2987
+// Source: bionic/libc/Android.bp
 cc_genrule {
     name: "libc_musl_sysroot_bionic_headers",
     // Copies bionic's kernel UAPI headers for musl's use
@@ -3838,9 +3721,8 @@ kernel.
 ### 7.5.7 Sanitizer Limitations with Musl
 
 Not all sanitizers work with musl. The build system disables several:
-
 ```go
-// Source: build/soong/cc/sanitize.go:677-686
+// Source: build/soong/cc/sanitize.go
 // CFI is disabled for musl
 if ctx.toolchain().Musl() {
     s.Cfi = nil
@@ -3855,7 +3737,6 @@ can be dynamically loaded.
 ### 7.5.8 Bionic vs. Musl vs. Glibc
 
 #### Comparison of AOSP's Three C Libraries
-
 ```mermaid
 graph TB
     subgraph Device["Device Target"]
@@ -3909,8 +3790,7 @@ The `soinfo` structure provides a rich method interface for the linker to
 operate on loaded libraries. The key methods reveal the lifecycle of a loaded
 library:
 
-From `bionic/linker/linker_soinfo.h` (lines 250-347):
-
+From `bionic/linker/linker_soinfo.h`:
 ```cpp
 struct soinfo {
   // Lifecycle
@@ -3969,7 +3849,6 @@ the actual implementation address at runtime. This is how architecture-specific
 optimizations (like the memcpy variants in Section 7.1.6) are dispatched.
 
 The lifecycle methods are called in a strict order:
-
 ```mermaid
 graph TD
     A["soinfo_alloc()"] --> B["ElfReader::Read()"]
@@ -4011,8 +3890,7 @@ attacks.
 The linker includes a NEON-accelerated GNU hash implementation for ARM
 architectures:
 
-From `bionic/linker/linker_gnu_hash.h` (lines 35-54):
-
+From `bionic/linker/linker_gnu_hash.h`:
 ```cpp
 #if defined(__arm__) || defined(__aarch64__)
 #define USE_GNU_HASH_NEON 1
@@ -4062,8 +3940,7 @@ The CFI (Control Flow Integrity) shadow is a critical security feature managed
 by the linker. It provides a lookup table that maps code addresses to CFI
 validation information.
 
-From `bionic/linker/linker_cfi.h` (lines 38-49):
-
+From `bionic/linker/linker_cfi.h`:
 ```cpp
 // This class keeps the contents of CFI shadow up-to-date with the
 // current set of loaded libraries.
@@ -4101,8 +3978,7 @@ instead of malloc. This provides two benefits:
 2. **No malloc dependency** -- The linker cannot use malloc (which lives in
    libc.so) during early initialization before libc is loaded.
 
-From `bionic/linker/linker.cpp` (lines 89-91):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 static LinkerTypeAllocator<soinfo> g_soinfo_allocator;
 static LinkerTypeAllocator<LinkedListEntry<soinfo>> g_soinfo_links_allocator;
@@ -4116,8 +3992,7 @@ object is needed and the current block is full, a new page is `mmap`'d. The
 allocator tracks all pages, enabling `protect_all()` to iterate over them and
 change their protection with `mprotect()`.
 
-From `bionic/linker/linker.cpp` (lines 484-491):
-
+From `bionic/linker/linker.cpp`:
 ```cpp
 void ProtectedDataGuard::protect_data(int protection) {
   g_soinfo_allocator.protect_all(protection);
@@ -4148,8 +4023,7 @@ over production versions.
 HWASan-instrumented libraries live in `hwasan/` subdirectories. The linker
 notifies HWASan of library load/unload events via weak callbacks:
 
-From `bionic/libc/bionic/libc_init_dynamic.cpp` (lines 75-80):
-
+From `bionic/libc/bionic/libc_init_dynamic.cpp`:
 ```cpp
 extern "C" __attribute__((weak)) void __hwasan_library_loaded(
     ElfW(Addr) base,
@@ -4179,7 +4053,6 @@ MTE support is integrated at multiple levels:
 
 Combining all the components from this chapter, here is the complete sequence
 from `exec()` to `main()` for a dynamically-linked Android application:
-
 ```mermaid
 sequenceDiagram
     participant K as Kernel
@@ -4326,7 +4199,6 @@ time. Key performance characteristics:
 **Startup timing:**
 
 The linker records and reports its total execution time when `LD_DEBUG=timing`:
-
 ```
 LINKER TIME: /system/bin/app_process64: 15234 microseconds
 ```
@@ -4353,8 +4225,7 @@ Android 17 adds a proper `clone3()` wrapper to libc. Earlier code reached the
 first-class function. It has argument validation and the same prologue/epilogue
 bookkeeping that `clone()` uses to keep Bionic's thread-id cache consistent.
 
-From `bionic/libc/bionic/clone.cpp` (lines 173-194):
-
+From `bionic/libc/bionic/clone.cpp`:
 ```cpp
 int clone3(struct clone_args* cl_args, size_t size, int (*fn)(void*), void* arg) {
   bool invalid_args = (cl_args == nullptr) || ((cl_args->flags & CLONE_VM) && fn == nullptr) ||
@@ -4386,8 +4257,7 @@ Process creation also gained correct handling of Arm's Scalable Matrix Extension
 state on return must be "off". Bionic now explicitly disables it on entry rather
 than assuming the caller did.
 
-From `bionic/libc/arch-arm64/bionic/vfork.S` (lines 35-43):
-
+From `bionic/libc/arch-arm64/bionic/vfork.S`:
 ```asm
     // AAPCS64 defines SME ZA interface as private for vfork(), which means
     // that ZA state on entry can be "dormant" or "off", while on return it
@@ -4416,9 +4286,9 @@ On x86-64, several functions switched to FreeBSD's optimized implementations.
 The functions `strtok`, `strpbrk`, and `strsep` were rewritten in terms of
 Bionic's own `strcspn`/`strspn` (`bionic/libc/bionic/string.cpp`). On 32-bit
 ARM, Android 17 QPR2 removed `ifuncs.cpp`, standalone `memcpy.S`, and
-`kuser_helper` usage. Instead, `bionic/libc/Android.bp` (lines 1170-1196)
+`kuser_helper` usage. Instead, `bionic/libc/Android.bp`
 statically builds Cortex-A15 string routines (aliasing `memcpy` to `memmove` at
-`bionic/libc/arch-arm/cortex-a15/string/memmove.S:289`), Cortex-A7 `memset.S`,
+`bionic/libc/arch-arm/cortex-a15/string/memmove.S`), Cortex-A7 `memset.S`,
 and generic `memcmp.S`.
 
 On AArch64, the optimized routines the IFUNC resolvers select between still come
@@ -4434,39 +4304,38 @@ described in Section 7.1.3. Android 17 adds several allocator and MTE updates:
 
 - **`reallocarray` and C23 sized deallocation.** `reallocarray`, `free_sized`,
     and `free_aligned_sized` are full members of the allocator dispatch table
-    (`bionic/libc/bionic/malloc_common.cpp:89-107,232-239`). `free_sized()` and
+    (`bionic/libc/bionic/malloc_common.cpp`). `free_sized` and
     `free_aligned_sized()` are declared at API level 37 in
-    `bionic/libc/include/stdlib.h` (lines 184 and 191), so Scudo and hooked
+    `bionic/libc/include/stdlib.h`, so Scudo and hooked
     allocators can use caller-supplied sizes directly.
 
-- **Fast heap purging.** `M_PURGE_FAST` (`-105`, `bionic/libc/include/malloc.h:244`,
+- **Fast heap purging.** `M_PURGE_FAST` (`-105`, `bionic/libc/include/malloc.h`,
     API 37) complements `M_PURGE` (API 28) and `M_PURGE_ALL` (API 34). Memory
     responders call it frequently to release idle pages without long stalls.
 
 - **Aggressive background purging.** `android.os.scudo_purge_all_enabled`
-    (`frameworks/base/core/java/android/os/flags.aconfig:447-452`) is `ENABLED`
+    (`frameworks/base/core/java/android/os/flags.aconfig`) is `ENABLED`
     and `READ_ONLY` in `cp4a`. When set, `ActivityThread.nPurgePendingResources()`
     calls `mallopt(M_PURGE_ALL, 0)` instead of `mallopt(M_PURGE, 0)`
-    (`frameworks/base/core/jni/android_app_ActivityThread.cpp:29-36`). Idle
+    (`frameworks/base/core/jni/android_app_ActivityThread.cpp`). Idle
     processes then return all reclaimable Scudo pages on background transitions
     (see Chapter 8, Section 8.9.4).
 
 - **MTE without allocation stack tracking.** In Android 17 QPR2,
-    `bionic/libc/bionic/libc_init_mte.cpp` (lines 144-172) accepts a
+    `bionic/libc/bionic/libc_init_mte.cpp` accepts a
     `+no_track_malloc_stacks` suffix in `MEMTAG_OPTIONS` and `arm64.memtag.*`
     properties. When set, Bionic keeps `memtag_tracks_malloc_stacks` false
-    (`libc_init_mte.cpp:221-224`, `bionic/libc/bionic/heap_tagging.cpp:45-51`).
+    (`libc_init_mte.cpp`, `bionic/libc/bionic/heap_tagging.cpp`).
     `SYNC` and `ASYNC` MTE can then run without Scudo stack-capture overhead.
 
 - **Scudo fault-error retrieval.** Android 17 QPR2 adds
     `M_GET_FAULT_INFORMATION` (`13`) to `android_mallopt()`
-    (`bionic/libc/platform/bionic/malloc.h:118-145`). In
-    `bionic/libc/bionic/android_mallopt.cpp` (lines 74-123 and 161-172),
+    (`bionic/libc/platform/bionic/malloc.h`). In
+    `bionic/libc/bionic/android_mallopt.cpp`,
     `HandleFaultInfo()` queries `__scudo_get_fault_error_info()` for a faulting
     address and populates up to three `android_mallopt_error_report_t` entries.
 
-From `bionic/libc/include/malloc.h` (lines 235-244):
-
+From `bionic/libc/include/malloc.h`:
 ```cpp
 /**
  * mallopt() option to immediately purge all possible memory back to
@@ -4487,11 +4356,11 @@ Section 7.3.7 covers the compat loader; Android 17 makes the RWX fallback far
 less permissive. When a 4KiB segment boundary lands inside a 16KiB page, the
 loader previously mapped the whole straddling region read-write-execute. In
 Android 17 QPR2, `soinfo::protect_16kib_app_compat_rwx_mode()`
-(`bionic/linker/linker_phdr_16kib_compat.cpp:595-628`) computes fine-grained
+(`bionic/linker/linker_phdr_16kib_compat.cpp`) computes fine-grained
 inner-page protections in one pass via `calculate_app_compat_page_prots()`. It
 then merges contiguous runs and applies `mprotect()`, keeping RWX only on pages
 that genuinely straddle a permission boundary. The `RWX_MiddlePageProtection`
-test (`bionic/tests/page_size_16kib_compat_test.cpp:92`) guards this behavior.
+test (`bionic/tests/page_size_16kib_compat_test.cpp`) guards this behavior.
 
 ### 7.7.5 Linker Hardening, Static RELRO Sealing, and Legacy Cleanup
 
@@ -4514,18 +4383,17 @@ in Android 17 and Android 17 QPR2:
     a separate path, avoiding spurious MTE faults during relocation.
 
 - **Static binary RELRO sealing via `mseal()`.** On 64-bit targets,
-    `apply_gnu_relro()` in `bionic/libc/bionic/libc_init_static.cpp` (lines
-    117-126) aborts if `mprotect()` fails on `PT_GNU_RELRO` and then calls
+    `apply_gnu_relro()` in `bionic/libc/bionic/libc_init_static.cpp` aborts if `mprotect()` fails on `PT_GNU_RELRO` and then calls
     `mseal(relro, relro_size, 0)`. It ignores `ENOSYS` on older kernels so
     static binaries remain portable while preventing RELRO remapping on kernels
     with `mseal(2)`.
 
 - **Removal of legacy linker workarounds.** Android 17 QPR2 removed text
-    relocation (`DT_TEXTREL` / `DF_TEXTREL`) support (`bionic/linker/linker.cpp:3075-3091`),
+    relocation (`DT_TEXTREL` / `DF_TEXTREL`) support (`bionic/linker/linker.cpp`),
     pre-API-23 `DT_SONAME` and `DT_NEEDED` (`fix_dt_needed`) workarounds, and
     the pre-API-24 private-library exempt list (`is_exempt_lib`).
 
-- **OTA recovery ramdisk linker.** `bionic/linker/Android.bp` (lines 459-467)
+- **OTA recovery ramdisk linker.** `bionic/linker/Android.bp`
     adds the `linker.ota_recovery` target (`ota_recovery_ramdisk: true`,
     `stem: "linker"`) for lightweight OTA recovery ramdisk images.
 
@@ -4538,7 +4406,6 @@ software-enforced sandbox in the same address space, which means it cannot link
 against the normal libc and libm.
 
 To support this, Bionic ships stripped, statically linkable variants:
-
 ```
 // bionic/libc/Android.bp
 cc_library_static {
@@ -4561,28 +4428,27 @@ provides the C library substrate it needs.
 ### 7.7.7 Kernel Headers, API 38 Additions, and Identity
 
 Android 17 QPR2 updates Bionic's sanitized kernel UAPI headers to Linux 7.1.
-`bionic/libc/kernel/uapi/linux/version.h` (lines 9-10) reports
+`bionic/libc/kernel/uapi/linux/version.h` reports
 `LINUX_VERSION_MAJOR 7` and `LINUX_VERSION_PATCHLEVEL 1`. That update brings
 current Linux system call numbers and UAPI structures to user space.
 
 Three new public C and math interfaces land behind `__INTRODUCED_IN(38)`:
 
-- **`membarrier()`:** Declared in `bionic/libc/include/sys/membarrier.h:53`
-    (`bionic/libc/SYSCALLS.TXT:395`, `bionic/libc/libc.map.txt:641`) for issuing
+- **`membarrier()`:** Declared in `bionic/libc/include/sys/membarrier.h`
+    (`bionic/libc/SYSCALLS.TXT`, `bionic/libc/libc.map.txt`) for issuing
     asymmetric memory barriers across threads without explicit `syscall()` calls.
 
-- **`execveat()`:** Declared in `bionic/libc/include/unistd.h:185`
-    (`bionic/libc/SYSCALLS.TXT:75`, `bionic/libc/libc.map.txt:333`). Both
+- **`execveat()`:** Declared in `bionic/libc/include/unistd.h`
+    (`bionic/libc/SYSCALLS.TXT`, `bionic/libc/libc.map.txt`). Both
     `execve()` and `fexecve()` now route through `execveat()` in
-    `bionic/libc/bionic/exec.cpp` (lines 49-62 and 195-197).
+    `bionic/libc/bionic/exec.cpp`.
 
-- **C23 `exp10f()`:** Declared in `bionic/libc/include/math.h:137` and exported
-    in `bionic/libm/libm.map.txt:99`, backed by `external/llvm-libc/Android.bp:69`
+- **C23 `exp10f()`:** Declared in `bionic/libc/include/math.h` and exported
+    in `bionic/libm/libm.map.txt`, backed by `external/llvm-libc/Android.bp`
     (`src/math/generic/exp10f.cpp`).
 
 Android 17 also introduces reserved user IDs for new platform daemons in
-`system/core/libcutils/include_outside_system/cutils/android_filesystem_config.h`
-(lines 153-159). These include `AID_PMGD` (1098), the four Software Defined
+`system/core/libcutils/include_outside_system/cutils/android_filesystem_config.h`. These include `AID_PMGD` (1098), the four Software Defined
 Vehicle (SDV) agents (`AID_SDV_SD_AGENT` through `AID_SDV_INIT_OPEN_DICE`,
 1099-1102), and Android 17 QPR2 additions `AID_AOAD` (1103) and
 `AID_PROFCOLLECTD` (1104). Bionic's `getpwnam`/`getgrnam` lookups resolve these
@@ -4600,15 +4466,15 @@ enables it (`true`).
 
 When enabled at build time, bundles and symlinks live directly in
 `/system/lib{64}` with no `androidboot` gate. At runtime,
-`system/core/rootdir/init.zapts.rc` (lines 1-3) snapshots
+`system/core/rootdir/init.zapts.rc` snapshots
 `persist.device_config.memory_management_native_boot.zapts.ptshare` (default
 `false`) into `ro.zapts.ptshare` during `post-fs-data`. Both
-`system/core/rootdir/init.zygote64.rc:23` and `init.zygote32.rc:26` export
+`system/core/rootdir/init.zygote64.rc` and `init.zygote32.rc` export
 `ro.zapts.ptshare` to Zygote as `LD_PTSHARE`, which `bionic/linker/` does not
 yet consume.
 
 The bundle itself is defined as `libzygote_bundle` (`cc_library_bundle`) in
-`frameworks/native/libs/zygotebundle/Android.bp` (lines 114-180). It roots at
+`frameworks/native/libs/zygotebundle/Android.bp`. It roots at
 `app_process`, `JNI_LIBRARIES`, and `PUBLIC_LIBRARIES`. It excludes
 `EARLY_PROCESSES` (daemons started before APEX activation), `LLNDK_LIBRARIES`,
 `libnetd_client`, and (temporarily for app compatibility) `libandroid_runtime`
@@ -4622,33 +4488,32 @@ request `libfoo.so` and record `libfoo.so` in `ElfW(Verneed)`, while the bundle
 ELF carries its own canonical `DT_SONAME`.
 
 When `RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING` is enabled,
-`bionic/linker/Android.bp` (lines 108-109) compiles the linker with
+`bionic/linker/Android.bp` compiles the linker with
 `-DRELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING`, activating alias soname tracking:
 
 1. **Recording aliases on load:** `soinfo` gains `alias_sonames_` plus
     `has_alias_soname()` and `add_alias_soname()`
-    (`bionic/linker/linker_soinfo.h:332-335,540-542`,
-    `bionic/linker/linker_soinfo.cpp:627-641`). In `load_library()`, the
+    (`bionic/linker/linker_soinfo.h`,
+    `bionic/linker/linker_soinfo.cpp`). In `load_library()`, the
     linker calls `si->add_alias_soname(name)` when first allocating the bundle
-    `soinfo` (`bionic/linker/linker.cpp:1174-1176`). It calls it again when
+    `soinfo` (`bionic/linker/linker.cpp`). It calls it again when
     `find_loaded_library_by_inode()` matches an already-loaded bundle through
-    another symlink (`bionic/linker/linker.cpp:1127-1129`).
+    another symlink (`bionic/linker/linker.cpp`).
 
 2. **Matching `verneed` entries:** During symbol version setup,
-    `VersionTracker::init_verneed()` (`bionic/linker/linker.cpp:2567-2572`)
+    `VersionTracker::init_verneed()` (`bionic/linker/linker.cpp`)
     matches each `target_soname` among child `soinfo` entries with
     `si->has_alias_soname(target_soname)` rather than requiring an exact
     `strcmp(si->get_soname(), target_soname)` match.
 
 3. **Preserving namespace isolation:** Both `find_loaded_library_by_soname()`
-    (`bionic/linker/linker.cpp:1286-1329`) and
-    `find_library_in_linked_namespace()` (`bionic/linker/linker.cpp:1331-1368`)
+    (`bionic/linker/linker.cpp`) and
+    `find_library_in_linked_namespace()` (`bionic/linker/linker.cpp`)
     intentionally ignore `alias_sonames_` and check only `get_soname()`. Vendor
     or isolated-namespace processes therefore cannot match or hijack a bundled
     system library by alias across namespace links.
 
 #### ZAPTS alias soname resolution and namespace isolation
-
 ```mermaid
 flowchart TD
     NEED["DT_NEEDED: libfoo.so"] --> SYM["Symlink /system/lib64/libfoo.so<br/>-> composite bundle ELF"]
@@ -4704,7 +4569,6 @@ multiplexing is absent on all other architectures.
 
 For completeness, here is the grammar of the `ld.config.txt` file format
 that the linker parses at startup:
-
 ```
 config     := section*
 section    := "[" name "]" newline property*
@@ -4809,7 +4673,6 @@ These experiments use only tools on a standard Android device or emulator
 
 1. **Watch the linker work.** Run a binary with linker debugging enabled and
    observe the relocation statistics and timing:
-
    ```bash
    adb shell 'LD_DEBUG=statistics,timing /system/bin/app_process64 / com.android.commands.am.Am 2>&1' | head
    ```
@@ -4824,7 +4687,6 @@ These experiments use only tools on a standard Android device or emulator
 
 2. **List a binary's dependencies with the built-in ldd.** The linker doubles
    as an `ldd` (Section 7.4.27):
-
    ```bash
    adb shell linker64 --list /system/bin/surfaceflinger
    ```
@@ -4834,7 +4696,6 @@ These experiments use only tools on a standard Android device or emulator
 
 3. **Read the generated linker configuration.** Inspect the namespaces and
    links that `linkerconfig` produced at boot (Section 7.4.6):
-
    ```bash
    adb shell cat /linkerconfig/ld.config.txt | head -60
    ```
@@ -4844,7 +4705,6 @@ These experiments use only tools on a standard Android device or emulator
 
 4. **Confirm the kernel-header uprev.** Verify that libc builds against the
    Linux 7.1 UAPI headers (Section 7.7.7):
-
    ```bash
    grep -A2 LINUX_VERSION_MAJOR \
      $ANDROID_BUILD_TOP/bionic/libc/kernel/uapi/linux/version.h

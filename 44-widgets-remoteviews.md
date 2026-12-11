@@ -48,7 +48,6 @@ Plus newer additions:
 `AppWidgetProvider` extends `BroadcastReceiver`. It is a pure convenience
 class: everything it does can be accomplished with a raw receiver. Its `onReceive()`
 method dispatches to hook methods based on the received intent action:
-
 ```java
 // frameworks/base/core/java/android/appwidget/AppWidgetProvider.java
 public void onReceive(Context context, Intent intent) {
@@ -106,7 +105,6 @@ Launcher3, for example, creates an `AppWidgetHost` with a fixed host ID of 1024.
 The class has three critical architectural elements:
 
 **1. IPC Callback Stub:**
-
 ```java
 // frameworks/base/core/java/android/appwidget/AppWidgetHost.java
 static class Callbacks extends IAppWidgetHost.Stub {
@@ -132,7 +130,7 @@ shared mutable state corruption.
 
 **2. Handler-based message dispatch:**
 
-Six message types flow from the callback stub through the Handler (`AppWidgetHost.java:66-71`):
+Six message types flow from the callback stub through the Handler (`AppWidgetHost.java`):
 
 | Constant | Value | Meaning |
 |---|---|---|
@@ -144,13 +142,12 @@ Six message types flow from the callback stub through the Handler (`AppWidgetHos
 | `HANDLE_OPTIONS_CHANGED` | 6 | Widget options updated (guarded by `serialize_all_widget_options`) |
 
 **3. Listener registry (SparseArray):**
-
 ```java
 private final SparseArray<AppWidgetHostListener> mListeners = new SparseArray<>();
 ```
 
 Each widget instance is identified by an integer `appWidgetId`. The listener
-interface (`AppWidgetHostListener`, `AppWidgetHost.java:513-560`) defines:
+interface (`AppWidgetHostListener`, `AppWidgetHost.java`) defines:
 
 - `updateAppWidget(RemoteViews views)` -- apply new content
 - `onUpdateProviderInfo(AppWidgetProviderInfo)` -- provider changed
@@ -161,7 +158,6 @@ interface (`AppWidgetHostListener`, `AppWidgetHost.java:513-560`) defines:
 **Service binding** happens lazily through a static factory. A
 `Function<Context, IAppWidgetService>` anonymous class performs one-time
 initialization and caches the result in the static `sService` field:
-
 ```java
 private static final Function<Context, IAppWidgetService> sServiceFactory =
         new Function<>() {
@@ -214,7 +210,6 @@ Key fields:
 `AppWidgetEvent` is a newer addition (still flagged under
 `engagement_metrics` in `frameworks/base/core/java/android/appwidget/flags.aconfig`)
 that tracks user interactions with widgets:
-
 ```java
 // frameworks/base/core/java/android/appwidget/AppWidgetEvent.java
 public final class AppWidgetEvent implements Parcelable {
@@ -231,7 +226,6 @@ public final class AppWidgetEvent implements Parcelable {
 ```
 
 The `Builder` class tracks visibility windows:
-
 ```java
 public Builder startVisibility() {
     long now = System.currentTimeMillis();
@@ -250,12 +244,11 @@ public Builder endVisibility() {
 
 Events are serialized to `PersistableBundle` and reported to `UsageStatsManager` via
 `AppWidgetHost.reportAllWidgetEvents()`
-(`frameworks/base/core/java/android/appwidget/AppWidgetHost.java:654`). A provider
+(`frameworks/base/core/java/android/appwidget/AppWidgetHost.java`). A provider
 queries its own widgets' events through `AppWidgetManager.queryAppWidgetEvents()`
 (see Section 44.10.3).
 
 ### 44.1.6 Widget Lifecycle
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -302,7 +295,6 @@ extends `FrameLayout` and implements `AppWidgetHostListener`. It is the actual
 
 The `updateAppWidget()` method decides between `apply()` (first time) and
 `reapply()` (subsequent updates with compatible layouts):
-
 ```java
 public void updateAppWidget(RemoteViews remoteViews) {
     // ... null checks, error handling ...
@@ -341,13 +333,12 @@ and dedicated helper classes in that package:
 
 `AppWidgetServiceImpl` extends `IAppWidgetService.Stub` and implements
 `WidgetBackupProvider` and `OnCrossProfileWidgetProvidersChangeListener`. Its internal
-`Host` record also implements `IBinder.DeathRecipient` (`AppWidgetServiceImpl.java:6229,6348-6374`)
+`Host` record also implements `IBinder.DeathRecipient` (`AppWidgetServiceImpl.java`)
 to clear stale callbacks when a host process dies.
 
 ### 44.2.2 Internal Data Model
 
 The service maintains five core data structures, all protected by `mLock`:
-
 ```java
 // frameworks/base/services/appwidget/java/.../AppWidgetServiceImpl.java
 private final ArrayList<Widget> mWidgets = new ArrayList<>();
@@ -361,7 +352,6 @@ private final SparseBooleanArray mLoadedUserIds = new SparseBooleanArray();
 The relationships form a many-to-many graph:
 
 #### Provider, host, and widget entity relationships
-
 ```mermaid
 erDiagram
     PROVIDER ||--o{ WIDGET : "provides"
@@ -404,7 +394,6 @@ When a host requests a new widget:
 When a provider calls `AppWidgetManager.updateAppWidget()`:
 
 #### Widget update dispatch and PendingHostUpdate queue
-
 ```mermaid
 flowchart TD
     A[Provider calls updateAppWidget] --> B[AppWidgetManager.updateAppWidget]
@@ -420,10 +409,9 @@ flowchart TD
     J --> L[Delivered on next startListening]
 ```
 
-The `PendingHostUpdate` mechanism (`PendingHostUpdate.java:27-29`) handles the case when
+The `PendingHostUpdate` mechanism (`PendingHostUpdate.java`) handles the case when
 a host calls `stopListening()` (e.g., activity goes to background). When `startListening()`
-is called again, all queued updates are delivered in order (`AppWidgetHost.java:250-273`):
-
+is called again, all queued updates are delivered in order (`AppWidgetHost.java`):
 ```java
 public void startListening() {
     List<PendingHostUpdate> updates;
@@ -449,7 +437,6 @@ public void startListening() {
 
 The service schedules periodic updates using `AlarmManager` with a minimum
 period of 30 minutes (enforced by `MIN_UPDATE_PERIOD`):
-
 ```java
 // AppWidgetServiceImpl.java
 private static final int MIN_UPDATE_PERIOD = DEBUG ? 0 : 30 * 60 * 1000;
@@ -458,7 +445,6 @@ private static final int MIN_UPDATE_PERIOD = DEBUG ? 0 : 30 * 60 * 1000;
 ### 44.2.6 Bitmap Memory Limits
 
 The service computes a maximum bitmap memory budget based on the display size:
-
 ```java
 private void computeMaximumWidgetBitmapMemory() {
     Display display = mContext.getDisplayNoVerify();
@@ -471,10 +457,10 @@ private void computeMaximumWidgetBitmapMemory() {
 
 This limit is enforced by
 `AppWidgetServiceImpl.ensureWidgetViewsMemoryLimitLocked()`
-(`AppWidgetServiceImpl.java:3107-3166`) when the service stores a widget update.
+(`AppWidgetServiceImpl.java`) when the service stores a widget update.
 On a 1080x2400 display, the budget is approximately 15.5 MB. For providers
 targeting Android 17 (`CINNAMON_BUN`), `ENFORCE_WIDGET_TOTAL_MEMORY_LIMIT`
-(`AppWidgetServiceImpl.java:196-198`) sums both `estimateMemoryUsage()` and
+(`AppWidgetServiceImpl.java`) sums both `estimateMemoryUsage` and
 `estimateIconMemoryUsage()` against `mMaxWidgetBitmapMemory`. When
 `enforce_remote_compose_limits` is enabled, the method also checks
 `estimateDrawInstructionsMemoryUsage()` against the 21 MB
@@ -486,7 +472,6 @@ Widget state is persisted per user to an XML file at
 `/data/system/users/<userId>/appwidgets.xml` (via
 `Environment.getUserSystemDirectory()`; the `/data/system_ce/<user>/appwidget/`
 directory holds only generated previews, not the state XML):
-
 ```java
 private static final String STATE_FILENAME = "appwidgets.xml";
 private static final int CURRENT_VERSION = 1;
@@ -500,7 +485,6 @@ writes to disk outside the lock to minimize contention.
 Widget providers can set generated previews (snapshots of widget content for the
 picker) via `AppWidgetManager.setWidgetPreview()`. These are stored in
 `/data/system_ce/<user>/appwidget/previews/` and are rate-limited:
-
 ```java
 private static final long DEFAULT_GENERATED_PREVIEW_RESET_INTERVAL_MS =
         Duration.ofHours(1).toMillis();
@@ -513,7 +497,6 @@ private static final int DEFAULT_GENERATED_PREVIEW_MAX_PROVIDERS = 50;
 The `reportWidgetEvents()` method accepts `AppWidgetEvent[]` from hosts and
 forwards them to `UsageStatsManager` as `USER_INTERACTION` events. A
 `ReportWidgetEventsJob` periodically triggers collection:
-
 ```java
 private static final long DEFAULT_WIDGET_EVENTS_REPORT_INTERVAL_MS =
         Duration.ofHours(1).toMillis();
@@ -541,7 +524,6 @@ serializes a description of view modifications as `Parcelable` actions. These
 actions can be sent over Binder, then applied (inflated) in the receiving process.
 
 ### 44.3.1 Architecture Overview
-
 ```mermaid
 flowchart LR
     subgraph PP["Provider Process"]
@@ -588,7 +570,6 @@ with `@RemoteView`:
 - `CheckBox`, `RadioButton`, `RadioGroup`, `Switch`
 
 The filter is enforced at inflation time:
-
 ```java
 // RemoteViews.java
 private static final LayoutInflater.Filter INFLATER_FILTER =
@@ -599,7 +580,6 @@ private static final LayoutInflater.Filter INFLATER_FILTER =
 
 Every mutation to a `RemoteViews` object creates an `Action` that is appended to
 an internal `ArrayList<Action>`:
-
 ```java
 @UnsupportedAppUsage
 private ArrayList<Action> mActions;
@@ -640,7 +620,6 @@ Each `Action` subclass has a unique tag for parceling. Here are the defined tags
 | `SET_DRAW_INSTRUCTION_TAG` | 35 | RemoteCompose instructions |
 
 The `Action` base class defines the contract:
-
 ```java
 // RemoteViews.java
 private abstract static class Action {
@@ -672,7 +651,6 @@ private abstract static class Action {
 The most general `Action` type is `ReflectionAction`, which invokes arbitrary
 setter methods on views. When you call `RemoteViews.setTextViewText()`, it creates
 a `ReflectionAction` that calls `setText()`:
-
 ```java
 public void setTextViewText(@IdRes int viewId, CharSequence text) {
     setCharSequence(viewId, "setText", text);
@@ -694,7 +672,6 @@ using `MethodHandle` for efficient invocation.
 
 The sized mode (API 31+) allows providers to supply multiple `RemoteViews` at
 different breakpoints:
-
 ```java
 public RemoteViews(Map<SizeF, RemoteViews> remoteViews) {
     // Creates a sized RemoteViews with up to MAX_INIT_VIEW_COUNT (16) variants
@@ -704,8 +681,7 @@ public RemoteViews(Map<SizeF, RemoteViews> remoteViews) {
 ### 44.3.6 Image Cache
 
 Images (both `Icon` and `Bitmap` values) are deduplicated via `ImageCache`
-(`RemoteViews.java:398,2510-2676`), which replaced the older `BitmapCache`:
-
+(`RemoteViews.java`), which replaced the older `BitmapCache`:
 ```java
 // frameworks/base/core/java/android/widget/RemoteViews.java
 private ImageCache mImageCache = new ImageCache();
@@ -713,14 +689,13 @@ private ImageCache mImageCache = new ImageCache();
 
 Only the root `RemoteViews` in a hierarchy stores `mImageCache`. Nested
 `RemoteViews` reference the root cache by integer index. Each entry is a
-`LocalImage` (`RemoteViews.java:2682-2780`) wrapping an `Icon` and tracking
+`LocalImage` (`RemoteViews.java`) wrapping an `Icon` and tracking
 `mIsConvertedFromBitmap`. Calling `setBitmap()` or `setImageViewBitmap()` inserts
 the bitmap into `mImageCache` and adds an `ImageReflectionAction`
-(`RemoteViews.java:2782-2852,8250-8257`). Calling `setUri()` with
-`"setImageURI"` also delegates to `setImageViewIcon()` (`RemoteViews.java:8232-8238`).
+(`RemoteViews.java`). Calling `setUri` with
+`"setImageURI"` also delegates to `setImageViewIcon()` (`RemoteViews.java`).
 The `reduceImageSizes()` method scales every cached `Icon` to the requested bounds
-(`RemoteViews.java:536-544`):
-
+(`RemoteViews.java`):
 ```java
 public void reduceImageSizes(int maxWidth, int maxHeight) {
     for (LocalImage image : mImageCache.mEntries) {
@@ -756,7 +731,6 @@ which combines two RemoteViews *before* application -- for example,
 `AppWidgetServiceImpl` uses it for partial widget updates. Actions with
 `MERGE_REPLACE` overwrite a previous action with the same unique key; those with
 `MERGE_APPEND` accumulate (e.g., adding children):
-
 ```java
 public void mergeRemoteViews(RemoteViews newRv) {
     HashMap<String, Action> map = new HashMap<>();
@@ -780,7 +754,6 @@ public void mergeRemoteViews(RemoteViews newRv) {
 ### 44.3.8 Async Apply
 
 For smoother UI, `RemoteViews` supports async inflation:
-
 ```java
 public CancellationSignal applyAsync(Context context, ViewGroup parent,
         Executor executor, OnViewAppliedListener listener) {
@@ -793,7 +766,6 @@ RemoteCompose documents) off the UI thread, then return a lightweight `RuntimeAc
 that runs on UI.
 
 ### 44.3.9 The Serialization Pipeline
-
 ```mermaid
 flowchart TD
     subgraph "Provider Process"
@@ -819,7 +791,7 @@ flowchart TD
     end
 ```
 
-The parceling process (`RemoteViews.writeToParcel()`, `RemoteViews.java:9520-9571`) writes:
+The parceling process (`RemoteViews.writeToParcel()`, `RemoteViews.java`) writes:
 
 1. Mode integer (normal, landscape/portrait, or sized)
 2. `ImageCache` (only at root)
@@ -835,7 +807,6 @@ is needed because the adapter data may be large and dynamic.
 
 **`RemoteViewsService`** is an abstract `Service` that hosts
 `RemoteViewsFactory` instances:
-
 ```java
 // frameworks/base/core/java/android/widget/RemoteViewsService.java
 public interface RemoteViewsFactory {
@@ -861,7 +832,6 @@ to the `RemoteViewsService` via `IRemoteViewsFactory` (AIDL). It manages:
 
 The newer `RemoteCollectionItems` API (API 31+) allows inline collection data
 without a service, reducing IPC overhead:
-
 ```java
 new RemoteViews.RemoteCollectionItems.Builder()
     .addItem(id, remoteViewsForItem)
@@ -873,7 +843,6 @@ new RemoteViews.RemoteCollectionItems.Builder()
 
 The `SET_DRAW_INSTRUCTION_TAG` (35) action connects `RemoteViews` to the new
 `RemoteCompose` system:
-
 ```java
 // RemoteViews.java
 @FlaggedApi(FLAG_DRAW_DATA_PARCEL)
@@ -885,7 +854,6 @@ public RemoteViews(@NonNull final DrawInstructions drawInstructions) {
 ```
 
 `SetDrawInstructionAction` applies the draw instructions to a `RemoteComposePlayer`:
-
 ```java
 private class SetDrawInstructionAction extends Action {
     private final DrawInstructions mInstructions;
@@ -928,7 +896,6 @@ use the platform's standard templates, custom notifications use `RemoteViews` di
 ### 44.4.1 Notification Template System
 
 The `Notification.Builder` creates `RemoteViews` internally for standard templates:
-
 ```java
 Notification.Builder builder = new Notification.Builder(context, channelId)
     .setContentTitle("Title")
@@ -939,7 +906,6 @@ Internally, `Notification.Builder.createContentView()` constructs a `RemoteViews
 from system layout resources and populates it with actions for title, text, icon, etc.
 
 Custom notifications provide their own RemoteViews:
-
 ```java
 RemoteViews customView = new RemoteViews(getPackageName(),
         R.layout.notification_custom);
@@ -952,7 +918,6 @@ builder.setCustomContentView(customView);
 SystemUI uses `NotifRemoteViewsFactory` (in
 `frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotifRemoteViewsFactory.kt`)
 to intercept view inflation within notification RemoteViews:
-
 ```kotlin
 // NotifRemoteViewsFactory.kt
 interface NotifRemoteViewsFactory {
@@ -984,7 +949,6 @@ inflates `R.layout.remote_compose_player` through `LayoutInflater` (see Section
 The `NotifRemoteViewCache` interface (implemented by `NotifRemoteViewCacheImpl`)
 caches the `RemoteViews` for a notification's content views. This lets a rebind
 reuse them instead of re-extracting them from the notification:
-
 ```java
 // NotifRemoteViewCache.java
 public interface NotifRemoteViewCache {
@@ -1036,7 +1000,6 @@ format encodes draw operations, layout instructions, variables, expressions, and
 animations into a compact document. A player can render this document.
 
 ### 44.5.2 Architecture Split: core/ and player/
-
 ```mermaid
 flowchart TB
     subgraph "core/ (Platform-independent)"
@@ -1070,7 +1033,6 @@ run on non-Android JVMs. The `player/` package binds to Android APIs (`Canvas`,
 
 `CoreDocument` (in `core/CoreDocument.java`) is the central data structure. It
 contains:
-
 ```java
 // frameworks/base/.../remotecompose/core/CoreDocument.java
 public class CoreDocument implements Serializable {
@@ -1107,7 +1069,6 @@ The document lifecycle:
 ### 44.5.4 WireBuffer
 
 `WireBuffer` (in `core/WireBuffer.java`) is the binary encoding layer:
-
 ```java
 // frameworks/base/.../remotecompose/core/WireBuffer.java
 public class WireBuffer {
@@ -1143,7 +1104,6 @@ The buffer supports:
 ### 44.5.5 PaintContext
 
 `PaintContext` (in `core/PaintContext.java`) is the abstract rendering interface:
-
 ```java
 // frameworks/base/.../remotecompose/core/PaintContext.java
 public abstract class PaintContext {
@@ -1182,7 +1142,6 @@ Android's `Canvas` API directly.
 
 `RemoteComposeState` (in `core/RemoteComposeState.java`) manages the runtime
 state of a document:
-
 ```java
 // frameworks/base/.../remotecompose/core/RemoteComposeState.java
 public class RemoteComposeState implements CollectionsAccess {
@@ -1298,7 +1257,6 @@ operation has a unique opcode defined in `Operations.java`.
 ### 44.6.2 Draw Operation Detail: DrawText
 
 `DrawText` demonstrates the variable-binding pattern used throughout:
-
 ```java
 // frameworks/base/.../remotecompose/core/operations/DrawText.java
 public class DrawText extends PaintOperation implements VariableSupport {
@@ -1329,7 +1287,6 @@ literal values and variable references.
 ### 44.6.3 Bitmap Operations
 
 `BitmapData` (opcode 101) loads a bitmap into the document state:
-
 ```java
 public class BitmapData extends Operation
         implements SerializableToString, Serializable {
@@ -1386,7 +1343,6 @@ RemoteCompose supports data-driven rendering through expression operations:
 
 The `HapticFeedback` operation (opcode 177) triggers device haptics from the
 document:
-
 ```java
 // frameworks/base/.../remotecompose/core/operations/HapticFeedback.java
 public class HapticFeedback extends Operation {
@@ -1464,7 +1420,6 @@ cycle similar to Android's `View` system but entirely within RemoteCompose.
 ### 44.7.2 Layout Managers
 
 Each layout type has a corresponding manager class:
-
 ```
 core/operations/layout/managers/
     BoxLayout.java
@@ -1550,7 +1505,6 @@ are applied as a chain, similar to Jetpack Compose's modifier pattern:
 | `VALUE_FLOAT_CHANGE_ACTION` | 222 | `ValueFloatChangeActionOperation` |
 
 The `ComponentModifiers` class aggregates modifiers into a chain:
-
 ```
 core/operations/layout/modifiers/ComponentModifiers.java
 ```
@@ -1558,7 +1512,6 @@ core/operations/layout/modifiers/ComponentModifiers.java
 ### 44.7.4 State and Variables
 
 **VariableSupport interface:**
-
 ```java
 // frameworks/base/.../remotecompose/core/VariableSupport.java
 public interface VariableSupport {
@@ -1574,7 +1527,6 @@ When the variable changes, `updateVariables()` is called and the operation
 recalculates its output values.
 
 **TimeVariables:**
-
 ```java
 // frameworks/base/.../remotecompose/core/TimeVariables.java
 public class TimeVariables {
@@ -1622,7 +1574,6 @@ This allows hosts to discover and set document variables by name.
 **RemoteComposeState data maps:**
 
 The state uses efficient specialized maps:
-
 ```java
 private final IntFloatMap mFloatMap = new IntFloatMap();
 private final IntIntMap mIntegerMap = new IntIntMap();
@@ -1644,7 +1595,6 @@ Each operation writes itself to the `WireBuffer`:
 3. No explicit end marker -- the reader knows each operation's exact format
 
 **Serializable interface:**
-
 ```java
 // frameworks/base/.../remotecompose/core/serialize/Serializable.java
 public interface Serializable {
@@ -1653,14 +1603,12 @@ public interface Serializable {
 ```
 
 **SerializeTags:**
-
 ```java
 // frameworks/base/.../remotecompose/core/serialize/SerializeTags.java
 // Tag constants for map-based serialization format
 ```
 
 **MapSerializer:**
-
 ```java
 // frameworks/base/.../remotecompose/core/serialize/MapSerializer.java
 public interface MapSerializer {
@@ -1676,7 +1624,6 @@ The `MapSerializer` provides a structured serialization format for debugging,
 testing, and potential JSON export of documents.
 
 ### 44.7.6 Document Flow
-
 ```mermaid
 flowchart TD
     A[RemoteComposeBuffer] -->|"Provider builds"| B[Write operations to WireBuffer]
@@ -1702,7 +1649,6 @@ The `player/` directory provides the Android-specific rendering implementation.
 
 `RemoteComposePlayer` (in `player/RemoteComposePlayer.java`) extends `FrameLayout`
 and is the primary widget for rendering RemoteCompose documents:
-
 ```java
 // frameworks/base/.../remotecompose/player/RemoteComposePlayer.java
 public class RemoteComposePlayer extends FrameLayout
@@ -1739,7 +1685,6 @@ Key capabilities:
 
 `RemoteDocument` (in `player/RemoteDocument.java`) is the public API for
 loading documents:
-
 ```java
 // frameworks/base/.../remotecompose/player/RemoteDocument.java
 public class RemoteDocument {
@@ -1775,7 +1720,6 @@ public class RemoteDocument {
 ### 44.8.3 PreparedDocument and Async Loading
 
 For smooth UI, documents can be prepared on a background thread:
-
 ```java
 public class RemoteComposePlayer extends FrameLayout {
     public PreparedDocument prepareDocument(RemoteDocument doc) {
@@ -1795,7 +1739,6 @@ This maps to the `SetDrawInstructionAction.initActionAsync()` path in RemoteView
 
 `AndroidPaintContext` (in `player/platform/AndroidPaintContext.java`) is the
 concrete `PaintContext` implementation for Android:
-
 ```java
 // frameworks/base/.../player/platform/AndroidPaintContext.java
 public class AndroidPaintContext extends PaintContext {
@@ -1865,7 +1808,6 @@ State updates allow the host to inject values (e.g., weather data, notification
 counts) into document variables without rebuilding the document.
 
 ### 44.8.8 Rendering Pipeline
-
 ```mermaid
 sequenceDiagram
     participant Host as Host (Launcher)
@@ -1931,7 +1873,6 @@ resizing, and lifecycle management.
 
 `LauncherWidgetHolder` wraps `ListenableAppWidgetHost` to run widget operations on
 a background thread:
-
 ```kotlin
 // packages/apps/Launcher3/src/com/android/launcher3/widget/LauncherWidgetHolder.kt
 class LauncherWidgetHolder @AssistedInject constructor(
@@ -1960,7 +1901,6 @@ and in normal state. Overview mode and stopped activity states do not listen.
 
 `LauncherAppWidgetHostView` extends the framework's `AppWidgetHostView` directly
 with launcher-specific features:
-
 ```kotlin
 // packages/apps/Launcher3/.../widget/LauncherAppWidgetHostView.kt
 open class LauncherAppWidgetHostView(context: Context) :
@@ -2015,7 +1955,6 @@ widget-picker UI:
 When a user adds a widget:
 
 #### Launcher3 widget pinning sequence
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -2082,8 +2021,7 @@ More devices now use external and connected displays. A widget needs to know
 
 The framework exposes a new option key on the widget's option bundle,
 `AppWidgetManager.OPTION_APPWIDGET_DISPLAY_ID`
-(`frameworks/base/core/java/android/appwidget/AppWidgetManager.java:268`):
-
+(`frameworks/base/core/java/android/appwidget/AppWidgetManager.java`):
 ```java
 // frameworks/base/core/java/android/appwidget/AppWidgetManager.java
 @FlaggedApi(Flags.FLAG_WIDGET_DISPLAY_CHANGES)
@@ -2092,8 +2030,7 @@ public static final String OPTION_APPWIDGET_DISPLAY_ID = "appWidgetDisplayId";
 
 `AppWidgetHostView` populates this key whenever it pushes new size options to the
 service, reading its own attached display
-(`frameworks/base/core/java/android/appwidget/AppWidgetHostView.java:442`):
-
+(`frameworks/base/core/java/android/appwidget/AppWidgetHostView.java`):
 ```java
 // frameworks/base/core/java/android/appwidget/AppWidgetHostView.java
 if (widgetDisplayChanges() && getDisplay() != null) {
@@ -2110,7 +2047,7 @@ height extras.
 
 The same flag also gates the public complex-unit padding overload,
 `setViewPadding(int, float, float, float, float, int)`
-(`frameworks/base/core/java/android/widget/RemoteViews.java:7673`). It lets a
+(`frameworks/base/core/java/android/widget/RemoteViews.java`). It lets a
 provider express padding in any `TypedValue.COMPLEX_UNIT_*` (such as `COMPLEX_UNIT_DIP`).
 Padding does not have to use a pixel `ViewPaddingAction`. This matters precisely
 because pixel values do not survive a move between displays of different densities.
@@ -2128,9 +2065,7 @@ The wire format is defined in
 `RemoteViewsProto` message. The encode/decode logic lives in a dedicated
 companion,
 `frameworks/base/core/java/android/widget/RemoteViewsSerializers.java`. `RemoteViews`
-itself gains two flagged methods
-(`frameworks/base/core/java/android/widget/RemoteViews.java:10819` and `:10891`):
-
+itself gains two flagged methods (`frameworks/base/core/java/android/widget/RemoteViews.java`):
 ```java
 // frameworks/base/core/java/android/widget/RemoteViews.java
 @FlaggedApi(FLAG_REMOTE_VIEWS_PROTO)
@@ -2154,9 +2089,8 @@ proto schema.
 
 Section 44.1.5 introduced `AppWidgetEvent`. Android 17 closes the loop with a
 provider-facing read API, `AppWidgetManager.queryAppWidgetEvents()`
-(`frameworks/base/core/java/android/appwidget/AppWidgetManager.java:1651`), still
+(`frameworks/base/core/java/android/appwidget/AppWidgetManager.java`), still
 flagged under `engagement_metrics`:
-
 ```java
 // frameworks/base/core/java/android/appwidget/AppWidgetManager.java
 @FlaggedApi(Flags.FLAG_ENGAGEMENT_METRICS)
@@ -2171,7 +2105,7 @@ public List<AppWidgetEvent> queryAppWidgetEvents(long beginTime, long endTime) {
 The method returns only events for widgets provided by the calling package and
 requires no more permission. Events are retained by the system for only a few
 days. The host side feeds the pipeline. `AppWidgetHost.reportAllWidgetEvents()`
-(`frameworks/base/core/java/android/appwidget/AppWidgetHost.java:654`) flushes
+(`frameworks/base/core/java/android/appwidget/AppWidgetHost.java`) flushes
 collected `AppWidgetEvent`s to the service. The service forwards them to
 `UsageStatsManager`. It also triggers periodic collection through
 `ReportWidgetEventsJob`
@@ -2182,7 +2116,7 @@ collected `AppWidgetEvent`s to the service. The service forwards them to
 Two smaller refinements round out the release:
 
 - **`setCharSequenceList()`** — a new generic setter
-  (`frameworks/base/core/java/android/widget/RemoteViews.java:8304`) that invokes a
+  (`frameworks/base/core/java/android/widget/RemoteViews.java`) that invokes a
   view method that takes a single `List<CharSequence>` argument. The action serializes
   the list with `Parcel.writeCharSequenceList()`. Under `remote_views_proto`, the
   list round-trips through `writeCharSequenceListToProto()`. This fills a long-standing
@@ -2191,9 +2125,8 @@ Two smaller refinements round out the release:
 - **Smaller default widget corner radius** — the `use_smaller_app_widget_system_radius`
   flag (fixed read-only) changes the system-provided background radius from 28dp to
   24dp. The two values coexist in
-  `frameworks/base/core/res/res/values/dimens.xml:1112-1113`. Each is tagged with the
+  `frameworks/base/core/res/res/values/dimens.xml`. Each is tagged with the
   feature flag, so the resource resolves to the right value at runtime:
-
 ```xml
 <!-- frameworks/base/core/res/res/values/dimens.xml -->
 <dimen name="system_app_widget_background_radius"
@@ -2205,7 +2138,7 @@ Two smaller refinements round out the release:
 ### 44.10.5 New Widget Categories and App-Lock Removal
 
 `AppWidgetProviderInfo` gains `WIDGET_CATEGORY_NOT_KEYGUARD` (value 8,
-`frameworks/base/core/java/android/appwidget/AppWidgetProviderInfo.java:120`),
+`frameworks/base/core/java/android/appwidget/AppWidgetProviderInfo.java`),
 gated by the `not_keyguard_category` flag. A provider tags a widget with this
 category to declare that the widget should be offered everywhere *except* the
 keyguard. This is a cleaner contract than the previous all-or-nothing
@@ -2226,9 +2159,8 @@ also advanced across the Android 17 cycle.
 ### 44.11.1 Document Version Bump
 
 `CoreDocument`
-(`frameworks/base/core/java/com/android/internal/widget/remotecompose/core/CoreDocument.java:85-90`)
+(`frameworks/base/core/java/com/android/internal/widget/remotecompose/core/CoreDocument.java`)
 now declares `MINOR_VERSION = 5` and `DOCUMENT_API_LEVEL = 11`:
-
 ```java
 // frameworks/base/core/java/com/android/internal/widget/remotecompose/core/CoreDocument.java
 public static final int MAJOR_VERSION = 1;
@@ -2241,7 +2173,7 @@ Android 16 shipped `MINOR_VERSION = 2` and `DOCUMENT_API_LEVEL = 8`, and Android
 17 r1 bumped those to `3` and `9`. Android 17 QPR2 advances them to `5` and `11`.
 This release also adds dp-based density mode (`DENSITY_BEHAVIOR_DP`) and layout
 optimization bitmask flags (`OPTIMIZATION_MEASURE_CACHE` through `OPTIMIZATION_ALL`)
-in `CoreDocument.java:108-130`.
+in `CoreDocument.java`.
 
 The API level is the contract a player advertises and a document requires. A player
 exposes its supported level through the `ID_API_LEVEL` time variable
@@ -2266,7 +2198,7 @@ instead of misinterpreting them.
 
 New capabilities append new opcodes and bump `MINOR_VERSION`. Version 1.5 adds
 `MODIFIER_MULTI_CLICK` (83), `MODIFIER_ALIGN_BY` (237), `LAYOUT_COMPUTE` (238),
-and `SKIP` (241) (`Operations.java:388-421`). It also adds `SoundSupport` and
+and `SKIP` (241) (`Operations.java`). It also adds `SoundSupport` and
 `TypefaceResolver` in `player/platform/`.
 
 ---
@@ -2280,109 +2212,108 @@ player replacement, and `ImageCache` unification.
 ### 44.12.1 Strict RemoteCompose Limits (`enforce_remote_compose_limits`)
 
 The `android.appwidget.flags.enforce_remote_compose_limits` flag
-(`frameworks/base/core/java/android/appwidget/flags.aconfig:109-117`) is enabled
+(`frameworks/base/core/java/android/appwidget/flags.aconfig`) is enabled
 read-only in `cp4a` (`build/release/aconfig/cp4a/android.appwidget.flags/enforce_remote_compose_limits_flag_values.textproto`).
 It prevents combining `DrawInstructions` payloads with traditional XML-based
-`RemoteViews` in the same hierarchy (`RemoteViews.java:6285-6291,6335-6339,6752-6781`):
+`RemoteViews` in the same hierarchy (`RemoteViews.java`):
 
 - **No nested views in either direction**: `validateNestedViews()` throws
   `IllegalArgumentException` if `addView()` or `addStableView()` nests XML
-  `RemoteViews` inside `DrawInstructions`, or vice versa (`RemoteViews.java:6905-6916`).
+  `RemoteViews` inside `DrawInstructions`, or vice versa (`RemoteViews.java`).
 - **No collections**: `RemoteCollectionItems.Builder.addItem()` and
   `setRemoteAdapter()` reject `RemoteViews` backed by `DrawInstructions`
-  (`RemoteViews.java:7555,7610,10498-10502`).
+  (`RemoteViews.java`).
 - **Uniform responsive layouts**: `RemoteViews(landscape, portrait)` and
   `RemoteViews(Map<SizeF, RemoteViews>)` require all variants to use either
-  `DrawInstructions` or XML layouts (`RemoteViews.java:6285-6291,6335-6339`).
+  `DrawInstructions` or XML layouts (`RemoteViews.java`).
 
 On the system-server side, `AppWidgetServiceImpl.ensureWidgetViewsMemoryLimitLocked()`
-enforces a 21 MB total cap (`AppWidgetServiceImpl.java:213-216,3113-3125`). That
+enforces a 21 MB total cap (`AppWidgetServiceImpl.java`). That
 limit combines `MAX_REMOTE_COMPOSE_INSTRUCTIONS_SIZE` (1 MB) and
 `MAX_REMOTE_COMPOSE_IMAGE_SIZE` (20 MB) into `MAX_REMOTE_COMPOSE_SIZE`. It sums
 byte-array lengths via `RemoteViews.estimateDrawInstructionsMemoryUsage()`
-(`RemoteViews.java:6852-6868`) and rejects oversized updates with
+(`RemoteViews.java`) and rejects oversized updates with
 `IllegalArgumentException`.
 
 ### 44.12.2 Replaceable `RemoteComposePlayer` and AAOS Integration
 
 The `android.appwidget.flags.replaceable_remote_compose_player` flag
-(`frameworks/base/core/java/android/appwidget/flags.aconfig:102-107`) is enabled
+(`frameworks/base/core/java/android/appwidget/flags.aconfig`) is enabled
 read-write in `trunk_staging`, while remaining unenabled in `cp4a`. When
 enabled, `RemoteViews.getLayoutId()` returns
-`com.android.internal.R.layout.remote_compose_player` (`RemoteViews.java:6732-6733`)
+`com.android.internal.R.layout.remote_compose_player` (`RemoteViews.java`)
 instead of instantiating `RemoteComposePlayer` directly inside
-`inflateViewInternal()` (`RemoteViews.java:8685-8700`).
+`inflateViewInternal()` (`RemoteViews.java`).
 
 The `remote_compose_player.xml` layout (`frameworks/base/core/res/res/layout/remote_compose_player.xml`)
 declares `<com.android.internal.widget.remotecompose.player.RemoteComposePlayer>`.
-Because `RemoteComposePlayer` carries `@RemoteView` (`RemoteComposePlayer.java:87`),
+Because `RemoteComposePlayer` carries `@RemoteView` (`RemoteComposePlayer.java`),
 it passes `INFLATER_FILTER`. Hosts can supply a custom `LayoutInflater.Factory2` via
-`@Hide RemoteViews.setLayoutInflaterFactory()` (`RemoteViews.java:516`) to substitute a
+`@Hide RemoteViews.setLayoutInflaterFactory()` (`RemoteViews.java`) to substitute a
 specialized player subclass. Alternatively, a wrapped `LAYOUT_INFLATER_SERVICE` can
 supply a `LayoutInflater.Factory`, `LayoutInflater.Factory2`, or `setPrivateFactory()` hook.
 
 AAOS uses this hook in `packages/services/Car/` and `packages/apps/Car/Launcher/`:
 
 - **`CarRemoteComposePlayer`**: Defined in `car-builtin-lib`
-  (`packages/services/Car/car-builtin-lib/src/android/car/builtin/remotecompose/CarRemoteComposePlayer.java:46-47`),
+  (`packages/services/Car/car-builtin-lib/src/android/car/builtin/remotecompose/CarRemoteComposePlayer.java`),
   it subclasses `RemoteComposePlayer` with `@RemoteView` and emits document
   lifecycle callbacks through `CarRemoteComposeDocumentBridge`.
 - **`CarRemoteComposeApplier`**: Defined in `car-lib`
-  (`packages/services/Car/car-lib/src/android/car/widget/remotecompose/CarRemoteComposeApplier.java:40-115`)
+  (`packages/services/Car/car-lib/src/android/car/widget/remotecompose/CarRemoteComposeApplier.java`)
   under `@FlaggedApi(Flags.FLAG_REPLACEABLE_REMOTE_COMPOSE_PLAYER)`. Its
   `createContext()` wraps `LayoutInflater` with a private `Factory2` that swaps
   `RemoteComposePlayer` for `CarRemoteComposePlayerFactory.createPlayer()`,
   attaching `OemTokenSupport` and `CarPropertySupport` for VHAL properties.
 - **`CarAppWidgetHostView`**: Wraps the inflation context with
   `CarRemoteComposeApplier.createContext()` before calling `remoteViews.apply()`
-  (`packages/apps/Car/Launcher/app/src/com/android/car/carlauncher/widgets/CarAppWidgetHostView.java:216-219`).
+  (`packages/apps/Car/Launcher/app/src/com/android/car/carlauncher/widgets/CarAppWidgetHostView.java`).
 
 ### 44.12.3 Icon-Backed `ImageCache` and Personal Context Visualizations
 
 QPR2 unifies `RemoteViews` image handling by replacing `BitmapCache` and
-`BitmapReflectionAction` with `ImageCache` (`RemoteViews.java:2510-2676`),
-`LocalImage` (`RemoteViews.java:2682-2780`), and `ImageReflectionAction`
-(`IMAGE_REFLECTION_ACTION_TAG = 12`, `RemoteViews.java:2782-2852`). Both
+`BitmapReflectionAction` with `ImageCache` (`RemoteViews.java`),
+`LocalImage` (`RemoteViews.java`), and `ImageReflectionAction`
+(`IMAGE_REFLECTION_ACTION_TAG = 12`, `RemoteViews.java`). Both
 `setBitmap()` and `setIcon()` store deduplicated `LocalImage` entries, and
-`RemoteViewsProto.ImageCache` (`frameworks/base/core/proto/android/widget/remoteviews.proto:62-67`)
+`RemoteViewsProto.ImageCache` (`frameworks/base/core/proto/android/widget/remoteviews.proto`)
 serializes `Icon` caches for persistent previews while decoding legacy
 `BITMAP_CACHE` blobs on read. For providers targeting Android 17 (`CINNAMON_BUN`),
 `AppWidgetServiceImpl` counts both converted bitmaps and `Icon` bitmap memory
-under `ENFORCE_WIDGET_TOTAL_MEMORY_LIMIT` (`AppWidgetServiceImpl.java:196-198,3127-3134`).
+under `ENFORCE_WIDGET_TOTAL_MEMORY_LIMIT` (`AppWidgetServiceImpl.java`).
 
 In parallel, personal-context embedded visualizations move from raw `View`
 objects to `RemoteViews`. Under `android.service.personalcontext.public_apis`
 and `surface_based_workflows` (both enabled read-only in `cp4a`), privileged
 understanders implement `InsightVisualizerSession.createRemoteViewsForHints()`
-(`frameworks/base/core/java/android/service/personalcontext/embedded/InsightVisualizerSession.java:60-62,135-137`).
+(`frameworks/base/core/java/android/service/personalcontext/embedded/InsightVisualizerSession.java`).
 Interactive views attach click and long-click insight metadata using
-`@SystemApi` `VisualizerViewAction` (`VisualizerViewAction.java:50-52,97-145`).
-SystemUI's `VisualizerViewHostService` (`frameworks/base/packages/SystemUI/src/com/android/systemui/personalcontext/VisualizerViewHostService.kt:68,291-303,434-489`)
+`@SystemApi` `VisualizerViewAction` (`VisualizerViewAction.java`).
+SystemUI's `VisualizerViewHostService` (`frameworks/base/packages/SystemUI/src/com/android/systemui/personalcontext/VisualizerViewHostService.kt`)
 applies those `RemoteViews` inside a `SurfaceControlViewHost` and intercepts
 clicks through a custom `RemoteViews.InteractionHandler`.
 
 ### 44.12.4 Public XR Widget Draw-Instruction APIs (`xr_widgets_support`)
 
 The exported `android.appwidget.flags.xr_widgets_support` flag
-(`frameworks/base/core/java/android/appwidget/flags.aconfig:127-133`) is enabled
+(`frameworks/base/core/java/android/appwidget/flags.aconfig`) is enabled
 read-only in `cp4a` (`build/release/aconfig/cp4a/android.appwidget.flags/xr_widgets_support_flag_values.textproto`).
-It promotes two public getters into `frameworks/base/core/api/current.txt:64178,64285`:
+It promotes two public getters into `frameworks/base/core/api/current.txt`:
 
-- **`RemoteViews.getDrawInstructions()`** (`RemoteViews.java:8575-8593`): Returns
+- **`RemoteViews.getDrawInstructions()`** (`RemoteViews.java`): Returns
   the `DrawInstructions` held by `SetDrawInstructionAction`, resolving sized
   containers via `findSmallestRemoteView()` and orientation containers via
   `mPortrait`.
-- **`RemoteViews.DrawInstructions.getBytes()`** (`RemoteViews.java:10655-10663`):
+- **`RemoteViews.DrawInstructions.getBytes()`** (`RemoteViews.java`):
   Returns an unmodifiable `List<byte[]>` of defensive copies of the raw
   instruction byte payloads.
 
 XR hosts and custom renderers can inspect and feed these payloads directly into
 a RemoteCompose player without running standard `View` inflation. Although the
-description in `flags.aconfig:131` still mentions a system permission from an
+description in `flags.aconfig` still mentions a system permission from an
 initial prototype, both methods shipped as public APIs with no permission check.
 
 #### RemoteCompose QPR2 inflation, limits, and XR extraction paths
-
 ```mermaid
 flowchart TD
     RV["RemoteViews (DrawInstructions)"] --> LIM{"enforce_remote_compose_limits<br/>(21 MB cap, no XML mixing)"}
@@ -2399,56 +2330,56 @@ flowchart TD
 
 RemoteCompose adds the **Loom** macro expansion engine under
 `frameworks/base/core/java/com/android/internal/widget/remotecompose/core/operations/loom/`.
-`Operations.java` (`Operations.java:336-340,522-526`) registers five v7 opcodes for reusable
+`Operations.java` (`Operations.java`) registers five v7 opcodes for reusable
 pattern templates and loops:
 
 - **`MACRO_FOR_EACH` (244)**: `PatternForEach` expands a template body once per item in an
-    `ArrayAccess` collection (`PatternForEach.java:31-112`).
+    `ArrayAccess` collection (`PatternForEach.java`).
 - **`MACRO_DEFINE` (246)**: `PatternDefine` defines a parameterized pattern template with
-    an ID, parameter IDs, and body (`PatternDefine.java:31-180`).
+    an ID, parameter IDs, and body (`PatternDefine.java`).
 - **`MACRO_CALL` (247)**: `PatternInflation` invokes a named or ID-referenced macro with
-    argument IDs (`PatternInflation.java:33-212`).
+    argument IDs (`PatternInflation.java`).
 - **`MACRO_ARGUMENT` (248)**: `PatternArgument` inserts the matching operation-block argument
-    during expansion (`PatternArgument.java:29-50`).
+    during expansion (`PatternArgument.java`).
 - **`MACRO_BLOCK` (249)**: `PatternBlock` wraps an operation-block argument passed inside a
-    `MACRO_CALL` (`PatternBlock.java:30-46`).
+    `MACRO_CALL` (`PatternBlock.java`).
 
-`CoreDocument` owns `mLoomManager` (`CoreDocument.java:1209`). After `nestContainers()`
+`CoreDocument` owns `mLoomManager` (`CoreDocument.java`). After `nestContainers()`
 runs in `initFromBuffer()`, `CoreDocument` calls `expandMacros(mOperations)`
-(`CoreDocument.java:1232-1237,1334`). That method initializes `mRemoteComposeState`,
+(`CoreDocument.java`). That method initializes `mRemoteComposeState`,
 collects data collections via `collectCollections()`, runs `mLoomManager.expandAll()`, and
 re-nests the expanded operations.
 
-`LoomManager` (`LoomManager.java:32-124`) indexes `PatternDefine` definitions by integer ID
+`LoomManager` (`LoomManager.java`) indexes `PatternDefine` definitions by integer ID
 and by string name. Callers can pre-load macro buffers with `addMacroFromBuffer()`
-(`LoomManager.java:66-75`) and enable fallback error handling with `setSafeMode(true)`
-(`LoomManager.java:78-80`). During expansion, `resolve()` (`LoomManager.java:114-123`)
+(`LoomManager.java`) and enable fallback error handling with `setSafeMode(true)`
+(`LoomManager.java`). During expansion, `resolve` (`LoomManager.java`)
 looks up each `PatternInflation` target by ID or by document text name.
 
-When `PatternDefine.materialize()` runs (`PatternDefine.java:138-155`), it captures raw
+When `PatternDefine.materialize()` runs (`PatternDefine.java`), it captures raw
 template bytes via `LoomManager.getMacroBuffer()`. It then registers the definition on
 `LoomManager`, notifies `document.onMacroFound()`, and omits itself from the output list.
-When `PatternInflation.materialize()` runs (`PatternInflation.java:58-111`), it resolves
+When `PatternInflation.materialize()` runs (`PatternInflation.java`), it resolves
 the definition and forks `RemapContext` with `withInsideMacro(true)`. It binds each
 parameter ID to the call's argument ID, records `PatternBlock` arguments, inflates the
 body, and expands nested macros recursively.
 
-`ExpansionContext` (`ExpansionContext.java:32-225`) tracks the document, `RemapContext`,
+`ExpansionContext` (`ExpansionContext.java`) tracks the document, `RemapContext`,
 parameter blocks, safe-mode flag, and expansion depth. Its `expandRecursive()` loop caps
 nesting at `MAX_EXPANSION_DEPTH` (`64`), throwing a `RuntimeException` or emitting a
-`DebugMessage` in safe mode (`ExpansionContext.java:119-157`). `inflateBody()`
-(`ExpansionContext.java:212-224`) inflates raw template bytes through a temporary
+`DebugMessage` in safe mode (`ExpansionContext.java`). `inflateBody()`
+(`ExpansionContext.java`) inflates raw template bytes through a temporary
 `RemoteComposeBuffer` using the forked `RemapContext` and nests its containers.
 
 To prevent ID collisions across repeated macro calls, `RemoteComposeBuffer.inflateFromBuffer()`
-wraps its `WireBuffer` via `ctx.wrap(mBuffer)` (`RemoteComposeBuffer.java:1033-1077`).
+wraps its `WireBuffer` via `ctx.wrap(mBuffer)` (`RemoteComposeBuffer.java`).
 Outside macro expansion, `RemapContext.identity()` returns the raw buffer unchanged
-(`RemapContext.java:66-91`). Inside macro expansion, `LoomWireBuffer`
-(`LoomWireBuffer.java:26-58`) delegates `declareId()`, `readId()`, `readNanId()`, and
+(`RemapContext.java`). Inside macro expansion, `LoomWireBuffer`
+(`LoomWireBuffer.java`) delegates `declareId`, `readId`, `readNanId`, and
 `readLongNanId()` to `RemapContext`.
 
-`RemapContext` (`RemapContext.java:55-263`) shares its ID map with copy-on-write via
-`fork()` and enforces a three-tier remapping policy (`RemapContext.java:221-256`):
+`RemapContext` (`RemapContext.java`) shares its ID map with copy-on-write via
+`fork()` and enforces a three-tier remapping policy (`RemapContext.java`):
 
 - **Tier 1 (System Globals, `0..41`)**: `Utils.isSystemGlobal()` IDs keep fixed document
     meanings and are never remapped.
@@ -2467,7 +2398,6 @@ in this chapter.
 ### 44.13.1 XML-Based Widget (Traditional)
 
 **Step 1: Create the AppWidgetProvider**
-
 ```java
 // src/com/example/widget/MyWidgetProvider.java
 public class MyWidgetProvider extends AppWidgetProvider {
@@ -2507,7 +2437,6 @@ public class MyWidgetProvider extends AppWidgetProvider {
 ```
 
 **Step 2: Define the widget layout**
-
 ```xml
 <!-- res/layout/widget_layout.xml -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -2535,7 +2464,6 @@ public class MyWidgetProvider extends AppWidgetProvider {
 ```
 
 **Step 3: Define widget metadata**
-
 ```xml
 <!-- res/xml/widget_info.xml -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
@@ -2553,7 +2481,6 @@ public class MyWidgetProvider extends AppWidgetProvider {
 ```
 
 **Step 4: Register in AndroidManifest.xml**
-
 ```xml
 <receiver android:name=".widget.MyWidgetProvider"
     android:exported="true">
@@ -2569,7 +2496,6 @@ public class MyWidgetProvider extends AppWidgetProvider {
 ### 44.13.2 Collection Widget with RemoteViewsService
 
 **Step 1: Implement the factory**
-
 ```java
 // src/com/example/widget/MyRemoteViewsFactory.java
 public class MyWidgetService extends RemoteViewsService {
@@ -2628,7 +2554,6 @@ class MyRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
 ```
 
 **Step 2: Set up the adapter in the provider**
-
 ```java
 @Override
 public void onUpdate(Context context, AppWidgetManager manager,
@@ -2655,7 +2580,6 @@ public void onUpdate(Context context, AppWidgetManager manager,
 ```
 
 ### 44.13.3 Sized RemoteViews for Responsive Layout
-
 ```java
 @Override
 public void onUpdate(Context context, AppWidgetManager manager,
@@ -2690,7 +2614,6 @@ public void onUpdate(Context context, AppWidgetManager manager,
 ```
 
 ### 44.13.4 RemoteCompose Widget (DrawInstructions)
-
 ```java
 @Override
 public void onUpdate(Context context, AppWidgetManager manager,
@@ -2723,7 +2646,6 @@ directly, or inflates `R.layout.remote_compose_player` through `LayoutInflater`
 when `replaceable_remote_compose_player` is enabled.
 
 ### 44.13.5 Engagement Metrics
-
 ```java
 // In your widget's AppWidgetHostView setup
 RemoteViews views = new RemoteViews(packageName, R.layout.widget);
@@ -2747,7 +2669,6 @@ for (AppWidgetEvent event : events) {
 ### 44.13.6 Build and Test
 
 To build a widget in the AOSP tree:
-
 ```bash
 # Build the widget app
 m MyWidgetApp
@@ -2800,7 +2721,6 @@ The Android widget system is a multi-layer architecture connecting app providers
 host processes through a system service broker:
 
 #### End-to-end widget and RemoteCompose architecture
-
 ```mermaid
 flowchart TB
     subgraph "Provider App Process"

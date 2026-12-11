@@ -43,7 +43,6 @@ Starting with Android 10, the monolithic partition table gave way to dynamic
 partitions.  A single physical `super` partition is formatted with an Android-
 specific metadata format (`liblp`) that describes logical partitions backed by
 device-mapper `linear` targets.
-
 ```mermaid
 graph TD
     subgraph "Physical Storage (eMMC / UFS)"
@@ -86,7 +85,6 @@ filesystem-management code was carved out of `system/core` into a dedicated
 (alongside `system/fs/fs_mgr/libdm/` and `fs_mgr.cpp` itself).
 The partition layout is described in the `fstab`
 file. vold reads this file at startup:
-
 ```cpp
 // system/vold/main.cpp (lines 235-294)
 static int process_config(VolumeManager* vm, VoldConfigs* configs) {
@@ -132,7 +130,6 @@ with f2fs (Flash-Friendly File System) on flash-based devices, or ext4 on
 devices without f2fs support.
 
 The `/data` directory structure follows a well-defined layout:
-
 ```
 /data/
   data/              -> App private CE data for user 0 (the real directory)
@@ -160,7 +157,6 @@ available.
 ### 34.1.5 Storage Path Mapping
 
 Applications see storage through several well-known paths:
-
 ```mermaid
 graph LR
     subgraph "Application View"
@@ -210,7 +206,6 @@ privileged daemon started by init, responsible for:
 - Providing a Binder interface (`IVold`) to the framework
 
 The entry point is in `system/vold/main.cpp`:
-
 ```cpp
 // system/vold/main.cpp (lines 66-165)
 int main(int argc, char** argv) {
@@ -267,7 +262,6 @@ int main(int argc, char** argv) {
 ```
 
 ### 34.2.2 Startup Sequence
-
 ```mermaid
 sequenceDiagram
     participant init
@@ -298,7 +292,6 @@ sequenceDiagram
 
 `VolumeManager` is the central singleton that tracks all disks, volumes, and
 users.  It is defined in `system/vold/VolumeManager.h`:
-
 ```cpp
 // system/vold/VolumeManager.h (lines 42-250)
 class VolumeManager {
@@ -370,7 +363,6 @@ class VolumeManager {
 
 When `VolumeManager::start()` is called, it creates the internal emulated
 volume that backs `/storage/emulated`:
-
 ```cpp
 // system/vold/VolumeManager.cpp (lines 175-198)
 int VolumeManager::start() {
@@ -401,7 +393,6 @@ int VolumeManager::start() {
 
 When the kernel reports a new block device through a netlink uevent, the
 `NetlinkHandler` forwards it to `VolumeManager::handleBlockEvent()`:
-
 ```cpp
 // system/vold/NetlinkHandler.cpp (lines 36-48)
 void NetlinkHandler::onEvent(NetlinkEvent* evt) {
@@ -421,7 +412,6 @@ void NetlinkHandler::onEvent(NetlinkEvent* evt) {
 
 The `handleBlockEvent` method matches the device against registered
 `DiskSource` patterns from the fstab, then creates a `Disk` object:
-
 ```cpp
 // system/vold/VolumeManager.cpp (lines 200-254)
 void VolumeManager::handleBlockEvent(NetlinkEvent* evt) {
@@ -472,7 +462,6 @@ void VolumeManager::handleBlockEvent(NetlinkEvent* evt) {
 `Disk` (defined in `system/vold/model/Disk.h` and `Disk.cpp`) represents a
 physical storage device.  It understands partition tables and creates
 appropriate volume objects:
-
 ```cpp
 // system/vold/model/Disk.h (lines 39-134)
 class Disk {
@@ -515,7 +504,6 @@ class Disk {
 ```
 
 The `readPartitions()` method uses `sgdisk` to parse GPT/MBR tables:
-
 ```cpp
 // system/vold/model/Disk.cpp (lines 323-430)
 status_t Disk::readPartitions() {
@@ -569,7 +557,6 @@ The GPT type GUIDs are significant:
 
 All volumes derive from `VolumeBase` (defined in
 `system/vold/model/VolumeBase.h`):
-
 ```cpp
 // system/vold/model/VolumeBase.h (lines 50-179)
 class VolumeBase {
@@ -614,7 +601,6 @@ class VolumeBase {
     virtual status_t doUnmount() = 0;
 };
 ```
-
 ```mermaid
 classDiagram
     class VolumeBase {
@@ -680,7 +666,6 @@ classDiagram
 `PublicVolume` handles USB drives and SD cards with FAT/exFAT filesystems.
 Its mount process involves checking the filesystem, mounting to a raw path,
 and then setting up FUSE:
-
 ```cpp
 // system/vold/model/PublicVolume.cpp (lines 110-292)
 status_t PublicVolume::doMount() {
@@ -742,7 +727,6 @@ status_t PublicVolume::doMount() {
 ```
 
 The format operation chooses between vfat and exfat based on device size:
-
 ```cpp
 // system/vold/model/PublicVolume.cpp (lines 400-455)
 status_t PublicVolume::doFormat(const std::string& fsType) {
@@ -772,7 +756,6 @@ status_t PublicVolume::doFormat(const std::string& fsType) {
 `PrivateVolume` represents a storage device that has been "adopted" as internal
 storage.  It is encrypted with a per-volume key and formatted with ext4 or
 f2fs:
-
 ```cpp
 // system/vold/model/PrivateVolume.cpp (lines 51-97)
 PrivateVolume::PrivateVolume(dev_t device, const KeyBuffer& keyRaw)
@@ -802,7 +785,6 @@ status_t PrivateVolume::doCreate() {
 
 When mounted, a `PrivateVolume` creates standard Android directory structure
 and stacks an `EmulatedVolume` on top:
-
 ```cpp
 // system/vold/model/PrivateVolume.cpp (lines 121-203)
 status_t PrivateVolume::doMount() {
@@ -848,7 +830,6 @@ void PrivateVolume::doPostMount() {
 
 `EmulatedVolume` (in `system/vold/model/EmulatedVolume.cpp`) provides the
 per-user view of shared storage through FUSE:
-
 ```cpp
 // system/vold/model/EmulatedVolume.cpp (lines 50-58)
 EmulatedVolume::EmulatedVolume(const std::string& rawPath, int userId)
@@ -863,7 +844,6 @@ EmulatedVolume::EmulatedVolume(const std::string& rawPath, int userId)
 
 The mount process for an emulated volume is complex, involving optional
 sdcardfs, FUSE mounting, and bind mounts for shared storage:
-
 ```cpp
 // system/vold/model/EmulatedVolume.cpp (lines 356-516)
 status_t EmulatedVolume::doMount() {
@@ -917,7 +897,6 @@ status_t EmulatedVolume::doMount() {
 
 `vold` exposes its functionality through the `IVold` AIDL interface,
 implemented in `system/vold/VoldNativeService.h`:
-
 ```cpp
 // system/vold/VoldNativeService.h (key methods)
 class VoldNativeService : public BinderService<VoldNativeService>,
@@ -973,7 +952,6 @@ vold supports multiple filesystems through modules in `system/vold/fs/`:
 
 Each module provides `Check()`, `Mount()`, and `Format()` functions.  The
 choice of filesystem for internal storage formatting follows a heuristic:
-
 ```cpp
 // system/vold/model/PrivateVolume.cpp (lines 215-249)
 status_t PrivateVolume::doFormat(const std::string& fsType) {
@@ -1015,7 +993,6 @@ framework and `vold`.  It:
 
 `StorageManagerService` is published as the `"mount"` Binder service (legacy
 name) during system server boot:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/
 //     StorageManagerService.java (lines 244-304)
@@ -1055,7 +1032,6 @@ public static class Lifecycle extends SystemService {
 ### 34.3.3 Data Structures
 
 The service maintains several key data structures for tracking storage state:
-
 ```java
 // StorageManagerService.java (lines 459-474)
 
@@ -1081,7 +1057,6 @@ private String mPrimaryStorageUuid;
 When `StorageManagerService` starts, it connects to vold and registers itself
 as a listener.  The `IVoldListener` callback interface receives notifications
 about disk and volume state changes:
-
 ```mermaid
 sequenceDiagram
     participant vold
@@ -1111,7 +1086,6 @@ sequenceDiagram
 The `StorageManagerService` manages OBB (Opaque Binary Blob) files, which are
 expansion files used by games and large applications.  OBB files are mounted
 as loopback devices:
-
 ```java
 // StorageManagerService.java (OBB handling)
 private static final Pattern OBB_FILE_PATH = Pattern.compile(
@@ -1121,7 +1095,6 @@ private static final Pattern OBB_FILE_PATH = Pattern.compile(
 
 OBB management works through the `IObbActionListener` callback and involves
 creating loop devices via vold:
-
 ```java
 // Simplified OBB mount flow:
 // 1. App calls StorageManager.mountObb(obbPath, key, listener)
@@ -1135,7 +1108,6 @@ creating loop devices via vold:
 
 Volume records are persisted to XML so that volumes can be remembered across
 reboots:
-
 ```java
 // StorageManagerService.java (lines 324-340)
 private static final String TAG_VOLUMES = "volumes";
@@ -1157,7 +1129,6 @@ private static final String ATTR_LAST_BENCH_MILLIS = "lastBenchMillis";
 
 `StorageManagerService` coordinates with `vold` for encryption key management.
 It tracks which users have their CE (Credential Encrypted) storage unlocked:
-
 ```java
 // StorageManagerService.java (lines 411-450)
 private static class WatchedUnlockedUsers {
@@ -1184,7 +1155,6 @@ private WatchedUnlockedUsers mCeUnlockedUsers = new WatchedUnlockedUsers();
 ### 34.3.8 Smart Idle Maintenance
 
 The service manages storage health through periodic maintenance operations:
-
 ```java
 // StorageManagerService.java (lines 354-389)
 // Smart idle maintenance defaults
@@ -1224,7 +1194,6 @@ external storage.  The new model provides:
    similar apps that need broad access (subject to Play Store review).
 
 ### 34.4.2 Permission Model
-
 ```mermaid
 graph TD
     subgraph "Scoped Storage Permission Model"
@@ -1254,7 +1223,6 @@ The scoped storage model is enforced through the FUSE daemon running in the
 MediaProvider process.  When an app opens a file on external storage, the
 request goes through FUSE, which calls back into MediaProvider to check
 permissions:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/
 //     fuse/FuseDaemon.java (lines 40-97)
@@ -1291,7 +1259,6 @@ public final class FuseDaemon extends Thread {
 
 The `MediaProvider` has an extensive permission checking system, using
 `LocalCallingIdentity` to track what each calling package can access:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/
 //     LocalCallingIdentity.java (permission constants, grouped non-contiguous bits)
@@ -1324,7 +1291,6 @@ public static final int PERMISSION_ACCESS_MTP = 1 << 26;
 Apps targeting SDK versions below 30 (Android 11) can opt into legacy storage
 behavior through the `requestLegacyExternalStorage` manifest flag.  This is
 tracked through the `OP_LEGACY_STORAGE` app op:
-
 ```java
 // StorageManagerService.java
 import static android.app.AppOpsManager.OP_LEGACY_STORAGE;
@@ -1344,7 +1310,6 @@ However, it is a special permission that:
 2. Is subject to Google Play review policies
 3. Is tracked through the `OP_MANAGE_EXTERNAL_STORAGE` app op
 4. Still does not grant access to `Android/data/` directories of other apps
-
 ```java
 // StorageManagerService.java imports
 import static android.Manifest.permission.MANAGE_EXTERNAL_STORAGE;
@@ -1370,7 +1335,6 @@ sdcardfs worked well for performance but had significant limitations:
 - Required kernel modifications that complicated GKI (Generic Kernel Image)
 
 Some legacy code paths still reference sdcardfs:
-
 ```cpp
 // system/vold/model/EmulatedVolume.cpp (line 48)
 static const char* kSdcardFsPath = "/system/bin/sdcard";
@@ -1389,7 +1353,6 @@ from the kernel to userspace, enabling:
 - **Content redaction** (stripping EXIF GPS data for privacy)
 - **Transparent transcoding** (e.g., HEVC to AVC for compatibility)
 - **GKI compatibility** (no custom kernel changes needed)
-
 ```mermaid
 graph TB
     subgraph "Application Process"
@@ -1428,7 +1391,6 @@ graph TB
 
 The native FUSE daemon lives in `packages/providers/MediaProvider/jni/` and
 is a crucial performance-sensitive component:
-
 ```cpp
 // packages/providers/MediaProvider/jni/FuseDaemon.h (lines 34-153)
 class FuseDaemon final {
@@ -1470,7 +1432,6 @@ For files that do not require redaction or transcoding, the FUSE daemon can
 set up a passthrough path. With this path, the kernel bypasses the FUSE daemon
 entirely for subsequent I/O operations.  This recovers most of the performance
 lost by moving from sdcardfs to FUSE:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/
 //     fuse/FuseDaemon.java (lines 180-188)
@@ -1492,7 +1453,6 @@ public boolean usesFusePassthrough() {
 
 The `ExternalStorageServiceImpl` class bridges vold's mount callbacks with
 the FUSE daemon and MediaProvider:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/
 //     fuse/ExternalStorageServiceImpl.java (lines 51-189)
@@ -1562,7 +1522,6 @@ public final class ExternalStorageServiceImpl
 The emulated volume creates bind mounts for `Android/data` and `Android/obb`
 directories. These make sure that access goes through the lower filesystem. This
 bypasses FUSE for performance-sensitive app data access:
-
 ```cpp
 // system/vold/model/EmulatedVolume.cpp (lines 145-241)
 status_t EmulatedVolume::mountFuseBindMounts() {
@@ -1603,7 +1562,6 @@ status_t EmulatedVolume::mountFuseBindMounts() {
 Modern Android versions introduce FUSE BPF. It attaches BPF programs to
 FUSE operations to short-circuit permission checks in the kernel. This avoids
 the round-trip to the userspace daemon for common operations:
-
 ```cpp
 // system/vold/model/EmulatedVolume.cpp (line 479)
 if (!IsFuseBpfEnabled()) {
@@ -1633,7 +1591,6 @@ provider that manages all media files on the device.  It serves as:
 ### 34.6.2 Content URI Structure
 
 MediaProvider exposes media through a hierarchical URI structure:
-
 ```
 content://media/
     internal/           -> Internal storage
@@ -1661,7 +1618,6 @@ MediaProvider uses SQLite databases to index all media files.  The
 `DatabaseHelper` class (in
 `packages/providers/MediaProvider/src/com/android/providers/media/DatabaseHelper.java`)
 manages the schema:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/
 //     DatabaseHelper.java
@@ -1703,7 +1659,6 @@ The primary table is `files`, which stores metadata for all indexed files:
 The `MediaScanner` interface (in
 `packages/providers/MediaProvider/src/com/android/providers/media/scan/MediaScanner.java`)
 defines the scanning contract:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/
 //     scan/MediaScanner.java
@@ -1737,7 +1692,6 @@ Scanning is triggered in several scenarios:
 
 MediaProvider tracks storage volumes through the `MediaVolume` class and
 attaches/detaches them in response to volume state changes:
-
 ```java
 // ExternalStorageServiceImpl.java (lines 101-130)
 @Override
@@ -1770,7 +1724,6 @@ public void onVolumeStateChanged(@NonNull StorageVolume vol)
 
 The `AccessChecker` class implements the core access control logic for scoped
 storage.  Key permission constants used throughout MediaProvider:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/
 //     LocalCallingIdentity.java (grouped non-contiguous bits)
@@ -1797,7 +1750,6 @@ public static final int PERMISSION_ACCESS_MTP = 1 << 26;
 
 MediaProvider uses a LevelDB-based backup system for resilience against
 database corruption, managed through the FUSE daemon:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/
 //     fuse/FuseDaemon.java (lines 231-340)
@@ -1821,7 +1773,6 @@ document provider.  It became increasingly important with scoped storage,
 as it is now the primary way for apps to access non-media files.
 
 ### 34.7.2 Architecture
-
 ```mermaid
 graph TB
     subgraph "Client Application"
@@ -1879,7 +1830,6 @@ It remains disabled by default under `RELEASE_FILES_MODULE=false`, while
 
 Document providers extend `android.provider.DocumentsProvider` and implement
 a set of standard methods:
-
 ```java
 // Key methods a DocumentsProvider must implement:
 public abstract class DocumentsProvider extends ContentProvider {
@@ -1906,7 +1856,6 @@ public abstract class DocumentsProvider extends ContentProvider {
 `MediaDocumentsProvider` (in
 `packages/providers/MediaProvider/src/com/android/providers/media/MediaDocumentsProvider.java`)
 exposes MediaStore content through the SAF interface:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/
 //     MediaDocumentsProvider.java
@@ -1929,7 +1878,6 @@ public class MediaDocumentsProvider extends DocumentsProvider {
 When an app uses `ACTION_OPEN_DOCUMENT_TREE`, it receives a tree URI that
 represents access to an entire directory subtree.  This grant can be persisted
 across reboots:
-
 ```java
 // Client app code example:
 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -1954,7 +1902,6 @@ SAF supports virtual files -- documents that do not have a direct byte-stream
 representation but can be opened as alternative MIME types.  For example, a
 Google Sheets document does not have a native file representation but can be
 opened as a CSV or PDF:
-
 ```java
 // Document flag indicating virtual file support
 Document.FLAG_VIRTUAL_DOCUMENT  // Document has no direct byte representation
@@ -1989,7 +1936,6 @@ FBE enables two critical storage classes:
   data and user content.
 
 ### 34.8.2 Key Architecture
-
 ```mermaid
 graph TD
     subgraph "Key Hierarchy"
@@ -2036,7 +1982,6 @@ graph TD
 
 Encryption keys are stored in `/data/misc/vold/user_keys/` with the following
 structure:
-
 ```cpp
 // system/vold/FsCrypt.cpp (lines 80-96)
 const std::string device_key_dir =
@@ -2051,7 +1996,6 @@ const std::string systemwide_volume_key_dir =
 ```
 
 The on-disk layout:
-
 ```
 /data/misc/vold/user_keys/
     ce/                     -> Credential Encrypted keys
@@ -2069,7 +2013,6 @@ The on-disk layout:
 ### 34.8.4 FsCrypt Interface
 
 The FBE system is exposed through the `FsCrypt.h` API:
-
 ```cpp
 // system/vold/FsCrypt.h (lines 22-38)
 bool fscrypt_initialize_systemwide_keys();
@@ -2099,7 +2042,6 @@ bool fscrypt_destroy_volume_keys(const std::string& volume_uuid);
 
 When a new user is created, `fscrypt_create_user_keys()` generates both CE
 and DE keys:
-
 ```cpp
 // system/vold/FsCrypt.cpp (simplified key creation)
 static bool create_de_key(userid_t user_id, bool ephemeral) {
@@ -2121,7 +2063,6 @@ static bool create_de_key(userid_t user_id, bool ephemeral) {
 ```
 
 The `KeyGeneration` structure controls key generation:
-
 ```cpp
 // system/vold/FsCrypt.cpp (lines 133-139)
 static KeyGeneration makeGen(const EncryptionOptions& options) {
@@ -2137,7 +2078,6 @@ static KeyGeneration makeGen(const EncryptionOptions& options) {
 
 When a user enters their credentials, the framework calls through
 `StorageManagerService` to `vold` to unlock CE storage:
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -2161,7 +2101,6 @@ sequenceDiagram
 
 The key reading process tries multiple key paths to recover from crashes
 during key rotation:
-
 ```cpp
 // system/vold/FsCrypt.cpp (lines 219-235)
 static bool read_and_fixate_user_ce_key(
@@ -2187,7 +2126,6 @@ static bool read_and_fixate_user_ce_key(
 ### 34.8.7 Encryption Options
 
 FBE supports multiple encryption algorithms configured via fstab:
-
 ```cpp
 // system/vold/FsCrypt.cpp (lines 315-335)
 static bool init_data_file_encryption_options() {
@@ -2208,7 +2146,6 @@ static bool init_data_file_encryption_options() {
 ```
 
 The encryption options for adoptable storage volumes:
-
 ```cpp
 // system/vold/FsCrypt.cpp (lines 355-376)
 static bool get_volume_file_encryption_options(EncryptionOptions* options) {
@@ -2233,7 +2170,6 @@ static bool get_volume_file_encryption_options(EncryptionOptions* options) {
 
 When CE storage is unlocked, vold prepares the directory structure with
 proper encryption policies:
-
 ```cpp
 // system/vold/FsCrypt.cpp (lines 390-425)
 static bool prepare_dir_with_policy(const std::string& dir, mode_t mode,
@@ -2268,7 +2204,6 @@ static bool prepare_dir_with_policy(const std::string& dir, mode_t mode,
 In addition to per-file encryption, Android also supports metadata encryption
 for the entire `userdata` partition.  This encrypts the filesystem metadata
 (directory structure, file names, sizes, permissions) using `dm-default-key`:
-
 ```cpp
 // system/vold/MetadataCrypt.cpp (lines 61-66)
 struct CryptoOptions {
@@ -2296,7 +2231,6 @@ refactor distinguishes the original hardware-wrapped key format
 of `MetadataCrypt.cpp`.
 
 The metadata encryption setup creates a `dm-default-key` device:
-
 ```cpp
 // system/vold/MetadataCrypt.cpp (lines 156-217)
 static bool create_crypto_blk_dev(const std::string& dm_name, const std::string& blk_device,
@@ -2350,7 +2284,6 @@ unchanged.  For a hardware-wrapped key, it re-wraps the key with the ephemeral
 wrapping key.
 The `switch` on `options.key_type` then decides whether to set the
 `wrappedkey_v0` flag on the `dm-default-key` target.
-
 ```mermaid
 graph LR
     subgraph "Metadata Encryption Stack"
@@ -2379,7 +2312,6 @@ On devices with Inline Encryption Engine (ICE) support, vold can use
 hardware-wrapped keys.  These keys never leave the hardware encryption engine
 in plaintext.  In Android 17 the per-key plumbing was consolidated behind
 `prepareKeyForUse()`, declared in `system/vold/KeyUtil.h`:
-
 ```cpp
 // system/vold/KeyUtil.h (lines 47-53)
 // Prepares a file-based or metadata encryption key for runtime use. Given a
@@ -2398,14 +2330,14 @@ the two wrapped formats take different routes in Android 17.  The legacy
 `TAG_STORAGE_KEY`.  `prepareV0WrappedKeyForUse()` calls `Keystore::exportKey()`.
 That call invokes `convertStorageKeyToEphemeral()` on the security level to
 re-wrap the long-term blob with a fresh ephemeral wrapping key
-(`system/vold/Keystore.cpp`, lines 153-179).
+(`system/vold/Keystore.cpp`).
 
 The newer `kHwWrapped` format drops KeyMint entirely and uses Linux kernel block
 ioctls instead.  `generateWrappedStorageKey()` opens the userdata block device
 and issues `BLKCRYPTOGENERATEKEY` to produce the long-term key.
 `prepareWrappedKeyForUse()` issues `BLKCRYPTOPREPAREKEY` to turn it into the
 ephemeral key.  The kernel programs that key into the inline engine
-(`system/vold/KeyUtil.cpp`, lines 81-199).  This is the same path the upstream
+(`system/vold/KeyUtil.cpp`).  This is the same path the upstream
 kernel uses for hardware-wrapped inline encryption keys, so it no longer needs a
 KeyMint round-trip.  Both ioctls operate on the main userdata block device, with
 the long-term key capped at `BLK_CRYPTO_MAX_HW_WRAPPED_KEY_SIZE` (128 bytes as of
@@ -2413,7 +2345,6 @@ kernel v6.17).
 
 A separate binding seed can be mixed into all stored keys via
 `setKeyStorageBindingSeed()`, still declared in `system/vold/KeyStorage.h`:
-
 ```cpp
 // system/vold/KeyStorage.h (line 67)
 bool setKeyStorageBindingSeed(const std::vector<uint8_t>& seed);
@@ -2434,7 +2365,6 @@ be "adopted" as internal storage.  When adopted, the device is:
 4. Used to store apps, app data, and media just like internal storage
 
 ### 34.9.2 Adoption Flow
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -2467,7 +2397,6 @@ sequenceDiagram
 ### 34.9.3 Disk Repartitioning
 
 The `Disk::partitionMixed()` method handles the actual repartitioning:
-
 ```cpp
 // system/vold/model/Disk.cpp (lines 484-567)
 status_t Disk::partitionMixed(int8_t ratio) {
@@ -2524,7 +2453,6 @@ status_t Disk::partitionMixed(int8_t ratio) {
 
 When a private volume is created, it is encrypted using either `dm-default-key`
 (modern) or `dm-crypt` (legacy), as determined by the device's API level:
-
 ```cpp
 // system/vold/model/VolumeEncryption.cpp (lines 32-91)
 enum class VolumeMethod { kFailed, kCrypt, kDefaultKey };
@@ -2584,7 +2512,6 @@ bool setup_ext_volume(const std::string& label,
 
 When a user adopts a storage device or moves data between volumes, vold
 performs data migration using `cp` and `rm`:
-
 ```cpp
 // system/vold/MoveStorage.cpp (lines 192-255)
 static status_t moveStorageInternal(
@@ -2638,7 +2565,6 @@ void MoveStorage(const std::shared_ptr<VolumeBase>& from,
 
 The copy uses the system `cp` command with preservation of timestamps,
 ownership, and permissions:
-
 ```cpp
 // system/vold/MoveStorage.cpp (lines 124-148)
 static status_t execCp(const std::string& fromPath,
@@ -2669,7 +2595,6 @@ the volume.
 
 When a user chooses to forget adopted storage, the encryption key is securely
 deleted:
-
 ```cpp
 // system/vold/VolumeManager.h (line 109)
 bool forgetPartition(const std::string& partGuid, const std::string& fsUuid);
@@ -2692,7 +2617,6 @@ management, prepared statement caching, and automatic corruption recovery.
 > `frameworks/base/core/java/android/database/sqlite/`
 
 ### 34.10.1 Architecture
-
 ```mermaid
 graph TD
     App["Application Code"] --> SDB["SQLiteDatabase"]
@@ -2724,7 +2648,6 @@ The layers serve distinct purposes:
 
 `SQLiteDatabase` is the primary entry point. Its most important state is
 protected by a single `mLock` object:
-
 ```java
 // SQLiteDatabase.java, line 137
 private final Object mLock = new Object();
@@ -2767,7 +2690,6 @@ WAL is the most important performance feature of SQLite on Android. Without
 WAL, readers and writers are mutually exclusive -- a read blocks writes and
 vice versa. With WAL enabled, multiple readers can execute concurrently
 with a single writer.
-
 ```java
 // SQLiteDatabase.java, line 337-353
 /**
@@ -2798,7 +2720,6 @@ default `NORMAL`). Two global resources bound the disk overhead.
 `db_wal_autocheckpoint` checkpoints the WAL every 100 pages -- not after
 every transaction. This gives WAL's concurrency benefits and limits
 the disk space overhead, so it is safe as a default.
-
 ```mermaid
 graph LR
     subgraph "Without WAL"
@@ -2817,7 +2738,6 @@ graph LR
 `SQLiteConnectionPool` manages a pool of native connections. The pool has
 one primary (read-write) connection and multiple secondary (read-only)
 connections:
-
 ```java
 // SQLiteConnectionPool.java, line 84-110
 public final class SQLiteConnectionPool implements Closeable {
@@ -2831,7 +2751,6 @@ public final class SQLiteConnectionPool implements Closeable {
 ```
 
 Connection lifecycle:
-
 ```mermaid
 sequenceDiagram
     participant T as Thread
@@ -2864,7 +2783,6 @@ resource-constrained devices.
 
 `SQLiteOpenHelper` provides the standard pattern for database version
 management. It defers database creation/opening until first use:
-
 ```java
 // SQLiteOpenHelper.java, line 55-60
 public abstract class SQLiteOpenHelper implements AutoCloseable {
@@ -2880,7 +2798,6 @@ public abstract class SQLiteOpenHelper implements AutoCloseable {
 only one thread can open/create/upgrade a given database file at a time.
 All `SQLiteOpenHelper` instances for the same database file share the same
 lock object:
-
 ```java
 // SQLiteOpenHelper.java, line 180-186
 if (mName == null) {
@@ -2892,7 +2809,6 @@ mLock = lock;
 ```
 
 #### SQLiteOpenHelper upgrade lifecycle
-
 ```mermaid
 flowchart TD
     GD["getWritableDatabase()"] --> LOCK["Acquire per-file lock"]
@@ -2915,7 +2831,6 @@ flowchart TD
 Each `SQLiteConnection` maintains an LRU cache of prepared statements. The
 default cache size is 25 statements, configurable up to `MAX_SQL_CACHE_SIZE`
 (100):
-
 ```java
 // SQLiteDatabase.java, line 319
 public static final int MAX_SQL_CACHE_SIZE = 100;
@@ -2931,7 +2846,6 @@ statements are invalidated.
 `SQLiteDatabase` provides a `DatabaseErrorHandler` callback for corruption
 events. The default handler (`DefaultDatabaseErrorHandler`) deletes the
 database file and all associated files (journal, WAL, shared-memory):
-
 ```
 my-database.db       <-- main database file
 my-database.db-wal   <-- WAL file
@@ -2956,7 +2870,6 @@ historically controversial `apply()` vs `commit()` semantics.
 > `frameworks/base/core/java/android/app/SharedPreferencesImpl.java`
 
 ### 34.11.1 Architecture
-
 ```mermaid
 graph TD
     App["Application"] -->|"getSharedPreferences()"| CTX["ContextImpl"]
@@ -2970,7 +2883,6 @@ graph TD
 ### 34.11.2 In-Memory State
 
 All preference data is loaded into an in-memory `HashMap` on first access:
-
 ```java
 // SharedPreferencesImpl.java, line 64-125
 final class SharedPreferencesImpl implements SharedPreferences {
@@ -2991,7 +2903,6 @@ final class SharedPreferencesImpl implements SharedPreferences {
 ```
 
 Loading from disk happens asynchronously on a dedicated `ThreadPoolExecutor`:
-
 ```java
 // SharedPreferencesImpl.java, line 127-129
 private static final ThreadPoolExecutor sLoadExecutor = new ThreadPoolExecutor(
@@ -3001,7 +2912,6 @@ private static final ThreadPoolExecutor sLoadExecutor = new ThreadPoolExecutor(
 
 All `get*()` methods call `awaitLoadedLocked()` which blocks the calling
 thread until loading completes:
-
 ```java
 // SharedPreferencesImpl.java, line 278-294
 private void awaitLoadedLocked() {
@@ -3019,7 +2929,6 @@ private void awaitLoadedLocked() {
 ### 34.11.3 The EditorImpl: commit() vs apply()
 
 The `EditorImpl` accumulates changes in a separate `mModified` HashMap:
-
 ```java
 // SharedPreferencesImpl.java, line 413-420
 public final class EditorImpl implements Editor {
@@ -3038,7 +2947,6 @@ public final class EditorImpl implements Editor {
 
 Both `commit()` and `apply()` call `commitToMemory()` first, which merges
 the editor's changes into the in-memory `mMap` while holding both locks:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -3059,7 +2967,6 @@ sequenceDiagram
 ```
 
 **`commit()`** writes synchronously on the calling thread (blocking):
-
 ```java
 // SharedPreferencesImpl.java, line 602-627
 public boolean commit() {
@@ -3072,7 +2979,6 @@ public boolean commit() {
 ```
 
 **`apply()`** writes asynchronously via `QueuedWork`:
-
 ```java
 // SharedPreferencesImpl.java, line 483-519
 public void apply() {
@@ -3095,7 +3001,6 @@ source of ANRs.
 The write-to-disk process implements an atomic rename protocol.
 
 #### SharedPreferences atomic write-to-disk protocol
-
 ```mermaid
 flowchart TD
     A["Start writeToFile()"] --> B{"Backup file exists?"}
@@ -3113,7 +3018,6 @@ flowchart TD
 If the process crashes between steps C/D and G, recovery is simple.
 On the next `loadFromDisk()` call, if `mBackupFile.exists()`, the backup
 is renamed back to the original:
-
 ```java
 // SharedPreferencesImpl.java, line 153-161
 private void loadFromDisk() {
@@ -3131,7 +3035,6 @@ private void loadFromDisk() {
 
 The implementation uses a generation counter to avoid unnecessary disk
 writes:
-
 ```java
 // SharedPreferencesImpl.java, line 114-120
 @GuardedBy("this")
@@ -3144,7 +3047,6 @@ private long mDiskStateGeneration;
 When `apply()` is called multiple times rapidly, each call increments
 `mCurrentMemoryStateGeneration`. In `writeToFile()`, if the memory
 generation being written is not the latest, the write is skipped:
-
 ```java
 // SharedPreferencesImpl.java, line 760-771
 if (mDiskStateGeneration < mcr.memoryStateGeneration) {
@@ -3168,7 +3070,6 @@ containing all three changes -- a significant I/O optimization.
 SharedPreferences was never designed for cross-process access.
 `MODE_MULTI_PROCESS` (deprecated in API 23) attempted to support it by
 checking file timestamps before reads:
-
 ```java
 // SharedPreferencesImpl.java, line 237-261
 private boolean hasFileChangedUnexpectedly() {
@@ -3217,7 +3118,6 @@ those via `SettingsState` into
 The `system/vold/Utils.h` header provides a rich set of utility functions
 used throughout the vold codebase.  Understanding these functions is essential
 for navigating the storage code:
-
 ```cpp
 // system/vold/Utils.h (key declarations)
 
@@ -3278,7 +3178,6 @@ proper error handling, SELinux context management, and logging.
 Android's storage subsystem supports filesystem checkpoints for safe OTA
 updates.  The checkpoint system, defined in `system/vold/Checkpoint.h`,
 ensures that the filesystem can be rolled back if an OTA update fails:
-
 ```cpp
 // system/vold/Checkpoint.h
 namespace android {
@@ -3322,7 +3221,7 @@ remount.
 
 In Android 17 QPR2, `fscrypt_mount_metadata_encrypted()` also calls
 `cp_cancelCheckpoint()` when formatting a new filesystem
-(`system/vold/MetadataCrypt.cpp:464`). This prevents a freshly formatted
+(`system/vold/MetadataCrypt.cpp`). This prevents a freshly formatted
 `/data` partition from keeping an active checkpoint window.
 
 Two checkpoint mechanisms are supported:
@@ -3335,7 +3234,6 @@ Two checkpoint mechanisms are supported:
    committed or rolled back.
 
 The checkpoint flow during an OTA update:
-
 ```mermaid
 sequenceDiagram
     participant OTA as OTA Updater
@@ -3370,7 +3268,6 @@ sequenceDiagram
 
 The `KeyGeneration` structure in `system/vold/KeyUtil.h` controls how
 encryption keys are generated:
-
 ```cpp
 // system/vold/KeyUtil.h (lines 33-37)
 struct KeyGeneration {
@@ -3407,7 +3304,6 @@ bool retrieveOrGenerateKey(const std::string& key_path,
 
 The `KeyAuthentication` class determines whether a key requires Keystore
 interaction for decryption:
-
 ```cpp
 // system/vold/KeyStorage.h (lines 30-37)
 class KeyAuthentication {
@@ -3434,7 +3330,6 @@ their PIN, password, or pattern.
 ### 34.14.3 Key Lifecycle
 
 The complete lifecycle of an encryption key follows this pattern:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Generated: generateStorageKey
@@ -3469,7 +3364,6 @@ To protect against offline attacks, each key directory contains a
 derivation process includes this file.  If this file is securely deleted
 (e.g., using `fstrim` or `BLKDISCARD`), the key becomes permanently
 unrecoverable even if the encrypted key material is obtained:
-
 ```cpp
 // system/vold/KeyStorage.h (lines 41-42)
 bool createSecdiscardable(const std::string& path, std::string* hash);
@@ -3484,7 +3378,6 @@ This section traces the complete storage initialization during device boot,
 showing how all the components described in this chapter work together.
 
 ### 34.15.1 Early Boot (init first stage)
-
 ```
 1. Kernel starts, mounts initramfs
 2. init first stage runs
@@ -3494,7 +3387,6 @@ showing how all the components described in this chapter work together.
 ```
 
 ### 34.15.2 vold Initialization
-
 ```
 6. vold::main() begins
 7. VolumeManager::Instance() created (singleton)
@@ -3514,7 +3406,6 @@ showing how all the components described in this chapter work together.
 ```
 
 ### 34.15.3 Metadata Encryption and /data Mount
-
 ```
 15. init calls vold.mountFstab() for /data
 16. vold reads metadata encryption options from fstab
@@ -3525,7 +3416,6 @@ showing how all the components described in this chapter work together.
 ```
 
 ### 34.15.4 FBE Initialization (User 0)
-
 ```
 21. init calls vold.initUser0()
 22. fscrypt_initialize_systemwide_keys():
@@ -3540,7 +3430,6 @@ showing how all the components described in this chapter work together.
 ```
 
 ### 34.15.5 Framework Boot
-
 ```
 24. System server starts
 25. StorageManagerService.Lifecycle.onStart():
@@ -3553,7 +3442,6 @@ showing how all the components described in this chapter work together.
 ```
 
 ### 34.15.6 User Unlock
-
 ```
 28. User enters PIN/password/pattern
 29. LockSettingsService derives credential
@@ -3567,7 +3455,6 @@ showing how all the components described in this chapter work together.
 ```
 
 ### 34.15.7 FUSE Session Startup
-
 ```
 34. StorageManagerService detects CE unlock
 35. Framework calls vold.mount() for emulated volume
@@ -3585,7 +3472,6 @@ showing how all the components described in this chapter work together.
 40. MediaScanner scans the newly mounted volume
 41. Storage is fully operational for applications
 ```
-
 ```mermaid
 graph TD
     subgraph "Boot Phase 1: Early Boot"
@@ -3691,7 +3577,6 @@ file access.
 ### 34.18.1 Tracing FUSE Operations
 
 Enable FUSE tracing to see every filesystem operation:
-
 ```bash
 # Enable verbose FUSE logging
 adb shell setprop log.tag.FuseDaemonThread VERBOSE
@@ -3706,7 +3591,6 @@ adb shell setprop persist.sys.fuse.log 1
 ### 34.18.2 Debugging vold
 
 vold provides rich debugging through system properties and logcat:
-
 ```bash
 # Enable vold debug mode
 adb shell setprop vold.debug true
@@ -3722,7 +3606,6 @@ adb logcat -s FsCrypt:* MetadataCrypt:* KeyStorage:*
 ```
 
 ### 34.18.3 Analyzing Storage Performance
-
 ```bash
 # Run vold's built-in benchmark (volume id from `sm list-volumes all`)
 adb shell sm benchmark <volume_id>
@@ -3743,7 +3626,6 @@ adb logcat -s fstrim:*
 ### 34.18.4 Inspecting Mount Namespaces
 
 Android uses mount namespaces to provide per-app views of storage:
-
 ```bash
 # View mount namespaces for a process
 adb shell ls -la /proc/<pid>/ns/mnt
@@ -3758,7 +3640,6 @@ diff /tmp/init_mounts.txt /tmp/app_mounts.txt
 ```
 
 ### 34.18.5 Recovering from Storage Issues
-
 ```bash
 # Force unmount a volume (emergency) -- ids from `sm list-volumes all`;
 # only `sm forget` accepts the literal "all"
@@ -3787,7 +3668,6 @@ Understanding how the storage components interact during common operations
 helps developers and system engineers debug issues and optimize performance.
 
 ### 34.19.1 File Write Flow (App Writes a Photo)
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -3820,7 +3700,6 @@ sequenceDiagram
 ```
 
 ### 34.19.2 SD Card Insert Flow
-
 ```mermaid
 sequenceDiagram
     participant HW as Hardware
@@ -3869,7 +3748,6 @@ sequenceDiagram
 
 When a new user (e.g., work profile) is created, the storage system must
 create encryption keys and prepare storage directories:
-
 ```
 1. UserManagerService creates user
 2. StorageManagerService's broadcast receiver handles ACTION_USER_ADDED
@@ -3940,7 +3818,6 @@ drive is plugged in.
 
 The kernel sends a uevent through the netlink socket.  The event contains
 key-value pairs including:
-
 ```
 ACTION=add
 DEVPATH=/devices/platform/soc/xhci-hcd/usb1/1-1/1-1:1.0/host0/target0:0:0/0:0:0:0/block/sda
@@ -3952,7 +3829,6 @@ DEVNAME=sda
 ```
 
 The `NetlinkHandler` receives this event and checks the subsystem:
-
 ```cpp
 // system/vold/NetlinkHandler.cpp
 void NetlinkHandler::onEvent(NetlinkEvent* evt) {
@@ -3969,7 +3845,6 @@ void NetlinkHandler::onEvent(NetlinkEvent* evt) {
 `handleBlockEvent()` first filters out partition events (only interested
 in whole disks with `DEVTYPE=disk`), then matches the device path against
 registered `DiskSource` patterns:
-
 ```cpp
 // system/vold/VolumeManager.cpp
 if (devType != "disk") return;
@@ -3999,7 +3874,6 @@ so a pattern like `/devices/platform/*/usb*` would match any USB device.
 
 Before a newly detected disk can be scanned, VolumeManager checks two
 security conditions:
-
 ```cpp
 // system/vold/VolumeManager.cpp
 void VolumeManager::handleDiskAdded(
@@ -4032,7 +3906,6 @@ processes any queued disks.
 
 The `Disk::readMetadata()` method reads device information from sysfs to
 determine the manufacturer and label:
-
 ```cpp
 // system/vold/model/Disk.cpp
 status_t Disk::readMetadata() {
@@ -4075,14 +3948,12 @@ UI, helping users identify which physical card they are managing.
 
 After metadata is read, `readPartitions()` uses `sgdisk` with the
 `--android-dump` flag, which produces a machine-readable format:
-
 ```
 DISK mbr
 PART 1 0c
 ```
 
 or for GPT:
-
 ```
 DISK gpt
 PART 1 EBD0A0A2-B9E5-4433-87C0-68B6B72699C7 A1B2C3D4-E5F6-...
@@ -4138,7 +4009,6 @@ the request follows this detailed path:
 
 The `AccessChecker` class in MediaProvider categorizes callers into several
 tiers of access:
-
 ```
 Tier 1 - SELF: The MediaProvider process itself (uid matches)
    -> Full access to all files
@@ -4171,7 +4041,6 @@ When an app reads an image file but lacks `ACCESS_MEDIA_LOCATION` permission,
 the FUSE daemon performs on-the-fly redaction of EXIF GPS data.  The native
 `RedactionInfo` class (in `packages/providers/MediaProvider/jni/RedactionInfo.cpp`)
 maintains byte ranges that should be zeroed out:
-
 ```cpp
 // packages/providers/MediaProvider/jni/RedactionInfo.cpp
 // Redaction ranges are [offset, length] pairs that describe
@@ -4204,7 +4073,6 @@ filesystem to different processes.  This is critical for storage isolation
 between apps.
 
 ### 34.23.1 Namespace Types
-
 ```mermaid
 graph TD
     subgraph "init namespace"
@@ -4283,7 +4151,6 @@ own filesystem access had to go through its own FUSE daemon.
 
 When a filesystem check fails during volume mount, vold reports the volume
 as `kUnmountable`:
-
 ```cpp
 // PublicVolume::doMount()
 if (mFsType == "vfat" && vfat::IsSupported()) {
@@ -4332,7 +4199,6 @@ When adopted storage is unexpectedly removed:
 ### 34.24.5 OTA Checkpoint Failure
 
 If an OTA update fails and the checkpoint system detects corruption:
-
 ```cpp
 // system/vold/Checkpoint.h
 bool cp_needsRollback();
@@ -4376,7 +4242,6 @@ Modern devices with Inline Encryption Engines (ICE) built into the storage
 controller can perform AES-256-XTS encryption at line speed with zero CPU
 overhead.  For devices without ICE support, the Adiantum cipher provides
 a fast software alternative:
-
 ```cpp
 // system/vold/MetadataCrypt.cpp
 constexpr CryptoType supported_crypto_types[] = {
@@ -4467,7 +4332,6 @@ exactly what the new `casefolding_remover` service performs.
 `system/fs/casefolding_remover/Android.bp` (a `rust_binary` named
 `casefolding_remover`, plus an `aidl_interface` and a `cc_library_static`), and
 it is wired into init by `system/fs/casefolding_remover/casefolding_remover.rc`:
-
 ```
 service casefolding_remover /system/bin/casefolding_remover
     user media_rw
@@ -4514,7 +4378,6 @@ service and joins the thread pool instead of exiting.
 
 The migration is described by a one-method AIDL interface,
 `system/fs/casefolding_remover/android/os/casefoldingremover/ICasefoldingRemover.aidl`:
-
 ```aidl
 package android.os.casefoldingremover;
 
@@ -4533,7 +4396,6 @@ drives the actual moves as keys become available.
 vold links the `libcasefoldingremover` C++ stub
 (`system/vold/Android.bp`) and calls the service from `FsCrypt.cpp` through a
 small helper:
-
 ```cpp
 // system/vold/FsCrypt.cpp (lines 579-587)
 static void remove_casefolding_from_folder(std::string const& folder, std::string const& leaf) {
@@ -4552,13 +4414,13 @@ Otherwise `original_folder` points at `/data/media/(un)casefolded` and `leaf`
 selects the subtree to move.  vold calls the helper at two points:
 
 - For `/data/media/obb` when preparing user 0's special directories, with the
-  leaf `"obb"` (`FsCrypt.cpp` line 637).  `/data/media/obb` is encrypted with
+  leaf `"obb"` (`FsCrypt.cpp` ).  `/data/media/obb` is encrypted with
   the device policy, so it can be moved as soon as device-encrypted storage is
   ready.
 - For each user's `/data/media/<user_id>` directory, with the leaf
   `StringPrintf("%u", user_id)`.  The call comes immediately after the CE
   policy is applied during `fscrypt_prepare_user_storage()` (`FsCrypt.cpp`
-  line 1045), that is, once the user's CE key is installed.
+  ), that is, once the user's CE key is installed.
 
 On the service side, `move_folder()` validates that the source lives under
 `ro.casefolding.original_folder` and the destination under `/data/media`.  Then
@@ -4572,7 +4434,6 @@ when the last subtree is gone `persist.sys.casefolding.status` flips to
 a plain `rename` of the subtree.  This keeps the wrong case-fold flag but
 preserves the data.  The service then records `Enabling failed` /
 `Disabling failed`.
-
 ```mermaid
 sequenceDiagram
     participant init
@@ -4604,7 +4465,6 @@ sequenceDiagram
 Android 17 replaced the assorted `bool use_hw_wrapped_key` flags scattered
 across vold with a single `KeyType` enum defined alongside the encryption
 options in `system/extras/libfscrypt/include/fscrypt/fscrypt.h`:
-
 ```cpp
 // system/extras/libfscrypt/include/fscrypt/fscrypt.h (lines 32-47)
 enum class KeyType {
@@ -4697,22 +4557,21 @@ It also introduces `FileService` to offload privileged app-data migration onto `
 Android 17 QPR2 adds `packages/modules/Files` and an empty `prebuilts/module_sdk/Files`
 placeholder repository. The new module packages `FilesApp` (`com.android.filesapp`, Kotlin and
 Jetpack Compose) inside the compressible `com.android.files` APEX
-(`packages/modules/Files/apex/Android.bp:59-70`). `FilesApp` targets SDK `37` with
-`min_sdk_version: "36"` (`packages/modules/Files/Android.bp:72-73, 275-296`).
+(`packages/modules/Files/apex/Android.bp`). `FilesApp` targets SDK `37` with
+`min_sdk_version: "36"` (`packages/modules/Files/Android.bp`).
 
 The module is disabled by default behind `RELEASE_FILES_MODULE` (`bool_value: false` in
-`build/release/flag_declarations/RELEASE_FILES_MODULE.textproto:1-8`). Product rules in
-`build/make/target/product/base_system.mk:415-417`, `handheld_system.mk:96-101`, and
-`build/make/target/product/generic/Android.bp:1023-1030` enforce strict mutual exclusion. A
+`build/release/flag_declarations/RELEASE_FILES_MODULE.textproto`). Product rules in
+`build/make/target/product/base_system.mk`, `handheld_system.mk`, and
+`build/make/target/product/generic/Android.bp` enforce strict mutual exclusion. A
 build includes either `com.android.files` or `DocumentsUI`, never both. When enabled,
 `preinstalled-packages-com.android.filesapp.xml` installs `FilesApp` for `FULL`, `MANAGED`,
-and `PRIVATE` user types (`packages/modules/Files/apex/preinstalled-packages-com.android.filesapp.xml:16-23`).
+and `PRIVATE` user types (`packages/modules/Files/apex/preinstalled-packages-com.android.filesapp.xml`).
 
-`packages/modules/Files/Android.bp:120-273` enforces a strict dependency hierarchy between
+`packages/modules/Files/Android.bp` enforces a strict dependency hierarchy between
 the UI shell, plugins, local service, and local provider.
 
 #### FilesApp layered architecture and plugin isolation
-
 ```mermaid
 flowchart TD
     Core["FilesAppCore<br/>(MainActivity, PickActivity, PluginManager)"]
@@ -4735,55 +4594,55 @@ flowchart TD
 Nine isolated plugin libraries (`Delete`, `Directory`, `PickerSaver`, `Preview`, `Recents`,
 `Roots`, `Search`, `SelectionTitle`, and `UserSwitch`) implement UI features. Each plugin
 depends on `FilesAppClientShared`, and Soong prohibits plugins from depending on `FilesAppCore`
-(`packages/modules/Files/Android.bp:161-241`). `PluginsModule` registers all nine plugins
+(`packages/modules/Files/Android.bp`). `PluginsModule` registers all nine plugins
 via Hilt `@IntoSet` multibindings qualified by `@PluginRegistry`
-(`packages/modules/Files/src/com/android/filesapp/clients/core/PluginsModule.kt:46-145`).
+(`packages/modules/Files/src/com/android/filesapp/clients/core/PluginsModule.kt`).
 
 `PluginManager` consumes `@PluginRegistry Set<PluginSpec>` and filters enabled plugins against
-the immutable `Session` configuration (`PluginManager.kt:48-60`). It resolves `@NavParent`
+the immutable `Session` configuration (`PluginManager.kt`). It resolves `@NavParent`
 annotations into a `RouteGraph` and evaluates `AdaptiveVisibility` for desktop or mobile slots
-(`PluginManager.kt:100-313`). A custom lint module, `FilesAppLintChecks`
-(`packages/modules/Files/lint/Android.bp:19-28`), enforces this registry boundary.
+(`PluginManager.kt`). A custom lint module, `FilesAppLintChecks`
+(`packages/modules/Files/lint/Android.bp`), enforces this registry boundary.
 `PluginRegistryUsageDetector` fails the build if `@PluginRegistry` or `@Provides @IntoSet`
 for `PluginSpec` appears outside `PluginsModule.kt` and `PluginManager.kt`
-(`PluginRegistryUsageDetector.kt:52-103`).
+(`PluginRegistryUsageDetector.kt`).
 
 In `android-17.0.0_r2`, both the local service and local provider remain partially scaffolded:
 
 - **Local service backend (`FilesAppServiceLocal`)**: `LocalBoundService` exposes
     `LocalServiceImpl` in-process without AIDL IPC
-    (`packages/modules/Files/src/com/android/filesapp/services/local/LocalBoundService.kt:40-55`).
+    (`packages/modules/Files/src/com/android/filesapp/services/local/LocalBoundService.kt`).
     `ServiceModule` provides an in-memory Room 3 `CacheDatabase` with Paging 3 support, with
-    on-disk storage still marked `TODO` (`ServiceModule.kt:65-80`, `CacheDatabase.kt:38-96`).
+    on-disk storage still marked `TODO` (`ServiceModule.kt`, `CacheDatabase.kt`).
     `LocalServiceImpl.query()` returns an empty `PagingSource` stub in r2
-    (`LocalServiceImpl.kt:88-110`).
+    (`LocalServiceImpl.kt`).
 
 - **Local documents provider (`FilesAppProviderLocal`)**: `LocalDocumentsProvider` (authority
     `com.android.filesapp.local.documents`) implements `parseDocumentId()`, `buildDocumentId()`,
     `getDocumentType()`, `isChildDocument()`, and `revokeDocumentGrants()`
-    (`packages/modules/Files/src/com/android/filesapp/providers/local/LocalDocumentsProvider.kt:111-392`).
+    (`packages/modules/Files/src/com/android/filesapp/providers/local/LocalDocumentsProvider.kt`).
     `queryRoots()` returns an empty `MatrixCursor` so the provider stays hidden from the picker
-    sidebar (`LocalDocumentsProvider.kt:408-411`). `FileSystemDocumentHandler` scaffolds
-    `createUniqueFile()` and `createUniqueDirectory()` (`FileSystemDocumentHandler.kt:64-124`),
-    whereas `MediaDocumentHandler` is an empty stub (`MediaDocumentHandler.kt:35-36`). Core
+    sidebar (`LocalDocumentsProvider.kt`). `FileSystemDocumentHandler` scaffolds
+    `createUniqueFile()` and `createUniqueDirectory()` (`FileSystemDocumentHandler.kt`),
+    whereas `MediaDocumentHandler` is an empty stub (`MediaDocumentHandler.kt`). Core
     provider methods such as `queryDocument()`, `queryChildDocuments()`, `openDocument()`,
     `createDocument()`, and `deleteDocument()` still throw `UnsupportedOperationException`
-    (`LocalDocumentsProvider.kt:213-258, 317-350, 394-406`).
+    (`LocalDocumentsProvider.kt`).
 
-For SAF picker routing, `PickActivity` in `packages/modules/Files/AndroidManifest.xml:59-92`
+For SAF picker routing, `PickActivity` in `packages/modules/Files/AndroidManifest.xml`
 declares `ACTION_GET_CONTENT` at `android:priority="130"`. It also declares
 `ACTION_OPEN_DOCUMENT`, `ACTION_CREATE_DOCUMENT`, and `ACTION_OPEN_DOCUMENT_TREE` at
 `android:priority="110"`. Those priorities preempt `DocumentsUI`'s `TrampolineActivity`
-(`120`) and `PickActivity` (`100`) (`packages/apps/DocumentsUI/AndroidManifest.xml:78-159`).
+(`120`) and `PickActivity` (`100`) (`packages/apps/DocumentsUI/AndroidManifest.xml`).
 
 To prepare `DocumentsContract` and `DocumentsProvider` for eventual migration into the `Files`
 module, `frameworks/base` moved `@Hide` filesystem helpers into
 `com.android.internal.content.FileSystemProvider`
-(`frameworks/base/core/java/com/android/internal/content/storage/FileSystemProvider.java:17`).
+(`frameworks/base/core/java/com/android/internal/content/storage/FileSystemProvider.java`).
 Those helpers are `matchSearchQueryArguments()`, `getHandledQueryArguments()`, and
-`openImageThumbnail()` (`FileSystemProvider.java:959-1070`). `DownloadStorageProvider` inherits
-them from `FileSystemProvider` (`DownloadStorageProvider.java:60`), and `TestDocumentsProvider`
-in `DocumentsUI` uses a local helper instead (`TestDocumentsProvider.java:55`).
+`openImageThumbnail()` (`FileSystemProvider.java`). `DownloadStorageProvider` inherits
+them from `FileSystemProvider` (`DownloadStorageProvider.java`), and `TestDocumentsProvider`
+in `DocumentsUI` uses a local helper instead (`TestDocumentsProvider.java`).
 
 ### 34.27.2 DocumentsUI: Launcher3 Bridge, Peek, and Async Queries
 
@@ -4791,44 +4650,44 @@ While `RELEASE_FILES_MODULE` remains `false`, `DocumentsUI` gains desktop and qu
 enhancements in Android 17 QPR2:
 
 - **Launcher3 home-screen file operations**: `HomeScreenFileOperationProvider`
-    (`packages/apps/DocumentsUI/src/com/android/documentsui/provider/HomeScreenFileOperationProvider.kt:83-167`)
+    (`packages/apps/DocumentsUI/src/com/android/documentsui/provider/HomeScreenFileOperationProvider.kt`)
     exposes `ContentProvider.call()` methods (`moveToHomeScreen`, `copyToHomeScreen`, and
     `moveOrCopyToHomeScreen`). `Launcher3`'s `FileOperationServiceProxy`
-    (`packages/apps/Launcher3/src/com/android/launcher3/homescreenfiles/FileOperationServiceProxy.kt:58`)
+    (`packages/apps/Launcher3/src/com/android/launcher3/homescreenfiles/FileOperationServiceProxy.kt`)
     calls this authority to enqueue `FileOperationService` jobs against any `DocumentsProvider`.
     The provider is gated by `com.android.documentsui.flags.homescreen_file_operations_contentprovider`
     and guarded by the `com.android.documentsui.HOME_SCREEN_FILE_OPERATIONS` permission
-    (`signature|recents`, `packages/apps/DocumentsUI/AndroidManifest.xml:58-61, 293-299`).
+    (`signature|recents`, `packages/apps/DocumentsUI/AndroidManifest.xml`).
 
 - **Peek file preview handlers**: `FileTypeHandlerFactory`
-    (`packages/apps/DocumentsUI/src/com/android/documentsui/peek/FileTypeHandlerFactory.kt:27-68`)
+    (`packages/apps/DocumentsUI/src/com/android/documentsui/peek/FileTypeHandlerFactory.kt`)
     routes selected files behind `use_peek_preview_ro` (off by default in
-    `packages/apps/DocumentsUI/flags.aconfig:61-66`) and `use_material3`. It selects
+    `packages/apps/DocumentsUI/flags.aconfig`) and `use_material3`. It selects
     `WebViewTypeHandler`, `ImageTypeHandler`, `AudioAndVideoTypeHandler`, `PdfTypeHandler` (on
     SDK extension 13+ for Android S and later), or `UnsupportedFileTypeHandler`.
-    `PeekInputHandler` (`PeekInputHandler.kt:50-146`) intercepts `Space`, `Escape`, `Tab`, and
+    `PeekInputHandler` (`PeekInputHandler.kt`) intercepts `Space`, `Escape`, `Tab`, and
     D-pad arrow keys for keyboard preview navigation.
 
 - **Async sequence queries and columnar sorting**: Behind
-    `documentsprovider_async_sequence_number`, `BaseFileLoader` (`BaseFileLoader.kt:127-185`)
+    `documentsprovider_async_sequence_number`, `BaseFileLoader` (`BaseFileLoader.kt`)
     sends `QUERY_ARG_USE_ASYNC` to system providers and preserves `QUERY_ARG_REQUERY_SEQUENCE`
-    while `EXTRA_LOADING` is true. Behind `observe_uri` (`flags.aconfig:29-34`, enabled in
+    while `EXTRA_LOADING` is true. Behind `observe_uri` (`flags.aconfig`, enabled in
     `trunk_staging` but off by default in release builds), `ObserverRegistrationManager`
-    (`ObserverRegistrationManager.kt:36-95`) overlaps `inFlight` and `delivered` observers. It
+    (`ObserverRegistrationManager.kt`) overlaps `inFlight` and `delivered` observers. It
     registers on `ContentResolver` when `EXTRA_NOTIFICATION_URI` is present to avoid
     ContentService's 10-second background delay. `SingleProviderSearchLoader`
-    (`SingleProviderSearchLoader.kt:63-95`) re-queries synchronously on updates without tearing
-    down tasks. Behind `in_memory_sorting` (off by default in `flags.aconfig:237-242`),
-    `InMemorySortingCursorWrapper` (`InMemorySortingCursorWrapper.kt:48-340`) uses typed
-    `ColumnStorage` arrays (`ColumnStorage.kt:32-127`) to sort cursors in memory and prevent
+    (`SingleProviderSearchLoader.kt`) re-queries synchronously on updates without tearing
+    down tasks. Behind `in_memory_sorting` (off by default in `flags.aconfig`),
+    `InMemorySortingCursorWrapper` (`InMemorySortingCursorWrapper.kt`) uses typed
+    `ColumnStorage` arrays (`ColumnStorage.kt`) to sort cursors in memory and prevent
     `CursorWindow` thrashing.
 
-- **SDK 37 trash gate**: `DocumentsUI`'s `FlagUtils.isTrashFlowEnabled()` (`FlagUtils.kt:180-195`)
+- **SDK 37 trash gate**: `DocumentsUI`'s `FlagUtils.isTrashFlowEnabled()` (`FlagUtils.kt`)
     replaces its `enableDocumentsTrashApi` check with `SdkLevel.isAtLeastC()` while still gating
     on `use_material3` and `enable_trash_flow_ro`. The platform flag
     `android.provider.Flags.enableDocumentsTrashApi` remains in `frameworks/base`
-    (`frameworks/base/core/java/android/provider/flags.aconfig:74`,
-    `DocumentsProvider.java:1115, 1508`).
+    (`frameworks/base/core/java/android/provider/flags.aconfig`,
+    `DocumentsProvider.java`).
 
 ### 34.27.3 vold Enhancements: F2FS Aliasing, zram_wb, dm-verity Telemetry, and PCC Directories
 
@@ -4836,50 +4695,49 @@ enhancements in Android 17 QPR2:
 
 - **F2FS dynamic device aliasing**: `IVold` exposes `controlAliasingSpace(targetFilePath,
     allocate)` and `getAliasingState(targetFilePath)`
-    (`system/vold/binder/android/os/IVold.aidl:174-182`, `VoldNativeService.cpp:1015-1025`,
-    `vdc.cpp:226-234`). In `system/vold/fs/F2fs.cpp:205-284`, `ControlAliasingSpace()` uses
+    (`system/vold/binder/android/os/IVold.aidl`, `VoldNativeService.cpp`,
+    `vdc.cpp`). In `system/vold/fs/F2fs.cpp`, `ControlAliasingSpace()` uses
     `F2FS_IOC_RESERVE_DEV_ALIAS` to reserve space or `F2FS_IOC_RELEASE_DEV_ALIAS` to return
     space to the general `userdata` pool. On legacy kernels returning `ENOTTY` or `EOPNOTSUPP`,
     release falls back to `unlink()` on the alias file, and `GetAliasingState()` infers
     state from file existence. The `userdata_alias_remove` init service invokes `vdc volume
     controlAliasingSpace <target> false` to reclaim factory expansion partitions
-    (`system/fs/fs_mgr/userdata_alias_remove.cpp:31-50`).
+    (`system/fs/fs_mgr/userdata_alias_remove.cpp`).
 
 - **Pre-created encrypted `zram_wb` device**: `setup_zram_writeback_dm_device()`
-    (`system/vold/MetadataCrypt.cpp:340-384`), called from `fscrypt_init_user0()`
-    (`system/vold/FsCrypt.cpp:683`), reads `mmd.zram.writeback.partition_name` and creates
+    (`system/vold/MetadataCrypt.cpp`), called from `fscrypt_init_user0`
+    (`system/vold/FsCrypt.cpp`), reads `mmd.zram.writeback.partition_name` and creates
     `/dev/block/mapper/zram_wb` (`dm-default-key`) with an ephemeral key and `/data`'s
-    metadata encryption options. `system/memory/mmd/src/mmd_setup.rs:70, 197-220` attaches
+    metadata encryption options. `system/memory/mmd/src/mmd_setup.rs` attaches
     `/dev/block/mapper/zram_wb` when available and falls back to an `O_TMPFILE` loop device
     under `/data/per_boot/zram`. `mmd` also raises the daily writeback cap to 24 GiB
-    (`24 << 30`, `system/memory/mmd/src/zram/writeback.rs:182`).
+    (`24 << 30`, `system/memory/mmd/src/zram/writeback.rs`).
 
 - **Boot-time `dm-verity` FEC telemetry**: After coldboot, `vold` spawns
-    `ReportVerityFecStats()` on a detached thread (`system/vold/main.cpp:162`,
-    `VerityFecReporter.cpp:52-113`). It inspects `verity` device-mapper targets on `system`,
+    `ReportVerityFecStats()` on a detached thread (`system/vold/main.cpp`,
+    `VerityFecReporter.cpp`). It inspects `verity` device-mapper targets on `system`,
     `vendor`, `product`, `system_ext`, `system_dlkm`, and `vendor_dlkm`. For each target,
     it logs `DM_VERITY_FEC_REPORTED` atoms (verity status, `corrected_blocks`, and
-    `fec_enabled`) via `libstatslog_vold` (`StatsBootstrap`, `system/vold/Android.bp:299-308`).
+    `fec_enabled`) via `libstatslog_vold` (`StatsBootstrap`, `system/vold/Android.bp`).
 
 - **Per-user `vold_prepare_subdirs` additions**: `vold_prepare_subdirs` creates
     `misc_ce/<user>/auditlogs` for Private Compute Core audit mode, `system_ce/<user>/hid`, and
-    `misc_ce/<user>/profcollectd` (`system/vold/vold_prepare_subdirs.cpp:245, 276, 294`).
+    `misc_ce/<user>/profcollectd` (`system/vold/vold_prepare_subdirs.cpp`).
 
 ### 34.27.4 DataLeakPreventionService Content URI and Storage Checks
 
 `SystemServer` starts `DataLeakPreventionService` when
 `android.app.dataleakprevention.flags.Flags.enableDataLeakPrevention()` is enabled
-(`frameworks/base/services/java/com/android/server/SystemServer.java:1720-1724`). The flag
+(`frameworks/base/services/java/com/android/server/SystemServer.java`). The flag
 is declared off by default in
-`frameworks/base/core/java/android/app/dataleakprevention/flags.aconfig:5-10`.
+`frameworks/base/core/java/android/app/dataleakprevention/flags.aconfig`.
 
 The service publishes `@SystemApi` `DataLeakPreventionManager` under
-`Context.DATA_LEAK_PREVENTION_SERVICE` (`"data_leak_prevention"`, `Context.java:7445`). Clients
+`Context.DATA_LEAK_PREVENTION_SERVICE` (`"data_leak_prevention"`, `Context.java`). Clients
 holding `CHECK_DATA_LEAK_PREVENTION` call `checkContentUriAccess()` and
-`checkContentUriOperation()` (`DataLeakPreventionManager.java:155-187`).
+`checkContentUriOperation()` (`DataLeakPreventionManager.java`).
 
 #### Content URI and storage destination evaluation in DataLeakPreventionService
-
 ```mermaid
 flowchart LR
     UGMS["UriGrantsManagerService"] -->|"checkContentUriPermissionGrant / Check"| DLP["DataLeakPreventionService"]
@@ -4890,21 +4748,21 @@ flowchart LR
     RULE -->|"DataLeakPreventionVerdict"| VERDICT["Allow / Block"]
 ```
 
-`DataLeakPreventionService` (`DataLeakPreventionService.java:722-917`) and `ContentUriUtils`
-(`ContentUriUtils.java:88-201`) resolve URI owner packages across `MediaStore`,
+`DataLeakPreventionService` (`DataLeakPreventionService.java`) and `ContentUriUtils`
+(`ContentUriUtils.java`) resolve URI owner packages across `MediaStore`,
 `MediaDocumentsProvider`, `ExternalStorageProvider`, and `DownloadStorageProvider`. For copy
 and move operations, `ContentUriUtils.resolveDestinationType()` classifies destinations as app
 providers (`DESTINATION_APP`), primary emulated storage (`DESTINATION_SHARED_STORAGE`), or
 removable volumes (`DESTINATION_PORTABLE_STORAGE`). `StorageDestinationMatcher` rules then
 evaluate those destinations to block leaks to shared or external storage
-(`StorageDestinationMatcher.java:31`).
+(`StorageDestinationMatcher.java`).
 
 In the URI grant path, `UriGrantsManagerService` calls
 `DataLeakPreventionManagerInternal.checkContentUriPermissionGrant()` and
-`checkContentUriPermissionCheck()` (`UriGrantsManagerService.java:2036-2078`). Both hooks
+`checkContentUriPermissionCheck()` (`UriGrantsManagerService.java`). Both hooks
 fail open when `DataLeakPreventionService` or user DLP policy is inactive. Storage matchers
 for `checkContentUriAccessInternal()` and system-owned block UI scheduling remain marked `TODO`
-in r2 (`DataLeakPreventionService.java:785-787, 849-851, 903-905`).
+in r2 (`DataLeakPreventionService.java`).
 
 ### 34.27.5 MediaProvider, Photo Picker, and ExternalStorageProvider Updates
 
@@ -4915,102 +4773,102 @@ updates and a fast path in `ExternalStorageProvider`:
   `com.android.providers.media.flags.enable_picker_location_metadata_api` is
   `ENABLED` and `READ_ONLY` in `cp3a`. Calling apps pass
   `MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS`
-  (`packages/providers/MediaProvider/apex/framework/java/android/provider/MediaStore.java:1487-1488`)
+  (`packages/providers/MediaProvider/apex/framework/java/android/provider/MediaStore.java`)
   with `ACTION_PICK_IMAGES` (or `setRequestLocationMetadata()` on
   `EmbeddedPhotoPickerFeatureInfo.Builder`) to request unredacted location
-  metadata (`Intent.kt:291-316`, ignored for `ACTION_GET_CONTENT`).
+  metadata (`Intent.kt`, ignored for `ACTION_GET_CONTENT`).
   `LocationSharingManager`
-  (`packages/providers/MediaProvider/photopicker/src/com/android/photopicker/features/locationmetadata/LocationSharingManager.kt:27-49`)
-  and `LocationSharingManagerImpl` (`LocationSharingManagerImpl.kt:29-94`)
+  (`packages/providers/MediaProvider/photopicker/src/com/android/photopicker/features/locationmetadata/LocationSharingManager.kt`)
+  and `LocationSharingManagerImpl` (`LocationSharingManagerImpl.kt`)
   persist per-app `(uid, packageName)` user consent in Room via
   `LocationButtonDefaultStateDao`.
 - **Asynchronous thumbnail generation (`enable_async_thumbnails`)**: Enabled
   `READ_ONLY` in `cp3a`. On a thumbnail cache miss,
   `MediaProvider.Thumbnailer.ensureThumbnail()`
-  (`packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java:9854-9856`)
-  calls `executeAsyncThumbnail()` (`MediaProvider.java:9918-9936`). That method
+  (`packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java`)
+  calls `executeAsyncThumbnail()` (`MediaProvider.java`). That method
   returns a reliable pipe `ParcelFileDescriptor` immediately and runs
-  `backgroundThumbnailWorker()` (`MediaProvider.java:9941-9979`) on
+  `backgroundThumbnailWorker()` (`MediaProvider.java`) on
   `ThumbnailBackgroundThread.getExecutor()`. That bounded pool uses 4 core
   threads, up to 8 max threads, and a 5,000-task queue at
-  `THREAD_PRIORITY_FOREGROUND` (`ThumbnailBackgroundThread.java:37-50`).
+  `THREAD_PRIORITY_FOREGROUND` (`ThumbnailBackgroundThread.java`).
 - **Multi-box XMP redaction (`enable_multi_box_xmp_redaction`)**: Enabled
   `READ_ONLY` in `cp4a`. `XmpDataParser.getRedactionRanges(IsoInterface)`
-  (`packages/providers/MediaProvider/src/com/android/providers/media/util/XmpDataParser.java:175-188`)
+  (`packages/providers/MediaProvider/src/com/android/providers/media/util/XmpDataParser.java`)
   calls `XmpData.extractXmpDataList(isoInterface)` and collects redaction
   ranges across every XMP box in an ISO container rather than only the first
   box.
 - **Removed-user xattr cleanup (`enable_xattr_removal_for_removed_users`)**:
   Enabled `READ_ONLY` in `cp3a`. `MediaProvider`
-  (`MediaProvider.java:1028-1032, 2147-2154`) lets user 0 invoke
+  (`MediaProvider.java`) lets user 0 invoke
   `mDatabaseBackupAndRecovery.removeRecoveryDataForUserId()` and
   `removeRecoveryDataExceptValidUsers()` on regular devices, not only retail
   demo devices.
 - **`ExternalStorageProvider` path-restriction fast path (`esp_performance_optimizations`)**:
   `com.android.internal.content.storage.flags.esp_performance_optimizations`
-  (`frameworks/base/core/java/com/android/internal/content/storage/flags.aconfig:19-23`)
+  (`frameworks/base/core/java/com/android/internal/content/storage/flags.aconfig`)
   is `ENABLED` and `READ_ONLY` in `cp3a`. In
   `ExternalStorageProvider.isRestrictedPath()`
-  (`frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java:459-463`),
+  (`frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java`),
   `ExternalStorageProvider` replaces per-parent `Files.isSameFile()` disk
   checks with `normalizeAndFilterDefaultIgnorableCodepoints()` and
   case-insensitive prefix matching in `isRestrictedPathFast()`
-  (`ExternalStorageProvider.java:516-539`) for `Android/data`, `Android/obb`,
+  (`ExternalStorageProvider.java`) for `Android/data`, `Android/obb`,
   `Android/sandbox`, and `.trash-storage`.
 
 ### 34.27.6 FileService and Privileged App-Data Migration (frameworks/base/services/files)
 
 `SystemServer` unconditionally starts `FileService` during `startOtherServices()` right after
 `StorageManagerService` and `StorageStatsService`
-(`frameworks/base/services/java/com/android/server/SystemServer.java:1992-1998`). `FileService`
-(`frameworks/base/services/files/java/com/android/server/files/FileService.java:54-333`) publishes
-`Context.FILE_SERVICE` (`"file"`, `frameworks/base/core/java/android/content/Context.java:5090`) in
-`onStart()` (`FileService.java:116-119`). `SystemServiceRegistry` wraps the `IFileService` binder
-(`frameworks/base/core/java/android/os/storage/IFileService.aidl:8-13`) in `FileManager`
-(`frameworks/base/core/java/android/app/SystemServiceRegistry.java:892-899`). `FileManager`
-(`frameworks/base/core/java/android/os/storage/FileManager.java:72-224`) lets apps submit
+(`frameworks/base/services/java/com/android/server/SystemServer.java`). `FileService`
+(`frameworks/base/services/files/java/com/android/server/files/FileService.java`) publishes
+`Context.FILE_SERVICE` (`"file"`, `frameworks/base/core/java/android/content/Context.java`) in
+`onStart()` (`FileService.java`). `SystemServiceRegistry` wraps the `IFileService` binder
+(`frameworks/base/core/java/android/os/storage/IFileService.aidl`) in `FileManager`
+(`frameworks/base/core/java/android/app/SystemServiceRegistry.java`). `FileManager`
+(`frameworks/base/core/java/android/os/storage/FileManager.java`) lets apps submit
 asynchronous file requests without holding broad storage permissions.
 
 `FileService` bounds queue depth with `MAX_PENDING_REQUESTS = 50` in `mPendingRequests`
-(`FileService.java:56, 62-64`). When `mPendingRequests` reaches that cap, `enqueueOperation()`
-rejects new work with `FileOperationResult.ERROR_BUSY` (`FileService.java:190-194`). A synchronized
+(`FileService.java`). When `mPendingRequests` reaches that cap, `enqueueOperation`
+rejects new work with `FileOperationResult.ERROR_BUSY` (`FileService.java`). A synchronized
 access-ordered `LinkedHashMap` (`mResults`) retains at most `MAX_HISTORY_SIZE` (`60`) entries
-(`FileService.java:57, 70-83`).
+(`FileService.java`).
 
 Its `removeEldestEntry()` guard evicts only `STATUS_FINISHED` or `STATUS_FAILED` records, protecting
 active requests from premature eviction. Clients poll status through `FileManager.fetchResult()`, or
-subscribe via `registerCompletionListener()` (`FileManager.java:181-209`). `FileService` validates
+subscribe via `registerCompletionListener()` (`FileManager.java`). `FileService` validates
 package ownership through `PackageManagerInternal.isSameApp()` and sends an explicit
-`FileManager.ACTION_FILE_OPERATION_COMPLETED` broadcast (`FileService.java:256-285, 324-332`).
+`FileManager.ACTION_FILE_OPERATION_COMPLETED` broadcast (`FileService.java`).
 
 `FileOperationDispatcher`
-(`frameworks/base/services/files/java/com/android/server/files/FileOperationDispatcher.java:32-99`)
+(`frameworks/base/services/files/java/com/android/server/files/FileOperationDispatcher.java`)
 routes each `FileOperationRequest` to a matching `FileOperationProcessor`
-(`FileOperationProcessor.java:25-55`). A single-threaded `ExecutorService` (`mQueueExecutor`,
-`FileOperationDispatcher.java:39`) runs queued operations sequentially off the `system_server` main
+(`FileOperationProcessor.java`). A single-threaded `ExecutorService` (`mQueueExecutor`,
+`FileOperationDispatcher.java`) runs queued operations sequentially off the `system_server` main
 thread. To respect Binder limits, `FileOperationResult.Builder.setFailedPaths()` caps reported
 failure paths at `200` (`FileManager.getMaxReportedFailures()`,
-`FileOperationResult.java:314-320`).
+`FileOperationResult.java`).
 
-`FileService` registers `InstalldProcessor` at construction time (`FileService.java:112`,
-`InstalldProcessor.java:53-239`). `InstalldProcessor` handles `(AppDataFileSource, PccTarget)` pairs
-for `OPERATION_MOVE` and `OPERATION_COPY` (`InstalldProcessor.java:62, 208-224`).
+`FileService` registers `InstalldProcessor` at construction time (`FileService.java`,
+`InstalldProcessor.java`). `InstalldProcessor` handles `(AppDataFileSource, PccTarget)` pairs
+for `OPERATION_MOVE` and `OPERATION_COPY` (`InstalldProcessor.java`).
 `AppDataFileSource`
-(`frameworks/base/core/java/android/os/storage/operations/sources/AppDataFileSource.java:101-186`)
+(`frameworks/base/core/java/android/os/storage/operations/sources/AppDataFileSource.java`)
 restricts sources to `/data/user/<id>/<pkg>/...` or `/data/user_de/<id>/<pkg>/...` without path
 traversal. `PccTarget`
-(`frameworks/base/core/java/android/os/storage/operations/targets/PccTarget.java:123-186`) resolves a
+(`frameworks/base/core/java/android/os/storage/operations/targets/PccTarget.java`) resolves a
 relative prefix inside the package's Private Compute Core (PCC) directory.
 `InstalldProcessor.process()` verifies `Process.isPrivateComputeCoreUid(aInfo.pccUid)` and invokes
-`Installer.moveAppDataPath()` or `Installer.copyAppDataPath()` (`InstalldProcessor.java:160-224`).
+`Installer.moveAppDataPath()` or `Installer.copyAppDataPath()` (`InstalldProcessor.java`).
 
 On the native side, `InstalldNativeService` executes `copy_app_data()` and `move_app_data()`
 asynchronously on detached threads
-(`frameworks/native/cmds/installd/binder/android/os/IInstalld.aidl:137-156`,
-`InstalldNativeService.cpp:4705-4862`). Both paths pin directory file descriptors to block symlink
+(`frameworks/native/cmds/installd/binder/android/os/IInstalld.aidl`,
+`InstalldNativeService.cpp`). Both paths pin directory file descriptors to block symlink
 TOCTOU attacks, recursively fix ownership, and run `selinux_android_restorecon_pkgdir()`.
 `InstalldNativeService` reports progress and failures through
-`IInstalld.IAppDataOperationCallback` (`InstalldProcessor.java:76-115`). `InstalldProcessor` logs
+`IInstalld.IAppDataOperationCallback` (`InstalldProcessor.java`). `InstalldProcessor` logs
 `PrivateComputeStatsLogUtil.logPccDataMigrationStateChanged()` telemetry alongside the PCC Framework
 v2 migration flow in Chapter 51 (Section 51.16).
 
@@ -5020,116 +4878,113 @@ v2 migration flow in Chapter 51 (Section 51.16).
 
 ### 34.28.1 AppFuse Native Bridge (system/core/libappfuse)
 
-`system/core/libappfuse` (`Android.bp:17-27`) provides the native FUSE bridge behind
+`system/core/libappfuse` (`Android.bp`) provides the native FUSE bridge behind
 `StorageManager.openProxyFileDescriptor()`
-(`frameworks/base/core/java/android/os/storage/StorageManager.java:1926-2012`). Apps use this API to
+(`frameworks/base/core/java/android/os/storage/StorageManager.java`). Apps use this API to
 expose seekable virtual files backed by a `ProxyFileDescriptorCallback` instead of disk storage.
-Two JNI libraries link `libappfuse`: `frameworks/base/services/core/jni/Android.bp:124` for
-`system_server` and `frameworks/base/core/jni/Android.bp:358` for app processes.
+Two JNI libraries link `libappfuse`: `frameworks/base/services/core/jni/Android.bp` for
+`system_server` and `frameworks/base/core/jni/Android.bp` for app processes.
 
 When an app calls `openProxyFileDescriptor()`, `StorageManager` requests a bridge via
-`IStorageManager.mountProxyFileDescriptorBridge()` (`StorageManager.java:1939`).
+`IStorageManager.mountProxyFileDescriptorBridge()` (`StorageManager.java`).
 `StorageManagerService` creates an `AppFuseBridge` and `AppFuseMountScope`
-(`frameworks/base/services/core/java/com/android/server/StorageManagerService.java:3722-3812`,
-`AppFuseBridge.java:36-88`). It asks `vold` via `mVold.mountAppFuse()` to mount
+(`frameworks/base/services/core/java/com/android/server/StorageManagerService.java`,
+`AppFuseBridge.java`). It asks `vold` via `mVold.mountAppFuse()` to mount
 `/mnt/appfuse/<uid>_<mountId>` and return a `/dev/fuse` descriptor.
-`com_android_server_storage_AppFuseBridge.cpp:108-124` creates a `socketpair` and registers both
+`com_android_server_storage_AppFuseBridge.cpp` creates a `socketpair` and registers both
 descriptors with `FuseBridgeLoop::AddBridge()`
-(`system/core/libappfuse/FuseBridgeLoop.cc:328-348`). `FuseBridgeLoop`
-(`FuseBridgeLoop.cc:350-388`) uses `BridgeEpollController` (a subclass of `EpollController`,
-`EpollController.cc:24-65`) to shuttle FUSE frames to the app socket.
+(`system/core/libappfuse/FuseBridgeLoop.cc`). `FuseBridgeLoop`
+(`FuseBridgeLoop.cc`) uses `BridgeEpollController` (a subclass of `EpollController`,
+`EpollController.cc`) to shuttle FUSE frames to the app socket.
 
 In the app process, `com.android.internal.os.FuseAppLoop`
-(`frameworks/base/core/java/com/android/internal/os/FuseAppLoop.java:41-94`) wraps native
-`fuse::FuseAppLoop` via `com_android_internal_os_FuseAppLoop.cpp:30-228`. `FuseAppLoop::Start()`
-(`system/core/libappfuse/FuseAppLoop.cc:199-245`) uses `EpollController` on the proxy socket and an
+(`frameworks/base/core/java/com/android/internal/os/FuseAppLoop.java`) wraps native
+`fuse::FuseAppLoop` via `com_android_internal_os_FuseAppLoop.cpp`. `FuseAppLoop::Start()`
+(`system/core/libappfuse/FuseAppLoop.cc`) uses `EpollController` on the proxy socket and an
 `eventfd` break descriptor. It dispatches `FUSE_LOOKUP`, `FUSE_GETATTR`, `FUSE_OPEN`, `FUSE_READ`,
 `FUSE_WRITE`, `FUSE_RELEASE`, and `FUSE_FSYNC` to `ProxyFileDescriptorCallback`
-(`FuseAppLoop.cc:88-141`). `StorageManagerService.openProxyFileDescriptor()` then calls
-`mVold.openAppFuseFile()` (`StorageManagerService.java:3831`) and returns a seekable
+(`FuseAppLoop.cc`). `StorageManagerService.openProxyFileDescriptor` then calls
+`mVold.openAppFuseFile()` (`StorageManagerService.java`) and returns a seekable
 `ParcelFileDescriptor` to the caller.
 
 ### 34.28.2 App Size and Quota Accounting (StorageStatsService)
 
 `SystemServer` starts `StorageStatsService.Lifecycle` right after `StorageManagerService`
-(`SystemServer.java:1984-1990`) to publish `Context.STORAGE_STATS_SERVICE` (`StorageStatsManager`).
+(`SystemServer.java`) to publish `Context.STORAGE_STATS_SERVICE` (`StorageStatsManager`).
 `StorageStatsService`
-(`frameworks/base/services/usage/java/com/android/server/usage/StorageStatsService.java:100-1116`)
+(`frameworks/base/services/usage/java/com/android/server/usage/StorageStatsService.java`)
 implements `IStorageStatsManager.Stub` and delegates disk measurement to `installd` via `Installer`.
 `queryStatsForPackage()`, `queryStatsForUid()`, `queryStatsForUser()`, and
 `queryExternalStatsForUser()` invoke `mInstaller.getAppSize()`, `getUserSize()`, and
-`getExternalSize()` (`StorageStatsService.java:468, 546, 590, 623`).
+`getExternalSize()` (`StorageStatsService.java`).
 
 `StorageStatsService` passes `Installer.FLAG_USE_QUOTA` by default unless `fw.disable_quota` disables
-quotas (`StorageStatsService.java:669-675`), letting `installd` use filesystem project quotas. Both
+quotas (`StorageStatsService.java`), letting `installd` use filesystem project quotas. Both
 `getAppSize()` and `getUserSize()` accept separate `appId` and `pccId`
-(`UserHandle.getAppId(app.pccUid)`) arguments (`StorageStatsService.java:460-469, 542-547,
-580-590`). For `UUID_PRIVATE_INTERNAL`, `StorageStatsService` invokes registered
-`StorageStatsManagerLocal.StorageStatsAugmenter` hooks (`StorageStatsService.java:473-479,
-1009-1016`) and crate queries (`queryCratesFor*()`, lines 890-991). Background handler `H` polls
+(`UserHandle.getAppId(app.pccUid)`) arguments (`StorageStatsService.java`). For `UUID_PRIVATE_INTERNAL`, `StorageStatsService` invokes registered
+`StorageStatsManagerLocal.StorageStatsAugmenter` hooks (`StorageStatsService.java`) and crate queries (`queryCratesFor*()`). Background handler `H` polls
 `StatFs` every 30 seconds (`DELAY_CHECK_STORAGE_DELTA`) and runs `CacheQuotaStrategy`
-(`frameworks/base/services/core/java/com/android/server/storage/CacheQuotaStrategy.java:74-119`).
+(`frameworks/base/services/core/java/com/android/server/storage/CacheQuotaStrategy.java`).
 `CacheQuotaStrategy` updates `/data/system/cachequota.xml` and pushes per-UID cache quotas to
-`installd` every 10 hours or after significant space deltas (`StorageStatsService.java:753-805`).
+`installd` every 10 hours or after significant space deltas (`StorageStatsService.java`).
 
 ### 34.28.3 Smart Storage Management (packages/apps/StorageManager)
 
 `packages/apps/StorageManager` builds the privileged `system_ext` `StorageManager` app
-(`packages/apps/StorageManager/Android.bp:19-41`, `AndroidManifest.xml:18-90`). On
+(`packages/apps/StorageManager/Android.bp`, `AndroidManifest.xml`). On
 `ACTION_BOOT_COMPLETED`, `AutomaticStorageBroadcastReceiver` schedules a daily idle-and-charging job
-for `AutomaticStorageManagementJobService` (`AutomaticStorageBroadcastReceiver.java:32-51`).
+for `AutomaticStorageManagementJobService` (`AutomaticStorageBroadcastReceiver.java`).
 `debug.asm.period` can override the 24-hour `DateUtils.DAY_IN_MILLIS` interval for testing
-(`AutomaticStorageBroadcastReceiver.java:34-35, 44`).
+(`AutomaticStorageBroadcastReceiver.java`).
 
 `AutomaticStorageManagementJobService`
-(`packages/apps/StorageManager/src/com/android/storagemanager/automatic/AutomaticStorageManagementJobService.java:40-184`)
+(`packages/apps/StorageManager/src/com/android/storagemanager/automatic/AutomaticStorageManagementJobService.java`)
 checks `JobPreconditions.isCharging()`, policy disable timestamps, and free internal storage
-(`volumeNeedsManagement()`, lines 113-123). When free space drops below `DEFAULT_LOW_FREE_PERCENT`
+(`volumeNeedsManagement`). When free space drops below `DEFAULT_LOW_FREE_PERCENT`
 (`15%`), it either delegates cleanup to `StorageManagementJobProvider` or broadcasts to
-`NotificationController` (`AutomaticStorageManagementJobService.java:66-88`). For interactive cleanup,
+`NotificationController` (`AutomaticStorageManagementJobService.java`). For interactive cleanup,
 `DeletionHelperActivity`
-(`packages/apps/StorageManager/src/com/android/storagemanager/deletionhelper/DeletionHelperActivity.java:44-209`)
-handles `android.os.storage.action.MANAGE_STORAGE` (`AndroidManifest.xml:48-51`). It hosts
-`DeletionHelperSettings` (`DeletionHelperSettings.java:53-120`) so users can manually clear stale
+(`packages/apps/StorageManager/src/com/android/storagemanager/deletionhelper/DeletionHelperActivity.java`)
+handles `android.os.storage.action.MANAGE_STORAGE` (`AndroidManifest.xml`). It hosts
+`DeletionHelperSettings` (`DeletionHelperSettings.java`) so users can manually clear stale
 apps, downloads, and backed-up photos.
 
 ### 34.28.4 Vendor-Facing Checkpoint HAL (system/hardware/interfaces/vold)
 
-`system/hardware/interfaces/vold/Android.bp:5-37` defines the frozen V1 `@VintfStability` AIDL
+`system/hardware/interfaces/vold/Android.bp` defines the frozen V1 `@VintfStability` AIDL
 interface `android.system.vold` (`vendor_available: true`) with C++, NDK, and Rust backends.
-`android.system.vold.IVold` (`IVold.aidl:25-42`) exposes
+`android.system.vold.IVold` (`IVold.aidl`) exposes
 `registerCheckpointListener(IVoldCheckpointListener)` to vendor services across the Treble boundary,
 returning `CheckpointingState` (`POSSIBLE_CHECKPOINTING` or `CHECKPOINTING_COMPLETE`,
-`CheckpointingState.aidl:22-34`). `IVoldCheckpointListener` (`IVoldCheckpointListener.aidl:22-29`)
+`CheckpointingState.aidl`). `IVoldCheckpointListener` (`IVoldCheckpointListener.aidl`)
 provides a `oneway void onCheckpointingComplete()` callback when checkpointing finishes or is
 unnecessary.
 
-Inside `system/vold`, `VendorVoldNativeService` (`system/vold/VendorVoldNativeService.h:26-34`,
-`VendorVoldNativeService.cpp:36-56`) implements `android.system.vold.BnVold`, separate from
+Inside `system/vold`, `VendorVoldNativeService` (`system/vold/VendorVoldNativeService.h`,
+`VendorVoldNativeService.cpp`) implements `android.system.vold.BnVold`, separate from
 framework-only `VoldNativeService` (`android.os.IVold`). `main()` calls
-`VendorVoldNativeService::try_start()` (`system/vold/main.cpp:133-139`), which registers
+`VendorVoldNativeService::try_start()` (`system/vold/main.cpp`), which registers
 `android.system.vold.IVold/default` only when the VINTF manifest declares it
-(`system/vold/android.system.vold-service.xml:1-10`).
+(`system/vold/android.system.vold-service.xml`).
 `VendorVoldNativeService::registerCheckpointListener()` enforces `AID_SYSTEM` or `AID_ROOT`
 (`ENFORCE_SYSTEM_OR_ROOT`) and delegates to `cp_registerCheckpointListener()`
-(`system/vold/Checkpoint.cpp:946-958`). Chapter 10 (Section 10.4.13) explains how reverse-direction
+(`system/vold/Checkpoint.cpp`). Chapter 10 (Section 10.4.13) explains how reverse-direction
 `@VintfStability` system HALs expose system daemons to vendor processes.
 
 ### 34.28.5 Package List Parsing (system/core/libpackagelistparser)
 
 `PackageManagerService`'s `Settings` class writes `/data/system/packages.list` whenever package
-state changes (`frameworks/base/services/core/java/com/android/server/pm/Settings.java:791,
-3205-3525`). Each line records a package's name, UID, debuggable flag, data directory, SELinux
+state changes (`frameworks/base/services/core/java/com/android/server/pm/Settings.java`). Each line records a package's name, UID, debuggable flag, data directory, SELinux
 `seinfo`, supplementary GIDs, profileable status, and version code. `system/core/libpackagelistparser`
-(`Android.bp:5-18`, available to ramdisk, vendor-ramdisk, and recovery images) parses that file for
+(`Android.bp`, available to ramdisk, vendor-ramdisk, and recovery images) parses that file for
 native callers outside `system_server`.
 
 `packagelist_parse()` and `packagelist_parse_file()`
-(`system/core/libpackagelistparser/packagelistparser.cpp:101-130`) invoke a caller callback with
-`pkg_info` structs (`include/packagelistparser/packagelistparser.h:38-92`) freed via
+(`system/core/libpackagelistparser/packagelistparser.cpp`) invoke a caller callback with
+`pkg_info` structs (`include/packagelistparser/packagelistparser.h`) freed via
 `packagelist_free()`. Native tools without Java `PackageManager` access—such as `run-as`
-(`system/core/run-as/run-as.cpp:35`), `logd` (`system/logging/logd/PkgIds.cpp:33`), and `simpleperf`
-(`system/extras/simpleperf/profcollect.cpp:38`)—link `libpackagelistparser`. By contrast, `installd`
+(`system/core/run-as/run-as.cpp`), `logd` (`system/logging/logd/PkgIds.cpp`), and `simpleperf`
+(`system/extras/simpleperf/profcollect.cpp`)—link `libpackagelistparser`. By contrast, `installd`
 and `vold` do not link `libpackagelistparser`; `system_server` passes package UIDs, app IDs, and
 paths over `IInstalld` and `IVold`.
 
@@ -5143,7 +4998,6 @@ subsystem hands-on.
 ### Exercise 34.1: Examining Partition Layout
 
 Connect a device via ADB and examine its partition structure:
-
 ```bash
 # List all block devices
 adb shell ls -la /dev/block/by-name/
@@ -5164,7 +5018,6 @@ adb shell getprop ro.boot.dynamic_partitions
 ### Exercise 34.2: Exploring vold State
 
 Examine the running vold daemon and its state:
-
 ```bash
 # Check vold properties
 adb shell getprop | grep vold
@@ -5189,7 +5042,6 @@ adb shell getprop ro.crypto.metadata.enabled
 ### Exercise 34.3: Storage Permissions Under Scoped Storage
 
 Create a test to observe scoped storage behavior:
-
 ```bash
 # Check what an app sees in /storage/emulated/0/
 adb shell run-as com.example.app ls /storage/emulated/0/
@@ -5209,7 +5061,6 @@ adb shell content query --uri content://media/external/images/media/ \
 ### Exercise 34.4: Observing FUSE in Action
 
 Monitor FUSE operations:
-
 ```bash
 # Check FUSE mounts
 adb shell mount | grep fuse
@@ -5230,7 +5081,6 @@ adb shell getprop ro.fuse.bpf.enabled
 ### Exercise 34.5: Understanding FBE Key Lifecycle
 
 Observe the FBE key management process:
-
 ```bash
 # Check CE/DE directory structure
 adb shell ls -la /data/misc/vold/user_keys/
@@ -5249,7 +5099,6 @@ adb shell dumpsys mount | grep -A5 "CE unlocked"
 ### Exercise 34.6: Simulating Adoptable Storage
 
 Use the virtual disk feature in the emulator:
-
 ```bash
 # Enable virtual disk (emulator only)
 adb shell setprop persist.sys.virtual_disk true
@@ -5276,7 +5125,6 @@ adb shell sm forget <volume_uuid>
 ### Exercise 34.7: Examining MediaProvider Database
 
 Explore the MediaStore database:
-
 ```bash
 # Connect to the external database
 adb shell sqlite3 /data/data/com.android.providers.media.module/databases/external.db
@@ -5293,7 +5141,6 @@ SELECT volume_name, COUNT(*) FROM files GROUP BY volume_name;
 ### Exercise 34.8: Working with the Storage Access Framework
 
 Test SAF from the command line:
-
 ```bash
 # List document roots
 adb shell content query --uri content://com.android.externalstorage.documents/root/
@@ -5311,7 +5158,6 @@ adb shell am start -a android.intent.action.OPEN_DOCUMENT \
 ### Exercise 34.9: Monitoring Storage Health
 
 Check storage health metrics:
-
 ```bash
 # Storage lifetime estimates are not exposed as an `sm` subcommand; the
 # value is surfaced to StorageManagerService via the IVold.getStorageLifeTime()
@@ -5334,7 +5180,6 @@ adb shell cat /sys/fs/f2fs/*/segment_info
 ### Exercise 34.10: Building and Modifying vold
 
 Build vold from source and examine the build configuration:
-
 ```bash
 # Navigate to the vold source
 cd $AOSP_ROOT/system/vold

@@ -19,7 +19,6 @@ backs `Settings.System`, `Settings.Secure`, and `Settings.Global`.
 
 The Settings app source tree lives under `packages/apps/Settings/`.  Its top
 level contains the usual Android project files:
-
 ```
 packages/apps/Settings/
   Android.bp              # Soong build definition
@@ -82,7 +81,6 @@ The following diagram shows the inheritance chain from the Android framework's
 `FragmentActivity` down to a concrete settings page.  Two examples are
 `TopLevelSettings` (the homepage) and `DevelopmentSettingsDashboardFragment`
 (Developer Options):
-
 ```mermaid
 classDiagram
     class FragmentActivity {
@@ -154,7 +152,6 @@ performs several critical setup tasks during `onCreate()`:
 
 2. **Toolbar inflation**: Selects either the expressive Material 3 collapsing
    toolbar or the traditional collapsing toolbar based on the current theme:
-
     ```java
     // SettingsBaseActivity.java
     int resId = SettingsThemeHelper.isExpressiveTheme(getApplicationContext())
@@ -177,7 +174,6 @@ performs several critical setup tasks during `onCreate()`:
 activity for all settings fragments.  Its key responsibilities include:
 
 **Fragment routing via Intent extras**:
-
 ```java
 // SettingsActivity.java, lines 108-121
 public static final String EXTRA_SHOW_FRAGMENT = ":settings:show_fragment";
@@ -189,7 +185,6 @@ When another app (or Settings itself) launches a specific settings page, it
 puts the fully-qualified fragment class name in `EXTRA_SHOW_FRAGMENT`.
 `SettingsActivity` then validates this fragment against the allowlist in
 `SettingsGateway.ENTRY_FRAGMENTS` and instantiates it:
-
 ```java
 // SettingsActivity.java
 void launchSettingFragment(String initialFragmentName, Intent intent) {
@@ -206,7 +201,6 @@ void launchSettingFragment(String initialFragmentName, Intent intent) {
 
 **Security validation** -- The `isValidFragment()` method checks the fragment
 name against the `SettingsGateway.ENTRY_FRAGMENTS` array:
-
 ```java
 // SettingsActivity.java
 protected boolean isValidFragment(String fragmentName) {
@@ -233,8 +227,7 @@ Most are empty stubs extending `SettingsActivity` (220 classes), while 22 extend
 `SettingsActivity` subclasses (`CatalystSettingsActivity`, `BluetoothActivity`,
 `DndBaseSettingsActivity`, and `NightDisplaySettingsActivity`). Some classes
 also override hooks such as `getInitialFragmentName()` in
-`Settings.BluetoothDashboardActivity` (`Settings.java:107-116`):
-
+`Settings.BluetoothDashboardActivity` (`Settings.java`):
 ```java
 // Settings.java
 public static class BluetoothSettingsActivity extends SettingsActivity { /* empty */ }
@@ -250,7 +243,6 @@ This pattern allows each settings page to have its own `Intent` action and
 `ComponentName` while sharing a single activity implementation.  The
 `getStartingFragmentClass()` method in `SettingsActivity` resolves the fragment
 class from the metadata:
-
 ```java
 // SettingsActivity.java
 private void getMetaData() {
@@ -285,7 +277,6 @@ individual setting items.  Each controller:
 2. Declares an **availability status** via `getAvailabilityStatus()`
 3. Manages state updates via `updateState(Preference)`
 4. Handles click events via `handlePreferenceTreeClick(Preference)`
-
 ```java
 // BasePreferenceController.java -- availability constants
 public static final int AVAILABLE = 0;
@@ -297,7 +288,6 @@ public static final int DISABLED_DEPENDENT_SETTING = 5;
 ```
 
 Controllers can be declared in XML with the `settings:controller` attribute:
-
 ```xml
 <SwitchPreferenceCompat
     android:key="wifi_calling"
@@ -313,7 +303,6 @@ parses the XML and instantiates each controller via reflection.
 Rather than creating raw intents, Settings pages use `SubSettingLauncher` to
 navigate to sub-pages.  This builder class sets the fragment name, arguments,
 metrics category, title, and user handle before creating the intent:
-
 ```java
 new SubSettingLauncher(getContext())
     .setDestination(AdbWirelessDebuggingFragment.class.getName())
@@ -324,7 +313,6 @@ new SubSettingLauncher(getContext())
 ### 50.1.8 Lifecycle Flow
 
 The complete lifecycle of loading a settings page is:
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -374,7 +362,6 @@ two sources of preference items:
 
 The `DashboardFragment` class extends `SettingsPreferenceFragment` and
 implements several interfaces:
-
 ```java
 public abstract class DashboardFragment extends SettingsPreferenceFragment
         implements CategoryListener, Indexable,
@@ -394,7 +381,6 @@ Its core data structures are:
 The key lifecycle methods:
 
 **`onAttach(Context)`** -- Creates preference controllers from two sources:
-
 ```java
 // DashboardFragment.java
 @Override
@@ -422,7 +408,6 @@ public void onAttach(Context context) {
 
 **`onCreatePreferences()`** -- Inflates the XML preference screen and
 performs initial display:
-
 ```java
 @Override
 public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
@@ -439,7 +424,6 @@ them from the `PreferenceScreen`.
 
 Each dashboard fragment is associated with a **category key** via the
 `DashboardFragmentRegistry.PARENT_TO_CATEGORY_KEY_MAP`:
-
 ```java
 // DashboardFragmentRegistry.java
 static {
@@ -487,7 +471,6 @@ determine which fragment hosts a given category.
 Third-party apps and system components can inject tiles into any dashboard by
 declaring an `<activity>` with the appropriate `<intent-filter>` in their
 manifest:
-
 ```xml
 <activity android:name=".MySettingsActivity">
     <intent-filter>
@@ -507,7 +490,6 @@ manifest:
 ```
 
 #### Tile injection flow
-
 ```mermaid
 flowchart TD
     A[PackageManager scans intents] --> B[TileUtils.getCategories]
@@ -541,7 +523,6 @@ provides the concrete implementation for tile management.  Its key method is
 Dynamic content is fetched by registering `DynamicDataObserver` instances that
 watch content URIs.  When the backing data changes, the observer triggers a
 background fetch and posts the result to the main thread:
-
 ```java
 // DashboardFeatureProviderImpl.java
 private void refreshSummary(Uri uri, Preference preference, DynamicDataObserver observer) {
@@ -575,7 +556,6 @@ The homepage is organized into `PreferenceCategory` groups:
 
 Each tile is a `HomepagePreference` widget with a `settings:controller` and a
 `settings:highlightableMenuKey` for two-pane highlighting:
-
 ```xml
 <com.android.settings.widget.HomepagePreference
     android:fragment="com.android.settings.network.NetworkDashboardFragment"
@@ -591,7 +571,6 @@ Each tile is a `HomepagePreference` widget with a `settings:controller` and a
 
 `SettingsActivity.doUpdateTilesList()` dynamically enables or disables tiles
 based on hardware capabilities and user state:
-
 ```java
 // SettingsActivity.java
 private void doUpdateTilesList() {
@@ -632,7 +611,6 @@ Developer Options is hidden by default.  To reveal them, the user must tap the
 implemented in `BuildNumberPreferenceController`:
 
 **Source file**: `packages/apps/Settings/src/com/android/settings/deviceinfo/BuildNumberPreferenceController.java`
-
 ```java
 // BuildNumberPreferenceController.java
 static final int TAPS_TO_BE_A_DEVELOPER = 7;
@@ -671,7 +649,6 @@ public boolean handlePreferenceTreeClick(Preference preference) {
 ```
 
 #### Developer options unlock flow
-
 ```mermaid
 flowchart TD
     A[User taps Build Number] --> B{mDevHitCountdown > 0?}
@@ -698,14 +675,13 @@ flowchart TD
 
 Once enabled, the method writes to `Settings.Global.DEVELOPMENT_SETTINGS_ENABLED`.
 Before showing the lock-screen confirmation prompt, `handleCountdown()`
-(`packages/apps/Settings/src/com/android/settings/deviceinfo/BuildNumberPreferenceController.java:221-237`)
+(`packages/apps/Settings/src/com/android/settings/deviceinfo/BuildNumberPreferenceController.java`)
 checks `Flags.unknownCallDeveloperOptionsBlocking()`
-(`aconfig/settings_sensitive_actions_blocking.aconfig:5`, enabled in `cp4a`).
+(`aconfig/settings_sensitive_actions_blocking.aconfig`, enabled in `cp4a`).
 When active, it queries `EnhancedConfirmationManager.isRestricted(...)` for
 `Settings.Global.DEVELOPMENT_SETTINGS_ENABLED` (such as during an unknown call).
 If restricted, it opens `createRestrictedSettingDialogIntent(...)` and resets
 `mDevHitCountdown` to `TAPS_TO_BE_A_DEVELOPER`.
-
 ```java
 // BuildNumberPreferenceController.java
 private void enableDevelopmentSettings() {
@@ -725,7 +701,6 @@ The main developer options fragment lives at
 
 It extends `RestrictedDashboardFragment` (which adds admin-user gating) and
 implements a long list of dialog host interfaces:
-
 ```java
 @SearchIndexable(forTarget = SearchIndexable.ALL & ~SearchIndexable.ARC)
 public class DevelopmentSettingsDashboardFragment extends RestrictedDashboardFragment
@@ -822,7 +797,6 @@ These three settings write to `Settings.Global.WINDOW_ANIMATION_SCALE`,
 
 Developer options are globally gated by `Settings.Global.DEVELOPMENT_SETTINGS_ENABLED`.
 The fragment checks this at startup:
-
 ```java
 // DevelopmentSettingsDashboardFragment.java
 @Override
@@ -843,7 +817,6 @@ public void onCreate(Bundle icicle) {
 Additionally, the fragment registers a `ContentObserver` on the setting URI to
 detect external changes (such as `adb shell settings put global
 development_settings_enabled 0`) and auto-disables if needed:
-
 ```java
 // DevelopmentSettingsDashboardFragment.java
 private final ContentObserver mDeveloperSettingsObserver = new ContentObserver(...) {
@@ -867,7 +840,6 @@ private final ContentObserver mDeveloperSettingsObserver = new ContentObserver(.
 Many developer options write to both `Settings.Global` / `Settings.Secure` and
 to `SystemProperties`.  The fragment registers a system-property change
 callback:
-
 ```java
 SystemProperties.addChangeCallback(mSystemPropertiesChanged);
 ```
@@ -887,7 +859,6 @@ in their own subpackage,
 `packages/apps/Settings/src/com/android/settings/development/desktopexperience/`,
 and are registered alongside the other window-management controllers in
 `DevelopmentSettingsDashboardFragment.buildPreferenceControllers()`:
-
 ```java
 // DevelopmentSettingsDashboardFragment.java
 controllers.add(new FreeformWindowsPreferenceController(context, fragment));
@@ -953,7 +924,6 @@ There are also two additional internal namespaces:
 | `Config` | `DeviceConfig` flags (feature flags, server-pushed experiments) |
 
 The provider defines table constants for each:
-
 ```java
 // SettingsProvider.java
 public static final String TABLE_SYSTEM = "system";
@@ -967,7 +937,6 @@ public static final String TABLE_CONFIG = "config";
 
 Settings are **not** stored in SQLite despite the legacy table names.  Modern
 Android uses `SettingsState`, which stores each namespace as an XML file:
-
 ```
 /data/system/users/<userId>/settings_system.xml
 /data/system/users/<userId>/settings_secure.xml
@@ -975,7 +944,6 @@ Android uses `SettingsState`, which stores each namespace as an XML file:
 ```
 
 Each setting is a key-value pair, stored as:
-
 ```xml
 <setting id="42" name="screen_brightness" value="128"
     package="com.android.settings" defaultValue="128"
@@ -985,7 +953,6 @@ Each setting is a key-value pair, stored as:
 Settings are loaded synchronously on provider creation and persisted
 asynchronously on mutation.  Critical settings (such as `DEVICE_PROVISIONED`)
 are persisted synchronously:
-
 ```java
 // SettingsProvider.java
 private static final Set<String> CRITICAL_GLOBAL_SETTINGS = new ArraySet<>();
@@ -1004,7 +971,6 @@ static {
 While `SettingsProvider` implements the standard `ContentProvider` query/insert
 interface, the preferred access path is the `call()` method, which avoids
 cursor overhead.  The `call()` method dispatches on method strings:
-
 ```java
 // SettingsProvider.java
 @Override
@@ -1040,7 +1006,6 @@ public Bundle call(String method, String name, Bundle args) {
 
 Settings move between namespaces across Android versions.  The provider
 maintains static sets that track these migrations:
-
 ```java
 // SettingsProvider.java
 static final Set<String> sSecureMovedToGlobalSettings = new ArraySet<>();
@@ -1066,7 +1031,6 @@ When a client queries `Settings.System` for a key that has been moved to
 
 The `Settings` API provides a change-notification mechanism through
 `ContentObserver`.  Any component can register to watch a specific setting:
-
 ```java
 // Registering a content observer
 ContentResolver cr = context.getContentResolver();
@@ -1082,7 +1046,6 @@ cr.registerContentObserver(uri, false, new ContentObserver(handler) {
 ```
 
 The notification flow:
-
 ```mermaid
 sequenceDiagram
     participant App as Settings App
@@ -1104,7 +1067,6 @@ sequenceDiagram
 
 `Settings.System` values are validated using a framework of `Validator`
 classes to prevent apps from writing invalid data:
-
 ```java
 // SettingsProvider uses SystemSettingsValidators
 import android.provider.settings.validators.SystemSettingsValidators;
@@ -1124,7 +1086,6 @@ user 0.
 Starting with Android 14, settings also support per-virtual-device scoping.
 When a setting is queried from a virtual device context, the provider first
 checks for a device-specific override, falling back to the default device:
-
 ```java
 // SettingsProvider.java, call() method
 case Settings.CALL_METHOD_GET_SECURE -> {
@@ -1179,7 +1140,6 @@ system that can:
 
 Every fragment that participates in search is annotated with
 `@SearchIndexable`:
-
 ```java
 @SearchIndexable
 public class MyDeviceInfoFragment extends DashboardFragment { ... }
@@ -1202,7 +1162,6 @@ SEARCH_INDEX_DATA_PROVIDER` field.  This provider implements the
 The provider supplies three types of data:
 
 **XML resources** -- Preference screen XML files to parse:
-
 ```java
 @Override
 public List<SearchIndexableResource> getXmlResourcesToIndex(Context context, boolean enabled) {
@@ -1216,7 +1175,6 @@ public List<SearchIndexableResource> getXmlResourcesToIndex(Context context, boo
 ```
 
 **Raw data** -- Programmatically generated search entries:
-
 ```java
 @Override
 public List<SearchIndexableRaw> getRawDataToIndex(Context context, boolean enabled) {
@@ -1232,7 +1190,6 @@ public List<SearchIndexableRaw> getRawDataToIndex(Context context, boolean enabl
 ```
 
 **Non-indexable keys** -- Keys to exclude from search results:
-
 ```java
 @Override
 @CallSuper
@@ -1252,7 +1209,6 @@ The non-indexable key mechanism excludes preferences that are currently
 unavailable from search results. An example is a USB debugging option when
 developer mode is off.  This is driven by each controller's
 `getAvailabilityStatus()`:
-
 ```java
 // BasePreferenceController.java
 public void updateNonIndexableKeys(List<String> keys) {
@@ -1272,7 +1228,6 @@ Settings Intelligence app queries to build its search index.
 
 It implements the `SearchIndexablesContract` protocol, providing four types
 of data through cursor-based queries:
-
 ```mermaid
 flowchart LR
     SI[Settings Intelligence] -->|queryXmlResources| SSIP[SettingsSearchIndexablesProvider]
@@ -1291,7 +1246,6 @@ flowchart LR
 The provider also builds a **site map** -- parent-child relationships between
 fragments -- so that Settings Intelligence can show breadcrumb paths in
 search results:
-
 ```java
 // SettingsSearchIndexablesProvider.java
 @Override
@@ -1319,7 +1273,6 @@ public Cursor querySiteMapPairs() {
 Third-party tiles injected via the dashboard system are also searchable.  The
 `getInjectionIndexableRawData()` method iterates all categories and creates
 `SearchIndexableRaw` entries for each eligible tile:
-
 ```java
 // SettingsSearchIndexablesProvider.java
 List<SearchIndexableRaw> getInjectionIndexableRawData(Context context) {
@@ -1348,7 +1301,6 @@ are indexed through their own fragments) and respects the `isSearchable()` flag.
 Some search results need to be generated at query time rather than index time.
 The `queryDynamicRawData()` method calls each provider's
 `getDynamicRawDataToIndex()`:
-
 ```java
 // BaseSearchIndexProvider.java
 @Override
@@ -1390,7 +1342,6 @@ It provides:
 
 The search toolbar is initialized on the homepage and triggers a transition to
 the Settings Intelligence search activity:
-
 ```java
 // SearchFeatureProvider.java
 default void initSearchToolbar(@NonNull FragmentActivity activity, @Nullable View toolbar,
@@ -1405,7 +1356,6 @@ default void initSearchToolbar(@NonNull FragmentActivity activity, @Nullable Vie
 ```
 
 ### 50.5.8 End-to-End Search Flow
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -1454,7 +1404,6 @@ virtual table for full-text matching. The `site_map` table is FTS4 as well;
 `meta_index` (the index metadata row) and `saved_queries` are plain tables:
 
 **Source file**: `packages/apps/SettingsIntelligence/src/com/android/settings/intelligence/search/indexing/IndexDatabaseHelper.java`
-
 ```java
 // IndexDatabaseHelper.java
 private static final String DATABASE_NAME = "search_index.db";
@@ -1494,7 +1443,6 @@ empty search screen can show recent searches.
 homepage suggestion chips call into it:
 
 **Source file**: `packages/apps/SettingsIntelligence/src/com/android/settings/intelligence/suggestions/SuggestionService.java`
-
 ```java
 public class SuggestionService extends
         android.service.settings.suggestions.SuggestionService {
@@ -1540,7 +1488,6 @@ The Settings app has evolved through multiple design languages:
 - **Expressive Design** (Android 16+): New icon styles, enhanced typography
 
 The current theme is selected at runtime:
-
 ```java
 // SettingsBaseActivity.java
 if (isToolbarEnabled() && !isAnySetupWizard) {
@@ -1551,7 +1498,6 @@ if (isToolbarEnabled() && !isAnySetupWizard) {
 ```
 
 For sub-settings pages, the theme is applied based on context:
-
 ```java
 // SettingsActivity.java
 if (isSubSettings(intent) && !WizardManagerHelper.isAnySetupWizard(getIntent())) {
@@ -1583,7 +1529,6 @@ Both the homepage and sub-pages use a collapsing toolbar. The toolbar shows a la
 title when scrolled to the top. It collapses into the action bar on scroll.
 
 The toolbar implementation lives in `settingslib`:
-
 ```
 frameworks/base/packages/SettingsLib/CollapsingToolbarBaseActivity/
     src/com/android/settingslib/collapsingtoolbar/
@@ -1592,7 +1537,6 @@ frameworks/base/packages/SettingsLib/CollapsingToolbarBaseActivity/
 ```
 
 The `SettingsBaseActivity` initializes the toolbar delegate in `onCreate()`:
-
 ```java
 // SettingsBaseActivity.java
 mCollapsingToolbarLayout = findViewById(
@@ -1616,7 +1560,6 @@ The key classes for this are in `packages/apps/Settings/src/com/android/settings
 | `EmbeddedDeepLinkUtils.kt` | Handles deep links in two-pane mode |
 
 The `SettingsHomepageActivity` detects the two-pane state:
-
 ```java
 // SettingsHomepageActivity.java
 mIsEmbeddingActivityEnabled = ActivityEmbeddingUtils.isEmbeddingActivityEnabled(this);
@@ -1627,7 +1570,6 @@ in the right pane while keeping the homepage visible on the left.  The
 `TopLevelHighlightMixin` highlights the selected tile in the left pane.
 
 #### Two-pane Activity Embedding flow
-
 ```mermaid
 flowchart TD
     A[SettingsHomepageActivity.onCreate] --> B{Is Embedding Enabled?}
@@ -1649,7 +1591,6 @@ This makes sure both panes are visible.
 
 In the expressive theme, homepage icons use a color scheme system.  Each tile
 can declare an icon color scheme in its metadata:
-
 ```java
 // DashboardFeatureProviderImpl.java
 @VisibleForTesting
@@ -1674,7 +1615,6 @@ the background filled with the scheme's background color.
 
 When Settings is launched during the setup wizard, it applies special themes
 and transitions:
-
 ```java
 // SettingsBaseActivity.java
 final boolean isAnySetupWizard = WizardManagerHelper.isAnySetupWizard(getIntent());
@@ -1709,7 +1649,6 @@ behind the system bars.  The `Utils.setupEdgeToEdge()` call in
 
 On the homepage, preferences are rendered with rounded corners using
 `RoundCornerPreferenceAdapter`:
-
 ```java
 // TopLevelSettings.java
 @Override
@@ -1731,7 +1670,6 @@ The `CategoryManager` is a singleton that caches all dashboard tiles.  It is
 the authoritative source for tile data in the Settings app.
 
 **Source file**: `packages/apps/Settings/src/com/android/settings/dashboard/CategoryManager.java`
-
 ```java
 // CategoryManager.java
 public static CategoryManager get(Context context) {
@@ -1754,7 +1692,6 @@ Its core data structures:
 ### 50.7.2 Category Initialisation Flow
 
 Categories are lazily initialized on first access via `tryInitCategories()`:
-
 ```java
 // CategoryManager.java
 private synchronized void tryInitCategories(Context context, boolean forceClearCache) {
@@ -1785,7 +1722,6 @@ by their declared category.
 ### 50.7.3 Post-Processing Steps
 
 #### CategoryManager tile post-processing flow
-
 ```mermaid
 flowchart TD
     A[TileUtils.getCategories] --> B[Build mCategoryByKeyMap]
@@ -1821,7 +1757,6 @@ mapped to current keys using `CategoryKey.KEY_COMPAT_MAP`.
 
 The `CategoryMixin` (managed by `SettingsBaseActivity`) maintains a deny list
 of components that should be hidden:
-
 ```java
 // CategoryManager.java
 public synchronized void updateCategoryFromDenylist(Set<ComponentName> tileDenylist) {
@@ -1850,7 +1785,6 @@ are absent (e.g., no Wi-Fi chip, no battery).
 display a preference list.
 
 **Source file**: `packages/apps/Settings/src/com/android/settings/SettingsPreferenceFragment.java`
-
 ```java
 public abstract class SettingsPreferenceFragment extends InstrumentedPreferenceFragment
         implements DialogCreatable, HelpResourceProvider, Indexable {
@@ -1870,7 +1804,6 @@ When a deep link targets a specific preference (e.g., from search results),
 `HighlightablePreferenceGroupAdapter`:
 
 The target preference key is passed via `EXTRA_FRAGMENT_ARG_KEY`:
-
 ```java
 // SettingsActivity.java
 public static final String EXTRA_FRAGMENT_ARG_KEY = ":settings:fragment_args_key";
@@ -1894,7 +1827,6 @@ appearance of an empty screen followed by a sudden list.
 ### 50.8.5 RestrictedDashboardFragment
 
 `RestrictedDashboardFragment` adds enterprise restriction support:
-
 ```java
 // DevelopmentSettingsDashboardFragment.java
 public DevelopmentSettingsDashboardFragment() {
@@ -1917,7 +1849,7 @@ Here is a representative categorized sample of the controllers registered in
 the source. (A handful of niche entries, such as `HdcpCheckingPreferenceController`
 and several `DefaultLaunchPreferenceController` instances, are omitted.)
 
-**Source file**: `packages/apps/Settings/src/com/android/settings/development/DevelopmentSettingsDashboardFragment.java` (lines 508-625)
+**Source file**: `packages/apps/Settings/src/com/android/settings/development/DevelopmentSettingsDashboardFragment.java`
 
 #### Memory and Diagnostics
 - `MemoryUsagePreferenceController` -- Shows RAM usage
@@ -2080,7 +2012,6 @@ has its own `buildPreferenceControllers()` that registers the following:
 ### 50.9.2 Enable/Disable Callbacks
 
 When the master switch is toggled, every controller receives a callback:
-
 ```java
 // DevelopmentSettingsDashboardFragment.java
 private void enableDeveloperOptions() {
@@ -2151,7 +2082,6 @@ change detection.  The counters live in `GenerationRegistry`
 which the provider bumps via `incrementGeneration()` on each mutation.
 Clients can pass a generation number with their
 read request, and the provider returns whether the data has changed:
-
 ```java
 // In the call() method
 return packageValueForCallResult(SETTINGS_TYPE_GLOBAL, name, requestingUserId,
@@ -2228,7 +2158,6 @@ There is no reflection and no `config_featureFactory` resource. `FeatureFactory`
 is an abstract Kotlin class whose companion object holds the singleton and a
 `setFactory` setter; `SettingsApplication` installs the concrete factory in
 `attachBaseContext`:
-
 ```kotlin
 // overlay/FeatureFactory.kt
 abstract class FeatureFactory {
@@ -2249,7 +2178,6 @@ abstract class FeatureFactory {
     }
 }
 ```
-
 ```java
 // SettingsApplication.java
 @Override
@@ -2281,13 +2209,11 @@ Quick Settings).
 
 The `SettingsSliceProvider` (in `packages/apps/Settings/src/com/android/settings/slices/`)
 maps preference keys to Slice URIs:
-
 ```
 content://com.android.settings.slices/action/<preference_key>
 ```
 
 Each `BasePreferenceController` can declare its slice type:
-
 ```java
 // BasePreferenceController.java
 @Override
@@ -2325,7 +2251,6 @@ AOSP.  It declares:
 
 The app runs with `android.uid.system` shared UID, giving it system-level
 access:
-
 ```xml
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.android.settings"
@@ -2334,7 +2259,6 @@ access:
 ```
 
 It declares an extensive set of permissions including:
-
 ```xml
 <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
@@ -2351,7 +2275,6 @@ It declares an extensive set of permissions including:
 
 Each settings page activity is declared with metadata that maps it to a
 fragment and a highlight menu key:
-
 ```xml
 <activity
     android:name=".Settings$DevelopmentSettingsActivity"
@@ -2386,7 +2309,6 @@ injection -- they are declared statically in `res/xml/top_level_settings.xml`.
 The manifest-based tile mechanism is primarily how *other* apps inject entries.
 Settings does use it for one of its own screens. The backup settings
 activity marks itself as a dynamic tile with the `IA_SETTINGS` action:
-
 ```xml
 <activity android:name=".backup.UserBackupSettingsActivity"
     ...>
@@ -2457,7 +2379,6 @@ exist across the tree.  The model buys:
 
 The `CatalystSettingsActivity` is a Kotlin class that extends
 `SettingsActivity` with support for binding to a preference screen by key:
-
 ```kotlin
 // CatalystSettingsActivity.kt
 open class CatalystSettingsActivity
@@ -2481,7 +2402,6 @@ constructor(
 ```
 
 Several pages have already been migrated to Catalyst:
-
 ```java
 // Settings.java -- Catalyst activities
 public static class FirmwareVersionActivity extends CatalystSettingsActivity {
@@ -2510,7 +2430,6 @@ plainer `PreferenceFragment` so that injected tiles and preference highlighting
 keep working.  It returns `0` from `getPreferenceScreenResId()` (no XML) and
 builds the screen programmatically from the screen creator resolved out of the
 `PreferenceScreenRegistry`:
-
 ```kotlin
 // CatalystSettingsActivity.kt
 open class CatalystFragment : DashboardFragment() {
@@ -2537,7 +2456,6 @@ summaries, indexing) comes from the Catalyst `Screen`.  `DashboardFragment` keys
 this off `isCatalystEnabled()`. In hybrid mode it drops any legacy controller
 whose key the Catalyst hierarchy already owns. This way the two layers do not
 both try to drive the same preference:
-
 ```java
 // DashboardFragment.java
 private void removeControllersForHybridMode() {
@@ -2562,7 +2480,6 @@ annotated with `@ProvidePreferenceScreen(KEY)` that mixes in the provider
 interfaces it needs.  `DataSaverScreen` is a compact, representative example
 (simplified here -- the real class also overrides `purpose` and `tags(context)`,
 and gates availability through `isIndexable`):
-
 ```kotlin
 // datausage/DataSaverScreen.kt
 @ProvidePreferenceScreen(DataSaverScreen.KEY)
@@ -2620,7 +2537,6 @@ metadata.  Instead an annotation processor under
 class at build time. It generates a *collector*. The
 `@ProvidePreferenceScreenOptions` annotation on `SettingsApplication`
 configures the name of the collector:
-
 ```java
 // SettingsApplication.java
 @ProvidePreferenceScreenOptions(
@@ -2631,7 +2547,6 @@ public class SettingsApplication extends Application {
 At process start, `SettingsApplication.onCreate()` only wires Catalyst up when
 the master flag is on, handing the generated factory map to the global
 `PreferenceScreenRegistry`:
-
 ```java
 // SettingsApplication.java
 if (Flags.catalyst()) {
@@ -2651,9 +2566,9 @@ if (Flags.catalyst()) {
 ```
 
 When `settings_catalyst_infra_update_26q4`
-(`frameworks/base/packages/SettingsLib/aconfig/settingslib_catalyst_flag_declarations.aconfig:12`,
+(`frameworks/base/packages/SettingsLib/aconfig/settingslib_catalyst_flag_declarations.aconfig`,
 enabled in `cp4a`) is true, `ApiAdapterUtils.wrapFactories(factories)`
-(`frameworks/base/packages/SettingsLib/Metadata/src/com/android/settingslib/metadata/preferencesapi/adapter/PreferencesApiScreenFactoryAdapter.kt:78-93`)
+(`frameworks/base/packages/SettingsLib/Metadata/src/com/android/settingslib/metadata/preferencesapi/adapter/PreferencesApiScreenFactoryAdapter.kt`)
 adapts legacy v1 factories into `PreferencesApiScreenFactoryAdapter` wrappers for
 the API registry.
 
@@ -2672,7 +2587,6 @@ The registry enumerates that flow.
 This is the end-to-end Catalyst chain:
 
 #### Catalyst screen pipeline from build-time annotation to rendered page
-
 ```mermaid
 flowchart TD
     A["@ProvidePreferenceScreen<br/>(*Screen.kt classes)"] --> B["Annotation processor<br/>(SettingsLib/Metadata/processor)"]
@@ -2692,7 +2606,6 @@ Android 17 ships a new top-level **Supervision** dashboard
 on-device parental-supervision controls.  The package lives at
 `packages/apps/Settings/src/com/android/settings/supervision/` and the landing
 page is declared by `SupervisionDashboardScreen.kt`:
-
 ```kotlin
 // supervision/SupervisionDashboardScreen.kt
 @ProvidePreferenceScreen(SupervisionDashboardScreen.KEY)
@@ -2802,7 +2715,6 @@ diverges from `settings_api.json`. Developers regenerate the contract with
 require explicit maintainer approval via `packages/apps/Settings/OWNERS`.
 
 #### Catalyst API-contract validation pipeline
-
 ```mermaid
 flowchart TD
     A["PreferencesApiScreen subclasses<br/>(@ProvidePreferenceScreen)"] --> B["PreferenceScreenCollector.get()"]
@@ -2829,7 +2741,6 @@ The Settings app has a comprehensive test suite under
 ### 50.15.2 Testing Preference Controllers
 
 Each `BasePreferenceController` is designed to be independently testable:
-
 ```java
 // Example test structure
 @RunWith(RobolectricTestRunner.class)
@@ -2856,7 +2767,6 @@ public class WifiCallingPreferenceControllerTest {
 
 The `DashboardFragment` provides the `use()` method that makes it easy to
 retrieve and test controllers:
-
 ```java
 // In a fragment test
 DevelopmentSettingsDashboardFragment fragment = new DevelopmentSettingsDashboardFragment();
@@ -2871,7 +2781,6 @@ The search system can be validated by checking that:
 1. All indexable fragments declare `SEARCH_INDEX_DATA_PROVIDER`
 2. Non-indexable keys match unavailable controllers
 3. XML resources are parseable without errors
-
 ```bash
 # Verify search indexing via adb
 adb shell content query \
@@ -2892,7 +2801,6 @@ has 100+).  The Settings app mitigates this by:
 1. Using `AsyncTask` for tile list updates
 2. Implementing `UiBlocker` for controllers that need async data
 3. Using `CountDownLatch` with a 50ms timeout for dynamic tile observers
-
 ```java
 // DashboardFragment.java
 private static final long TIMEOUT_MILLIS = 50L;
@@ -2910,7 +2818,6 @@ private void awaitObserverLatch(CountDownLatch latch) {
 
 Some preferences need to wait for asynchronous data before they can determine
 their visibility.  The `UiBlocker` interface marks these controllers:
-
 ```java
 // BasePreferenceController.java
 public interface UiBlocker {
@@ -2932,7 +2839,6 @@ calls complete without any IPC.
 `DashboardFragment` sets a `SimplePreferenceComparisonCallback` on the
 `PreferenceManager` to enable efficient RecyclerView animations when the
 preference list changes:
-
 ```java
 // DashboardFragment.java
 @Override
@@ -2975,7 +2881,6 @@ and deep link handling.
 
 `ActivityEmbeddingRulesController` registers `SplitPairRule` objects that
 define how activities are paired in the split layout:
-
 ```mermaid
 flowchart LR
     A[SettingsHomepageActivity] --> B[SplitPairRule]
@@ -2997,7 +2902,6 @@ Key rules:
 When Settings receives a deep link intent (e.g., from a notification or
 another app), `SettingsActivity.shouldShowMultiPaneDeepLink()` determines
 whether to show it in two-pane mode:
-
 ```java
 // SettingsActivity.java
 private boolean shouldShowMultiPaneDeepLink(Intent intent) {
@@ -3025,7 +2929,6 @@ trampolines through the homepage activity to ensure both panes are visible.
 The `TopLevelHighlightMixin` manages visual highlighting of the selected
 tile in the left pane.  When a sub-page is shown in the right pane, the
 corresponding homepage tile gets a highlight background:
-
 ```java
 // TopLevelSettings.java
 @Override
@@ -3047,7 +2950,6 @@ transitions between one-pane and two-pane modes.
 
 The homepage activity listens for split layout changes via
 `SplitControllerCallbackAdapter`:
-
 ```java
 // SettingsHomepageActivity.java
 private SplitControllerCallbackAdapter mSplitControllerAdapter;
@@ -3062,7 +2964,6 @@ updates the homepage layout, icon visibility, and highlight state.
 ## 50.18 Common Debugging Techniques
 
 ### 50.18.1 Inspecting Settings Values
-
 ```bash
 # Read a specific setting
 adb shell settings get system screen_brightness
@@ -3082,7 +2983,6 @@ adb shell settings delete system custom_setting_key
 ```
 
 ### 50.18.2 Launching Specific Settings Pages
-
 ```bash
 # Launch by action
 adb shell am start -a android.settings.SETTINGS
@@ -3104,7 +3004,6 @@ adb shell am start -n com.android.settings/.SubSettings \
 ### 50.18.3 Debugging Tile Injection
 
 To see which tiles are loaded and their categories:
-
 ```bash
 # Dump the Settings app state
 adb shell dumpsys activity providers com.android.settings
@@ -3114,7 +3013,6 @@ adb shell pm query-activities -a com.android.settings.action.EXTRA_SETTINGS
 ```
 
 ### 50.18.4 Debugging Search Indexing
-
 ```bash
 # There is no re-index broadcast receiver in AOSP. Re-indexing is driven from the
 # search UI: SearchFragment calls updateIndexAsync(), which re-indexes when the
@@ -3136,7 +3034,6 @@ The `settings` shell tool supports only `get`, `put`, `delete`, `list`, and
 `reset` -- there is no real-time monitor verb.  To observe changes, either
 register a `ContentObserver` from a test app, or diff snapshots of the
 provider state:
-
 ```bash
 # Snapshot the full SettingsProvider state, change something, diff again
 adb shell dumpsys settings > before.txt
@@ -3146,7 +3043,6 @@ diff before.txt after.txt
 ```
 
 ### 50.18.6 SettingsProvider Dump
-
 ```bash
 # Dump complete SettingsProvider state
 adb shell dumpsys settings
@@ -3202,7 +3098,7 @@ One is `frameworks/base/packages/SimAppDialog`. The other is the automotive
 library `frameworks/opt/car/setupwizard`. Its own header describes
 `CarWizardManagerHelper` as "Derived from
 `com.android.setupwizardlib/WizardManagerHelper.java`"
-(`frameworks/opt/car/setupwizard/library/main/src/com/android/car/setupwizardlib/util/CarWizardManagerHelper.java:23`).
+(`frameworks/opt/car/setupwizard/library/main/src/com/android/car/setupwizardlib/util/CarWizardManagerHelper.java`).
 Chapter 62 covers the automotive setup flow that library serves.
 
 The three share a design, so reading the old one is not wasted effort. The
@@ -3217,7 +3113,6 @@ The flow is a chain of activities, and `WizardManagerHelper`
 (`external/setupcompat/main/java/com/google/android/setupcompat/util/WizardManagerHelper.java`)
 is the whole of the protocol that chains them. A step does not know what comes
 after it. It finishes by asking for the next intent and starting it:
-
 ```java
 public static final String ACTION_NEXT = "com.android.wizard.NEXT";   // :54
 
@@ -3228,35 +3123,34 @@ public static Intent getNextIntent(Intent originalIntent, int resultCode) {  // 
 wizard-manager extras plus the result code. The setup wizard listens for that
 action. It consults its script and launches whatever step comes next. The
 step's only influence over the route is the result code. `ResultCodes`
-(`external/setupcompat/main/java/com/google/android/setupcompat/util/ResultCodes.java:24`)
+(`external/setupcompat/main/java/com/google/android/setupcompat/util/ResultCodes.java`)
 gives it a small vocabulary beyond the usual OK and CANCELED: `RESULT_SKIP`,
 `RESULT_RETRY`, `RESULT_ACTIVITY_NOT_FOUND`, `RESULT_LIFECYCLE_NOT_MATCHED`,
 `RESULT_FLOW_NOT_MATCHED`.
 
 The extras that ride along tell a step what kind of run it is in.
-They are `EXTRA_WIZARD_BUNDLE` (:56), `EXTRA_IS_FIRST_RUN` (:62), `EXTRA_IS_DEFERRED_SETUP`
-(:65), `EXTRA_IS_PRE_DEFERRED_SETUP` (:68), `EXTRA_IS_PORTAL_SETUP` (:71),
-`EXTRA_THEME` (:96) and `EXTRA_USE_IMMERSIVE_MODE` (:97). An activity that
+They are `EXTRA_WIZARD_BUNDLE`, `EXTRA_IS_FIRST_RUN`, `EXTRA_IS_DEFERRED_SETUP`
+, `EXTRA_IS_PRE_DEFERRED_SETUP`, `EXTRA_IS_PORTAL_SETUP`,
+`EXTRA_THEME` and `EXTRA_USE_IMMERSIVE_MODE`. An activity that
 launches another activity within the flow should forward them with
-`copyWizardManagerExtras` (:146). If they are dropped, the next screen loses its
+`copyWizardManagerExtras`. If they are dropped, the next screen loses its
 theme and its sense of where it is.
 
 Two of the helper's predicates answer a question that reaches well beyond
 setup, and they are backed by the settings keys Section 50.4 tabulates:
-
 ```java
 public static boolean isUserSetupComplete(Context context)   // :188
 public static boolean isDeviceProvisioned(Context context)   // :203
 ```
 
 These read `Settings.Secure.user_setup_complete` and
-`Settings.Global.device_provisioned` (:99-100). The rest of the platform keys
+`Settings.Global.device_provisioned`. The rest of the platform keys
 a large amount of behavior off those two flags. This is why Section 50.6.6
 guards initialization with `isUserSetupComplete`. A system app that starts its
 normal job in the middle of out-of-box setup is a bug, not a feature.
 
-Settings actually calls `isAnySetupWizard` (:264) to decide on its theme. This
-predicate is broader than `isSetupWizardIntent` (:175). It is true for the
+Settings actually calls `isAnySetupWizard` to decide on its theme. This
+predicate is broader than `isSetupWizardIntent`. It is true for the
 deferred and pre-deferred variants as well as the first-run flow. So a screen
 reached from "finish setting up your device" weeks later still dresses
 correctly.
@@ -3269,10 +3163,9 @@ button bar. They must do this without sharing a base activity class. The
 libraries solve it with composition rather than inheritance.
 
 `TemplateLayout`
-(`external/setupcompat/main/java/com/google/android/setupcompat/internal/TemplateLayout.java:45`)
+(`external/setupcompat/main/java/com/google/android/setupcompat/internal/TemplateLayout.java`)
 is a `FrameLayout` that inflates a template resource, locates a container
 inside it, and then redirects children into that container:
-
 ```java
 @Override
 public void addView(View child, int index, ViewGroup.LayoutParams params) {  // :131
@@ -3283,7 +3176,6 @@ public void addView(View child, int index, ViewGroup.LayoutParams params) {  // 
 So an activity writes its own content as if it were the whole screen, and the
 template wraps it in the shared chrome. **Mixins** supply the chrome's
 behavior. They are registered by class marker and retrieved the same way:
-
 ```java
 protected <M extends Mixin> void registerMixin(Class<M> cls, M mixin)   // :98
 public <M extends Mixin> M getMixin(Class<M> cls)                       // :126
@@ -3296,27 +3188,27 @@ the base get the specialized behavior. They do not know that it exists.
 
 The layout hierarchy an app sees is
 `GlifLayout` → `PartnerCustomizationLayout` → `TemplateLayout`
-(`external/setupdesign/main/src/com/google/android/setupdesign/GlifLayout.java:111`,
-`external/setupcompat/main/java/com/google/android/setupcompat/PartnerCustomizationLayout.java:62`),
+(`external/setupdesign/main/src/com/google/android/setupdesign/GlifLayout.java`,
+`external/setupcompat/main/java/com/google/android/setupcompat/PartnerCustomizationLayout.java`),
 which is also the division of labor: design, OEM customization, mechanism.
 `GlifLayout`'s constructor registers the set a setup screen can expect
-(`GlifLayout.java:174-188`) — `HeaderMixin`, `DescriptionMixin`, `IconMixin`,
+(`GlifLayout.java`) — `HeaderMixin`, `DescriptionMixin`, `IconMixin`,
 `ProfileMixin`, `ProgressBarMixin`, `IllustrationProgressMixin` and
 `RequireScrollMixin`, among others.
 
 Two mixins need a closer look. `FooterBarMixin`
-(`external/setupcompat/main/java/com/google/android/setupcompat/template/FooterBarMixin.java:83`)
+(`external/setupcompat/main/java/com/google/android/setupcompat/template/FooterBarMixin.java`)
 owns the primary and secondary buttons at the bottom of every setup screen
-(`setPrimaryButton` at :559, `setSecondaryButton` at :667). This is why "Next"
+(`setPrimaryButton`, `setSecondaryButton` ). This is why "Next"
 and "Skip" sit in the same place on screens that different apps own. They also
 have the same style on every screen.
 
 `RequireScrollMixin`
-(`external/setupdesign/main/src/com/google/android/setupdesign/template/RequireScrollMixin.java:47`)
+(`external/setupdesign/main/src/com/google/android/setupdesign/template/RequireScrollMixin.java`)
 is the more interesting one, because it encodes a requirement rather than a
 style. Its own documentation says that it requires "a scrollable container
 ... to be scrolled to bottom, making sure that the user sees all content above
-and below the fold". `requireScrollWithButton` (:191) implements that. It turns
+and below the fold". `requireScrollWithButton` implements that. It turns
 the footer's primary button into a "More" affordance until the user scrolls
 through the content.
 
@@ -3328,10 +3220,9 @@ opportunity to read them.
 
 OEMs need setup to carry their branding. A fork of the libraries for each
 device would be unmaintainable. `PartnerConfigHelper`
-(`external/setupcompat/partnerconfig/java/com/google/android/setupcompat/partnerconfig/PartnerConfigHelper.java:54`)
+(`external/setupcompat/partnerconfig/java/com/google/android/setupcompat/partnerconfig/PartnerConfigHelper.java`)
 inverts the dependency instead: the setup wizard on the device exposes a
 content provider, and the library queries it.
-
 ```java
 public static final String SUW_AUTHORITY = "com.google.android.setupwizard.partner";  // :58
 static final String SUW_GET_PARTNER_CONFIG_METHOD = "getOverlayConfig";               // :60
@@ -3362,16 +3253,16 @@ Section 50.6.6 is not defensive programming. It is the flow contract. During
 setup, the user should see only the screen that the wizard put there.
 
 In `cp4a`, `enable_setuplib_in_a11y_setup_page`
-(`packages/apps/Settings/aconfig/accessibility/accessibility_flags.aconfig:89`)
+(`packages/apps/Settings/aconfig/accessibility/accessibility_flags.aconfig`)
 migrates Accessibility Setup Wizard flows to SetupLib templates.
-`AndroidManifest.xml:2832-2914` switches `ACTION_ACCESSIBILITY_SETTINGS_FOR_SUW`
+`AndroidManifest.xml` switches `ACTION_ACCESSIBILITY_SETTINGS_FOR_SUW`
 from `AccessibilitySettingsForSetupWizardActivity` and its `<activity-alias>`
 entries to `AccessibilitySetupWizardActivity`
-(`src/com/android/settings/accessibility/setupwizard/AccessibilitySetupWizardActivity.kt:33-77`)
+(`src/com/android/settings/accessibility/setupwizard/AccessibilitySetupWizardActivity.kt`)
 and `TextReadingSetupWizardActivity`. These activities host
-`BaseSetupWizardFragment` (`BaseSetupWizardFragment.kt:33-65`) on a
+`BaseSetupWizardFragment` (`BaseSetupWizardFragment.kt`) on a
 `GlifRecyclerLayout` styled with `ThemeHelper`.
-`AccessibilityEditShortcutsActivity.kt:42` also branches on
+`AccessibilityEditShortcutsActivity.kt` also branches on
 `Flags.enableSetuplibInA11ySetupPage() && !isUserSetupCompleted(this)`.
 
 ---
@@ -3406,10 +3297,10 @@ When `isDesktopSettingsReorgEnabled()` is true, Bluetooth moves out of
 **Connected devices** onto its own top-level homepage row (`top_level_bluetooth`),
 hosted by `TopLevelBluetoothDashboardFragment` and
 `res/xml/top_level_bluetooth_screen.xml`. `Settings.BluetoothDashboardActivity`
-(`Settings.java:107-116`) defaults to `BluetoothDashboardFragment`
-(`AndroidManifest.xml:6261-6262`), and returns `TopLevelBluetoothDashboardFragment`
+(`Settings.java`) defaults to `BluetoothDashboardFragment`
+(`AndroidManifest.xml`), and returns `TopLevelBluetoothDashboardFragment`
 when `isDesktopSettingsReorgEnabled()` is true. Meanwhile,
-`SettingsActivity.doUpdateTilesList()` (`SettingsActivity.java:843-860`) toggles
+`SettingsActivity.doUpdateTilesList()` (`SettingsActivity.java`) toggles
 `Settings.BluetoothSettingsActivity` (`ConnectedDeviceDashboardFragment`) against
 `Settings.BluetoothSettingsDesktopActivity` (`TopLevelBluetoothDashboardFragment`).
 Printing can also move into **Device &
@@ -3420,7 +3311,7 @@ accessories** when `shouldMovePrintSettingsToDeviceAccessories(context)`
 
 On phones and tablets, Setup Wizard defaults the lock screen knowledge factor
 (LSKF) prompt to a numeric PIN. In Android 17 QPR2, `BiometricUtils`
-(`packages/apps/Settings/src/com/android/settings/biometrics/BiometricUtils.java:252-256`)
+(`packages/apps/Settings/src/com/android/settings/biometrics/BiometricUtils.java`)
 changes the default for desktop builds. When `PackageManager.FEATURE_PC` is
 present, `getDefaultPasswordQuality()` returns
 `DevicePolicyManager.PASSWORD_QUALITY_ALPHANUMERIC` instead of
@@ -3438,7 +3329,7 @@ peripheral-management screens across `packages/apps/Settings/`.
 
 The Private Compute Core (PCC) Audit Log Dashboard lives at
 `packages/apps/Settings/src/com/android/settings/privacy/pcc/`.
-`AndroidManifest.xml:2596-2609` registers `Settings$PccDashboardActivity` for
+`AndroidManifest.xml` registers `Settings$PccDashboardActivity` for
 action `android.settings.PRIVATE_COMPUTE_CORE_AUDIT_LOG_DASHBOARD`, gated by
 `com.android.settings.flags.privacy_dashboard_pcc_audit_logs_enabled`.
 
@@ -3460,7 +3351,7 @@ feature (`AppLockPreferenceController.kt`), and `AppLockApiScreen.kt`
 additionally checks `Flags.catalystMigration26q4()`.
 
 `AppLockAuthenticationActivity.kt` (`android.settings.APP_LOCK_SETTINGS`,
-`AndroidManifest.xml:2623-2636`) enforces a `BiometricPrompt` or device
+`AndroidManifest.xml`) enforces a `BiometricPrompt` or device
 credential check before launching `AppLockFragment.kt`. The screen pairs a
 per-app lock list (`AppLockMainAppListPreferenceController.kt`) with Safety
 Center status reporting (`AppLockSafetySource`) and a Private Space promo sheet
@@ -3489,7 +3380,7 @@ verify a second device.
 
 Accessibility Color Filter adds a hue-and-intensity display filter under
 `packages/apps/Settings/src/com/android/settings/accessibility/colorfilter/`.
-`AndroidManifest.xml:2953-2971` gates `Settings$AccessibilityColorFilterSettingsActivity`
+`AndroidManifest.xml` gates `Settings$AccessibilityColorFilterSettingsActivity`
 behind `android.view.accessibility.enable_color_filter`.
 
 `ColorFilterFragment.kt` hosts a custom Material `ColorSpectrumSlider.kt` for
@@ -3505,7 +3396,7 @@ permission checks.
 displays connected USB device information and the list of apps holding
 persistent USB access permissions. Gated by
 `android.hardware.usb.flags.enable_persistent_usb_device_permissions`
-(`UsbDetailsConnectedDevicesController.java:19,172`), the fragment binds
+(`UsbDetailsConnectedDevicesController.java`), the fragment binds
 `UsbDeviceDetailsHeaderController` and
 `UsbDeviceDetailsAppsWithPermissionController`. Users can inspect or revoke an
 app's saved USB device grant, and the fragment finishes automatically on
@@ -3551,13 +3442,13 @@ expand in Android 17 QPR2:
 - **Auracast Quick Settings**: `bluetooth/quicksettings/auracast_mic/`
   (`AuracastMicTileService.kt`, `AuracastMicService.kt`) adds an Auracast live
   microphone QS tile that starts disabled (`android:enabled="false"` at
-  `AndroidManifest.xml:6642`). `AuracastMicTileReceiver`
-  (`AndroidManifest.xml:6631`, `AuracastMicTileReceiver.kt:49`) enables it when
+  `AndroidManifest.xml`). `AuracastMicTileReceiver`
+  (`AndroidManifest.xml`, `AuracastMicTileReceiver.kt`) enables it when
   `com.android.settings.flags.add_auracast_mic_qs_tile` and LE Audio broadcast
   source support are active. In parallel,
   `bluetooth/quicksettings/audiostream/AuracastTileService.kt` adds an Audio
   Stream QS tile gated by `com.android.settings.flags.leaudio_auracast_eap_qstile`
-  (`AndroidManifest.xml:6663-6667`).
+  (`AndroidManifest.xml`).
 - **Expanded Status Bar Settings**: `StatusBarSettings.java`,
   `StatusBarSettingsNotificationApiScreen.kt`, and `res/xml/status_bar_settings.xml`
   add tri-state notification icons (`NotificationIconsPreferenceController`), mute
@@ -3570,35 +3461,35 @@ expand in Android 17 QPR2:
 The cellular security information and timeline screens live under
 `packages/apps/Settings/src/com/android/settings/network/telephony/cellularsecurity/`.
 The `com.android.internal.telephony.flags.key_enable_cellular_security_api`
-flag (`frameworks/opt/telephony/flags/network.aconfig:126`) gates these screens
+flag (`frameworks/opt/telephony/flags/network.aconfig`) gates these screens
 and is `ENABLED` and `READ_ONLY` in `cp4a`.
 
-`AndroidManifest.xml:4806-4811` registers `SecurityEventReceiver`
-(`SecurityEventReceiver.kt:32-41`) for `Intent.ACTION_BOOT_COMPLETED`. When
-`Flags.keyEnableCellularSecurityApi()` is true (`SecurityEventReceiver.kt:34`),
+`AndroidManifest.xml` registers `SecurityEventReceiver`
+(`SecurityEventReceiver.kt`) for `Intent.ACTION_BOOT_COMPLETED`. When
+`Flags.keyEnableCellularSecurityApi()` is true (`SecurityEventReceiver.kt`),
 it initializes the singleton `CellularSecurityManager`
-(`CellularSecurityManager.kt:43-270`). `CellularSecurityManager` observes
+(`CellularSecurityManager.kt`). `CellularSecurityManager` observes
 subscription changes and registers a `SecurityTelephonyCallback`
-(`CellularSecurityManager.kt:120-250`) implementing `SecurityAlgorithmsListener`,
+(`CellularSecurityManager.kt`) implementing `SecurityAlgorithmsListener`,
 `CellularIdentifierDisclosedListener`, and `NetworkSecurityEventsListener`. It
 stores per-subscription `SecurityAlgorithmUpdate` snapshots in
 `securityAlgorithmSparseArray` and keeps recent disclosures and alerts in
 bounded `EvictingQueue<CellularSecurityTimeline>` buffers.
 
-In `res/xml/cellular_security.xml:38-43`, `CellularSecurityAlgorithmController`
-(`CellularSecurityAlgorithmController.kt:32-50`) gates the `"security_timeline"`
+In `res/xml/cellular_security.xml`, `CellularSecurityAlgorithmController`
+(`CellularSecurityAlgorithmController.kt`) gates the `"security_timeline"`
 preference using `MobileNetworkUtils.isCellularSecurityAlgorithmSupported(...)`.
-`SecurityTimelineFragment` (`SecurityTimelineFragment.kt:29-69`) renders the
+`SecurityTimelineFragment` (`SecurityTimelineFragment.kt`) renders the
 per-SIM timeline via `SimSpinnerPreferenceController` and
 `SecurityTimelineCategoryController`. `SecurityInformationFragment`
-(`SecurityInformationFragment.kt:36-75`, linked from
-`Enable2gToggleListController.java:146`) displays per-network encryption details
-through `SecurityInfoPreferenceCategoryController`. `SettingsGateway.java:484-485`
+(`SecurityInformationFragment.kt`, linked from
+`Enable2gToggleListController.java`) displays per-network encryption details
+through `SecurityInfoPreferenceCategoryController`. `SettingsGateway.java`
 allowlists both fragments. At the top-level screen boundary,
 `CellularSecuritySettingsFragment`
-(`packages/apps/Settings/src/com/android/settings/network/telephony/CellularSecuritySettingsFragment.java:46-120`)
+(`packages/apps/Settings/src/com/android/settings/network/telephony/CellularSecuritySettingsFragment.java`)
 hosts the XML preferences while `CellularSecurityScreenApi`
-(`packages/apps/Settings/src/com/android/settings/network/telephony/CellularSecurityScreenApi.kt:26-41`)
+(`packages/apps/Settings/src/com/android/settings/network/telephony/CellularSecurityScreenApi.kt`)
 binds the Catalyst `PreferencesApiScreen` entry under `Category.SECURITY` behind
 `Flags.catalystMigration26q2()`.
 
@@ -3609,46 +3500,46 @@ Special Access, connected devices, and hearing devices:
 
 - **Pre-factory-reset e-money workflow (`owl_v2_enabled`, `cp3a`)**:
   `FactoryResetPreferenceController`
-  (`src/com/android/settings/system/FactoryResetPreferenceController.java:127-173`)
+  (`src/com/android/settings/system/FactoryResetPreferenceController.java`)
   inserts an e-money wipe step (`executeEmoneyOrSystemReset()`) before
   `Settings$FactoryResetActivity`. When `owl_v2_enabled`
-  (`aconfig/settings_globalintl_flag_declarations.aconfig:12`) is true and
+  (`aconfig/settings_globalintl_flag_declarations.aconfig`) is true and
   `RegionalCustomizationFeatureProvider.isEmoneyResetServiceAvailable(mContext)`
   returns true, it launches `getEmoneyResetIntent()` via `mEmoneyResetLauncher`
   and logs `ACTION_FACTORY_RESET_ERASE_EMONEY_SERVICES_RESULT` before starting
   system reset.
 - **Agent app-interaction access (`ManageAgentAppInteractionAccessPreferenceController`)**:
-  Wired in `res/xml/app_info_settings.xml:160`,
+  Wired in `res/xml/app_info_settings.xml`,
   `ManageAgentAppInteractionAccessPreferenceController`
-  (`src/com/android/settings/applications/appinfo/ManageAgentAppInteractionAccessPreferenceController.kt:40-65`)
+  (`src/com/android/settings/applications/appinfo/ManageAgentAppInteractionAccessPreferenceController.kt`)
   defaults to `CONDITIONALLY_UNAVAILABLE` to avoid ANRs. When
   `AppInteractionAccessUtil.isAppInteractionAccessEnabled(...)`
-  (`AppInteractionAccessUtil.kt:26-34`, gated by
+  (`AppInteractionAccessUtil.kt`, gated by
   `android.permission.flags.app_interaction_access_control_enabled`) is true, it
   observes `AppInteractionManager` listeners inside `repeatOnLifecycle` and
   reports the allowed target app count.
 - **Registered app store details (`RegisteredAppStoreDetailsPreferenceController`)**:
   `RegisteredAppStoreDetailsPreferenceController`
-  (`src/com/android/settings/applications/appinfo/RegisteredAppStoreDetailsPreferenceController.java:35-50`,
-  `res/xml/app_info_settings.xml:223`) checks `Flags.registeredAppStore()` and
+  (`src/com/android/settings/applications/appinfo/RegisteredAppStoreDetailsPreferenceController.java`,
+  `res/xml/app_info_settings.xml`) checks `Flags.registeredAppStore()` and
   `PackageManager.isQualifiedRegisteredAppStore(mPackageName)` to link to the
   store's `RegisteredAppStoreInfo` developer URI.
 - **Peripheral customization (`PeripheralCustomizationController`)**:
   `PeripheralCustomizationController`
-  (`src/com/android/settings/spa/app/specialaccess/PeripheralCustomizationController.kt:24-27`,
-  `res/xml/special_access.xml:215`) gates its Special Access entry behind
+  (`src/com/android/settings/spa/app/specialaccess/PeripheralCustomizationController.kt`,
+  `res/xml/special_access.xml`) gates its Special Access entry behind
   `com.android.hardware.input.Flags.enablePoemInputCustomization()` and opens
   `PeripheralCustomizationAppListProvider.getAppListRoute()` in `SpaActivity`.
 - **Associated device screen automation (`AssociatedDeviceScreenAutomationController`)**:
   `AssociatedDeviceScreenAutomationController`
-  (`src/com/android/settings/connecteddevice/associateddevice/AssociatedDeviceScreenAutomationController.java:36,124`,
-  `res/xml/associated_device_details_fragment.xml:39`) toggles
+  (`src/com/android/settings/connecteddevice/associateddevice/AssociatedDeviceScreenAutomationController.java`,
+  `res/xml/associated_device_details_fragment.xml`) toggles
   `CompanionDeviceManager.TRUST_TYPE_SCREEN_AUTOMATION` on an
   `AssociationInfo`. Availability requires `android.companion.Flags.trustPairing()`
   and `AssociatedDeviceUtil.hasRequestedTrustType(...)`.
 - **Hearing device control API screen (`hearing_device_control_api_screen`,
   `cp4a`)**: `HearingDeviceControlApiScreen`
-  (`src/com/android/settings/accessibility/hearingdevices/ui/HearingDeviceControlApiScreen.kt:50-105`)
+  (`src/com/android/settings/accessibility/hearingdevices/ui/HearingDeviceControlApiScreen.kt`)
   exposes a parameterized `PreferencesApiScreen` keyed by Bluetooth address. It
   manages presets and ambient volume behind `SettingsFlag.catalystMigration26q3()`
   and `A11yFlag.hearingDeviceControlApiScreen()`.
@@ -3664,40 +3555,40 @@ automatic storage cleanup to two dedicated companion packages outside
 ### 50.22.1 Emergency Information (`packages/apps/EmergencyInfo`)
 
 `packages/apps/EmergencyInfo/` builds the direct-boot-aware `com.android.emergency`
-package (`AndroidManifest.xml:17-54`). It keeps user medical details and
+package (`AndroidManifest.xml`). It keeps user medical details and
 emergency contacts accessible from the lock screen (`ViewInfoActivity` in
-`view/ViewInfoActivity.java:65-90`) and integrates into Settings'
-`CATEGORY_EMERGENCY` dashboard via `EmergencyInfoActivity` (`AndroidManifest.xml:117-146`).
+`view/ViewInfoActivity.java`) and integrates into Settings'
+`CATEGORY_EMERGENCY` dashboard via `EmergencyInfoActivity` (`AndroidManifest.xml`).
 
 Key components inside `EmergencyInfo` include:
 
-- **Medical info and contacts**: `EditInfoActivity` (`edit/EditInfoActivity.java:51-85`)
-  and `EditMedicalInfoFragment` (`edit/EditMedicalInfoFragment.java:40-90`) let
+- **Medical info and contacts**: `EditInfoActivity` (`edit/EditInfoActivity.java`)
+  and `EditMedicalInfoFragment` (`edit/EditMedicalInfoFragment.java`) let
   users edit blood type, allergies, and medical notes. `EmergencyContactManager`
-  (`EmergencyContactManager.java:34-120`) queries `ContactsContract` for contact
+  (`EmergencyContactManager.java`) queries `ContactsContract` for contact
   names, phone numbers, and photos.
 - **Emergency dialer trampoline**: `EmergencyDialerTrampoline`
-  (`EmergencyDialerTrampoline.java:27-40`) intercepts
-  `android.intent.action.DIAL_EMERGENCY` intents (`AndroidManifest.xml:80-95`)
+  (`EmergencyDialerTrampoline.java`) intercepts
+  `android.intent.action.DIAL_EMERGENCY` intents (`AndroidManifest.xml`)
   and forwards them to the platform dialer in `com.android.phone`.
 - **Settings search integration**: `EmergencySearchIndexablesProvider`
-  (`EmergencySearchIndexablesProvider.java:32-79`) exposes `R.xml.edit_emergency_info`
+  (`EmergencySearchIndexablesProvider.java`) exposes `R.xml.edit_emergency_info`
   and `R.xml.edit_medical_info` to Settings Intelligence under
-  `READ_SEARCH_INDEXABLES` (`AndroidManifest.xml:162-171`).
+  `READ_SEARCH_INDEXABLES` (`AndroidManifest.xml`).
 - **Emergency gesture countdown flow**: Power-button emergency gestures launch
   `EmergencyActionActivity`
-  (`EmergencyGestureAction/src/com/android/emergency/action/EmergencyActionActivity.java:36-71`)
+  (`EmergencyGestureAction/src/com/android/emergency/action/EmergencyActionActivity.java`)
   via the `com.android.systemui.action.LAUNCH_EMERGENCY` alias
-  (`EmergencyGestureAction/AndroidManifest.xml:36-48`). `EmergencyActionFragment`
-  (`EmergencyActionFragment.java:46-200`) runs the warning alarm and countdown
+  (`EmergencyGestureAction/AndroidManifest.xml`). `EmergencyActionFragment`
+  (`EmergencyActionFragment.java`) runs the warning alarm and countdown
   timer. If the user dismisses the screen before completion, `onStop()` starts
-  `EmergencyActionForegroundService` (`EmergencyActionForegroundService.java:46-147`)
+  `EmergencyActionForegroundService` (`EmergencyActionForegroundService.java`)
   to keep the countdown notification and `AlarmManager` schedule alive. When the
   timer expires, `EmergencyActionBroadcastReceiver`
-  (`EmergencyActionBroadcastReceiver.java:32-75`) triggers
-  `EmergencyActionUtils.placeEmergencyCall()` (`EmergencyActionUtils.java:38-41`),
+  (`EmergencyActionBroadcastReceiver.java`) triggers
+  `EmergencyActionUtils.placeEmergencyCall()` (`EmergencyActionUtils.java`),
   which calls `com.android.settings.emergency`
-  (`EmergencyActionContentProvider.java:40-111`) in Settings to place the call
+  (`EmergencyActionContentProvider.java`) in Settings to place the call
   through `TelecomManager`.
 
 ### 50.22.2 Smart Storage Companion (`packages/apps/StorageManager`)
@@ -3707,10 +3598,10 @@ When users tap "Free up space" from `StoragePreferenceScreen` or
 `StorageManager.ACTION_MANAGE_STORAGE`. On AOSP builds,
 `packages/apps/StorageManager/` (`com.android.storagemanager`) handles this
 intent with `DeletionHelperActivity`
-(`deletionhelper/DeletionHelperActivity.java:44-90`) for interactive cleanup of
+(`deletionhelper/DeletionHelperActivity.java`) for interactive cleanup of
 cached apps, photos, and downloads. In the background,
 `AutomaticStorageManagementJobService`
-(`automatic/AutomaticStorageManagementJobService.java:40-120`) runs periodic
+(`automatic/AutomaticStorageManagementJobService.java`) runs periodic
 idle-maintenance clearing jobs. Chapter 34 (Section 34.28.3) covers the full
 `StorageManager` app architecture.
 
@@ -3726,7 +3617,6 @@ integration.
 
 Create a new XML preference screen.  For this example, we will build a
 "Custom Lab" page with a toggle and a list preference:
-
 ```xml
 <!-- res/xml/custom_lab_settings.xml -->
 <?xml version="1.0" encoding="utf-8"?>
@@ -3761,7 +3651,6 @@ Create a new XML preference screen.  For this example, we will build a
 ### 50.23.2 Step 2: Create the DashboardFragment
 
 Create a new fragment that extends `DashboardFragment`:
-
 ```java
 // src/com/android/settings/development/CustomLabFragment.java
 package com.android.settings.development;
@@ -3801,7 +3690,6 @@ public class CustomLabFragment extends DashboardFragment {
 ### 50.23.3 Step 3: Create Preference Controllers
 
 Create a toggle controller that reads/writes a setting:
-
 ```java
 // src/com/android/settings/development/CustomLabToggleController.java
 package com.android.settings.development;
@@ -3846,7 +3734,6 @@ public class CustomLabToggleController extends TogglePreferenceController {
 
 Add the fragment to the `ENTRY_FRAGMENTS` array in `SettingsGateway.java` so
 that `SettingsActivity` will accept it:
-
 ```java
 // SettingsGateway.java
 public static final String[] ENTRY_FRAGMENTS = {
@@ -3858,7 +3745,6 @@ public static final String[] ENTRY_FRAGMENTS = {
 ### 50.23.5 Step 5: Create the Activity Stub
 
 Add an inner class in `Settings.java`:
-
 ```java
 // Settings.java
 public static class CustomLabActivity extends SettingsActivity { /* empty */ }
@@ -3867,7 +3753,6 @@ public static class CustomLabActivity extends SettingsActivity { /* empty */ }
 ### 50.23.6 Step 6: Declare in AndroidManifest.xml
 
 Add the activity declaration with metadata pointing to the fragment:
-
 ```xml
 <activity
     android:name="Settings$CustomLabActivity"
@@ -3890,7 +3775,6 @@ Add the activity declaration with metadata pointing to the fragment:
 
 To make the new page accessible, add a preference to an existing XML screen
 (e.g., `res/xml/system_dashboard_fragment.xml`):
-
 ```xml
 <Preference
     android:key="custom_lab"
@@ -3906,7 +3790,6 @@ we added in Step 2 are enough.  The compile-time annotation processor
 will include the fragment in the search index.
 
 To verify, you can query the index:
-
 ```bash
 adb shell content query \
   --uri content://com.android.settings/settings/indexables_xml_res \
@@ -3914,7 +3797,6 @@ adb shell content query \
 ```
 
 ### 50.23.9 Complete Lifecycle Diagram
-
 ```mermaid
 flowchart TD
     A[User navigates to System > Custom Lab] --> B[SettingsActivity.onCreate]
@@ -3939,7 +3821,6 @@ flowchart TD
 ### 50.23.10 Testing Your Custom Page
 
 Run the Settings app on an emulator:
-
 ```bash
 # Build and flash
 m Settings -j$(nproc)
@@ -3963,7 +3844,6 @@ results if the search index has been refreshed.
 
 To inject your page as a tile on the homepage, modify
 `res/xml/top_level_settings.xml` to add a `HomepagePreference`:
-
 ```xml
 <com.android.settings.widget.HomepagePreference
     android:fragment="com.android.settings.development.CustomLabFragment"
@@ -3977,7 +3857,6 @@ To inject your page as a tile on the homepage, modify
 ```
 
 And register the category mapping in `DashboardFragmentRegistry`:
-
 ```java
 PARENT_TO_CATEGORY_KEY_MAP.put(
     CustomLabFragment.class.getName(), "com.android.settings.category.custom_lab");
@@ -3987,7 +3866,6 @@ PARENT_TO_CATEGORY_KEY_MAP.put(
 
 OEMs can customize the Settings app without a fork. They supply
 a custom `FeatureFactory`.  The factory provides feature-specific providers:
-
 ```
 packages/apps/Settings/src/com/android/settings/overlay/FeatureFactory.kt
 ```
@@ -4008,7 +3886,6 @@ The subclass overrides `getFeatureFactory()` to return a custom
 `FeatureFactoryImpl`. The app then calls
 `FeatureFactory.setFactory(this, getFeatureFactory())` during
 `attachBaseContext`:
-
 ```java
 // In an OEM SettingsApplication subclass
 @Override

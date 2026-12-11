@@ -86,7 +86,6 @@ fixes can reach *all* supported devices within days rather than months.
 | Android 17 | C / CinnamonBun (2026) | NpuManager, WebApp; scaffolded Files & Graphics; "C" SDK-extension axis (v24); EROFS file-backed mounts |
 
 ### 54.1.5  The Update Flow (High Level)
-
 ```mermaid
 sequenceDiagram
     participant GPlay as Google Play
@@ -137,7 +136,6 @@ APEX addresses all of these.
 ### 54.2.2  File Structure
 
 An APEX file (`.apex`) is a ZIP archive containing:
-
 ```
 my_module.apex (ZIP)
 +-- AndroidManifest.xml        # Standard APK manifest (for Play Store)
@@ -153,7 +151,6 @@ they will appear when mounted at `/apex/<module_name>/`.
 
 The `apex_file.cpp` implementation in `system/apex/apexd/` recognizes all three
 filesystem types by their magic bytes:
-
 ```cpp
 // Source: system/apex/apexd/apex_file.cpp
 
@@ -178,7 +175,6 @@ constexpr const FsMagic kFsType[] = {
 
 Every APEX carries a protobuf manifest defined in
 `system/apex/proto/apex_manifest.proto`:
-
 ```protobuf
 // Source: system/apex/proto/apex_manifest.proto
 
@@ -228,7 +224,6 @@ Starting in Android 11, APEXes can be **compressed** on the system partition to
 save space.  A compressed APEX has the suffix `.capex` and contains the original
 APEX inside, compressed.  At boot, apexd decompresses it to
 `/data/apex/decompressed/`:
-
 ```
 // Source: system/apex/apexd/apex_constants.h
 
@@ -245,7 +240,6 @@ and `ApexFile::Decompress()` handles the decompression.
 
 The C++ `ApexFile` class (`system/apex/apexd/apex_file.h`) is the primary
 abstraction for working with APEX packages at runtime:
-
 ```cpp
 // Source: system/apex/apexd/apex_file.h
 
@@ -282,7 +276,6 @@ class ApexFile {
 ```
 
 The `ApexVerityData` struct carries the information needed to set up dm-verity:
-
 ```cpp
 // Source: system/apex/apexd/apex_file.h
 
@@ -305,7 +298,6 @@ The `Open()` factory method performs the following steps:
 5. Detects the filesystem type by reading magic bytes from the payload image.
 6. Checks whether this is a compressed APEX (contains `original_apex` instead
    of `apex_payload.img`).
-
 ```cpp
 // Source: system/apex/apexd/apex_file.cpp (Open method, simplified)
 
@@ -341,40 +333,40 @@ Result<ApexFile> ApexFile::Open(const std::string& path) {
 
 `ApexFile::Open()` delegates ZIP container parsing to `system/libziparchive/`. That
 library provides the native `ZipArchive` abstraction
-(`system/libziparchive/zip_archive_private.h:77-90`) backed by `MappedZipFile`,
+(`system/libziparchive/zip_archive_private.h`) backed by `MappedZipFile`,
 `CentralDirectory`, and `CdEntryMapInterface`. Callers open archives through
 `OpenArchive()`, `OpenArchiveFd()`, `OpenArchiveFdRange()`, or
 `OpenArchiveFromMemory()`, then locate and extract entries via `FindEntry()`,
 `ExtractEntryToFile()`, and `ExtractToMemory()`
-(`system/libziparchive/include/ziparchive/zip_archive.h:153-282`).
+(`system/libziparchive/include/ziparchive/zip_archive.h`).
 
 `system/libziparchive/` also provides `incfs_support` for reading APKs streamed
 over Incremental File System (IncFS). Reading memory-mapped pages from an
 incomplete IncFS file can trigger `SIGBUS`. In that case, `incfs::access()`
-(`system/libziparchive/incfs_support/include/incfs_support/access.h:70-80`) and
-`SignalHandler::handler()` (`system/libziparchive/incfs_support/signal_handling.cpp:34-84`)
+(`system/libziparchive/incfs_support/include/incfs_support/access.h`) and
+`SignalHandler::handler()` (`system/libziparchive/incfs_support/signal_handling.cpp`)
 catch the fault via `setjmp`/`longjmp` and return an error cleanly.
-`system/libziparchive/Android.bp:148-168` builds two variants: the default
+`system/libziparchive/Android.bp` builds two variants: the default
 `libziparchive` (with `-DINCFS_SUPPORT_DISABLED=1`) and the static
 `libziparchive_for_incfs` variant that includes `signal_handling.cpp`.
 
 Four core system components share this archive layer:
 
-- **`apexd`**: `ApexFile::Open()` (`system/apex/apexd/apex_file.cpp:119-140`)
+- **`apexd`**: `ApexFile::Open()` (`system/apex/apexd/apex_file.cpp`)
     uses `OpenArchiveFd()` to inspect `apex_manifest.pb`, `apex_pubkey`, and
     `apex_payload.img` inside `.apex` and `.capex` packages.
-- **ART**: `art::ZipArchive` (`art/libartbase/base/zip_archive.cc:230-296`)
+- **ART**: `art::ZipArchive` (`art/libartbase/base/zip_archive.cc`)
     wraps `OpenArchive()`, `OpenArchiveFromMemory()`, and `OpenArchiveFd()` to
     load DEX files from APKs and JARs.
 - **`PackageManager` and framework asset loading**: `StrictJarFile`
-    (`frameworks/base/core/jni/android_util_jar_StrictJarFile.cpp:57-74`) opens
+    (`frameworks/base/core/jni/android_util_jar_StrictJarFile.cpp`) opens
     APKs via `OpenArchiveFd()`, `ZipFileRO`
-    (`frameworks/base/libs/androidfw/ZipFileRO.cpp:74-100`) reads asset archives,
-    and `IncrementalService` (`frameworks/base/services/incremental/IncrementalService.cpp:1907`,
-    `frameworks/base/services/incremental/Android.bp:69`) links
+    (`frameworks/base/libs/androidfw/ZipFileRO.cpp`) reads asset archives,
+    and `IncrementalService` (`frameworks/base/services/incremental/IncrementalService.cpp`,
+    `frameworks/base/services/incremental/Android.bp`) links
     `libziparchive_for_incfs` for IncFS-backed installs.
 - **`update_engine`**: `CertificateParserAndroid::ReadPublicKeysFromCertificates()`
-    (`system/update_engine/payload_consumer/certificate_parser_android.cc:69-89`)
+    (`system/update_engine/payload_consumer/certificate_parser_android.cc`)
     calls `OpenArchive()` to extract public keys from OTA certificate bundles.
 
 ### 54.2.6  Signing
@@ -389,7 +381,6 @@ APEX uses two layers of signing:
    like a regular APK, so the Google Play infrastructure can verify it.
 
 The build system defines keys using the `apex_key` module type:
-
 ```
 // Source: packages/modules/SdkExtensions/Android.bp
 
@@ -406,7 +397,6 @@ android_app_certificate {
 ```
 
 The Soong implementation in `build/soong/apex/key.go` resolves these keys:
-
 ```go
 // Source: build/soong/apex/key.go
 
@@ -425,9 +415,8 @@ Key resolution follows a fallback chain: first the global apex key directory
 
 The `apexer` tool (`system/apex/apexer/apexer.py`) is the command-line utility
 that assembles an APEX file from a directory of contents:
-
 ```python
-# Source: system/apex/apexer/apexer.py (line 16-20)
+# Source: system/apex/apexer/apexer.py
 
 """apexer is a command line tool for creating an APEX file, a package
 format for system components.
@@ -438,7 +427,6 @@ Typical usage: apexer input_dir output.apex
 
 The Soong build rule that invokes `apexer` is defined in
 `build/soong/apex/builder.go`:
-
 ```go
 // Source: build/soong/apex/builder.go
 
@@ -469,7 +457,6 @@ The process:
 4. Sign the image with `avbtool`.
 5. Package everything into a ZIP with `soong_zip`.
 6. Sign the ZIP with APK Signature Scheme.
-
 ```mermaid
 flowchart LR
     A[Source files] --> B[Staging directory]
@@ -484,7 +471,6 @@ flowchart LR
 ### 54.2.8  APEX Module Definition in Soong
 
 The `apex` module type is registered in `build/soong/apex/apex.go`:
-
 ```go
 // Source: build/soong/apex/apex.go
 
@@ -500,7 +486,6 @@ func registerApexBuildComponents(ctx android.RegistrationContext) {
 ```
 
 A typical APEX definition in an `Android.bp` file looks like:
-
 ```
 // Source: packages/modules/SdkExtensions/Android.bp
 
@@ -522,7 +507,6 @@ apex {
 
 The `apexBundleProperties` struct in `apex.go` exposes the full set of
 configurable properties:
-
 ```go
 // Source: build/soong/apex/apex.go (selected properties)
 
@@ -549,7 +533,6 @@ type apexBundleProperties struct {
 ```
 
 The dependency properties allow an APEX to include different types of content:
-
 ```go
 // Source: build/soong/apex/apex.go
 
@@ -569,7 +552,6 @@ type ApexNativeDependencies struct {
 The `apexd` daemon (`system/apex/apexd/`) is the system service responsible
 for activating APEX modules at boot time.  It runs as three distinct service
 configurations defined in `apexd.rc`:
-
 ```
 # Source: system/apex/apexd/apexd.rc
 
@@ -611,7 +593,6 @@ Three service configurations serve distinct phases:
 
 The `MountPackageImpl` function in `apexd.cpp` implements the five-step
 mounting process:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp (MountPackageImpl)
 
@@ -631,7 +612,6 @@ is a `dm-linear` device for a *pinned* APEX.  The second is a **file-backed
 EROFS mount** that skips the block device entirely.  The third is a read-only
 `dm-linear` device for Microdroid block APEXes.  The fourth is the classic loop
 device:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp (MountPackageImpl)
 
@@ -666,7 +646,6 @@ to reject virtual layers like OverlayFS.  It also honors
 Step 3 wraps the block device with dm-verity for integrity verification.  Pre-
 installed APEXes on dm-verity-protected partitions (like `/system`) can skip
 this additional layer:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -679,7 +658,6 @@ const bool mount_on_verity = !instance.IsPreInstalledApex(apex) ||
 
 The `CreateVerityTable` function constructs the device-mapper verity table
 from the AVB hashtree descriptor embedded in the APEX:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -736,7 +714,6 @@ overhead.  Updated APEXes on `/data` always get their own dm-verity device.
 
 After the dm-verity device is created, the payload is mounted as a read-only
 filesystem:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -765,7 +742,6 @@ The mount flags enforce:
 - `MS_NOEXEC` -- Disallow execution (for `noCode` APEXes like tzdata).
 
 After mounting, Step 5 verifies the mounted image matches the manifest:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -779,7 +755,6 @@ if (!status.ok()) {
 
 The `ActivatePackageImpl` function then bind-mounts the latest version to
 `/apex/<package_name>`:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -797,7 +772,6 @@ Result<void> ActivatePackageImpl(const ApexFile& apex_file, ...) {
 
 After all packages are activated, apexd sets system properties to signal
 readiness:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -814,7 +788,6 @@ void OnAllPackagesReady() {
 ```
 
 Other services can wait on these properties:
-
 ```
 // In an init .rc file:
 on property:apexd.status=ready
@@ -824,7 +797,6 @@ on property:apexd.status=ready
 The following diagram shows the complete boot-time activation flow:
 
 #### Complete boot-time activation flow
-
 ```mermaid
 flowchart TD
     A["init starts apexd-bootstrap"] --> B["Scan /system/apex,
@@ -865,7 +837,6 @@ The `apexd` daemon has two primary entry points corresponding to two boot
 phases.  Understanding this split is critical for diagnosing boot failures.
 
 **Phase 1: OnBootstrap (before /data)**
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -922,7 +893,6 @@ them.  Examples include:
 - `com.android.tzdata` -- Time zone data is needed for clock display.
 
 **Phase 2: OnStart (after /data)**
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -955,7 +925,6 @@ void OnStart() {
 The `ActivateApexesOnStart()` function first processes any pending staged
 sessions, then scans `/data/apex/active/` for updated APEXes, and activates
 the best version of each module:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -982,7 +951,6 @@ and picks the highest version for each module name.
 **Session Processing**
 
 The `ProcessSessions()` function handles pending staged sessions:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp
 
@@ -1011,7 +979,6 @@ session is "staged" before reboot.  Then on the next boot, `ProcessSessions`
 activates it.
 
 #### Session processing in ProcessSessions
-
 ```mermaid
 flowchart TD
     PS["ProcessSessions()"] --> CHECK{"Any sessions?"}
@@ -1044,7 +1011,6 @@ in their manifest can be updated without a device reboot.  The `installAndActiva
    before activation to prevent TOCTOU file swaps.
 6. Activate (mount) the new APEX.
 7. Reload the APEX into init (restart services, re-read init scripts).
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp (rebootless update, simplified)
 
@@ -1083,7 +1049,6 @@ updates.  It remains the backstop in Android 17 for shipping new modules
 fleets that did not factory-install them.
 
 The key infrastructure files:
-
 ```cpp
 // Source: system/apex/apexd/apex_constants.h
 
@@ -1099,7 +1064,6 @@ Each partition can provide a configuration directory containing:
 - **Blocklists** (`blocklist.json`) -- APEXes that should not be installed.
 
 The `ApexFileRepository` handles brand-new APEX verification:
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp (AddPreinstalledData)
 
@@ -1114,7 +1078,6 @@ if (ApexFileRepository::IsBrandNewApexEnabled()) {
 In addition to building APEXes from source, the build system supports
 **prebuilt APEXes**.  This is common when a module is built in a separate
 build pipeline and the result is checked into the tree as a binary:
-
 ```go
 // Source: build/soong/apex/prebuilt.go
 
@@ -1142,7 +1105,6 @@ var (
 ```
 
 A prebuilt APEX is declared as:
-
 ```
 prebuilt_apex {
     name: "com.android.art",
@@ -1154,7 +1116,6 @@ prebuilt_apex {
 Sometimes the build system needs the contents of a prebuilt APEX (e.g., to
 compile against a bootclasspath fragment's JAR files).  Then it uses the
 `deapexer` tool to extract the contents:
-
 ```bash
 # Extract all contents
 $ deapexer extract com.android.art.apex output_dir/
@@ -1173,7 +1134,6 @@ ZIP and finds the payload image.  Then it mounts or reads the image (it uses
 This two-way flow has two parts.  APEXes are built with `apexer` and
 decomposed with `deapexer`.  The flow enables the modular development workflow where different teams
 can work on different modules and integrate through prebuilt artifacts.
-
 ```mermaid
 flowchart LR
     subgraph "Module Team A"
@@ -1194,7 +1154,6 @@ flowchart LR
 
 The Soong build system creates APEX-specific variants of all modules that are
 included in an APEX.  This is handled by the `apexTransitionMutator`:
-
 ```go
 // Source: build/soong/apex/apex.go
 
@@ -1225,7 +1184,6 @@ For example, `libc++` might have:
 ### 54.2.15  APEX Directory Layout on Device
 
 When an APEX is activated, its contents become visible under `/apex/`:
-
 ```
 /apex/
 +-- apex-info-list.xml           # Metadata about all activated APEXes
@@ -1251,7 +1209,6 @@ mount pointing to the highest-version mount point.
 ### 54.2.16  APEX Partition Locations
 
 APEX files can be pre-installed on multiple partitions:
-
 ```cpp
 // Source: system/apex/apexd/apex_constants.h
 
@@ -1263,7 +1220,6 @@ static constexpr const char* kApexPackageOdmDir = "/odm/apex";
 ```
 
 Updated APEXes (from Google Play or `adb install`) are stored in:
-
 ```cpp
 // Source: system/apex/apexd/apex_constants.h
 
@@ -1273,7 +1229,6 @@ static constexpr const char* kApexBackupDir = "/data/apex/backup";
 
 The `ApexFileRepository` class (`system/apex/apexd/apex_file_repository.h`)
 manages the mapping between pre-installed and updated APEXes:
-
 ```cpp
 // Source: system/apex/apexd/apex_file_repository.h
 
@@ -1308,7 +1263,6 @@ If an updated APEX fails to activate, apexd supports rollback:
 
 4. **Revert-on-failure**: If `reboot_on_failure` triggers, the next boot
    skips the failed update and uses the pre-installed version.
-
 ```cpp
 // Source: system/apex/apexd/apexd.cpp (SubmitStagedSession)
 
@@ -1463,7 +1417,6 @@ contributions):
 | tzdata | `com.android.tzdata` | IANA time zone data |
 
 ### 54.3.3  Module Architecture Diagram
-
 ```mermaid
 graph TB
     subgraph "Google Play System Updates"
@@ -1525,7 +1478,6 @@ graph TB
 The Connectivity module (`com.android.tethering`) is one of the most complex
 Mainline modules.  Despite its APEX name referencing "tethering," it actually
 encompasses the entire connectivity stack:
-
 ```
 // Source: packages/modules/Connectivity/Tethering/apex/Android.bp
 
@@ -1581,7 +1533,6 @@ Key components within this module:
 ### 54.3.5  Deep Dive: Permission Module
 
 The Permission module manages the runtime permission subsystem:
-
 ```
 // Source: packages/modules/Permission/Android.bp
 
@@ -1610,7 +1561,6 @@ This module contains:
 
 The Virtualization module (`com.android.virt`) is notable for its conditional
 build configuration:
-
 ```
 // Source: packages/modules/Virtualization/apex/Android.bp
 
@@ -1644,7 +1594,6 @@ VirtualizationService.
 ### 54.3.7  Deep Dive: StatsD Module
 
 The StatsD module (`com.android.os.statsd`) is the metrics collection daemon:
-
 ```
 // Source: packages/modules/StatsD/apex/Android.bp
 
@@ -1675,7 +1624,6 @@ and add new atom definitions without a full platform OTA.
 ### 54.3.8  Deep Dive: DnsResolver Module
 
 The DNS resolver was one of the original Mainline modules in Android 10:
-
 ```
 // Source: packages/modules/DnsResolver/apex/Android.bp
 
@@ -1712,7 +1660,6 @@ devices which launched with it keep a valid mount point and update path.
 
 The Profiling module, launched in Baklava, demonstrates a modern module
 definition with conditional enablement:
-
 ```
 // Source: packages/modules/Profiling/apex/Android.bp
 
@@ -1758,7 +1705,6 @@ Notable aspects:
 ### 54.3.10  Deep Dive: adb Module
 
 The ADB daemon module is notable for using DCLA (Dynamic Common Lib APEX):
-
 ```
 // Source: packages/modules/adb/apex/Android.bp
 
@@ -1780,7 +1726,6 @@ storage footprint.
 
 The following diagram shows how the number of Mainline modules has grown
 across Android releases:
-
 ```mermaid
 gantt
     %%{init: {"\u0067antt": {"leftPadding": 125, "rightPadding": 60}}}%%
@@ -1821,7 +1766,6 @@ gantt
 ### 54.3.12  Deep Dive: Media Module
 
 The Media module is split across two APEXes defined in `frameworks/av/apex/`:
-
 ```
 // Source: frameworks/av/apex/Android.bp
 
@@ -1861,32 +1805,32 @@ untrusted media files) are contained in a separate, sandboxed process.
 
 `packages/modules/ExtServices` builds the updatable `com.android.extservices`
 APEX (`com.android.extservices_tplus` for API 33+ and `com.android.extservices`
-for legacy variants in `packages/modules/ExtServices/apex/Android.bp:25-62`). It
+for legacy variants in `packages/modules/ExtServices/apex/Android.bp`). It
 bundles core system extension services inside a single `coreApp` APK
-(`packages/modules/ExtServices/AndroidManifest.xml:20-23,64-154`). That layout
+(`packages/modules/ExtServices/AndroidManifest.xml`). That layout
 lets Android update classification, ranking, health-check, and privacy helpers
 without an OS OTA:
 
 - **Display hashing (`DisplayHashingServiceImpl`)**:
     `DisplayHashingServiceImpl`
-    (`packages/modules/ExtServices/java/src/android/ext/services/displayhash/DisplayHashingServiceImpl.java:44-138`)
+    (`packages/modules/ExtServices/java/src/android/ext/services/displayhash/DisplayHashingServiceImpl.java`)
     implements `android.service.displayhash.DisplayHashingService` for the
     `"PHASH"` algorithm over 32x32 grayscale `HardwareBuffer` inputs.
-    `ImageHashManager` (`ImageHashManager.java:28-41`) passes the buffer over
-    JNI (`packages/modules/ExtServices/jni/android_ext_services_displayhash_ImageHashManager.cpp:67-100`)
+    `ImageHashManager` (`ImageHashManager.java`) passes the buffer over
+    JNI (`packages/modules/ExtServices/jni/android_ext_services_displayhash_ImageHashManager.cpp`)
     to native `ImageHashManager::generatePHash()`
-    (`packages/modules/ExtServices/native/ImageHashManager.cpp:28-66`). That
+    (`packages/modules/ExtServices/native/ImageHashManager.cpp`). That
     native helper compacts pixels to 1 byte each and calls
     `PhashFingerprinter::GenerateFingerprint()`
-    (`packages/modules/ExtServices/native/pHash/phash_fingerprinter.cpp:28-69`).
+    (`packages/modules/ExtServices/native/pHash/phash_fingerprinter.cpp`).
     `GenerateFingerprint()` runs a 2D `FastDCT`, averages the top-left 8x8
     low-frequency coefficients (excluding DC), and packs a 64-bit perceptual
-    hash. `HmacKeyManager` (`HmacKeyManager.java:34-92`) then signs the
+    hash. `HmacKeyManager` (`HmacKeyManager.java`) then signs the
     timestamp, bounds, algorithm index, and image hash with `HmacSHA256` using
     the caller's salt so `onVerifyDisplayHash()` can validate authenticity later.
 - **Cache quota computation (`CacheQuotaServiceImpl`)**:
     `CacheQuotaServiceImpl`
-    (`packages/modules/ExtServices/java/src/android/ext/services/storage/CacheQuotaServiceImpl.java:42-210`)
+    (`packages/modules/ExtServices/java/src/android/ext/services/storage/CacheQuotaServiceImpl.java`)
     extends `CacheQuotaService` to allocate per-UID cache quotas from
     `CacheQuotaHint` requests. In `onComputeCacheQuotaHints()`, it merges
     foreground time per UID on each storage volume and queries
@@ -1895,40 +1839,40 @@ without an OS OTA:
     assigns the median quota to UIDs with zero foreground time.
 - **Explicit health checks (`ExplicitHealthCheckServiceImpl` and `NetworkChecker`)**:
     `ExplicitHealthCheckServiceImpl`
-    (`packages/modules/ExtServices/java/src/android/ext/services/watchdog/ExplicitHealthCheckServiceImpl.java:41-150`)
+    (`packages/modules/ExtServices/java/src/android/ext/services/watchdog/ExplicitHealthCheckServiceImpl.java`)
     bridges `PackageWatchdog` in `CrashRecovery` to updatable health checks. On
     the system side, `ExplicitHealthCheckController`
-    (`packages/modules/CrashRecovery/service/java/com/android/server/ExplicitHealthCheckController.java:57-293`)
+    (`packages/modules/CrashRecovery/service/java/com/android/server/ExplicitHealthCheckController.java`)
     binds `IExplicitHealthCheckService` over Binder and syncs requested and
     supported packages. Inside `ExtServices`, `initHealthCheckers()` resolves
     the `INetworkStackConnector` system service and registers `NetworkChecker`
-    (`NetworkChecker.java:30-91`), a `ConnectivityManager.NetworkCallback` that
+    (`NetworkChecker.java`), a `ConnectivityManager.NetworkCallback` that
     calls `notifyHealthCheckPassed()` when a network gains
     `NET_CAPABILITY_VALIDATED`.
 - **Autofill helpers (`AutofillFieldClassificationServiceImpl` and `InlineSuggestionRenderServiceImpl`)**:
     `AutofillFieldClassificationServiceImpl`
-    (`packages/modules/ExtServices/java/src/android/ext/services/autofill/AutofillFieldClassificationServiceImpl.java:30-96`)
+    (`packages/modules/ExtServices/java/src/android/ext/services/autofill/AutofillFieldClassificationServiceImpl.java`)
     scores `AutofillValue` candidates against user data using
     `EditDistanceScorer`, `ExactMatch`, or `CreditCardMatcher`.
     `InlineSuggestionRenderServiceImpl`
-    (`InlineSuggestionRenderServiceImpl.java:32-69`) renders keyboard inline
+    (`InlineSuggestionRenderServiceImpl.java`) renders keyboard inline
     autofill slices via `androidx.autofill.inline.Renderer` and attaches
     long-click attribution intents.
 - **Notification `Assistant` and OTP detection**:
     `Assistant`
-    (`packages/modules/ExtServices/java/src/android/ext/services/notification/Assistant.java:71-309`)
+    (`packages/modules/ExtServices/java/src/android/ext/services/notification/Assistant.java`)
     extends `NotificationAssistantService` to compute smart replies and actions
     on a background ML executor. It also flags one-time passwords (OTPs) on
     notifications from the default SMS package.
     `NotificationOtpDetectionHelper.containsOtp()`
-    (`NotificationOtpDetectionHelper.java:65-150`) selects `TextClassifier` when
+    (`NotificationOtpDetectionHelper.java`) selects `TextClassifier` when
     `sUseTcForOtpDetection` holds, `com.android.textclassifier.OtpDetector` when
     `Flags.otpDetectionViaTcStaticLibraryEnabled()` returns true, or
     `LegacyOtpDetector` otherwise. Section 54.11.6 covers Android 17 QPR2 ACE
     adjustment merging in `Assistant`.
 - **Resolver ranking (`LRResolverRankerService`)**:
     `LRResolverRankerService`
-    (`packages/modules/ExtServices/java/src/android/ext/services/resolver/LRResolverRankerService.java:43-212`)
+    (`packages/modules/ExtServices/java/src/android/ext/services/resolver/LRResolverRankerService.java`)
     implements `ResolverRankerService` using an on-device logistic regression
     model over four `ResolverTarget` features (`launch`, `timeSpent`, `recency`,
     `chooser`). `onPredictSharingProbabilities()` scores ShareSheet targets,
@@ -1965,7 +1909,6 @@ The `derive_sdk` process:
 
 4. Sets system properties: `build.version.extensions.r`, `.s`, `.t`, ...,
    `.c`.
-
 ```cpp
 // Source: packages/modules/SdkExtensions/derive_sdk/derive_sdk.cpp
 
@@ -1991,7 +1934,6 @@ static const std::unordered_map<std::string, SdkModule> kApexNameToModule = {
 ```
 
 Each extension train is associated with a set of modules:
-
 ```cpp
 // Source: packages/modules/SdkExtensions/derive_sdk/derive_sdk.cpp
 
@@ -2033,7 +1975,6 @@ is, empty).
 
 The `GetSdkLevel` function determines the highest extension version whose
 requirements are all met:
-
 ```cpp
 // Source: packages/modules/SdkExtensions/derive_sdk/derive_sdk.cpp
 
@@ -2053,7 +1994,6 @@ int GetSdkLevel(const ExtensionDatabase& db,
 ```
 
 And `VersionRequirementsMet` checks each module individually:
-
 ```cpp
 // Source: packages/modules/SdkExtensions/derive_sdk/derive_sdk.cpp
 
@@ -2081,7 +2021,6 @@ required module meets the minimum version threshold.  The highest passing
 version number becomes the extension level.
 
 #### Extension version derivation flow
-
 ```mermaid
 flowchart TD
     A["derive_sdk starts at boot"] --> B["Read sdkinfo.pb from
@@ -2106,7 +2045,6 @@ flowchart TD
 ### 54.4.4  The Java API: SdkExtensions Class
 
 Apps query extension versions through `android.os.ext.SdkExtensions`:
-
 ```java
 // Source: packages/modules/SdkExtensions/java/android/os/ext/SdkExtensions.java
 
@@ -2174,7 +2112,6 @@ public class SdkExtensions {
 ### 54.4.5  Using Extension Versions in App Code
 
 The typical pattern for an app developer:
-
 ```java
 import android.os.Build;
 import android.os.ext.SdkExtensions;
@@ -2188,7 +2125,6 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
 ```
 
 The `@RequiresExtension` annotation (from AndroidX) makes this more ergonomic:
-
 ```java
 @RequiresExtension(extension = Build.VERSION_CODES.TIRAMISU, version = 5)
 public void useNewTiramisuApi() {
@@ -2202,7 +2138,6 @@ Let us walk through a concrete example of how `derive_sdk` computes the R
 extension version.
 
 **Input**: The `extensions_db` contains the following (simplified) entries:
-
 ```
 version: 5
 requirements:
@@ -2220,7 +2155,6 @@ requirements:
 ```
 
 **Installed module versions** (from `sdkinfo.pb` in each APEX):
-
 ```
 CONSCRYPT: 12
 MEDIA: 9
@@ -2263,7 +2197,6 @@ extension 6 are available.
 The Ad Services extension is a special case.  It has its own independent
 extension track (`AD_SERVICES = 1_000_000`).  The reason is that the Privacy
 Sandbox APIs evolve on a different cadence from the platform extensions:
-
 ```java
 // Source: packages/modules/SdkExtensions/java/android/os/ext/SdkExtensions.java
 
@@ -2279,7 +2212,6 @@ if (SdkLevel.isAtLeastT()) {
 ```
 
 Apps that use Privacy Sandbox APIs check:
-
 ```java
 if (SdkExtensions.getExtensionVersion(SdkExtensions.AD_SERVICES) >= 4) {
     // Safe to use Ad Services API from extension version 4
@@ -2289,7 +2221,6 @@ if (SdkExtensions.getExtensionVersion(SdkExtensions.AD_SERVICES) >= 4) {
 ### 54.4.8  The SdkExtensions APEX
 
 The SdkExtensions module itself is packaged as an APEX:
-
 ```
 // Source: packages/modules/SdkExtensions/Android.bp
 
@@ -2329,18 +2260,17 @@ Permissions, Scheduling, SdkExtensions, StatsD, Tethering, AppSearch,
 OnDevicePersonalization, ConfigInfrastructure, HealthFitness, and
 NeuralNetworks).
 
-In `gen_sdk/gen_sdk.py:134-136`, `skipped_modules` lists both `AD_SERVICES` and
+In `gen_sdk/gen_sdk.py`, `skipped_modules` lists both `AD_SERVICES` and
 `EXT_SERVICES`.  Both modules stay frozen at version 20 across entries 23 and 24
-(`extensions_db.textpb:2122-2125,2152-2155,2227-2230,2257-2260`).
+(`extensions_db.textpb`).
 
-QPR2 also updates `packages/modules/SdkExtensions/sdk-extensions-info.xml:319-333`
+QPR2 also updates `packages/modules/SdkExtensions/sdk-extensions-info.xml`
 for MediaProvider backports.  `MediaStore.Images.ImageColumns.HAS_GAIN_MAP` is
 backported to `U-ext` through `C-ext`.  `MediaStore.DeletedFiles`,
 `DeletedFilesColumns`, and `queryDeletedFiles` are backported to `S-ext` through
 `C-ext`.
 
 ### 54.4.9  Extension Version Lifecycle
-
 ```mermaid
 sequenceDiagram
     participant Boot as Boot Sequence
@@ -2376,7 +2306,6 @@ govern what can and cannot be inside a module.
 
 Every library, binary, or app that wants to be included in an APEX must declare
 which APEXes it is available for:
-
 ```go
 // Source: build/soong/android/apex.go
 
@@ -2394,7 +2323,6 @@ type ApexProperties struct {
 
 For example, a library that should be available to both the platform and the
 Connectivity APEX would declare:
-
 ```
 cc_library {
     name: "libnetutils",
@@ -2414,7 +2342,6 @@ bloat and ensures clear ownership.
 Mainline modules interact with the platform and with each other through
 carefully defined API surfaces.  The `java_sdk_library` module type in Soong
 generates multiple API scopes:
-
 ```go
 // Source: build/soong/java/sdk_library.go
 
@@ -2455,7 +2382,6 @@ These map to five distinct API surfaces:
 | **Module-lib** | `@SystemApi(MODULE_LIBRARIES)` | Other Mainline modules only |
 | **System-server** | `@SystemApi(SYSTEM_SERVER)` | System server process only |
 | **Test** | `@TestApi` | CTS and other test suites |
-
 ```mermaid
 graph TB
     subgraph "API Surface Hierarchy"
@@ -2486,7 +2412,6 @@ Mainline modules are subject to hidden-API enforcement just like regular apps:
 
 A bootclasspath fragment declares which packages it owns and their hidden API
 flags:
-
 ```
 bootclasspath_fragment {
     name: "com.android.permission-bootclasspath-fragment",
@@ -2548,7 +2473,6 @@ for each launch window.  In Android 17 QPR2, `APEX_LOWEST_MIN_SDK_VERSION` is
 unconditionally `"31"` (S) after retiring `RELEASE_DEPRECATE_MAINLINE_R_SUPPORT`.
 Both `q-launched-apex-module` and `r-launched-apex-module` inherit that `"31"`
 floor:
-
 ```
 // Source: packages/modules/common/sdk/Android.bp
 
@@ -2617,7 +2541,6 @@ inherits `c-launched-apex-module`, and `com.android.files` uses
 stay on `b-launched-apex-module` (`min_sdk_version: "36"`).
 
 All updatable APEXes inherit from `any-launched-apex-modules`:
-
 ```
 // Source: packages/modules/common/sdk/Android.bp
 
@@ -2637,7 +2560,6 @@ This sets `updatable: true`, which triggers additional build-time checks:
 
 Some modules use the **DCLA** (Dynamic Common Lib APEX) strategy to share
 native libraries across multiple APEXes without duplicating them:
-
 ```
 // Source: packages/modules/common/sdk/Android.bp
 
@@ -2673,7 +2595,6 @@ Modules can depend on each other through:
    compile against.
 
 3. **Stable AIDL** -- For IPC between services in different modules.
-
 ```mermaid
 graph LR
     subgraph TETH["com.android.tethering"]
@@ -2701,7 +2622,6 @@ graph LR
 The build system enforces `apex_available` at the Soong module-graph level.
 The `ApexModule` interface in `build/soong/android/apex.go` defines the
 contract:
-
 ```go
 // Source: build/soong/android/apex.go
 
@@ -2760,7 +2680,6 @@ The linker configuration ensures:
 
 - Cross-APEX library sharing follows explicit `provideNativeLibs` /
   `requireNativeLibs` declarations.
-
 ```mermaid
 graph TB
     subgraph "Linker Namespaces"
@@ -2789,7 +2708,6 @@ fragments define which JAR files from the module should be added to the
 classpath.
 
 A bootclasspath fragment declaration:
-
 ```
 bootclasspath_fragment {
     name: "com.android.tethering-bootclasspath-fragment",
@@ -2823,7 +2741,6 @@ installed.
 ### 54.6.1  Building a Mainline Module
 
 Building a specific module:
-
 ```bash
 # Build a single APEX
 $ m com.android.tethering
@@ -2848,7 +2765,6 @@ A complete module definition typically involves:
 7. **Service implementation** (usually `java_library`)
 
 Here is the minimal structure, using the SdkExtensions module as an example:
-
 ```
 packages/modules/SdkExtensions/
 +-- Android.bp                    # APEX definition + key + certificate
@@ -2872,7 +2788,6 @@ packages/modules/SdkExtensions/
 If you were to create a new Mainline module, the steps would be:
 
 **Step 1: Generate signing keys.**
-
 ```bash
 # Generate AVB key pair
 $ openssl genrsa -out com.android.mymodule.pem 4096
@@ -2885,7 +2800,6 @@ $ development/tools/make_key com.android.mymodule \
 ```
 
 **Step 2: Write the Android.bp.**
-
 ```
 apex {
     name: "com.android.mymodule",
@@ -2913,7 +2827,6 @@ android_app_certificate {
 ```
 
 **Step 3: Write the APEX manifest.**
-
 ```json
 {
     "name": "com.android.mymodule",
@@ -2922,7 +2835,6 @@ android_app_certificate {
 ```
 
 **Step 4: Create SELinux file contexts.**
-
 ```
 # system/sepolicy/apex/com.android.mymodule-file_contexts
 (/.*)?       u:object_r:system_file:s0
@@ -2931,7 +2843,6 @@ android_app_certificate {
 ```
 
 **Step 5: Declare apex_available in all dependencies.**
-
 ```
 cc_library {
     name: "libmymodule",
@@ -2949,7 +2860,6 @@ cc_library {
 
 CTS tests verify that the device behaves correctly with the installed module
 versions.  Many module-specific CTS tests live alongside the module source:
-
 ```
 packages/modules/SdkExtensions/javatests/
 +-- com/android/os/ext/SdkExtensionsTest.java
@@ -2960,7 +2870,6 @@ packages/modules/SdkExtensions/javatests/
 
 MTS is a subset of CTS designed specifically for testing Mainline module
 updates.  It can be run independently:
-
 ```bash
 # Run the module's CTS/MTS test cases
 $ atest CtsSdkExtensionsTestCases
@@ -2975,7 +2884,6 @@ $ atest sdkextensions_e2e_tests
 #### Unit Tests
 
 Individual module components have their own unit tests:
-
 ```bash
 # Run apexd unit tests
 $ atest apex_file_test
@@ -2991,7 +2899,6 @@ $ atest derive_sdk_test
 
 Modules use `TEST_MAPPING` files to declare which tests should run during
 pre-submit and post-submit:
-
 ```json
 {
     "presubmit": [
@@ -3008,7 +2915,6 @@ pre-submit and post-submit:
 ### 54.6.5  Installing and Updating on Device
 
 **Install a locally-built APEX:**
-
 ```bash
 $ adb install --staged out/target/product/generic_arm64/system/apex/com.android.sdkext.apex
 $ adb reboot
@@ -3025,14 +2931,12 @@ accepts only `help`, `getAllPackages`, `getActivePackages`, and
 `getStagedSessionInfo [sessionId]`.  Reverting goes through the binder method
 `IApexService.revertActiveSessions()`, which the platform's rollback machinery
 invokes.  From a shell, use the package manager's rollback support instead:
-
 ```bash
 $ adb shell pm rollback-app com.android.sdkext
 $ adb reboot
 ```
 
 **Check installed APEX versions:**
-
 ```bash
 $ adb shell pm list packages --apex-only --show-versioncode
 package:com.android.adbd versionCode:370090000
@@ -3055,7 +2959,6 @@ On older builds the leading SDK segment is lower, e.g. `340…` on the
 Tiramisu-era image.)
 
 **Inspect a mounted APEX:**
-
 ```bash
 $ adb shell ls /apex/com.android.sdkext/
 bin/
@@ -3066,7 +2969,6 @@ $ adb shell cat /apex/apex-info-list.xml
 ```
 
 **Query extension versions:**
-
 ```bash
 $ adb shell getprop build.version.extensions.r
 24
@@ -3081,14 +2983,12 @@ $ adb shell getprop build.version.extensions.c
 ### 54.6.6  Debugging APEX Issues
 
 **Check apexd logs:**
-
 ```bash
 $ adb logcat -s apexd
 $ adb logcat -s apexd-bootstrap
 ```
 
 **Examine the APEX database:**
-
 ```bash
 # List all activated APEXes
 $ adb shell cmd -w apexservice getActivePackages
@@ -3104,14 +3004,12 @@ $ adb shell cat /apex/apex-info-list.xml
 ```
 
 **Inspect APEX file contents from host:**
-
 ```bash
 $ deapexer list com.android.sdkext.apex
 $ deapexer extract com.android.sdkext.apex output_dir/
 ```
 
 **Check SELinux contexts:**
-
 ```bash
 $ adb shell ls -Z /apex/com.android.sdkext/
 $ adb shell ls -Z /apex/com.android.sdkext/bin/
@@ -3120,7 +3018,6 @@ $ adb shell ls -Z /apex/com.android.sdkext/bin/
 ### 54.6.7  Staged Sessions and Update Workflow
 
 The complete lifecycle of a Mainline module update:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Downloaded: Play downloads new APEX
@@ -3139,7 +3036,6 @@ stateDiagram-v2
 ```
 
 ### 54.6.8  The APEX Build Pipeline (Full)
-
 ```mermaid
 flowchart TB
     subgraph "Soong Build System"
@@ -3170,7 +3066,6 @@ flowchart TB
 
 The `apexd` daemon exposes an AIDL service interface that `PackageManager` and
 other system components use to manage APEX packages.  Key methods include:
-
 ```
 // Source: system/apex/apexd/aidl (simplified interface)
 
@@ -3196,12 +3091,12 @@ package, and performs the activation steps described in Section 54.2.11.
 In Android 17 QPR2, `apexservice.cpp` hardens two more binder paths:
 
 - **Path-traversal checks**: `snapshotCeData()` and `restoreCeData()` call
-  `ValidateApexName(apex_name)` (`apex_manifest.cpp:34-47`,
-  `apexservice.cpp:649-652,674-677`).  That rejects names with invalid characters
+  `ValidateApexName(apex_name)` (`apex_manifest.cpp`,
+  `apexservice.cpp`).  That rejects names with invalid characters
   or `".."` path segments.
 - **OTA UID checks**: `calculateSizeForCompressedApex()` and
   `reserveSpaceForCompressedApex()` enforce `CheckCallerSystemOrRoot()`
-  (`apexservice.cpp:284-287,302-305`), restricting them to `AID_SYSTEM` and
+  (`apexservice.cpp`), restricting them to `AID_SYSTEM` and
   `AID_ROOT`.
 
 ### 54.6.10  Continuous Integration and Module Testing
@@ -3247,7 +3142,6 @@ require a minimum Permission module version that includes the new API.
 Common build issues with Mainline modules:
 
 **`apex_available` violations:**
-
 ```
 error: "libfoo" is not available for "com.android.mymodule"
     Add "com.android.mymodule" to apex_available of "libfoo"
@@ -3256,7 +3150,6 @@ error: "libfoo" is not available for "com.android.mymodule"
 Fix: Add the APEX name to the library's `apex_available` property.
 
 **`min_sdk_version` violations:**
-
 ```
 error: "libfoo" with min_sdk_version "current" cannot be used
     in "com.android.mymodule" with min_sdk_version "30"
@@ -3265,7 +3158,6 @@ error: "libfoo" with min_sdk_version "current" cannot be used
 Fix: Set a concrete `min_sdk_version` on the dependency library.
 
 **Updatable module restrictions:**
-
 ```
 error: "com.android.mymodule" is updatable but references "libbar"
     which uses unstable platform APIs
@@ -3306,7 +3198,6 @@ sleep monitors, medical apps) to share health records through a unified API
 with fine-grained, per-data-type permissions.
 
 ### 54.7.1  Module Structure
-
 ```
 packages/modules/HealthFitness/
     apex/               APEX packaging & bootclasspath fragment
@@ -3321,7 +3212,6 @@ packages/modules/HealthFitness/
 ```
 
 The APEX bundles two APKs plus the framework and system server JARs:
-
 ```
 // Source: packages/modules/HealthFitness/apex/Android.bp
 
@@ -3343,7 +3233,6 @@ apex {
 ```
 
 ### 54.7.2  Architecture Overview
-
 ```mermaid
 graph TB
     subgraph "Client Apps"
@@ -3433,7 +3322,6 @@ last-modified time) enabling deduplication and priority ordering.
 
 A major expansion in recent versions is the **Personal Health Record** (PHR)
 API, enabling storage of clinical medical data using the **FHIR R4** standard:
-
 ```java
 // Source: framework/java/android/health/connect/CreateMedicalDataSourceRequest.java
 // Source: framework/java/android/health/connect/UpsertMedicalResourceRequest.java
@@ -3466,7 +3354,6 @@ Health Connect uses a two-level permission system:
 
 **Per-data-type permissions** -- Each record type has a read and write
 permission defined in `HealthPermissions`:
-
 ```
 android.permission.health.READ_HEART_RATE
 android.permission.health.WRITE_HEART_RATE
@@ -3519,7 +3406,6 @@ has a sliding-window quota for read, write, and aggregate operations.
 When multiple apps write the same data type, Health Connect uses a **data origin priority order** to resolve
 conflicts during aggregation.  Users can reorder the priority in Settings.
 An example is a watch and a phone that both record steps.
-
 ```java
 // Source: framework/java/android/health/connect/HealthConnectManager.java
 
@@ -3557,21 +3443,21 @@ Android 17 QPR2 adds five key updates to Health Connect under
 
 - **Shared UID permission handling**: Under the beta flag
   `com.android.healthfitness.beta.shared_uid_support`
-  (`flags/healthfitness-mainline-beta-flags.aconfig:65-69`),
+  (`flags/healthfitness-mainline-beta-flags.aconfig`),
   `HealthPermissionReader.kt` aggregates permissions across shared UIDs.
 
-    `HealthConnectPermissionHelper.java:147-155` routes grant, revocation, and
+    `HealthConnectPermissionHelper.java` routes grant, revocation, and
     rationale checks to the declaring package.
 
-- **Sample-count dynamic reads and pagination**: `FitnessRecordReadHelper.java:215-257`
+- **Sample-count dynamic reads and pagination**: `FitnessRecordReadHelper.java`
   adjusts read page sizes using `SampleLimiter.calculateLimit()` behind
   `dynamic_reads_v2`.
 
     `change_logs_pagination_v2` pairs with row-offset database support to paginate
-    change logs cleanly (`flags/healthfitness-mainline-beta-flags.aconfig:12-23`).
+    change logs cleanly (`flags/healthfitness-mainline-beta-flags.aconfig`).
 
 - **Multi-user injector lifecycle**: Under `multi_user_support`,
-  `HealthConnectManagerService.java:69-84,195-197` scopes `HealthConnectInjector`
+  `HealthConnectManagerService.java` scopes `HealthConnectInjector`
   instances per user.
 
     Background jobs and receivers look up the active user's injector instead of
@@ -3580,7 +3466,7 @@ Android 17 QPR2 adds five key updates to Health Connect under
 - **Permissions intent and native tracking**: `show_health_permissions` exports
   `ACTION_SHOW_HEALTH_PERMISSIONS` for third-party navigation to Health Connect.
 
-    `distance_and_calories_tracking_enabled` (`flags/healthfitness-flags.aconfig:307-312`)
+    `distance_and_calories_tracking_enabled` (`flags/healthfitness-flags.aconfig`)
     gates native step-sensor distance and calorie tracking.
 
 ### 54.7.10  Key Source Paths
@@ -3608,7 +3494,6 @@ rate-limited, privacy-preserving interface that any app can call without root
 access or special permissions.
 
 ### 54.8.1  Module Structure
-
 ```
 packages/modules/Profiling/
     aidl/               IProfilingService.aidl
@@ -3621,7 +3506,6 @@ packages/modules/Profiling/
 ```
 
 The APEX is feature-flag gated:
-
 ```
 // Source: packages/modules/Profiling/apex/Android.bp
 
@@ -3641,7 +3525,6 @@ apex {
 ```
 
 ### 54.8.2  Architecture
-
 ```mermaid
 graph TB
     subgraph "Application Process"
@@ -3696,7 +3579,6 @@ The `Configs` class (`service/java/.../Configs.java`) translates the
 `ProfilingManager` request parameters into Perfetto `TraceConfig` protobufs.
 Each profiling type has DeviceConfig-controlled bounds for duration, buffer
 size, and sampling rate:
-
 ```java
 // Source: packages/modules/Profiling/service/java/.../Configs.java
 // Example: heap profile defaults
@@ -3721,7 +3603,6 @@ abuse:
 
 Each profiling session costs 10 units (app-initiated) or 5 units
 (system-triggered).  Rate limiting can be disabled for local testing:
-
 ```bash
 adb shell device_config put profiling_testing rate_limiter.disabled true
 ```
@@ -3764,7 +3645,6 @@ The redaction pipeline:
 The Profiling APEX optionally includes the **AnomalyDetectorService**, gated
 behind the `RELEASE_ANOMALY_DETECTOR` flag.  It provides a framework for
 system-level anomaly detection through pluggable `SignalCollector` components:
-
 ```java
 // Source: packages/modules/Profiling/anomaly-detector/service/java/.../
 //         AnomalyDetectorService.java
@@ -3813,7 +3693,6 @@ precise ranging (distance measurement), angle-of-arrival positioning, and
 secure device-to-device communication.
 
 ### 54.9.1  Module Structure
-
 ```
 packages/modules/Uwb/
     apex/               APEX packaging
@@ -3838,7 +3717,6 @@ packages/modules/Uwb/
 ```
 
 ### 54.9.2  Protocol Stack Architecture
-
 ```mermaid
 graph TB
     subgraph "Application Layer"
@@ -3907,7 +3785,6 @@ and RF testing modes.
 
 The UCI layer is implemented in **Rust** (`libuwb-uci/src/rust/`) and
 provides the low-level command interface to UWB hardware:
-
 ```
 libuwb-uci/src/rust/
     uwb_core/src/
@@ -3966,7 +3843,6 @@ providing:
 
 The `ranging/` subdirectory introduces a **technology-agnostic Ranging API**
 (`android.ranging.*`) that abstracts over multiple ranging technologies:
-
 ```
 ranging/
     framework/      android.ranging.* API surface
@@ -3977,7 +3853,6 @@ ranging/
 
 This allows apps to request ranging without binding to a specific technology.
 The bootclasspath fragment conditionally includes `framework-ranging`:
-
 ```
 // Source: packages/modules/Uwb/apex/Android.bp
 
@@ -4042,7 +3917,6 @@ device stays interoperable with a v1 or v2 peer.
 ### 54.9.8  Session Management
 
 `UwbSessionManager` is the central class for UWB session lifecycle:
-
 ```mermaid
 stateDiagram-v2
     [*] --> INIT: openRangingSession
@@ -4133,7 +4007,6 @@ builds the **primary** train (and its Go variant), centered on the shared DCLA
 library APEX; `generic_train_build_action.py` builds the other train types.
 Each train is modeled as a `TrainBuildSpec` and dispatched by a `TrainType`
 enum:
-
 ```python
 # Source: tools/mainline/train_build/generic_train_build_action.py
 
@@ -4159,7 +4032,6 @@ Section 54.5.7 introduced DCLA (Dynamic Common Lib APEX) at the build-rule
 level.  `primary_train_build_action.py` is where the shared library APEX
 actually gets assembled for a train.  It names two well-known shared-library
 APEXes -- the full-Android and the Android Go variant:
-
 ```python
 # Source: tools/mainline/train_build/primary_train_build_action.py
 
@@ -4178,7 +4050,6 @@ The following diagram shows how per-module artifacts flow through the
 `train_build` stages into a finished train.
 
 #### Per-module artifacts through `train_build`
-
 ```mermaid
 flowchart TD
     MODS["Per-module artifacts<br/>(bundled APEX/APK)"] --> TRIM["trim_action<br/>(strip to needed ABIs)"]
@@ -4215,8 +4086,7 @@ In Android 17 QPR2, `apexd` removes the launched `erofs_file_backed_mount`,
 `mount_before_data`, and `microdroid_no_loop_device` flags alongside
 `system/apex/apexd/apexd.aconfig`.  `RELEASE_AVF_ENABLE_EARLY_VM` is also
 retired.  File-backed EROFS mounting and `dm-linear` block-APEX mounting now
-compile unconditionally (`system/apex/apexd/apexd.cpp:541-559`):
-
+compile unconditionally (`system/apex/apexd/apexd.cpp`):
 ```cpp
 // Source: system/apex/apexd/apexd.cpp (MountPackageImpl, EROFS branch)
 
@@ -4234,12 +4104,12 @@ compile unconditionally (`system/apex/apexd/apexd.cpp:541-559`):
 Three runtime guards govern this path:
 
 - **Physical block device check**: `IsFileOnPhysicalBlockDevice()`
-  (`apexd.cpp:454-460`) checks `major(st.st_dev) != 0` via `stat()`.  That
+  (`apexd.cpp`) checks `major(st.st_dev) != 0` via `stat`.  That
   rejects OverlayFS and other virtual layers whose backing device has major `0`.
 - **Direct I/O toggle**: Setting `apexd.config.erofs_file_backed_mount.use_dio`
-  to `true` prepends `directio,` to `mount_options` (`apexd.cpp:546-550`).
+  to `true` prepends `directio,` to `mount_options` (`apexd.cpp`).
 - **One-time test mount**: `GetFileBackedMountEnabled()`
-  (`system/apex/apexd/apexd_mount.cpp:56-130`) requires `ro.boot.veritymode`
+  (`system/apex/apexd/apexd_mount.cpp`) requires `ro.boot.veritymode`
   to equal `"enforcing"` and a `4096`-byte page size.
 
     If `apexd.config.erofs_file_backed_mount` is unset, `apexd` test-mounts
@@ -4248,7 +4118,6 @@ Three runtime guards govern this path:
     later checks skip the probe.
 
 #### Block-device selection in MountPackageImpl
-
 ```mermaid
 flowchart TD
     START["MountPackageImpl: pick block device"] --> PINNED{"UsesPinnedApex()<br/>and pinned?"}
@@ -4264,16 +4133,16 @@ QPR2 adds four more hardening fixes in `system/apex/apexd/`:
 
 - **InstallPackage TOCTOU guard**: After pinning or hard-linking an updated
   APEX in `InstallPackage()`, `apexd` re-opens `target_file` and runs
-  `VerifyPackageBoot(*new_apex)` (`apexd.cpp:3867-3876`) before activation.
+  `VerifyPackageBoot(*new_apex)` (`apexd.cpp`) before activation.
 - **Read-only DM-linear mappings**: `CreateDmLinearForBlockApex()`
-  (`apexd.cpp:414-416`) and `ApexImageManager::MapImage()`
-  (`apexd_image_manager.cpp:744-745`) create read-only `dm-linear` devices.
+  (`apexd.cpp`) and `ApexImageManager::MapImage`
+  (`apexd_image_manager.cpp`) create read-only `dm-linear` devices.
 - **Path-traversal rejection**: `snapshotCeData()` and `restoreCeData()` call
-  `ValidateApexName(apex_name)` (`apex_manifest.cpp:34-47`,
-  `apexservice.cpp:649-652,674-677`) to reject `".."` or invalid characters.
+  `ValidateApexName(apex_name)` (`apex_manifest.cpp`,
+  `apexservice.cpp`) to reject `".."` or invalid characters.
 - **OTA UID checks**: `calculateSizeForCompressedApex()` and
   `reserveSpaceForCompressedApex()` enforce `CheckCallerSystemOrRoot()`
-  (`apexservice.cpp:284-287,302-305`).
+  (`apexservice.cpp`).
 
 ### 54.11.2  NpuManager Module
 
@@ -4284,7 +4153,6 @@ accelerator access.  They ask the module's service whether loading a model is ad
 the service answers based on memory budgets and priorities.  The
 APEX is gated behind the `RELEASE_NPUMANAGER_MODULE` release flag and inherits
 `b-launched-apex-module` defaults (`min_sdk_version: "36"`):
-
 ```
 // Source: packages/modules/NpuManager/apex/Android.bp
 
@@ -4320,7 +4188,6 @@ first-class installed entities.  It exposes a `WebAppManager`
 (`packages/modules/WebApp/framework/java/android/content/pm/webapp/WebAppManager.java`)
 backed by a `WebAppService` APK inside the APEX.  It is gated by
 `RELEASE_WEBAPP_MODULE` and inherits `c-launched-apex-module` defaults in QPR2:
-
 ```
 // Source: packages/modules/WebApp/apex/Android.bp
 
@@ -4373,10 +4240,10 @@ appear on standard builds yet.
 
 `packages/modules/Files` introduces `FilesApp` (`com.android.filesapp`), a
 Kotlin and Jetpack Compose file manager planned to replace `DocumentsUI`.  The
-compressible multilib APEX (`packages/modules/Files/apex/Android.bp:59-70`)
+compressible multilib APEX (`packages/modules/Files/apex/Android.bp`)
 inherits `d-launched-apex-module` (`min_sdk_version: "37"`).
 `RELEASE_FILES_MODULE` defaults to `false` in
-`build/release/flag_declarations/RELEASE_FILES_MODULE.textproto:1-8`.  Product
+`build/release/flag_declarations/RELEASE_FILES_MODULE.textproto`.  Product
 makefiles enforce strict mutual exclusion so a build ships either
 `com.android.files` or `DocumentsUI`, never both.
 
@@ -4394,7 +4261,6 @@ layers enforced by Soong visibility rules and `FilesAppLintChecks`:
   stubs.
 
 #### `FilesApp` layered Soong modules (`packages/modules/Files/Android.bp`)
-
 ```mermaid
 flowchart TD
     Core["FilesAppCore<br/>(MainActivity, PickActivity, PluginManager)"]
@@ -4416,14 +4282,14 @@ flowchart TD
 
 **`com.android.graphics` (`packages/modules/Graphics`)**
 
-`packages/modules/Graphics/apex/Android.bp:30-53` scaffolds the multilib
+`packages/modules/Graphics/apex/Android.bp` scaffolds the multilib
 `com.android.graphics` APEX (`b-launched-apex-module`).  It is disabled by
 default via `RELEASE_GRAPHICS_MODULE=false`
-(`build/release/flag_declarations/RELEASE_GRAPHICS_MODULE.textproto:1-11`).  Its
+(`build/release/flag_declarations/RELEASE_GRAPHICS_MODULE.textproto`).  Its
 initial payload packages the Khronos Vulkan Validation Layers
 (`libVkLayer_khronos_validation`) and exports a visible linker namespace
-(`linker.config.json:1-3`).  In `frameworks/native/vulkan/libvulkan/`,
-`DiscoveredLayerLibrary::Open()` (`layers/DiscoveredLayerLibrary.cpp:33-45`)
+(`linker.config.json`).  In `frameworks/native/vulkan/libvulkan/`,
+`DiscoveredLayerLibrary::Open()` (`layers/DiscoveredLayerLibrary.cpp`)
 scans `/apex/com.android.graphics/lib{,64}` and opens layers in the
 `"com_android_graphics"` exported namespace.
 
@@ -4433,9 +4299,9 @@ Several existing Mainline modules and system services also shift boundaries in
 Android 17 QPR2:
 
 - **Telephony absorbs ONS**: `com.android.telephonycore` adds `ons-lib`
-  (`packages/modules/Telephony/apex/Android.bp:62-64`, `packages/modules/Telephony/ons/`).
+  (`packages/modules/Telephony/apex/Android.bp`, `packages/modules/Telephony/ons/`).
   `TelephonyServicesInitializer`
-  (`packages/modules/Telephony/framework/java/android/telephony/TelephonyServicesInitializer.java:47-50,92-117`)
+  (`packages/modules/Telephony/framework/java/android/telephony/TelephonyServicesInitializer.java`)
   loads `/apex/com.android.telephonycore/javalib/ons-lib.jar` via
   `PathClassLoader` to register `OpportunisticNetworkService`.
 - **Scheduling adds `RebootScheduler`**: `packages/modules/Scheduling` adds
@@ -4450,23 +4316,23 @@ Android 17 QPR2:
     `MinimumStorageSpaceMonitor`, `NetworkAvailabilityCondition`), integrate
     `LskfPreparationMonitor`, and persist state in `RebootSchedulerDataStore`.
 
-    `RebootRequest` (`packages/modules/Scheduling/framework/aidl/android/scheduling/RebootRequest.aidl:29-76`)
+    `RebootRequest` (`packages/modules/Scheduling/framework/aidl/android/scheduling/RebootRequest.aidl`)
     identifies callers through `RebootClientId` (`uid`, `packageName`,
-    `submoduleTag`; `RebootClientId.aidl:23-39`).  Clients also specify
+    `submoduleTag`; `RebootClientId.aidl`).  Clients also specify
     `RebootRequestMechanism` (`REGULAR_REBOOT` or `RESUME_ON_REBOOT`;
-    `RebootRequestMechanism.aidl:24-34`) and `RebootRequestMode`
-    (`IMMEDIATE_WHEN_READY` or `WITHIN_WINDOW`; `RebootRequestMode.aidl:24-34`).
+    `RebootRequestMechanism.aidl`) and `RebootRequestMode`
+    (`IMMEDIATE_WHEN_READY` or `WITHIN_WINDOW`; `RebootRequestMode.aidl`).
     To receive pre-reboot notifications, clients implement
-    `RebootSchedulerListenerService` (`RebootSchedulerListenerService.java:58-120`),
+    `RebootSchedulerListenerService` (`RebootSchedulerListenerService.java`),
     which exposes the one-way `IRebootSchedulerListener` contract
-    (`IRebootSchedulerListener.aidl:25-44`).  The scheduler calls
+    (`IRebootSchedulerListener.aidl`).  The scheduler calls
     `onRebootPrepared(tag, callback)` with an `IPreparedRebootCallback`
-    (`IPreparedRebootCallback.aidl:22-34`) so the client reports `onSuccess()` or
+    (`IPreparedRebootCallback.aidl`) so the client reports `onSuccess` or
     `onFailure(reason)` asynchronously.  It invokes `onRebootCancelled(tag)` when
     the system aborts or cancels a prepared reboot.
 
 - **`ExtServices` ACE and OTP updates**: `Assistant`
-  (`packages/modules/ExtServices/java/src/android/ext/services/notification/Assistant.java:150-154,389-453`)
+  (`packages/modules/ExtServices/java/src/android/ext/services/notification/Assistant.java`)
   adds `onSystemAdjustmentsReceived()` merging for ACE adjustments behind
   `Flags.mergeSystemAdjustmentsWithSmartSuggestions()` (namespace
   `personal_context`).
@@ -4476,28 +4342,28 @@ Android 17 QPR2:
     `Flags.otpDetectionViaTcStaticLibraryEnabled()`).
 
 - **`AdServices` and `SdkSandbox` deprecation**: `TopicsServiceImpl`
-  (`packages/modules/AdServices/adservices/service-core/java/com/android/adservices/service/topics/TopicsServiceImpl.java:58-95`),
+  (`packages/modules/AdServices/adservices/service-core/java/com/android/adservices/service/topics/TopicsServiceImpl.java`),
   `AdSelectionService`, `CustomAudienceService`, and `ProtectedSignalsService`
   now return `STATUS_ADSERVICES_DISABLED` unconditionally after deleting core
   on-device classes.
 
     `SdkSandboxManagerService`
-    (`packages/modules/AdServices/sdksandbox/service/java/com/android/server/sdksandbox/SdkSandboxManagerService.java:230-320`)
+    (`packages/modules/AdServices/sdksandbox/service/java/com/android/server/sdksandbox/SdkSandboxManagerService.java`)
     completes `sdk_sandbox_api_deprecation` cleanup and rejects `loadSdk()` with
     `LOAD_SDK_SDK_SANDBOX_DISABLED`.
 
 - **PCC 180-day egress reminders**: Behind `Flags.enablePccAssistantEgress()`
   (enabled in `cp4a` and `trunk_staging`, absent in `cp2a`),
   `PccSandboxManagerService`
-  (`frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java:42,76-81`)
+  (`frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java`)
   initializes `EgressReminderHandler` and calls `scheduleCleanupJob()`.
 
-    `EgressReminderHandler.java:60` checks a 180-day `REMINDER_INTERVAL_MILLIS`
+    `EgressReminderHandler.java` checks a 180-day `REMINDER_INTERVAL_MILLIS`
     against reminder state and timestamps in `pcc_sandbox.db`
-    (`PccEgressDatabaseHelper.java:31,53`;
-    `EgressReminderDatabaseHandler.java:39-58`).  `scheduleCleanupJob()` runs
+    (`PccEgressDatabaseHelper.java`;
+    `EgressReminderDatabaseHandler.java`).  `scheduleCleanupJob()` runs
     `PccEgressPeriodicService` every 12 hours via `JobScheduler`
-    (`PccSandboxManagerServiceImpl.java:2266-2296`).
+    (`PccSandboxManagerServiceImpl.java`).
 
 ---
 
@@ -4509,13 +4375,11 @@ device and understanding their structure from source.
 ### Exercise 54.1: Inspect Activated APEXes
 
 List all activated APEXes on a device or emulator:
-
 ```bash
 $ adb shell ls /apex/ | grep -v '@'
 ```
 
 For each APEX, inspect its contents:
-
 ```bash
 $ adb shell ls -la /apex/com.android.sdkext/
 $ adb shell ls -la /apex/com.android.tethering/
@@ -4529,7 +4393,6 @@ contain only Java libraries (`javalib/`)?
 
 The file `/apex/apex-info-list.xml` contains metadata about every activated
 APEX:
-
 ```bash
 $ adb shell cat /apex/apex-info-list.xml
 ```
@@ -4543,7 +4406,6 @@ Parse the XML to answer:
 ### Exercise 54.3: Query Extension Versions
 
 Check all SDK extension versions:
-
 ```bash
 $ adb shell getprop | grep build.version.extensions
 ```
@@ -4556,7 +4418,6 @@ level.
 ### Exercise 54.4: Examine APEX Build Rules
 
 Read the APEX module definition for the Permission module:
-
 ```bash
 $ cat packages/modules/Permission/Android.bp
 ```
@@ -4571,7 +4432,6 @@ Trace the dependency chain:
 ### Exercise 54.5: Build and Install an APEX
 
 Build the SdkExtensions module and install it:
-
 ```bash
 $ source build/envsetup.sh
 $ lunch aosp_cf_x86_64_phone-trunk_staging-userdebug
@@ -4583,7 +4443,6 @@ $ adb reboot
 ```
 
 After reboot, verify the version changed:
-
 ```bash
 $ adb shell pm list packages --apex-only --show-versioncode | grep sdkext
 ```
@@ -4591,7 +4450,6 @@ $ adb shell pm list packages --apex-only --show-versioncode | grep sdkext
 ### Exercise 54.6: Trace the APEX Activation in Logcat
 
 Capture boot logs to see apexd in action:
-
 ```bash
 # Reboot and capture logs
 $ adb reboot
@@ -4610,7 +4468,6 @@ Look for:
 
 For an updated APEX (one in `/data/apex/active/`), the dm-verity layer adds
 integrity protection.  Use `dmsetup` to inspect:
-
 ```bash
 $ adb root
 $ adb shell dmsetup table | grep apex
@@ -4622,7 +4479,6 @@ block size, number of blocks, and root hash.
 ### Exercise 54.8: Compare Pre-installed vs. Updated APEX
 
 Find a module that has both a pre-installed version and an updated version:
-
 ```bash
 # Pre-installed (factory) version
 $ adb shell ls /system/apex/ | grep sdkext
@@ -4632,7 +4488,6 @@ $ adb shell ls /data/apex/active/ | grep sdkext
 ```
 
 Pull both and compare their manifests:
-
 ```bash
 # On host (requires deapexer)
 $ deapexer info /path/to/system_version.apex
@@ -4667,7 +4522,6 @@ should use when targeting APIs introduced through Mainline modules.
 ### Exercise 54.11: Explore the APEX Build System
 
 Examine the Soong build rules for APEX construction:
-
 ```bash
 # Look at the APEX module type registration
 $ cat build/soong/apex/apex.go | grep -A5 "RegisterModuleType"
@@ -4686,7 +4540,6 @@ ten tools that participate in building an APEX file.
 
 For the Connectivity module (`com.android.tethering`), trace the dependency
 chain:
-
 ```bash
 # Find all libraries declared in the APEX
 $ grep -A30 "multilib" \
@@ -4710,7 +4563,6 @@ Draw a dependency graph showing:
 ### Exercise 54.13: Simulate an APEX Update Rollback
 
 On a userdebug device:
-
 ```bash
 # 1. Check current APEX versions
 $ adb shell pm list packages --apex-only --show-versioncode | grep sdkext
@@ -4741,7 +4593,6 @@ $ adb shell pm list packages --apex-only --show-versioncode | grep sdkext
 ### Exercise 54.14: Analyze dm-verity Protection
 
 The dm-verity layer is what makes APEX tamper-proof.  Examine how it works:
-
 ```bash
 # 1. List all device-mapper devices
 $ adb root
@@ -4762,7 +4613,6 @@ corrupted (look for `restart_on_corruption` in the table)?
 ### Exercise 54.15: Build the Full Module Test Suite
 
 Run the test suite for a specific Mainline module:
-
 ```bash
 # Run SdkExtensions tests
 $ atest CtsSdkExtensionsTestCases
@@ -4781,13 +4631,11 @@ $ atest CtsApexTestCases
 
 The `apex-info-list.xml` file is the authoritative record of all APEXes on the
 device.  Examine its schema:
-
 ```bash
 $ adb shell cat /apex/apex-info-list.xml
 ```
 
 The XML contains entries like:
-
 ```xml
 <apex-info
     moduleName="com.android.sdkext"
@@ -4811,7 +4659,6 @@ For each entry, identify:
 Create a minimal APEX that contains a single shell script:
 
 1. Create a directory `packages/modules/MyTest/`:
-
 ```
 MyTest/
 +-- Android.bp
@@ -4820,7 +4667,6 @@ MyTest/
 ```
 
 2. Write the `Android.bp`:
-
 ```
 apex {
     name: "com.android.mytest",
@@ -4841,7 +4687,6 @@ sh_binary {
 ```
 
 3. Build and inspect:
-
 ```bash
 $ m com.android.mytest
 $ deapexer list out/.../com.android.mytest.apex
@@ -4853,7 +4698,6 @@ generates them?
 ### Exercise 54.18: Trace derive_sdk Boot Behavior
 
 Monitor what `derive_sdk` does at boot time:
-
 ```bash
 # Enable verbose logging
 $ adb shell setprop log.tag.derive_sdk VERBOSE
@@ -4877,7 +4721,6 @@ Match the log output against the code in
 
 The following diagram captures the complete Mainline architecture from build
 time to runtime:
-
 ```mermaid
 graph TB
     subgraph "Build Time"

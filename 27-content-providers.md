@@ -24,14 +24,12 @@ relational-like) data interface to other processes.  Callers never instantiate a
 provider directly.  Instead, they go through `ContentResolver`.  It resolves
 an authority string, acquires a Binder handle to the remote provider, and
 marshals arguments over IPC.
-
 ```
 frameworks/base/core/java/android/content/ContentProvider.java
 frameworks/base/core/java/android/content/ContentResolver.java
 frameworks/base/core/java/android/content/ContentProviderNative.java
 frameworks/base/core/java/android/content/IContentProvider.java
 ```
-
 ```mermaid
 graph LR
     subgraph "Client Process"
@@ -71,7 +69,6 @@ The critical classes in this path are:
 
 Unlike most Android IPC interfaces, `IContentProvider` is not generated from
 an `.aidl` file.  It is a hand-written Java interface extending `IInterface`:
-
 ```java
 // frameworks/base/core/java/android/content/IContentProvider.java
 public interface IContentProvider extends IInterface {
@@ -105,7 +102,6 @@ hops.
 ### 27.1.3 The URI Scheme
 
 Every content provider is addressed through a `content://` URI:
-
 ```
 content://authority/path/to/resource
   ^         ^          ^
@@ -115,7 +111,6 @@ content://authority/path/to/resource
 ```
 
 For example:
-
 ```
 content://media/external/images/media/42
 content://com.android.contacts/contacts/lookup/0n3A.../5
@@ -124,7 +119,6 @@ content://com.android.externalstorage.documents/document/primary%3ADownload%2Ffi
 ```
 
 `ContentResolver` declares the scheme constant:
-
 ```java
 // frameworks/base/core/java/android/content/ContentResolver.java (line 297)
 public static final String SCHEME_CONTENT = "content";
@@ -135,7 +129,6 @@ public static final String SCHEME_CONTENT = "content";
 Providers use `android.content.UriMatcher` to map incoming URI patterns to
 integer codes.  This is particularly visible in the `LocalUriMatcher` inside
 MediaProvider:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/LocalUriMatcher.java
 static final int IMAGES_MEDIA        = 1;
@@ -153,7 +146,6 @@ static final int PICKER_ID           = 901;
 
 The matcher is populated with URI patterns containing wildcards (`*` for a
 single segment, `#` for a numeric segment):
-
 ```java
 mPublic.addURI(authority, "*/images/media",   IMAGES_MEDIA);
 mPublic.addURI(authority, "*/images/media/#",  IMAGES_MEDIA_ID);
@@ -168,7 +160,6 @@ methods selects the backing table and projection map for the query.
 ### 27.1.5 CRUD Operations
 
 The four primary operations map directly to SQL semantics:
-
 ```mermaid
 graph TD
     A["ContentResolver.query()"] --> B["Provider.query()"]
@@ -190,7 +181,6 @@ graph TD
 Starting with Android O, the framework encourages structured query arguments
 (key-value Bundles) over raw SQL strings.  The relevant constants in
 `ContentResolver`:
-
 ```java
 // frameworks/base/core/java/android/content/ContentResolver.java
 public static final String QUERY_ARG_SQL_SELECTION = "android:query-arg-sql-selection";
@@ -207,7 +197,6 @@ public static final String QUERY_ARG_SORT_DIRECTION = "android:query-arg-sort-di
 Beyond CRUD, `ContentProvider.call()` provides an escape hatch for arbitrary
 RPC-style interactions.  The provider interprets the method name and returns a
 `Bundle`:
-
 ```java
 // frameworks/base/core/java/android/content/ContentProvider.java (line 2752)
 public @Nullable Bundle call(@NonNull String authority, @NonNull String method,
@@ -224,7 +213,6 @@ instead of the standard CRUD methods.
 
 The `ContentProvider.Transport` inner class extends `ContentProviderNative`
 (the Binder stub) and wraps every incoming call with permission enforcement:
-
 ```java
 // frameworks/base/core/java/android/content/ContentProvider.java (line 241)
 class Transport extends ContentProviderNative {
@@ -262,7 +250,6 @@ Key points about the transport:
    wrapped in a `CursorToBulkCursorAdaptor` that shares a `CursorWindow`
    (backed by shared memory) with the client.  The client receives a
    `BulkCursorDescriptor` containing the window's file descriptor.
-
 ```mermaid
 sequenceDiagram
     participant App as Client App
@@ -297,7 +284,6 @@ sequenceDiagram
 The resolver first tries an unstable reference.  If the provider dies
 (`DeadObjectException`), it calls `unstableProviderDied()`, then retries with a
 stable reference:
-
 ```java
 // frameworks/base/core/java/android/content/ContentResolver.java (around line 2121)
 try {
@@ -313,7 +299,6 @@ try {
 
 For repeated calls to the same authority, `ContentProviderClient` avoids
 repeated provider lookups:
-
 ```java
 ContentProviderClient client = resolver.acquireContentProviderClient("media");
 try {
@@ -332,7 +317,6 @@ step.
 
 `ContentProviderOperation` allows multiple CRUD operations to be sent as a
 single IPC call, which the provider can execute inside a transaction:
-
 ```java
 // frameworks/base/core/java/android/content/ContentProvider.java (line 2715)
 public @NonNull ContentProviderResult[] applyBatch(@NonNull String authority,
@@ -362,7 +346,6 @@ contact syncs.
 Content providers can pass raw file descriptors across process boundaries using
 `openFile()` and `openAssetFile()`.  This is how MediaProvider delivers actual
 media data without copying bytes through Binder:
-
 ```java
 // ContentResolver.java (line 1579)
 public final @Nullable InputStream openInputStream(@NonNull Uri uri)
@@ -409,7 +392,6 @@ truncate (`t`) or append (`a`) bit set but without the write (`w`) bit.  The
 transport then silently drops those bits.  This stops a nominally read-only
 open from mutating the file.  The logic lives in `Transport.validateFileMode()`,
 which the transport calls from both `openFile()` and `openAssetFile()`:
-
 ```java
 // frameworks/base/core/java/android/content/ContentProvider.java (line 794)
 private String validateFileMode(String mode) {
@@ -438,7 +420,6 @@ When a `Cursor` travels across process boundaries, the actual data is not
 serialized into a Parcel.  Instead, the framework uses a `CursorWindow` --
 a chunk of shared memory (via `ashmem` / `memfd`) -- that both processes can
 read:
-
 ```mermaid
 graph LR
     subgraph "Provider Process"
@@ -461,7 +442,6 @@ memory window.
 
 The `CursorWindow` size is not a hardcoded constant; it is read from a
 device resource and cached on first use:
-
 ```java
 // frameworks/base/core/java/android/database/CursorWindow.java (line 784)
 private static int getCursorWindowSize() {
@@ -485,7 +465,6 @@ the client iterates.
 `ContentValues` is the standard container for column-value pairs passed to
 `insert()` and `update()`.  It is essentially a `HashMap<String, Object>`
 that implements `Parcelable`:
-
 ```java
 ContentValues values = new ContentValues();
 values.put(MediaStore.MediaColumns.DISPLAY_NAME, "photo.jpg");
@@ -501,7 +480,6 @@ Values are type-safe: the `put()` method is overloaded for `String`, `Byte`,
 
 The `ContentUris` utility class provides helper methods for working with
 content URIs that end in a numeric ID:
-
 ```java
 // Append an ID to a base URI
 Uri itemUri = ContentUris.withAppendedId(
@@ -518,7 +496,6 @@ long id = ContentUris.parseId(itemUri);
 Content provider methods (`query`, `insert`, `update`, `delete`) can be called
 from multiple Binder threads concurrently.  The Javadoc in `ContentProvider`
 explicitly states this:
-
 ```
 Data access methods (such as insert and update) may be called from many
 threads at once, and must be thread-safe.  Other methods (such as onCreate)
@@ -535,7 +512,6 @@ with in-memory data structures must use their own synchronization.
 ### 27.2.1 Provider Declaration
 
 Every content provider must be declared in `AndroidManifest.xml`:
-
 ```xml
 <provider
     android:name=".MyContentProvider"
@@ -563,7 +539,6 @@ Key attributes:
 At install time, `PackageManagerService` parses the manifest and records the
 authority-to-provider mapping.  When `ContentResolver` receives a URI, it asks
 `ActivityManagerService` to resolve the authority:
-
 ```mermaid
 sequenceDiagram
     participant CR as ContentResolver
@@ -589,7 +564,6 @@ sequenceDiagram
 
 When `ActivityThread` creates an application, it installs all providers declared
 for that process *before* calling `Application.onCreate()`:
-
 ```
 ActivityThread.handleBindApplication()
   -> installContentProviders(app, providers)
@@ -609,7 +583,6 @@ use content providers.
 ### 27.2.4 The attachInfo() Method
 
 `ContentProvider.attachInfo()` is the framework's initialization hook:
-
 ```java
 // frameworks/base/core/java/android/content/ContentProvider.java (line 2665)
 private void attachInfo(Context context, ProviderInfo info, boolean testing) {
@@ -654,7 +627,6 @@ Key observations:
 ### 27.2.5 Provider Lifecycle States
 
 Unlike activities, content providers have a simple lifecycle:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Created: instantiated via reflection
@@ -676,7 +648,6 @@ all providers within it.
 
 A single `ContentProvider` subclass can declare multiple authorities separated
 by semicolons.  Internally, `setAuthorities()` splits the string:
-
 ```java
 // frameworks/base/core/java/android/content/ContentProvider.java
 private String mAuthority;
@@ -721,7 +692,6 @@ recovery automatically:
 3. `ContentObserver` registrations are maintained by `ContentService` in
    `system_server`, so they survive provider restarts.  However, any pending
    cursor data in shared memory is lost.
-
 ```mermaid
 sequenceDiagram
     participant App as Client App
@@ -766,19 +736,17 @@ read-only providers or those backed by in-memory data.
 MediaProvider is the most complex content provider in AOSP.  It manages every
 image, video, audio file, and download on the device.  The provider is
 delivered as a Mainline module (`com.android.providers.media.module`) inside the
-`com.android.mediaprovider` APEX.  That APEX (`packages/providers/MediaProvider/apex/Android.bp:26-30`)
+`com.android.mediaprovider` APEX.  That APEX (`packages/providers/MediaProvider/apex/Android.bp`)
 also bundles `Photopicker` and, starting in Android 17 QPR2, the `Signature` app.
 `MediaProvider` also declares a network security config at
 `packages/providers/MediaProvider/res/xml/network_security_config.xml`
-(`AndroidManifest.xml:114`).
-
+(`AndroidManifest.xml`).
 ```
 packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java
 ```
 
 `MediaProvider.java` is one of the largest single source files in AOSP.
 It extends `ContentProvider` directly:
-
 ```java
 // packages/providers/MediaProvider/.../MediaProvider.java (line 420)
 public class MediaProvider extends ContentProvider {
@@ -788,7 +756,6 @@ public class MediaProvider extends ContentProvider {
 
 MediaProvider registers the authority `media`.  Its URIs follow a structured
 pattern:
-
 ```
 content://media/<volume>/<media-type>/<table>[/<id>]
 ```
@@ -813,7 +780,6 @@ also be a UUID for removable storage.
 ### 27.3.3 The Volume System
 
 `MediaVolume` represents a storage volume within MediaProvider:
-
 ```java
 // packages/providers/MediaProvider/.../MediaVolume.java (line 45)
 public final class MediaVolume implements Parcelable {
@@ -832,7 +798,6 @@ the primary emulated storage *and* removable cards -- share `external.db`,
 with rows distinguished by the `volume_name` column.  (Per-volume
 `external-<uuid>.db` files are a legacy layout; `isMediaDatabaseName()` still
 recognizes the pattern only so stale files can be cleaned up.)
-
 ```mermaid
 graph TD
     subgraph "MediaProvider Databases"
@@ -887,11 +852,9 @@ The `DatabaseHelper` class manages the SQLite schema.  The primary table is
 
 The media scanner discovers files on storage, extracts metadata, and inserts
 or updates rows in the `files` table.
-
 ```
 packages/providers/MediaProvider/src/com/android/providers/media/scan/ModernMediaScanner.java
 ```
-
 ```java
 // ModernMediaScanner.java (line 185)
 public class ModernMediaScanner implements MediaScanner {
@@ -899,7 +862,6 @@ public class ModernMediaScanner implements MediaScanner {
 
 `ModernMediaScanner` replaced the legacy native scanner with a pure-Java
 implementation.  The scanner operates in stages:
-
 ```mermaid
 graph TD
     A["Scan Triggered"] --> B["Walk Directory Tree"]
@@ -919,7 +881,6 @@ graph TD
 
 Scan reasons are encoded as integer constants, declared as bare interface
 fields initialized from the statsd logging symbols:
-
 ```java
 // packages/providers/MediaProvider/src/com/android/providers/media/scan/MediaScanner.java
 int REASON_UNKNOWN = MEDIA_PROVIDER_SCAN_OCCURRED__REASON__UNKNOWN;
@@ -933,7 +894,6 @@ The underlying values (0 through 3) come from the
 (`frameworks/proto_logging/stats/atoms.proto`).
 
 The batch size for operations is 32 items:
-
 ```java
 // ModernMediaScanner.java (line 209)
 private static final int BATCH_SIZE = 32;
@@ -950,12 +910,10 @@ Since Android 11, MediaProvider integrates with a FUSE filesystem layer.
 When apps access files through the filesystem (instead of content URIs),
 the FUSE daemon intercepts the access and routes it through MediaProvider for
 permission checking:
-
 ```
 packages/providers/MediaProvider/src/com/android/providers/media/fuse/FuseDaemon.java
 packages/providers/MediaProvider/src/com/android/providers/media/fuse/ExternalStorageServiceImpl.java
 ```
-
 ```mermaid
 graph LR
     A["App opens<br/>/storage/emulated/0/DCIM/photo.jpg"] --> B["FUSE Daemon"]
@@ -985,7 +943,6 @@ target SDK and permissions:
 
 The `AccessChecker` class and `LocalCallingIdentity` encode these permission
 states as bit flags:
-
 ```java
 // packages/providers/MediaProvider/.../LocalCallingIdentity.java
 public static final int PERMISSION_IS_SELF             = 1 << 0;
@@ -1002,13 +959,11 @@ public static final int PERMISSION_IS_SYSTEM_GALLERY   = 1 << 22;
 MediaProvider includes a Photo Picker from Android 13.  With it, users can
 grant access to specific photos/videos without giving the app broad media
 permissions:
-
 ```
 packages/providers/MediaProvider/src/com/android/providers/media/photopicker/
 ```
 
 Picker URIs use a different path segment:
-
 ```java
 // LocalUriMatcher.java
 static final int PICKER_ID = 901;
@@ -1025,7 +980,6 @@ etc.) through the `CloudMediaProviderContract`.
 MediaProvider includes video transcoding support.  When an app that targets an
 older SDK opens a HEVC video file, the provider can transparently transcode it
 to AVC (H.264) for compatibility:
-
 ```
 packages/providers/MediaProvider/src/com/android/providers/media/TranscodeHelper.java
 packages/providers/MediaProvider/src/com/android/providers/media/TranscodeHelperImpl.java
@@ -1034,7 +988,6 @@ packages/providers/MediaProvider/src/com/android/providers/media/TranscodeHelper
 Transcoding is handled transparently at the file descriptor level.  The
 `FLAG_TRANSFORM_TRANSCODING` bit flag indicates that a file access requires
 transcoding:
-
 ```java
 // MediaProvider.java (line 429)
 private static final int FLAG_TRANSFORM_TRANSCODING = 1 << 0;
@@ -1046,7 +999,6 @@ For privacy, MediaProvider can issue redacted URIs that strip location metadata
 (GPS coordinates) from images.  When an app without `ACCESS_MEDIA_LOCATION`
 opens a photo, it receives a redacted file descriptor with EXIF location data
 removed:
-
 ```java
 // MediaProvider.java (line 432)
 private static final int FLAG_TRANSFORM_REDACTION = 1 << 1;
@@ -1054,7 +1006,6 @@ private static final int FLAG_TRANSFORM_REDACTION = 1 << 1;
 
 Redacted URIs use a special synthetic path prefix and a unique hash-based
 identifier:
-
 ```java
 // packages/providers/MediaProvider/.../util/SyntheticPathUtils.java (line 45)
 public static final String REDACTED_URI_ID_PREFIX = "RUID";
@@ -1070,7 +1021,6 @@ MediaProvider performs background maintenance during device idle periods.  The
 - Cleaning up orphaned database rows (files that no longer exist on disk)
 - Updating special format detection results
 - Processing trash expiration (trashed files are auto-deleted after 30 days)
-
 ```java
 // MediaProvider.java (line 485)
 private static final int IDLE_MAINTENANCE_ROWS_LIMIT = 1000;
@@ -1084,14 +1034,12 @@ that could be interrupted.
 `DatabaseHelper` extends `SQLiteOpenHelper` and manages schema creation and
 upgrades for the two database instances MediaProvider creates: one for
 `internal.db` and one for `external.db`:
-
 ```java
 // packages/providers/MediaProvider/.../DatabaseHelper.java (line 110)
 public class DatabaseHelper extends SQLiteOpenHelper implements AutoCloseable {
 ```
 
 Key constants:
-
 ```java
 static final String INTERNAL_DATABASE_NAME = "internal.db";
 static final String EXTERNAL_DATABASE_NAME = "external.db";
@@ -1113,7 +1061,6 @@ Filesystem extended attributes (xattrs) are used only for a few scalar counters
 (the next owner ID, the last backed-up generation, and the public-volume
 recovery flag). This makes sure that stable URIs survive database recreation
 after a factory reset or device migration:
-
 ```
 packages/providers/MediaProvider/src/com/android/providers/media/DatabaseBackupAndRecovery.java
 packages/providers/MediaProvider/src/com/android/providers/media/stableuris/dao/BackupIdRow.java
@@ -1125,7 +1072,6 @@ Historically, apps could read the `_data` column to get the absolute filesystem
 path of a media file.  Starting with Android 11 (API 30), this column returns
 a fake path under `/mnt/content/`. The framework intercepts this path
 in-process and converts it back into a `content://` open (see Section 27.9.14):
-
 ```java
 // ContentResolver.java (line 137 and line 149)
 public static final boolean DEPRECATE_DATA_COLUMNS = true;
@@ -1145,11 +1091,9 @@ The Contacts content provider manages all contact data on the device.  It is
 one of the most complex providers. It implements a three-tier data model
 (contacts, raw contacts, and data rows), automatic aggregation, sync adapter
 integration, and enterprise contact access.
-
 ```
 packages/providers/ContactsProvider/src/com/android/providers/contacts/ContactsProvider2.java
 ```
-
 ```java
 // ContactsProvider2.java (line 253)
 public class ContactsProvider2 extends AbstractContactsProvider
@@ -1157,7 +1101,6 @@ public class ContactsProvider2 extends AbstractContactsProvider
 ```
 
 ### 27.4.2 The Three-Tier Data Model
-
 ```mermaid
 graph TD
     subgraph "Aggregated Contacts"
@@ -1213,7 +1156,6 @@ The contract is defined in `android.provider.ContactsContract`:
 
 Each data row has a `mimetype` column that determines its kind.  The
 `DataRowHandler` hierarchy dispatches CRUD operations based on MIME type:
-
 ```
 packages/providers/ContactsProvider/src/com/android/providers/contacts/
   DataRowHandlerForStructuredName.java
@@ -1238,7 +1180,6 @@ for consistent lookup.
 
 Aggregation is the process of merging raw contacts from different accounts
 into unified contacts.  Two aggregator implementations exist:
-
 ```
 packages/providers/ContactsProvider/src/com/android/providers/contacts/aggregation/
   AbstractContactAggregator.java     -- Base class
@@ -1247,7 +1188,6 @@ packages/providers/ContactsProvider/src/com/android/providers/contacts/aggregati
 ```
 
 The aggregation algorithm:
-
 ```mermaid
 flowchart TD
     A["New/Updated RawContact"] --> B["Compute Name Lookup Keys"]
@@ -1281,12 +1221,11 @@ Users can also manually control aggregation through
 `AggregationExceptions` (keep-together / keep-apart).
 In Android 17 QPR2, `AbstractContactAggregator` also propagates contact
 `COLOR` and `COLOR_FLAGS` values from constituent raw contacts to the
-aggregated `contacts` row (`AbstractContactAggregator.java:364-377, 1491-1497`).
+aggregated `contacts` row (`AbstractContactAggregator.java`).
 
 ### 27.4.5 URI Matching
 
 ContactsProvider2 defines an extensive set of URI codes:
-
 ```java
 // ContactsProvider2.java (line 353)
 public static final int CONTACTS                    = 1000;
@@ -1312,7 +1251,6 @@ public static final int POSTALS                     = 3009;
 Contacts are uniquely identified by lookup keys rather than row IDs, because
 IDs can change during aggregation.  The lookup key encodes the constituent
 raw contacts:
-
 ```
 content://com.android.contacts/contacts/lookup/0n3A412B507430/5
                                                 ^^^^^^^^^^^^^  ^
@@ -1330,7 +1268,6 @@ When querying `Contacts.ENTERPRISE_CONTENT_URI`, the provider transparently
 queries the work profile's contacts provider and merges results.
 
 ### 27.4.8 Permissions
-
 ```java
 // ContactsProvider2.java (line 256-257)
 private static final String READ_PERMISSION = "android.permission.READ_CONTACTS";
@@ -1344,19 +1281,18 @@ SIM contact management and default account configuration.
 In Android 17 QPR2, `ContactsProvider2` also supports programmatic permission
 enforcement for `READ_CONTACTS` and `WRITE_CONTACTS`. When
 `android.security.fix_wm_deadlock_in_content_uri_permission_apis` is enabled,
-the manifest entry (`ContactsProvider/AndroidManifest.xml:78-97`) drops static
+the manifest entry (`ContactsProvider/AndroidManifest.xml`) drops static
 `android:readPermission` and `android:writePermission` attributes and sets
 `android:forceUriPermissions="true"`. `ContactsProvider2.onCreate()` then calls
 `setReadPermission()` and `setWritePermission()` programmatically
-(`ContactsProvider2.java:1847-1850`). Its `enforceReadPermissionInner()` and
-`enforceWritePermissionInner()` overrides (`ContactsProvider2.java:1767-1827`)
+(`ContactsProvider2.java`). Its `enforceReadPermissionInner` and
+`enforceWritePermissionInner()` overrides (`ContactsProvider2.java`)
 fall back to `android.permission.MANAGE_CONTACTS` when
 `android.permission.flags.manage_contacts_permission_enabled` is also enabled.
 
 ### 27.4.9 The ContactsDatabaseHelper
 
 The contacts database schema is one of the most complex in AOSP:
-
 ```
 packages/providers/ContactsProvider/src/com/android/providers/contacts/ContactsDatabaseHelper.java
 ```
@@ -1396,7 +1332,6 @@ Views defined in `ContactsDatabaseHelper.Views`:
 `ContactsProvider2` maintains a full-text search index for fast contact lookup.
 The `SearchIndexManager` populates the `search_index` table with tokenized
 versions of all searchable contact data:
-
 ```
 packages/providers/ContactsProvider/src/com/android/providers/contacts/SearchIndexManager.java
 ```
@@ -1413,7 +1348,6 @@ from `Directory.CONTENT_URI`. It issues one query per directory (for example
 against `Contacts.CONTENT_FILTER_URI` with `?directory=<id>` appended). The
 provider forwards each such query to the single directory provider named by
 that parameter. It returns that cursor unmerged:
-
 ```java
 // ContactsProvider2.java
 private ContactDirectoryManager mContactDirectoryManager;
@@ -1437,7 +1371,6 @@ modifies behavior:
 - The `dirty` flag is not automatically set on mutations
 
 This is indicated in URIs:
-
 ```
 content://com.android.contacts/raw_contacts?caller_is_syncadapter=true
     &account_name=user@gmail.com&account_type=com.google
@@ -1448,7 +1381,6 @@ content://com.android.contacts/raw_contacts?caller_is_syncadapter=true
 A special "profile" contact represents the device owner.  It is stored
 separately and has its own `ProfileProvider` (internally part of
 `ContactsProvider2`).  Profile URIs use a different path:
-
 ```
 content://com.android.contacts/profile
 content://com.android.contacts/profile/raw_contacts
@@ -1464,7 +1396,6 @@ from regular contacts.
 `openAssetFile()` method.  When an app opens a contact URI with the
 `text/x-vcard` MIME type, the provider serializes the contact using the
 `VCardComposer`:
-
 ```java
 // ContactsProvider2.java imports
 import com.android.vcard.VCardComposer;
@@ -1486,7 +1417,7 @@ whole API is gated on the `enable_system_contacts_picker` flag (`@FlaggedApi`).
 
 An app starts the picker with `startActivityForResult()` on the
 `ACTION_PICK_CONTACTS` action
-(`"android.provider.action.PICK_CONTACTS"`, line 106 of the contract). The
+(`"android.provider.action.PICK_CONTACTS"` of the contract). The
 required `EXTRA_PICK_CONTACTS_REQUESTED_DATA_FIELDS` extra lists the MIME types
 the app wants (phone, email, postal, and so on, drawn from
 `ContactsContract.CommonDataKinds`). The picker both filters the list to
@@ -1502,7 +1433,7 @@ manifest entry, the picker held `READ_CONTACTS`. In Android 17 QPR2,
 `ContactsPicker` (`minSdkVersion` and `targetSdkVersion` 37) switches to
 `MANAGE_CONTACTS` and keeps `READ_CONTACTS` only when
 `!android.security.fix_wm_deadlock_in_content_uri_permission_apis`
-(`packages/apps/ContactsPicker/AndroidManifest.xml:46-49`). It inserts a
+(`packages/apps/ContactsPicker/AndroidManifest.xml`). It inserts a
 session into `ContactsPickerSessionProvider`
 (`packages/apps/ContactsPicker` writes through the provider at
 `packages/providers/ContactsProvider/src/com/android/providers/contacts/picker/ContactsPickerSessionProvider.java`).
@@ -1521,7 +1452,6 @@ selection. Writing the session row is itself protected by the
 picker can create a session on a requester's behalf.
 
 The following diagram shows the session handoff between the three processes.
-
 ```mermaid
 sequenceDiagram
     participant App as "Calling app (no READ_CONTACTS)"
@@ -1548,13 +1478,13 @@ and the legacy `Intent.ACTION_PICK`. `ContactsPickerAction`
 records which action launched it. In Android 17 QPR2, `ACTION_PICK_CONTACTS`
 is handled internally even for callers with `targetSdk < 37`, while
 `ContactsPickerActivity` calls `window.setHideOverlayWindows(true)` (with
-`HIDE_OVERLAY_WINDOWS`) to block tapjacking (`ContactsPickerActivity.kt:65`,
-`ContactsViewModel.kt:289-298`).
+`HIDE_OVERLAY_WINDOWS`) to block tapjacking (`ContactsPickerActivity.kt`,
+`ContactsViewModel.kt`).
 
 For a legacy `ACTION_PICK` from callers targeting SDK 37+, the picker returns
 the old result format (one or more contact content URIs). For older callers,
 it forwards the intent via `startActivityAsCaller()`
-(`ContactsPickerActivity.kt:196, 290`). For `ACTION_PICK_CONTACTS`, it returns
+(`ContactsPickerActivity.kt`). For `ACTION_PICK_CONTACTS`, it returns
 the single session URI described above. An existing app that already uses
 `ACTION_PICK` keeps working unchanged and is served by the same UI or forwarded
 chooser flow.
@@ -1567,11 +1497,9 @@ chooser flow.
 
 `CalendarProvider2` manages calendar events, attendees, reminders, and
 recurring event instances.
-
 ```
 packages/providers/CalendarProvider/src/com/android/providers/calendar/CalendarProvider2.java
 ```
-
 ```java
 // CalendarProvider2.java (line 104)
 public class CalendarProvider2 extends SQLiteContentProvider
@@ -1582,7 +1510,6 @@ Note that `CalendarProvider2` extends `SQLiteContentProvider`, a convenience
 base class that wraps operations in SQLite transactions automatically.
 
 ### 27.5.2 Calendar Data Model
-
 ```mermaid
 erDiagram
     Calendars ||--o{ Events : "has"
@@ -1656,14 +1583,12 @@ One of CalendarProvider's most complex responsibilities is expanding recurring
 events (iCalendar RRULE/RDATE) into concrete instances.  The
 `CalendarInstancesHelper` class computes the expansion window and generates
 rows in the `Instances` table:
-
 ```java
 // CalendarProvider2.java
 private CalendarInstancesHelper mInstancesHelper;
 ```
 
 The expansion relies on the `calendarcommon2` library:
-
 ```java
 // Imports in CalendarProvider2.java
 import com.android.calendarcommon2.EventRecurrence;
@@ -1684,7 +1609,6 @@ an entry to the `CalendarAlerts` table, which in turn triggers a notification.
 
 The `CrossProfileCalendarHelper` enables managed profiles (work profiles) to
 share calendar data with the personal profile, subject to enterprise policy:
-
 ```java
 // CalendarProvider2.java (line 200)
 protected CrossProfileCalendarHelper mCrossProfileCalendarHelper;
@@ -1693,7 +1617,6 @@ protected CrossProfileCalendarHelper mCrossProfileCalendarHelper;
 ### 27.5.7 Permissions
 
 Calendar data is protected by:
-
 ```
 android.permission.READ_CALENDAR
 android.permission.WRITE_CALENDAR
@@ -1702,7 +1625,6 @@ android.permission.WRITE_CALENDAR
 ### 27.5.8 CalendarDatabaseHelper
 
 The calendar database schema includes the following tables:
-
 ```
 packages/providers/CalendarProvider/src/com/android/providers/calendar/CalendarDatabaseHelper.java
 ```
@@ -1732,7 +1654,6 @@ Views provide pre-joined data:
 The instance expansion algorithm is critical for recurring events.  Consider
 a weekly meeting that repeats every Monday from January to December.  Rather
 than storing 52 separate events, the calendar stores one event with an RRULE:
-
 ```
 RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261231T235959Z
 ```
@@ -1740,7 +1661,6 @@ RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261231T235959Z
 A client can query the `Instances` table for a time range (say, March 2026).
 The `CalendarInstancesHelper` then computes which occurrences of the recurring
 event fall within that range. It uses the `RecurrenceProcessor` for this:
-
 ```mermaid
 sequenceDiagram
     participant App as Calendar App
@@ -1765,7 +1685,6 @@ sequenceDiagram
 The expansion maintains a cached window.  If a query falls within the already-
 expanded window, no new expansion is needed.  The minimum expansion span is
 two months:
-
 ```java
 // CalendarProvider2.java (line 275)
 private static final long MINIMUM_EXPANSION_SPAN =
@@ -1776,7 +1695,6 @@ private static final long MINIMUM_EXPANSION_SPAN =
 
 `CalendarProvider2` uses an extensive `UriMatcher`.  Selected URI patterns and
 their match codes:
-
 ```java
 // CalendarProvider2.java (line 4893)
 private static final int EVENTS                       = 1;
@@ -1801,7 +1719,6 @@ private static final int COLORS                       = 32;
 
 CalendarProvider tracks mutations for sync purposes.  When an event is modified,
 the provider marks it as dirty and records which sync adapter last mutated it:
-
 ```java
 // CalendarProvider2.java (line 213)
 private static final String SQL_UPDATE_EVENT_SET_DIRTY_AND_MUTATORS = "UPDATE " +
@@ -1819,7 +1736,6 @@ themselves made, preventing infinite sync loops.
 CalendarProvider supports full-text search across event titles, descriptions,
 locations, and attendee names/emails.  The search query is tokenized and
 each token is matched against these fields:
-
 ```java
 // CalendarProvider2.java (line 366)
 private static final String[] SEARCH_COLUMNS = new String[] {
@@ -1833,7 +1749,6 @@ private static final String[] SEARCH_COLUMNS = new String[] {
 
 The search uses SQL `LIKE` with a custom escape character (`#`) to handle
 special characters in queries:
-
 ```java
 // CalendarProvider2.java (line 342)
 private static final String SEARCH_ESCAPE_CHAR = "#";
@@ -1852,11 +1767,9 @@ private static final Pattern SEARCH_ESCAPE_PATTERN =
 for its primary data path (though a legacy migration path exists).  Instead,
 it stores settings as XML files in the device's system directory, managed by
 the `SettingsState` class.
-
 ```
 frameworks/base/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
 ```
-
 ```java
 // SettingsProvider.java (line 202)
 public class SettingsProvider extends ContentProvider {
@@ -1865,7 +1778,6 @@ public class SettingsProvider extends ContentProvider {
 ### 27.6.2 The Three Settings Namespaces
 
 Settings are divided into three namespaces with different security levels:
-
 ```mermaid
 graph TD
     subgraph "Settings Namespaces"
@@ -1896,7 +1808,6 @@ graph TD
 | `Global` | Signature | No (shared) | ADB enabled, device provisioned, airplane mode |
 
 Additionally, two internal namespaces exist:
-
 ```java
 // SettingsProvider.java (lines 209-213)
 public static final String TABLE_SYSTEM = "system";
@@ -1912,7 +1823,6 @@ public static final String TABLE_CONFIG = "config";   // DeviceConfig flags
 rather than through `query()`/`insert()`/`update()`.  This is a significant
 performance optimization because `call()` avoids the overhead of cursor
 creation and Binder marshaling of result sets:
-
 ```java
 // SettingsProvider.java (line 469)
 @Override
@@ -1954,7 +1864,6 @@ SettingsProvider implements a generation-based caching protocol.  Each setting
 namespace has a generation counter that increments on every mutation.  Clients
 (via the `Settings` class) cache values locally and only re-fetch when the
 generation changes:
-
 ```
 frameworks/base/packages/SettingsProvider/src/com/android/providers/settings/GenerationRegistry.java
 ```
@@ -1968,7 +1877,6 @@ without any Binder round-trip. Only a generation mismatch forces a `call()`.
 
 Over Android's history, settings have been moved between namespaces.  The
 provider maintains migration tables:
-
 ```java
 // SettingsProvider.java (lines 306-330)
 static final Set<String> sSecureMovedToGlobalSettings = new ArraySet<>();
@@ -1987,7 +1895,6 @@ Apps that target API 23 (Marshmallow) and above cannot add arbitrary keys to
 the System namespace -- the provider throws `IllegalArgumentException`. Apps
 that target API 22 or lower only get a logged warning.  The provider also
 validates values against a set of registered validators:
-
 ```
 frameworks/base/packages/SettingsProvider/src/android/provider/settings/validators/
   SystemSettingsValidators.java
@@ -2003,7 +1910,6 @@ frameworks/base/packages/SettingsProvider/src/android/provider/settings/validato
 ### 27.6.7 System Services
 
 SettingsProvider also registers two system services:
-
 ```java
 // SettingsProvider.java (lines 463-464)
 ServiceManager.addService("settings", new SettingsService(this));
@@ -2018,7 +1924,6 @@ feature flags and server-pushed configuration.
 SettingsProvider supports per-virtual-device settings overrides, a feature
 made device-aware in the Android 17 timeframe.  Every entry into `call()`
 captures both the requesting user and the calling device:
-
 ```java
 // SettingsProvider.java (lines 470-471)
 final int requestingUserId = getRequestingUserId(args);
@@ -2029,7 +1934,6 @@ When the calling context has a virtual device (for example a
 companion display or a remote-display session), the provider first looks up a
 device-specific value. Then it falls back to the default device's setting if the
 virtual device has no override:
-
 ```java
 // SettingsProvider.java (lines 491-494)
 if (callingDeviceId != Context.DEVICE_ID_DEFAULT
@@ -2051,11 +1955,9 @@ setting key (Section 27.6.10):
 
 Each settings namespace is backed by a `SettingsState` instance that handles
 in-memory storage and XML persistence:
-
 ```
 frameworks/base/packages/SettingsProvider/src/com/android/providers/settings/SettingsState.java
 ```
-
 ```java
 // SettingsState.java (line 99)
 public class SettingsState {
@@ -2068,7 +1970,6 @@ and whether it is preserved during restore.
 The persistence model is write-behind: mutations are recorded in memory
 immediately and asynchronously flushed to XML.  However, for critical settings
 (like `DEVICE_PROVISIONED`), writes are synchronous:
-
 ```java
 // SettingsProvider.java (line 294)
 private static final Set<String> CRITICAL_GLOBAL_SETTINGS = new ArraySet<>();
@@ -2086,7 +1987,6 @@ static {
 
 Settings are identified by a composite key that includes the settings type,
 user ID, and device ID:
-
 ```java
 // SettingsState.java (line 284)
 public static long makeKey(int type, int userId, int deviceId) { ... }
@@ -2111,7 +2011,6 @@ The `SettingsRegistry` (an inner class of `SettingsProvider`) manages all
 - Migration of legacy (SQLite-based) settings to the XML format
 - Ensuring settings directories exist
 - Managing backup and restore of settings
-
 ```java
 // SettingsProvider.java
 @GuardedBy("mLock")
@@ -2126,7 +2025,6 @@ namespace is not directly accessible to apps; only system components and
 the server push mechanism can read/write it.
 
 Sync modes for DeviceConfig:
-
 ```java
 // SettingsProvider.java (line 543)
 case Settings.CALL_METHOD_SET_SYNC_DISABLED_MODE_CONFIG -> {
@@ -2144,7 +2042,6 @@ The three sync modes are:
 ### 27.6.13 Settings Fallback Files
 
 SettingsProvider creates fallback copies of settings files for crash recovery:
-
 ```java
 // SettingsProvider.java (line 269)
 public static final int WRITE_FALLBACK_SETTINGS_FILES_JOB_ID = 1;
@@ -2159,7 +2056,6 @@ the system can recover from the fallback.
 
 Instant Apps (apps that run without installation) have restricted access to
 settings.  Only an allowlisted subset of settings is readable:
-
 ```java
 // SettingsProvider.java (lines 274-276)
 private static final Set<String> OVERLAY_ALLOWED_GLOBAL_INSTANT_APP_SETTINGS = new ArraySet<>();
@@ -2179,12 +2075,10 @@ The Storage Access Framework (SAF), introduced in Android 4.4, provides a
 unified API to access documents from any source.  A source can be local
 storage, a cloud drive, a USB device, or a network share.  At its center is
 `DocumentsProvider`, an abstract subclass of `ContentProvider`:
-
 ```
 frameworks/base/core/java/android/provider/DocumentsProvider.java
 frameworks/base/core/java/android/provider/DocumentsContract.java
 ```
-
 ```java
 // DocumentsProvider.java (line 150)
 public abstract class DocumentsProvider extends ContentProvider {
@@ -2193,7 +2087,6 @@ public abstract class DocumentsProvider extends ContentProvider {
 ### 27.7.2 URI Structure
 
 DocumentsProvider uses a hierarchical URI scheme:
-
 ```
 content://<authority>/root                          -- All roots
 content://<authority>/root/<rootId>                  -- Single root
@@ -2205,7 +2098,6 @@ content://<authority>/tree/<treeId>/document/<docId> -- Document within a tree
 ```
 
 These patterns are registered in `registerAuthority()`:
-
 ```java
 // DocumentsProvider.java (line 199)
 private void registerAuthority(String authority) {
@@ -2229,7 +2121,6 @@ The SAF model has two main concepts:
 
 **Roots** represent top-level entry points (an SD card, a Google Drive account,
 a Downloads folder):
-
 ```java
 // DocumentsContract.Root columns
 Root.COLUMN_ROOT_ID       // Unique ID for this root
@@ -2243,7 +2134,6 @@ Root.COLUMN_AVAILABLE_BYTES // Free space
 
 **Documents** are either files (with a specific MIME type) or directories
 (with MIME type `Document.MIME_TYPE_DIR`):
-
 ```java
 // DocumentsContract.Document columns
 Document.COLUMN_DOCUMENT_ID  // Stable unique ID
@@ -2259,7 +2149,6 @@ Document.COLUMN_LAST_MODIFIED // Modification timestamp
 DocumentsProvider enforces a strict security model:
 
 1. The provider must require `android.permission.MANAGE_DOCUMENTS`:
-
 ```java
 // DocumentsProvider.java (line 173, check at lines 183-185)
 @Override
@@ -2287,7 +2176,6 @@ public void attachInfo(Context context, ProviderInfo info) {
 `ACTION_OPEN_DOCUMENT_TREE` grants access to an entire directory subtree.  The
 resulting tree URI allows the app to enumerate, read, write, and create
 documents within the tree:
-
 ```java
 // DocumentsProvider.java (line 227)
 public boolean isChildDocument(String parentDocumentId, String documentId) {
@@ -2323,13 +2211,11 @@ AOSP ships with several DocumentsProvider implementations:
   (images, videos, audio)
 - **DownloadStorageProvider** -- Exposes downloaded files (extending
   `com.android.internal.content.FileSystemProvider` at
-  `frameworks/base/core/java/com/android/internal/content/storage/FileSystemProvider.java:98`
+  `frameworks/base/core/java/com/android/internal/content/storage/FileSystemProvider.java`
   in Android 17 QPR2 after removing `@Hide` `DocumentsContract` callsites)
-
 ```
 packages/providers/MediaProvider/src/com/android/providers/media/MediaDocumentsProvider.java
 ```
-
 ```mermaid
 graph TD
     subgraph "Storage Access Framework"
@@ -2358,7 +2244,6 @@ graph TD
 ### 27.7.8 Document Capabilities (Flags)
 
 Each document advertises its capabilities through flags:
-
 ```java
 // DocumentsContract.Document
 public static final int FLAG_SUPPORTS_THUMBNAIL    = 1;
@@ -2376,7 +2261,6 @@ public static final int FLAG_SUPPORTS_SETTINGS      = 1 << 11;
 ```
 
 Root capabilities use their own set of flags:
-
 ```java
 // DocumentsContract.Root
 public static final int FLAG_SUPPORTS_CREATE  = 1;
@@ -2399,7 +2283,6 @@ raw file to download.
 
 `DocumentsContract` provides static helper methods for working with documents
 URIs.  These are the primary API that apps and the system picker use:
-
 ```java
 // Key methods in DocumentsContract
 public static Uri buildDocumentUri(String authority, String documentId) { ... }
@@ -2434,7 +2317,6 @@ tracking (`documentsprovider_async_sequence_number`). Both features ship
 introduces the `packages/modules/Files` Mainline module (`com.android.files`
 APEX). It ships **disabled by default** behind `RELEASE_FILES_MODULE=false`,
 and preempts `DocumentsUI` picker intents when enabled (see Section 27.14.5).
-
 ```mermaid
 graph TD
     subgraph "App starts ACTION_OPEN_DOCUMENT"
@@ -2471,7 +2353,6 @@ graph TD
 Android's content provider framework includes a built-in observer pattern that
 allows components to receive notifications when data changes.  This is
 implemented through three cooperating classes:
-
 ```
 frameworks/base/core/java/android/database/ContentObserver.java
 frameworks/base/core/java/android/content/ContentResolver.java  (registerContentObserver / notifyChange)
@@ -2480,7 +2361,6 @@ frameworks/base/core/java/android/content/ContentResolver.java  (registerContent
 ### 27.8.2 ContentObserver
 
 `ContentObserver` is an abstract class that receives change callbacks:
-
 ```java
 // frameworks/base/core/java/android/database/ContentObserver.java (line 42)
 public abstract class ContentObserver {
@@ -2516,7 +2396,6 @@ for backward compatibility.
 ### 27.8.3 Registration
 
 Observers register through `ContentResolver`:
-
 ```java
 // ContentResolver.java (line 2780)
 public final void registerContentObserver(@NonNull Uri uri,
@@ -2533,7 +2412,6 @@ will fire when `content://media/external/images/media/42` changes.
 ### 27.8.4 Notification
 
 Providers (or any code with access to `ContentResolver`) fire notifications:
-
 ```java
 // ContentResolver.java (line 2885)
 public void notifyChange(@NonNull Uri uri, @Nullable ContentObserver observer) {
@@ -2552,7 +2430,6 @@ public void notifyChange(@NonNull Collection<Uri> uris,
 ```
 
 Notification flags:
-
 ```java
 // ContentResolver.java (lines 719-771)
 public static final int NOTIFY_SYNC_TO_NETWORK = 1 << 0;  // Trigger sync
@@ -2564,7 +2441,6 @@ public static final int NOTIFY_NO_DELAY = 1 << 15;
 ```
 
 ### 27.8.5 The Notification Flow
-
 ```mermaid
 sequenceDiagram
     participant CP as ContentProvider
@@ -2589,7 +2465,6 @@ the tree to find all matching observers, accounting for the
 
 Since Android 11, providers can batch multiple URI changes into a single
 notification:
-
 ```java
 getContext().getContentResolver().notifyChange(
     List.of(uri1, uri2, uri3),
@@ -2606,7 +2481,6 @@ a batch operation.
 `ContentObserver` has an inner `Transport` class that implements
 `IContentObserver` -- the Binder interface used by `ContentService` to deliver
 notifications across process boundaries:
-
 ```java
 // ContentObserver.java
 public IContentObserver getContentObserver() {
@@ -2625,7 +2499,6 @@ The transport ensures that `onChange()` is dispatched on the correct thread
 ### 27.8.8 Common Usage Patterns
 
 **Pattern 1: Observing Contacts Changes**
-
 ```java
 ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
     @Override
@@ -2648,7 +2521,6 @@ delivers a fresh cursor to `onLoadFinished()`.  This is why providers must
 call `notifyChange()` after mutations -- it drives the UI refresh cycle.
 
 **Pattern 3: Provider-Side Notification**
-
 ```java
 // Inside a ContentProvider subclass:
 @Override
@@ -2664,7 +2536,6 @@ public Uri insert(Uri uri, ContentValues values) {
 
 The `NOTIFY_SYNC_TO_NETWORK` flag tells the sync framework that the change
 should be propagated to the network (i.e., trigger an upload sync):
-
 ```java
 // ContentResolver.java
 public static final int NOTIFY_SYNC_TO_NETWORK = 1 << 0;
@@ -2678,7 +2549,6 @@ flag is set to ensure the change reaches the server.
 
 `ContentService` runs in `system_server` and manages the global registry of
 content observers:
-
 ```
 frameworks/base/services/core/java/com/android/server/content/ContentService.java
 ```
@@ -2711,7 +2581,6 @@ Two strategies address this:
    ...)` overload to deliver all changed URIs in a single callback.
 
 CalendarProvider uses a debounce strategy with a broadcast timeout:
-
 ```java
 // CalendarProvider2.java (line 385)
 private static final long UPDATE_BROADCAST_TIMEOUT_MILLIS =
@@ -2726,7 +2595,6 @@ coalesces the noisier stream of changes that sync adapters produce.
 
 When a provider returns a `Cursor` from `query()`, it should call
 `setNotificationUri()` on the cursor:
-
 ```java
 Cursor c = db.query(...);
 c.setNotificationUri(getContext().getContentResolver(), uri);
@@ -2739,7 +2607,6 @@ which in turn signals any `CursorLoader` watching it to re-query.
 
 This mechanism is what makes the "load data, observe changes, auto-refresh"
 pattern work without any explicit polling:
-
 ```mermaid
 graph TD
     A["CursorLoader.loadInBackground()"] --> B["ContentResolver.query()"]
@@ -2764,7 +2631,6 @@ graph TD
 ### 27.9.1 Permission Model
 
 Content providers use a layered permission model:
-
 ```mermaid
 graph TD
     A["Incoming Request"] --> B{Provider exported?}
@@ -2786,7 +2652,6 @@ graph TD
 
 The simplest permission model uses the provider's declared read and write
 permissions:
-
 ```xml
 <provider
     android:readPermission="com.example.READ"
@@ -2799,7 +2664,6 @@ Any caller with the appropriate permission gets full access to the provider.
 ### 27.9.3 Path Permissions
 
 `PathPermission` allows finer-grained control over specific URI paths:
-
 ```xml
 <provider ...>
     <path-permission
@@ -2811,7 +2675,6 @@ Any caller with the appropriate permission gets full access to the provider.
 
 Path permissions are checked in `ContentProvider.Transport` after the
 provider-level check fails:
-
 ```java
 // ContentProvider.java -- inside Transport
 private int enforceReadPermission(...) {
@@ -2828,7 +2691,6 @@ access to specific URIs without requiring the caller to hold any permanent
 permission.
 
 **Granting via Intent:**
-
 ```java
 Intent intent = new Intent(Intent.ACTION_VIEW);
 intent.setData(contentUri);
@@ -2837,7 +2699,6 @@ startActivity(intent);
 ```
 
 **Granting programmatically:**
-
 ```java
 grantUriPermission("com.example.other",
     contentUri,
@@ -2845,7 +2706,6 @@ grantUriPermission("com.example.other",
 ```
 
 **Provider must declare support:**
-
 ```xml
 <provider
     android:grantUriPermissions="true"
@@ -2853,7 +2713,6 @@ grantUriPermission("com.example.other",
 ```
 
 Or for specific paths:
-
 ```xml
 <provider ...>
     <grant-uri-permission android:pathPrefix="/shared/" />
@@ -2863,14 +2722,12 @@ Or for specific paths:
 ### 27.9.5 URI Grant Management
 
 The `UriGrantsManager` system service tracks active URI permission grants:
-
 ```java
 // frameworks/base/core/java/android/app/UriGrantsManager.java
 ```
 
 Grants are stored persistently by the `UriGrantsManagerService` and can survive
 across reboots (for grants with `FLAG_GRANT_PERSISTABLE_URI_PERMISSION`).
-
 ```mermaid
 sequenceDiagram
     participant App1 as App A (sender)
@@ -2895,7 +2752,6 @@ sequenceDiagram
 
 For long-lived access (e.g., a user picks a file via SAF), apps can take
 persistable permissions:
-
 ```java
 getContentResolver().takePersistableUriPermission(uri,
     Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -2903,7 +2759,6 @@ getContentResolver().takePersistableUriPermission(uri,
 
 These survive reboots and are tracked by the system.  The app can query its
 persisted permissions:
-
 ```java
 List<UriPermission> perms = getContentResolver().getPersistedUriPermissions();
 ```
@@ -2912,7 +2767,6 @@ List<UriPermission> perms = getContentResolver().getPersistedUriPermissions();
 
 Content providers support cross-user URI access for system components.
 A URI can embed a user ID:
-
 ```
 content://10@com.android.contacts/contacts
 ```
@@ -2923,7 +2777,6 @@ permission.
 
 For clone profiles, certain authorities are redirected.  MediaProvider is
 explicitly handled:
-
 ```java
 // ContentProvider.java (line 162)
 public static boolean isAuthorityRedirectedForCloneProfile(String authority) {
@@ -2935,7 +2788,6 @@ public static boolean isAuthorityRedirectedForCloneProfile(String authority) {
 
 Modern content provider IPC carries an `AttributionSource` that describes
 not just the immediate caller, but the entire chain of callers:
-
 ```java
 // IContentProvider interface
 Cursor query(@NonNull AttributionSource attributionSource, Uri url, ...)
@@ -2950,7 +2802,6 @@ chain and verify that the original caller is authorized.
 Beyond static permissions, content providers integrate with `AppOpsManager`
 for runtime permission enforcement.  The `Transport` class checks AppOps
 before delegating to the provider:
-
 ```java
 // ContentProvider.java (Transport inner class)
 volatile AppOpsManager mAppOpsManager = null;
@@ -2965,7 +2816,6 @@ disables a permission via Settings) without requiring a process restart.
 
 The complete permission enforcement flow within `ContentProvider.Transport`
 follows this decision tree:
-
 ```mermaid
 flowchart TD
     A["Incoming Request"] --> C{"Same UID<br/>as provider?"}
@@ -3015,7 +2865,6 @@ URI permission grants can be either temporary or persistent:
 
 **Temporary grants** last until the receiving component (Activity) is finished,
 or until the system revokes them due to memory pressure.  They are created by:
-
 ```java
 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
               | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
@@ -3023,7 +2872,6 @@ intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
 
 **Persistent grants** survive reboots and must be explicitly taken by the
 receiver:
-
 ```java
 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
               | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
@@ -3047,7 +2895,6 @@ When `grantUriPermission()` is called, the following validation occurs:
    `<grant-uri-permission>` element
 3. The target package must exist
 4. The grant is recorded in `UriGrantsManagerService`
-
 ```mermaid
 sequenceDiagram
     participant App as Source App
@@ -3082,7 +2929,6 @@ perform any mix of inserts, updates, and deletes in a single batch.
 
 The `DEPRECATE_DATA_COLUMNS` mechanism in `ContentResolver` transforms file
 paths into content URIs transparently:
-
 ```java
 // ContentResolver.java (line 137 and line 149)
 public static final boolean DEPRECATE_DATA_COLUMNS = true;
@@ -3122,7 +2968,6 @@ A caller could request a read open (`r`) but accidentally (or maliciously)
 set the truncate (`t`) or append (`a`) bit.  Previously this could cause writes
 through what looked like a read path.  The transport now silently strips `t`
 and `a` whenever the write bit `w` is absent.
-
 ```mermaid
 flowchart TD
     A["Caller: openFile(uri, mode)"] --> B["Transport.validateFileMode(mode)"]
@@ -3154,7 +2999,6 @@ for a while but honors a `CancellationSignal`.
 Android 17 adds the system API `setDetectNotRespondingOnCancel(long, long)`,
 gated by the flag
 `android.content.flags.enable_content_provider_client_anr_on_cancel`:
-
 ```java
 // frameworks/base/core/java/android/content/ContentProviderClient.java (line 223)
 @SystemApi
@@ -3242,7 +3086,7 @@ Three details are worth calling out:
   that already has overlapping history does not produce duplicates. In Android
   17 QPR2, `CallLogProvider` removed the `batch_deduplication_enabled` flag
   (along with `calllogbackup_flags.aconfig`), so `restoreCallBatch()` runs
-  `removeDuplicateCalls()` unconditionally (`CallLogBackupAgent.java:383-391`).
+  `removeDuplicateCalls()` unconditionally (`CallLogBackupAgent.java`).
 - **Phone-account handling.** Call rows carry the originating
   `PhoneAccountHandle` (`PHONE_ACCOUNT_COMPONENT_NAME`, `PHONE_ACCOUNT_ID`,
   `PHONE_ACCOUNT_ADDRESS`). On backup the agent can mark a telephony account's
@@ -3331,10 +3175,9 @@ packages.
 `ContactsProvider` adds `PeopleProvider`, a read-only hub backed by
 `android.provider.PeopleContract` (`frameworks/base/core/java/android/provider/PeopleContract.java`).
 The feature is gated by `android.provider.enable_people_contract`
-(`frameworks/base/core/java/android/provider/flags.aconfig:102`).
+(`frameworks/base/core/java/android/provider/flags.aconfig`).
 It lets dialers and contacts apps query person and group metadata from
 third-party VoIP and messaging apps registered as People Directories.
-
 ```
 packages/providers/ContactsProvider/src/com/android/providers/contacts/people/PeopleProvider.java
 packages/providers/ContactsProvider/src/com/android/providers/contacts/people/PeopleProviderDelegate.java
@@ -3342,14 +3185,13 @@ packages/providers/ContactsProvider/src/com/android/providers/contacts/people/ma
 ```
 
 `PeopleProvider` registers the authorities `people;com.android.people`
-(`packages/providers/ContactsProvider/AndroidManifest.xml:99-104`). Apps
+(`packages/providers/ContactsProvider/AndroidManifest.xml`). Apps
 opt in as a People Directory by exporting a `ContentProvider` with the
 `<property android:name="android.content.PeopleDirectory" android:value="true" />`
 manifest tag. `PeopleDirectoryManager` discovers these directories and indexes
 them in `PeopleDirectoryDbHelper`.
 
 #### PeopleProvider Query, Backfill, and Interaction Architecture
-
 ```mermaid
 flowchart LR
     Client["Client App (Dialer / Contacts)"] -->|"query(QUERY_ARG_QUERIES)"| PP["PeopleProvider /<br/>PeopleProviderDelegate"]
@@ -3365,59 +3207,59 @@ flowchart LR
 ```
 
 Queries must pass structured `Bundle` arguments via `QUERY_ARG_QUERIES`
-(`PeopleContract.java:221-236`). Calls to `insert()`, `update()`, `delete()`,
+(`PeopleContract.java`). Calls to `insert`, `update`, `delete`,
 and string-selection `query()` throw `UnsupportedOperationException`
-(`PeopleProvider.java:155-233`).
+(`PeopleProvider.java`).
 
 The hidden helper `PeopleContractInternal`
-(`frameworks/base/core/java/android/provider/PeopleContractInternal.java:39-312`,
+(`frameworks/base/core/java/android/provider/PeopleContractInternal.java`,
 also gated by `enable_people_contract`) validates directory URIs and parses sub-queries at
 the IPC boundary. It defines the `UriType` enum (`PERSON`, `GROUP`, and `DIRECTORIES`) and
 enforces allowed selection types per URI. It also converts `QUERY_ARG_QUERIES` bundles to
-and from typed `SubQuery` records (`PeopleContract.java:438-442`), which `ContactsProvider`'s
+and from typed `SubQuery` records (`PeopleContract.java`), which `ContactsProvider`'s
 `people/core/` helpers reuse.
 
 When cached rows in `people_cache.db`
-(`PeopleCacheDbHelper.java:35`) are missing or expired,
+(`PeopleCacheDbHelper.java`) are missing or expired,
 `PeopleMaintenanceScheduler` schedules `PeopleMaintenanceJobService` via
-`JobScheduler` to backfill from directory providers (`PeopleMaintenanceJobService.java:38-102`).
+`JobScheduler` to backfill from directory providers (`PeopleMaintenanceJobService.java`).
 Clients observe `EXTRA_NOTIFICATION_URI` or `CONTENT_NOTIFICATION_URI` to
 re-query after backfill completes. To launch a call or message, clients invoke
 `call()` with `METHOD_CREATE_INTERACTION_INTENT`, which returns a
 provider-minted `PendingIntent` targeting the directory app's
-`ACTION_START_PEOPLE_INTERACTION` activity (`PeopleProviderDelegate.java:347-479`).
+`ACTION_START_PEOPLE_INTERACTION` activity (`PeopleProviderDelegate.java`).
 
 Permission enforcement differs across the two providers in
 `ContactsProvider/AndroidManifest.xml`. `PeopleProvider` omits manifest
-`readPermission` and `writePermission` attributes (`AndroidManifest.xml:99-104`).
+`readPermission` and `writePermission` attributes (`AndroidManifest.xml`).
 Instead, `PeopleProviderDelegate.enforceManageContactsPermissions()` checks
 `MANAGE_CONTACTS` (when `android.permission.flags.manage_contacts_permission_enabled`
 is active) or `READ_CONTACTS` on `query()` and `call()`
-(`PeopleProviderDelegate.java:503-511`).
+(`PeopleProviderDelegate.java`).
 
 Meanwhile, `ContactsProvider2` declares two `<provider>` entries gated by
 `android.security.fix_wm_deadlock_in_content_uri_permission_apis`
-(`AndroidManifest.xml:56-97`). When the flag is enabled, the manifest drops
+(`AndroidManifest.xml`). When the flag is enabled, the manifest drops
 static `readPermission` and `writePermission` and sets
 `android:forceUriPermissions="true"`. `ContactsProvider2.onCreate()` then calls
 `setReadPermission()` and `setWritePermission()` programmatically
-(`ContactsProvider2.java:1847-1850`). Its `enforceReadPermissionInner()`,
+(`ContactsProvider2.java`). Its `enforceReadPermissionInner`,
 `enforceWritePermissionInner()`, and `checkUriPermission()` overrides fall back
 to `MANAGE_CONTACTS` when `manage_contacts_permission_enabled` is also active
-(`ContactsProvider2.java:1734-1827`).
+(`ContactsProvider2.java`).
 
 Separately, `ContactsContract` adds hidden `COLOR` and `COLOR_FLAGS` columns
-for contacts and raw contacts (`ContactsContract.java:994-1002`).
+for contacts and raw contacts (`ContactsContract.java`).
 `ContactsDatabaseHelper` adds those columns in schema versions 1801 and 1802
-(`ContactsDatabaseHelper.java:159, 3609-3647`), and
+(`ContactsDatabaseHelper.java`), and
 `AbstractContactAggregator` propagates them during aggregation
-(`AbstractContactAggregator.java:364-377, 1491-1497`).
+(`AbstractContactAggregator.java`).
 
 ### 27.14.2 ContactsPicker: MANAGE_CONTACTS Migration and Forwarding Hardening
 
 In Android 17 QPR2, `ContactsPicker` (`minSdkVersion` and `targetSdkVersion`
 37) switches from `READ_CONTACTS` to `MANAGE_CONTACTS`
-(`packages/apps/ContactsPicker/AndroidManifest.xml:46-49`). The manifest keeps
+(`packages/apps/ContactsPicker/AndroidManifest.xml`). The manifest keeps
 `READ_CONTACTS` only when
 `!android.security.fix_wm_deadlock_in_content_uri_permission_apis`. This aligns
 with `ContactsProvider2`'s `MANAGE_CONTACTS` fallback and avoids deadlock-prone
@@ -3427,14 +3269,14 @@ The picker also tightens activity forwarding and overlay defense:
 
 - **Tapjacking defense:** `ContactsPickerActivity.onCreate()` calls
   `window.setHideOverlayWindows(true)` using `HIDE_OVERLAY_WINDOWS`
-  (`ContactsPickerActivity.kt:65`, `AndroidManifest.xml:53`).
+  (`ContactsPickerActivity.kt`, `AndroidManifest.xml`).
 - **Pre-37 `ACTION_PICK_CONTACTS` support:** `ContactsViewModel.shouldHandleIntent()`
   accepts `ACTION_PICK_CONTACTS` even when the caller targets an SDK below 37
-  (`ContactsViewModel.kt:289-298`).
+  (`ContactsViewModel.kt`).
 - **Caller-attributed `ACTION_PICK` forwarding:** Legacy `ACTION_PICK` intents
   from older callers are forwarded via `startActivityAsCaller()` with
-  `START_ACTIVITY_AS_CALLER` (`ContactsPickerActivity.kt:196, 290`,
-  `AndroidManifest.xml:54`).
+  `START_ACTIVITY_AS_CALLER` (`ContactsPickerActivity.kt`,
+  `AndroidManifest.xml`).
 
 ### 27.14.3 DownloadProvider: Local Network, Loopback, and Network Security
 
@@ -3442,29 +3284,29 @@ The picker also tightens activity forwarding and overlay defense:
 in Android 17 QPR2 (`packages/providers/DownloadProvider/AndroidManifest.xml`):
 
 - **Local network and loopback permissions:** The manifest adds
-  `ACCESS_LOCAL_NETWORK` and `USE_LOOPBACK_INTERFACE` (`AndroidManifest.xml:66-68`).
+  `ACCESS_LOCAL_NETWORK` and `USE_LOOPBACK_INTERFACE` (`AndroidManifest.xml`).
   In the framework manifest, `USE_LOOPBACK_INTERFACE` uses
   `android:featureFlag="android.permission.flags.use_loopback_interface_permission_enabled"`
-  (`frameworks/base/core/res/AndroidManifest.xml:3944-3949`, `flags.aconfig:744`,
+  (`frameworks/base/core/res/AndroidManifest.xml`, `flags.aconfig`,
   enabled in `cp2a` and `trunk_staging`). Its public `@FlaggedApi` constant uses
   `android.permission.flags.full_loopback_protections_enabled`
-  (`frameworks/base/core/api/current.txt:384`, `flags.aconfig:279`, enabled only
+  (`frameworks/base/core/api/current.txt`, `flags.aconfig`, enabled only
   in `trunk_staging`). `DownloadProvider` holds `USE_LOOPBACK_INTERFACE` for CTS
   local HTTP server tests (marked with a `TODO` until tests receive the loopback
   AppOp).
 - **Network security config:** `DownloadProvider` adds
-  `packages/providers/DownloadProvider/res/xml/network_security_config.xml:17-19`
+  `packages/providers/DownloadProvider/res/xml/network_security_config.xml`
   with `<base-config cleartextTrafficPermitted="true" />` and keeps
-  `android:usesCleartextTraffic="true"` (`AndroidManifest.xml:76-77`).
+  `android:usesCleartextTraffic="true"` (`AndroidManifest.xml`).
 - **Per-package policy isolation:** `RealSystemFacade.getSSLContextForPackage()`
   applies the calling app's `NetworkSecurityPolicy` via
   `X509TrustManagerExtensions.setNetworkSecurityPolicy()` and
   `ConscryptNetworkSecurityPolicy` when
   `android.security.dynamic_network_security_policy` is enabled
-  (`RealSystemFacade.java:102-110`).
+  (`RealSystemFacade.java`).
 - **SAF base class migration:** `DownloadStorageProvider` now extends
   `com.android.internal.content.FileSystemProvider`
-  (`DownloadStorageProvider.java:86`) after removing `@Hide` `DocumentsContract`
+  (`DownloadStorageProvider.java`) after removing `@Hide` `DocumentsContract`
   helpers.
 
 ### 27.14.4 MediaProvider: Deleted Files, Gain Map Detection, and Signature
@@ -3473,34 +3315,34 @@ Android 17 QPR2 extends `MediaStore` and the `com.android.mediaprovider` APEX
 in four areas:
 
 - **Deleted-files tracking (`enable_deleted_files_api`):** `MediaStore.queryDeletedFiles()`
-  (`MediaStore.java:3016-3021`) queries the new `deleted_files` table in
-  `external.db` (`DatabaseHelper.java:2291-2299`) through
-  `content://media/external/deleted_files` (`LocalUriMatcher.java:235`).
+  (`MediaStore.java`) queries the new `deleted_files` table in
+  `external.db` (`DatabaseHelper.java`) through
+  `content://media/external/deleted_files` (`LocalUriMatcher.java`).
   `DeletedFilesHelper` records deletions and purges re-inserted IDs. For callers
   that are not storage managers, it filters query results by permitted
-  `MEDIA_TYPE` values (`DeletedFilesHelper.java:59-178`).
+  `MEDIA_TYPE` values (`DeletedFilesHelper.java`).
   Internal volumes and unmounted volumes are excluded.
 - **Gain map detection (`enable_gainmap_detection`):** `MediaStore.Images.ImageColumns.HAS_GAIN_MAP`
-  (`"has_gain_map"`, `MediaStore.java:3786-3788`) records whether an image
+  (`"has_gain_map"`, `MediaStore.java`) records whether an image
   carries a gain map. `ModernMediaScanner` calls `GainmapUtils.hasGainmap()`
-  (`ModernMediaScanner.java:1816-1824`, `GainmapUtils.java:89-112`) for JPEG
+  (`ModernMediaScanner.java`, `GainmapUtils.java`) for JPEG
   (Ultra HDR XMP or ISO 21496-1 `APP2`), PNG (`gmAP` chunk), and HEIC/HEIF/AVIF
   (`tmap` box). `GainmapBackfill` populates existing rows asynchronously.
-- **`Signature` bundled in APEX (`enable_signature`):** `packages/providers/MediaProvider/apex/Android.bp:26-30`
+- **`Signature` bundled in APEX (`enable_signature`):** `packages/providers/MediaProvider/apex/Android.bp`
   packages the `Signature` app inside `com.android.mediaprovider`. Its
-  `SignatureProvider` (`packages/providers/MediaProvider/signature/src/com/android/signature/provider/SignatureProvider.kt:55-165`,
+  `SignatureProvider` (`packages/providers/MediaProvider/signature/src/com/android/signature/provider/SignatureProvider.kt`,
   authority `com.android.signature.provider`) streams PNG signatures over
   `openFile()` when `com.android.signature.flags.enable_signature` is enabled.
 - **Network security config:** `MediaProvider` declares
   `packages/providers/MediaProvider/res/xml/network_security_config.xml`
-  (`AndroidManifest.xml:114`) with `<base-config cleartextTrafficPermitted="true" />`.
+  (`AndroidManifest.xml`) with `<base-config cleartextTrafficPermitted="true" />`.
 
 ### 27.14.5 DocumentsUI and the Files Mainline Transition
 
 `DocumentsUI` adds two QPR2 features while preparing for future replacement by
 the new `packages/modules/Files` Mainline module:
 
-- **`HomeScreenFileOperationProvider`:** `packages/apps/DocumentsUI/src/com/android/documentsui/provider/HomeScreenFileOperationProvider.kt:83-167`
+- **`HomeScreenFileOperationProvider`:** `packages/apps/DocumentsUI/src/com/android/documentsui/provider/HomeScreenFileOperationProvider.kt`
   exposes `call()` methods (`moveToHomeScreen`, `copyToHomeScreen`,
   `moveOrCopyToHomeScreen`) under authority
   `com.android.documentsui.home_screen_file_operations`. It lets `Launcher3`
@@ -3509,21 +3351,21 @@ the new `packages/modules/Files` Mainline module:
   `com.android.documentsui.HOME_SCREEN_FILE_OPERATIONS`. The provider is
   **disabled by default** via
   `com.android.documentsui.flags.homescreen_file_operations_contentprovider`
-  (`is_fixed_read_only: true`, `DocumentsUI/AndroidManifest.xml:58-61, 293-299`,
-  `packages/apps/DocumentsUI/flags.aconfig:212-218`).
+  (`is_fixed_read_only: true`, `DocumentsUI/AndroidManifest.xml`,
+  `packages/apps/DocumentsUI/flags.aconfig`).
 - **Async directory query sequence numbers:** In `SearchV2`,
   `BaseFileLoader.applyAsyncQueryArgs()` passes `QUERY_ARG_USE_ASYNC` and
-  `QUERY_ARG_REQUERY_SEQUENCE` (`Shared.java:121, 128`) for system providers
-  (`BaseFileLoader.kt:127-143`). `deliverResult()` captures returned sequence
+  `QUERY_ARG_REQUERY_SEQUENCE` (`Shared.java`) for system providers
+  (`BaseFileLoader.kt`). `deliverResult` captures returned sequence
   tokens while `DocumentsContract.EXTRA_LOADING` is true
-  (`BaseFileLoader.kt:168-185`). This feature ships **disabled by default** behind
+  (`BaseFileLoader.kt`). This feature ships **disabled by default** behind
   `com.android.documentsui.flags.documentsprovider_async_sequence_number`
-  (`is_fixed_read_only: true`, `packages/apps/DocumentsUI/flags.aconfig:188-194`,
+  (`is_fixed_read_only: true`, `packages/apps/DocumentsUI/flags.aconfig`,
   with no `ENABLED` override in `build/release/aconfig/`).
 - **`packages/modules/Files` coexistence (disabled by default):** Android 17
   QPR2 introduces `packages/modules/Files` (`com.android.files` APEX and
   `FilesApp`), gated off by default via `RELEASE_FILES_MODULE=false`
-  (`build/release/flag_declarations/RELEASE_FILES_MODULE.textproto:1-8`). When
+  (`build/release/flag_declarations/RELEASE_FILES_MODULE.textproto`). When
   enabled, `FilesApp`'s `PickActivity` preempts `DocumentsUI` via higher
   intent-filter priorities (`130` for `ACTION_GET_CONTENT` and `110` for
   document picker actions vs. `120` and `100` in `DocumentsUI`). Note that
@@ -3534,14 +3376,14 @@ the new `packages/modules/Files` Mainline module:
 Under `frameworks/base/services/people/`, Android adds an entity-linkage graph and
 configurable inference registry alongside the legacy conversation prediction code.
 `EntityLinkageManager`
-(`frameworks/base/services/people/java/com/android/server/people/prediction/linkage/EntityLinkageManager.java:38-53`)
+(`frameworks/base/services/people/java/com/android/server/people/prediction/linkage/EntityLinkageManager.java`)
 maintains a per-user singleton backed by `EntityEdgeDbHelper`. Its `getEntityLinkages()`
-method (`:75-125`) resolves shortcut-to-app mappings in memory when possible. Otherwise,
-`getEdgesFromDb()` (`:127-166`) runs a two-hop read-only SQLite expansion across contact,
+method resolves shortcut-to-app mappings in memory when possible. Otherwise,
+`getEdgesFromDb()` runs a two-hop read-only SQLite expansion across contact,
 shortcut, and app-package edge tables.
 
 `EntityLinkageSyncManager`
-(`frameworks/base/services/people/java/com/android/server/people/prediction/linkage/EntityLinkageSyncManager.java:58-245`)
+(`frameworks/base/services/people/java/com/android/server/people/prediction/linkage/EntityLinkageSyncManager.java`)
 keeps that database current per user. It registers a `ContentObserver`
 (`ContactSyncObserver`) on `ContactsContract.Contacts.CONTENT_URI` and a
 `LauncherApps.Callback` (`ShortcutSyncCallback`). After a five-second debounce
@@ -3550,28 +3392,28 @@ then writes changed contacts in 900-row batches (`CONTACT_BATCH_SIZE = 900`) and
 per-package shortcut snapshots to `EntityLinkageManager`.
 
 On the configuration side, `ServerConfigRegistry`
-(`frameworks/base/services/people/java/com/android/server/people/prediction/config/ServerConfigRegistry.java:38-218`)
+(`frameworks/base/services/people/java/com/android/server/people/prediction/config/ServerConfigRegistry.java`)
 tracks per-UID `PeopleInferenceConfig` sessions in bounded LRU caches (`MAX_APPS = 10`,
 `MAX_SESSIONS_PER_APP = 10`). It deduplicates custom `RankingSpec` instances through a
 `WeakHashMap` interner pool. Its `getSessionConfig()`, `getRankingSpec()`, and `dump()`
-methods (`:164-216`) resolve predefined specs through
+methods resolve predefined specs through
 `VanillaConfigs.getPredefinedRankingSpec()` and report active sessions in dumpsys output.
 
 In `frameworks/base/core/java/android/app/people/`, four `@SystemApi` request
 parcelables and matching AIDL declarations back this inference pipeline:
 
-- `GetPeopleByIdRequest.aidl` (`GetPeopleByIdRequest.java:44-147`): Looks up up to 2,048
+- `GetPeopleByIdRequest.aidl` (`GetPeopleByIdRequest.java`): Looks up up to 2,048
   `EntityId` keys using common `RequestParams`.
-- `ListTopPeopleRequest.aidl` (`ListTopPeopleRequest.java:46-157`): Requests top-ranked
+- `ListTopPeopleRequest.aidl` (`ListTopPeopleRequest.java`): Requests top-ranked
   `Entity` results with a default limit of 10 and a maximum of 10,000 (`MAX_LIMIT`).
-- `PeopleEventReportRequest.aidl` (`PeopleEventReportRequest.java:39-150`): Reports
+- `PeopleEventReportRequest.aidl` (`PeopleEventReportRequest.java`): Reports
   `PeopleEvent` records bound to a `PeopleEventSessionId`.
-- `PeopleInferenceConfig.aidl` (`PeopleInferenceConfig.java:38-142`): Associates a session
+- `PeopleInferenceConfig.aidl` (`PeopleInferenceConfig.java`): Associates a session
   identifier with a `RankingSpec`.
 
 All four parcelables carry `@FlaggedApi(Flags.FLAG_ENABLE_PWM_SERVICE)`. The flag
 `android.app.people.flags.enable_pwm_service`
-(`frameworks/base/core/java/android/app/people/flags.aconfig:5`) currently has no enabled
+(`frameworks/base/core/java/android/app/people/flags.aconfig`) currently has no enabled
 override in `build/release/aconfig/`. `PeopleService.java` and `IPeopleManager.aidl` do
 not yet expose the inference RPCs at runtime.
 
@@ -3581,22 +3423,22 @@ Two additional framework updates target document subtree queries and SQLite cach
 
 - **`DocumentsProvider` search-by-document API:** `DocumentsProvider` registers
   `MATCH_SEARCH_DOCUMENT` (`document/*/search`) and `MATCH_SEARCH_TREE`
-  (`tree/*/document/*/search`) URI routes (`DocumentsProvider.java:210, 213`). When
+  (`tree/*/document/*/search`) URI routes (`DocumentsProvider.java`). When
   `android.provider.enable_documentsprovider_search_by_document_api`
-  (`frameworks/base/core/java/android/provider/flags.aconfig:149`, `ENABLED` and
+  (`frameworks/base/core/java/android/provider/flags.aconfig`, `ENABLED` and
   `READ_ONLY` in `cp3a` and `trunk_staging`) is active, `query()`
-  (`DocumentsProvider.java:1121-1131`) checks `enforceSearchByDocumentArguments()`
-  (`:253-273`). That guard requires the parent to have `Document.MIME_TYPE_DIR` and
-  `Document.FLAG_SUPPORTS_SUBTREE_SEARCH` (`1 << 18`, `DocumentsContract.java:741`). It then
+  (`DocumentsProvider.java`) checks `enforceSearchByDocumentArguments`
+  . That guard requires the parent to have `Document.MIME_TYPE_DIR` and
+  `Document.FLAG_SUPPORTS_SUBTREE_SEARCH` (`1 << 18`, `DocumentsContract.java`). It then
   dispatches to `querySearchDocuments(String, Bundle, CancellationSignal)` or
   `querySearchDocuments(String, String, String[], CancellationSignal)` overrides
-  (`DocumentsProvider.java:851-917`). Callers construct target URIs with
+  (`DocumentsProvider.java`). Callers construct target URIs with
   `DocumentsContract.buildSearchDocumentsUri(Uri, String)`
-  (`DocumentsContract.java:1360`).
+  (`DocumentsContract.java`).
 - **SQLite memory release on trim:** `ActivityThread.handleTrimMemory()`
-  (`frameworks/base/core/java/android/app/ActivityThread.java:8170-8173`) checks
+  (`frameworks/base/core/java/android/app/ActivityThread.java`) checks
   `android.database.sqlite.Flags.sqliteReleaseMemoryOnTrim()`
-  (`frameworks/base/core/java/android/database/sqlite/flags.aconfig:30`, `ENABLED` and
+  (`frameworks/base/core/java/android/database/sqlite/flags.aconfig`, `ENABLED` and
   `READ_ONLY` in `cp4a` and `trunk_staging`). When `level >=
   ComponentCallbacks2.TRIM_MEMORY_BACKGROUND`, `ActivityThread` calls
   `SQLiteDatabase.releaseMemory()` after component trim callbacks run. This reclaims
@@ -3612,36 +3454,36 @@ and IPC patterns.
 
 `packages/providers/DownloadProvider/` implements the system `DownloadManager`
 backend under process `android.process.media`
-(`packages/providers/DownloadProvider/AndroidManifest.xml:70`).
+(`packages/providers/DownloadProvider/AndroidManifest.xml`).
 `DownloadProvider` exposes the `downloads` authority with path permissions for
 `/my_downloads`, `/all_downloads`, and legacy `/download`
-(`AndroidManifest.xml:79-97`, `DownloadProvider.java:130-141`).
+(`AndroidManifest.xml`, `DownloadProvider.java`).
 When an app enqueues a download, `DownloadProvider.insert()` validates columns,
 grants URI permissions to the caller, inserts a `downloads` SQLite row, and
-calls `Helpers.scheduleJob()` (`DownloadProvider.java:790-961`).
+calls `Helpers.scheduleJob()` (`DownloadProvider.java`).
 
 Modern AOSP replaced the legacy `DownloadService` with `JobScheduler` dispatch
-through `DownloadJobService` (`DownloadJobService.java:41-138`):
+through `DownloadJobService` (`DownloadJobService.java`):
 
-- **Job constraint mapping:** `Helpers.scheduleJob()` (`Helpers.java:152-246`)
+- **Job constraint mapping:** `Helpers.scheduleJob()` (`Helpers.java`)
   cancels any prior job for that download ID and builds a `JobInfo` targeting
   `DownloadJobService`.
   It promotes visible downloads to user-initiated data-transfer jobs when
   eligible, attaches backoff latency, and sets network constraints.
   It then calls `scheduler.scheduleAsPackage()` to attribute work to the caller.
 - **Worker thread execution:** `DownloadJobService.onStartJob()`
-  (`DownloadJobService.java:61-95`) loads `DownloadInfo`, satisfies the
+  (`DownloadJobService.java`) loads `DownloadInfo`, satisfies the
   user-initiated notification handshake when `Flags.ensureUijNotification()` is
   active, and starts a `DownloadThread`.
 - **Network transfer and retry:** `DownloadThread.run()` and
-  `executeDownload()` (`DownloadThread.java:273-470`) bind to the caller's
+  `executeDownload()` (`DownloadThread.java`) bind to the caller's
   `Network` and tag sockets with the caller's UID via `TrafficStats`.
   They open HTTP connections (using `HttpEngine` when enabled without
   per-domain trust config) and enforce cleartext and per-package `SSLContext`
   policy.
   Retryable failures reschedule through `jobFinishedInternal()`.
 
-`DownloadStorageProvider` (`DownloadStorageProvider.java:86-378`) exposes the
+`DownloadStorageProvider` (`DownloadStorageProvider.java`) exposes the
 `com.android.providers.downloads.documents` Storage Access Framework root.
 As noted in Section 27.14.3, `DownloadStorageProvider` extends
 `FileSystemProvider` and merges rows from `DownloadManager`, MediaStore
@@ -3653,46 +3495,46 @@ Section 27.14.3 covers its QPR2 `ACCESS_LOCAL_NETWORK`,
 
 `packages/providers/UserDictionaryProvider/` stores custom keyboard words and
 shortcuts in `user_dict.db` (`words` table) under the `user_dictionary`
-authority (`packages/providers/UserDictionaryProvider/AndroidManifest.xml:31-33`,
-`UserDictionaryProvider.java:50-139`).
+authority (`packages/providers/UserDictionaryProvider/AndroidManifest.xml`,
+`UserDictionaryProvider.java`).
 It runs in `android.process.acore` and matches `/words` and `/words/#` URIs
 with columns `word`, `frequency`, `locale`, `appid`, and `shortcut`.
 
 Although its `<provider>` entry sets `android:exported="true"`,
-`canCallerAccessUserDictionary()` (`UserDictionaryProvider.java:316-351`) gates
+`canCallerAccessUserDictionary()` (`UserDictionaryProvider.java`) gates
 every `query()`, `insert()`, `update()`, and `delete()`.
 Only `SYSTEM_UID`, `ROOT_UID`, the provider's own UID, or packages matching an
 enabled IME (`InputMethodManager.getEnabledInputMethodList()`) or spell checker
 (`TextServicesManager.getEnabledSpellCheckers()`) gain access.
 Unauthorized queries receive an empty `MatrixCursor`.
 Mutations notify content observers and trigger `BackupManager.dataChanged()`
-(`UserDictionaryProvider.java:250-251, 282-283, 311-312`).
-`DictionaryBackupAgent` (`DictionaryBackupAgent.java:50-106`) extends
+(`UserDictionaryProvider.java`).
+`DictionaryBackupAgent` (`DictionaryBackupAgent.java`) extends
 `BackupAgentHelper` to GZIP-compress the word table under key `"userdictionary"`
 and restore rows on device setup.
 
 ### 27.15.3 vCard Serialization Library (`frameworks/opt/vcard/`)
 
 `frameworks/opt/vcard/` builds the `com.android.vcard` Java library
-(`frameworks/opt/vcard/Android.bp:19-29`), available both to the platform and
+(`frameworks/opt/vcard/Android.bp`), available both to the platform and
 to the `com.android.bt` Bluetooth APEX.
-`ContactsProvider2` uses `VCardComposer` (`VCardComposer.java:94-159`) for
+`ContactsProvider2` uses `VCardComposer` (`VCardComposer.java`) for
 `text/x-vcard` exports (Section 27.4.14).
 Meanwhile, the Bluetooth Phone Book Access Profile (PBAP) and MAP clients parse
 and build contact payloads with `VCardParser` and `VCardEntry`
-(`PbapPhonebook.java:21-29`, `PbapClientContactsStorage.java:37-38`).
+(`PbapPhonebook.java`, `PbapClientContactsStorage.java`).
 
 Three core types anchor the library:
 
-- **`VCardParser`:** (`VCardParser.java:23-92`) Defines streaming `parse()` and
+- **`VCardParser`:** (`VCardParser.java`) Defines streaming `parse()` and
   `parseOne()` methods backed by version-specific implementations
   (`VCardParser_V21`, `VCardParser_V30`, `VCardParser_V40`) that emit callbacks
   to a `VCardInterpreter`.
-- **`VCardEntry`:** (`VCardEntry.java:68-159`) Collects parsed `VCardProperty`
+- **`VCardEntry`:** (`VCardEntry.java`) Collects parsed `VCardProperty`
   objects (`NAME`, `PHONE`, `EMAIL`, `PHOTO`, `ORGANIZATION`, and related
   `EntryElement` subtypes), consolidates display names, and generates
   `ContentProviderOperation` batches for `ContactsContract`.
-- **`VCardComposer`:** (`VCardComposer.java:94-159`) Queries
+- **`VCardComposer`:** (`VCardComposer.java`) Queries
   `ContactsContract` via `EntityIterator` and delegates formatting to
   `VCardBuilder` across vCard 2.1, 3.0, 4.0, and carrier variants.
 
@@ -3704,7 +3546,6 @@ on an AOSP build or emulator.
 ### 27.16.1 Querying MediaStore from the Shell
 
 Use `content` shell command to query MediaProvider:
-
 ```bash
 # List all images on external storage
 adb shell content query --uri content://media/external/images/media \
@@ -3725,7 +3566,6 @@ adb shell content query --uri content://media/external/fs_id
 ```
 
 ### 27.16.2 Reading and Writing Settings
-
 ```bash
 # Read a system setting
 adb shell settings get system screen_brightness
@@ -3746,7 +3586,6 @@ adb shell settings list global
 ```
 
 ### 27.16.3 Querying Contacts
-
 ```bash
 # List all contacts
 adb shell content query --uri content://com.android.contacts/contacts \
@@ -3762,7 +3601,6 @@ adb shell content query --uri content://com.android.contacts/data \
 ```
 
 ### 27.16.4 Querying Calendar Events
-
 ```bash
 # List all calendars
 adb shell content query --uri content://com.android.calendar/calendars \
@@ -3774,7 +3612,6 @@ adb shell content query --uri content://com.android.calendar/events \
 ```
 
 ### 27.16.5 Inserting and Deleting Content
-
 ```bash
 # Insert a new contact (raw contact + data)
 adb shell content insert --uri content://com.android.contacts/raw_contacts \
@@ -3797,7 +3634,6 @@ The `content` shell tool has no `observe` subcommand (its subcommands are
 `insert`, `update`, `delete`, `query`, `call`, `read`, `write`, and
 `gettype`).  To watch change notifications, register a
 `ContentObserver` from code, for example in a small test app:
-
 ```java
 getContentResolver().registerContentObserver(
         MediaStore.Files.getContentUri("external"),
@@ -3811,7 +3647,6 @@ getContentResolver().registerContentObserver(
 ```
 
 Then trigger a change from the shell and watch the log:
-
 ```bash
 # Take a screenshot to create a new media file and trigger a scan:
 adb shell screencap /sdcard/Pictures/test_observe.png
@@ -3823,7 +3658,6 @@ adb logcat -s ObserverDemo
 ```
 
 ### 27.16.7 Dumping Provider State
-
 ```bash
 # Dump MediaProvider state
 adb shell dumpsys activity provider com.android.providers.media.MediaProvider
@@ -3836,7 +3670,6 @@ adb shell dumpsys activity provider com.android.providers.contacts/.ContactsProv
 ```
 
 ### 27.16.8 Examining the SAF
-
 ```bash
 # List DocumentsProvider roots
 adb shell content query \
@@ -3850,7 +3683,6 @@ adb shell content query \
 ### 27.16.9 Writing a Minimal ContentProvider
 
 Create a simple provider to understand the lifecycle:
-
 ```java
 public class NoteProvider extends ContentProvider {
     private static final String AUTHORITY = "com.example.notes";
@@ -3944,7 +3776,6 @@ public class NoteProvider extends ContentProvider {
 ```
 
 Register in AndroidManifest.xml:
-
 ```xml
 <provider
     android:name=".NoteProvider"
@@ -3958,7 +3789,6 @@ Register in AndroidManifest.xml:
 ### 27.16.10 Tracing Provider IPC
 
 Use system tracing to observe content provider Binder calls:
-
 ```bash
 # Start a trace capturing activity manager and binder tags
 adb shell atrace -t 10 -b 4096 am binder_driver -o /data/local/tmp/cp_trace.ctrace
@@ -3982,7 +3812,6 @@ In the trace, you will see:
 ### 27.16.11 Inspecting Provider Databases
 
 On a userdebug/eng build, you can directly examine provider databases:
-
 ```bash
 # MediaProvider database
 adb shell sqlite3 /data/data/com.android.providers.media.module/databases/external.db \
@@ -4000,7 +3829,6 @@ adb shell sqlite3 /data/data/com.android.providers.calendar/databases/calendar.d
 ### 27.16.12 Performance Testing
 
 Measure content provider query latency:
-
 ```bash
 # Time a MediaStore query
 adb shell "time content query --uri content://media/external/images/media \

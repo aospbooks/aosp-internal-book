@@ -108,7 +108,6 @@ stability. The same Kotlin source pattern that is risk-free in SystemUI is
 risk-bearing in `frameworks/base/core/java/android/`.
 
 Where Kotlin is allowed across the AOSP API surface layers.
-
 ```mermaid
 graph TB
     subgraph PublicAPI["Public API surface"]
@@ -146,7 +145,6 @@ The phrase "public API" inside AOSP has a precise definition. It is the set of
 class members listed in `frameworks/base/core/api/current.txt` (and the adjacent
 `system-current.txt`, `module-lib-current.txt`, `test-current.txt`). This file
 is human-readable text. Its first lines look like:
-
 ```
 // Signature format: 6.0
 // - style=java
@@ -195,7 +193,6 @@ any drift. Intentional additions go through `m update-api` plus API council
 review of the textual delta.
 
 How a framework class becomes part of the public API contract.
-
 ```mermaid
 flowchart LR
     SRC[".java framework class<br/>frameworks/base/core/java/android/..."]
@@ -249,13 +246,11 @@ unstable.
 
 Kotlin lets a function declare default values for parameters. From a single
 source declaration:
-
 ```kotlin
 fun openFile(path: String, mode: Int = 0, encoding: String = "UTF-8"): File
 ```
 
 Without an annotation, kotlinc emits a single JVM method:
-
 ```
 openFile(Ljava/lang/String;ILjava/lang/String;)Ljava/io/File;
 ```
@@ -263,7 +258,6 @@ openFile(Ljava/lang/String;ILjava/lang/String;)Ljava/io/File;
 Java callers must pass all three arguments. With `@JvmOverloads`, the compiler
 synthesizes additional overloads — one for each truncation of trailing defaulted
 parameters:
-
 ```
 openFile(Ljava/lang/String;)Ljava/io/File;
 openFile(Ljava/lang/String;I)Ljava/io/File;
@@ -297,7 +291,6 @@ is no Java caller in the platform services that needs the synthesized overloads.
 A Kotlin `companion object` holds members that look like statics from inside
 Kotlin (`MyClass.foo()`) but are emitted as instance methods on a synthetic
 inner `Companion` class. Without `@JvmStatic`:
-
 ```kotlin
 class Foo {
     companion object {
@@ -307,7 +300,6 @@ class Foo {
 ```
 
 The Java-visible signatures are:
-
 ```
 public final class Foo
 public static final class Foo$Companion
@@ -317,7 +309,6 @@ public static final Foo$Companion Foo.Companion
 
 A Java caller writes `Foo.Companion.bar()`. Annotating with `@JvmStatic` adds a
 second, static, copy of the method on the outer class:
-
 ```kotlin
 class Foo {
     companion object {
@@ -325,7 +316,6 @@ class Foo {
     }
 }
 ```
-
 ```
 public final class Foo
     public static final int bar()
@@ -341,7 +331,6 @@ The AOSP usage pattern of `@JvmStatic` confirms the asymmetry. Every hit in
 `frameworks/base/services/` is inside the `services/tests/` subtree. There the
 JUnit runner (Java) needs to invoke `@BeforeClass`/`@AfterClass` methods
 declared on Kotlin test companions. Concrete example from `ApexUpdateTest.kt`:
-
 ```kotlin
 @JvmStatic
 @BeforeClassWithInfo
@@ -359,7 +348,6 @@ would have to commit to one of these emission shapes and freeze it.
 
 Kotlin allows the source-level function name to differ from the JVM-level method
 name:
-
 ```kotlin
 @JvmName("safeOpen")
 fun open(path: String): File
@@ -381,14 +369,12 @@ against the old name.
 ### `suspend` functions and `Continuation` in JVM signatures
 
 A `suspend` function in source:
-
 ```kotlin
 suspend fun load(): Result
 ```
 
 Becomes a JVM method whose signature appends a `kotlin.coroutines.Continuation`
 parameter:
-
 ```
 load(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 ```
@@ -439,7 +425,6 @@ work for Java methods do not work for inlined Kotlin bodies.
 
 A Kotlin value class (formerly inline class) wraps a single backing value at
 compile time and unwraps it at the call boundary:
-
 ```kotlin
 @JvmInline
 value class UserId(val value: Long)
@@ -451,7 +436,6 @@ The JVM emission for `grantAccess` is not `grantAccess(LUserId;)V`. It is
 mangled. kotlinc inserts a hash of the parameter shape into the method name.
 This avoids clashing with overloads where `UserId` and `Long` would erase to the
 same signature:
-
 ```
 grantAccess-{hash}(J)V
 ```
@@ -468,7 +452,6 @@ method.
 `kotlin.Result<T>` is a value class. Any function returning `Result<Foo>` is
 subject to the same name-mangling that any other value-class-returning function
 gets:
-
 ```kotlin
 fun fetch(): Result<Data>
 ```
@@ -487,7 +470,6 @@ not viable.
 
 A Kotlin `object` (declared at the top level, not as a companion) compiles to a
 class with a single static `INSTANCE` field:
-
 ```kotlin
 object UriRegistry {
     fun lookup(scheme: String): Class<*>? = ...
@@ -495,7 +477,6 @@ object UriRegistry {
 ```
 
 Becomes:
-
 ```
 public final class UriRegistry
     public static final UriRegistry INSTANCE
@@ -517,13 +498,11 @@ public fields the binary surface must preserve.
 
 A Kotlin `data class` triggers the compiler to synthesize a fixed set of members
 alongside the declared fields:
-
 ```kotlin
 data class Point(val x: Int, val y: Int)
 ```
 
 becomes, at the JVM level, approximately:
-
 ```
 public final class Point
     public Point(int x, int y)
@@ -557,7 +536,6 @@ members exist).
 ### Top-level functions and the `Kt` synthetic class
 
 Kotlin allows functions and properties at file top level, outside any class:
-
 ```kotlin
 // File: PathUtils.kt
 package android.os
@@ -568,7 +546,6 @@ const val PATH_SEPARATOR = "/"
 
 kotlinc compiles this into a synthetic class whose name is the file name with
 `Kt` appended:
-
 ```
 public final class PathUtilsKt
     public static String normalizePath(String)
@@ -604,14 +581,14 @@ The framework's public API ships as `framework.jar` (plus adjacent jars like
 not among them: it sits on SYSTEMSERVERCLASSPATH and is loaded only by
 `system_server`.) The composition is configured by Soong via
 `PRODUCT_BOOT_JARS`. The default set is defined at
-`build/make/target/product/default_art_config.mk:38`. It contains
+`build/make/target/product/default_art_config.mk`. It contains
 `framework-minus-apex`, `ext`, `telephony-common`, `framework-graphics`,
 `framework-location`, and the per-APEX jars (ART, conscrypt, i18n, and the
 rest). At device boot, ART ahead-of-time compiles these jars into a boot image
 and the zygote process loads it into its address space.
 
 `com.android.internal.os.ZygoteInit.preloadClasses()` at
-`frameworks/base/core/java/com/android/internal/os/ZygoteInit.java:284` reads
+`frameworks/base/core/java/com/android/internal/os/ZygoteInit.java` reads
 the `/system/etc/preloaded-classes` text file and eagerly initializes every
 named class. As a result, the boot image's class objects, static fields, and
 JIT-compiled code are resident in the zygote's heap before any app forks. Every
@@ -621,11 +598,10 @@ class object in the zygote and in every app, with no per-app load step.
 
 App-specific code sits one classloader below. An installed APK is loaded by
 `dalvik.system.PathClassLoader`
-(`libcore/dalvik/src/main/java/dalvik/system/PathClassLoader.java:44`) whose
+(`libcore/dalvik/src/main/java/dalvik/system/PathClassLoader.java`) whose
 parent is the boot classloader. `ClassLoader.loadClass()`
-(`libcore/ojluni/src/main/java/java/lang/ClassLoader.java:622`) follows the
-standard parent-first delegation: it calls `parent.loadClass(name)` at line
-630 *before* it ever calls `findClass()` on its own dex at line 642. Any
+(`libcore/ojluni/src/main/java/java/lang/ClassLoader.java`) follows the
+standard parent-first delegation: it calls `parent.loadClass(name)` *before* it ever calls `findClass()` on its own dex. Any
 class name that resolves in BOOTCLASSPATH wins over the same name in the
 app's APK.
 
@@ -643,7 +619,7 @@ method drags in `kotlin.Result`. Even a plain class written in Kotlin emits a
 calls `Foo::class` on the class. All of those types live in `kotlin-stdlib.jar`.
 
 The verified state today: no boot classpath jar in AOSP links `kotlin-stdlib`.
-`external/kotlinc/Android.bp:59` declares `kotlin-stdlib` as a `java_import` of
+`external/kotlinc/Android.bp` declares `kotlin-stdlib` as a `java_import` of
 the prebuilt jar, but the modules that depend on it are non-boot.
 
 Soong's `static_kotlin_stdlib` property (documented in
@@ -685,7 +661,7 @@ APK because the resolution happens above their classloader.
 The only existing AOSP precedent for working around this kind of conflict is
 classloader namespace isolation. WebView runs in a separate zygote,
 `WebViewZygote` at
-`frameworks/base/core/java/android/webkit/WebViewZygote.java:32`. So the WebView
+`frameworks/base/core/java/android/webkit/WebViewZygote.java`. So the WebView
 APK's transitive dependencies do not have to coexist with the main zygote's
 preloaded class set.
 
@@ -698,7 +674,6 @@ lets each app see its own `kotlin-stdlib` while still resolving `android.*` from
 the boot. Neither exists today.
 
 Java method-signature stability vs. Kotlin metadata pinning.
-
 ```mermaid
 flowchart TB
     subgraph Java["Java public API"]
@@ -854,7 +829,6 @@ The build system merges the source text files into a single generated CSV:
   with the host-side veridex/`appcompat.sh` APK scanner (~51 MB).
 
 Sample rows from the generated file:
-
 ```
 Landroid/Manifest$permission;-><init>()V,public-api,sdk,system-api,test-api
 Landroid/Manifest$permission;->ACCEPT_HANDOVER:Ljava/lang/String;,public-api,sdk,system-api,test-api
@@ -962,7 +936,6 @@ or stay Java-shaped (losing nothing).
 **kotlinc release cadence vs. AOSP cadence**. Soong's Kotlin integration
 hard-pins a specific kotlinc version. The build's prebuilt kotlinc lives at
 `external/kotlinc/`, with version stamped in `external/kotlinc/build.txt`:
-
 ```
 2.2.0-custom-branch-22
 ```
@@ -1082,7 +1055,6 @@ This is the entry-point class for the new permission stack. It
 extends `SystemService`, registers manager interfaces with `LocalServices`, and
 exposes its state via the `getState { ... }` scope helper. The relevant
 fragment:
-
 ```kotlin
 @Keep
 class AccessCheckingService(context: Context) : SystemService(context) {
@@ -1107,7 +1079,6 @@ construction.
 
 The internal implementation is unapologetically Kotlin-idiomatic. Near the
 bottom of the file:
-
 ```kotlin
 @OptIn(ExperimentalContracts::class)
 internal inline fun <T> getState(action: GetStateScope.() -> T): T {
@@ -1140,7 +1111,6 @@ reasons the team chose to keep the implementation Kotlin and the boundary Java.
 The `AccessPolicy` class indexes a map of `SchemePolicy`
 implementations and delegates per-scheme work to subclasses. The relevant
 declaration:
-
 ```kotlin
 class AccessPolicy
 private constructor(
@@ -1161,7 +1131,6 @@ appears in any signature file.
 `frameworks/base/services/permission/java/com/android/server/permission/access/permission/Permission.kt`.
 A `data class` modeling a single permission entry with a `companion
 object` of constants:
-
 ```kotlin
 data class Permission(
     val permissionInfo: PermissionInfo,
@@ -1502,7 +1471,6 @@ AOSP checkout. Each uses commands that work from the AOSP root.
 The asymmetry table at the top of the appendix is generated by counting `.kt`
 files in selected paths. Run the same `find` commands to confirm the numbers in
 your local tree. Then compare them against the inventory table in this appendix.
-
 ```bash
 cd $AOSP
 
@@ -1524,7 +1492,6 @@ Java total. The exact counts will drift as the tree evolves.
 
 Open `frameworks/base/core/api/current.txt` and look at the structure. It is
 large, so use a pager.
-
 ```bash
 cd $AOSP
 
@@ -1555,7 +1522,6 @@ time from the permission declarations in
 `AccessCheckingService` is one of the few production Kotlin services in the
 platform. Confirm that despite its Kotlin source, the contract it presents to
 other system code is Java-shaped.
-
 ```bash
 cd $AOSP
 
@@ -1584,7 +1550,6 @@ implementation never crosses the process boundary as Kotlin.
 These two annotations exist to make Kotlin code callable from Java. Production
 framework code rarely needs them, because production Kotlin calls into Java (not
 the reverse). Verify the pattern by searching the tree.
-
 ```bash
 cd $AOSP
 
@@ -1611,7 +1576,6 @@ forever.
 
 Metalava is the tool that defines the public API contract. Read its top-level
 layout, its format spec, and its compatibility doc.
-
 ```bash
 cd $AOSP
 
@@ -1726,12 +1690,12 @@ full.
 | `external/kotlinc/build.txt` | Pinned kotlinc version stamp (`2.2.0-custom-branch-22`). |
 | `external/kotlinc/bin/kotlinc` | The kotlinc binary. |
 | `external/kotlinc/lib/kotlin-stdlib.jar` | Kotlin standard library prebuilt; non-boot dependency today (no boot classpath jar links it). |
-| `external/kotlinc/Android.bp` | `kotlin-stdlib` `java_import` declaration (line 59). |
-| `build/make/target/product/default_art_config.mk` | `PRODUCT_BOOT_JARS` default composition (line 38). |
-| `frameworks/base/core/java/com/android/internal/os/ZygoteInit.java` | `preloadClasses()` reads `/system/etc/preloaded-classes` (line 284). |
-| `libcore/dalvik/src/main/java/dalvik/system/PathClassLoader.java` | App classloader; parent is the boot classloader (line 44). |
-| `libcore/ojluni/src/main/java/java/lang/ClassLoader.java` | `loadClass()` parent-first delegation (line 622). |
-| `frameworks/base/core/java/android/webkit/WebViewZygote.java` | Separate zygote that isolates WebView's classloader from the main one (line 32). |
+| `external/kotlinc/Android.bp` | `kotlin-stdlib` `java_import` declaration. |
+| `build/make/target/product/default_art_config.mk` | `PRODUCT_BOOT_JARS` default composition. |
+| `frameworks/base/core/java/com/android/internal/os/ZygoteInit.java` | `preloadClasses()` reads `/system/etc/preloaded-classes`. |
+| `libcore/dalvik/src/main/java/dalvik/system/PathClassLoader.java` | App classloader; parent is the boot classloader. |
+| `libcore/ojluni/src/main/java/java/lang/ClassLoader.java` | `loadClass()` parent-first delegation. |
+| `frameworks/base/core/java/android/webkit/WebViewZygote.java` | Separate zygote that isolates WebView's classloader from the main one. |
 | `external/kotlinc/lib/kotlin-compiler.jar` | Kotlin compiler jar. |
 | `external/kotlinc/lib/compose-compiler-plugin.jar` | Compose compiler plugin. |
 | `external/kotlinc/lib/kotlin-annotation-processing.jar` | kapt (Kotlin annotation processing). |

@@ -24,7 +24,6 @@ Android 17 carves USB accessory handling out into its own top-level repo. It mov
 The architectural move is from a kernel gadget function to a **FunctionFS (FFS) + userspace** model. `VendorControlRequestMonitor` (`system/usb/aoa/daemon/VendorControlRequestMonitor.h`) opens the FFS control endpoint `ep0` and epoll-waits. It decodes the AOA vendor control requests (`ACCESSORY_GET_PROTOCOL=51`, `..._SEND_STRING=52`, `..._START=53`, HID requests `54..57`, `..._SET_AUDIO_MODE=58`) entirely in userspace. HID-over-AOA is bridged to `/dev/uhid`. The daemon is gated off by default and only starts when opted in.
 
 Userspace AOA daemon startup gate
-
 ```mermaid
 flowchart TD
     PROP["property ro.usb.userspace.aoa.enabled=true"] --> START["init starts aoad (class late_start)"]
@@ -40,7 +39,7 @@ flowchart TD
 
 ### Architecture changes
 
-**OTA snapshots move to a UBLK backend (`system/core` + `system/update_engine`).** Virtual A/B snapshot merges, previously served by `snapuserd` through the kernel `dm-user` device, can now run over **UBLK** (userspace block driver). First-stage init selects the mode at boot: `system/core/init/first_stage_mount_android.cpp` calls `sm->UpdateUsesUblk()`, then `LaunchFirstStageSnapuserd(use_ublk)` and initializes `/dev/block/ublkb*` / `/dev/ublk*` misc devices. A new manifest field `disable_ublk` (`system/update_engine/update_metadata.proto:385-387`) lets OEMs force dm-user even on UBLK-configured devices. The legacy `system snapuserd` codepath and `ro.virtual_ab.userspace.snapshots.enabled`-style props are removed on the snapuserd/first-stage side (`system/core`); update_engine's `payload_consumer/vabc_partition_writer.cc` still reads `ro.virtual_ab.userspace.snapshots.enabled`.
+**OTA snapshots move to a UBLK backend (`system/core` + `system/update_engine`).** Virtual A/B snapshot merges, previously served by `snapuserd` through the kernel `dm-user` device, can now run over **UBLK** (userspace block driver). First-stage init selects the mode at boot: `system/core/init/first_stage_mount_android.cpp` calls `sm->UpdateUsesUblk()`, then `LaunchFirstStageSnapuserd(use_ublk)` and initializes `/dev/block/ublkb*` / `/dev/ublk*` misc devices. A new manifest field `disable_ublk` (`system/update_engine/update_metadata.proto`) lets OEMs force dm-user even on UBLK-configured devices. The legacy `system snapuserd` codepath and `ro.virtual_ab.userspace.snapshots.enabled`-style props are removed on the snapuserd/first-stage side (`system/core`); update_engine's `payload_consumer/vabc_partition_writer.cc` still reads `ro.virtual_ab.userspace.snapshots.enabled`.
 
 **update_engine COW/compression updates.** Android 17 adds **zstd compression for REPLACE ops** (plus a `zstd_extent_writer` unittest) and a flag to disable REPLACE compression. It also **removes squashfs support** and retrofit-dynamic-partition logic, drops `SnapshotMergeStats`, and stops saving manifest bytes / frees manifest partition memory after use to cut peak RAM. Large patches are now written to a file and applied via fd rather than held in memory.
 
@@ -95,7 +94,6 @@ berberis adds a `cpu_emulation/` umbrella module (below) and splits the riscv64 
 The arm64 guest is now scaffolded across the tree. New arch directories appear under `runtime/arm64/` and `runtime/arm64_to_x86_64/`, `guest_loader/arm64/`, `guest_state/arm64/` (with `get_cpu_state.cc`), `guest_abi/arm64/`, `guest_os_primitives/arm64/`, `kernel_api/arm64/`, plus `cpu_emulation/insn_tests/arm64/` and intrinsic-mapping dirs (`intrinsics/riscv64_to_arm64/`, `code_gen_lib/arm64_to_x86_64/`, `arm64_to_all/`). So while `README.md` still advertises riscv64-on-x86_64, the 17 codebase generalizes the abstractions to host more than one guest ISA. Runtime hardening in the same cycle increases the translation host stack to 1 MB with guard pages and adds `clone3` syscall emulation.
 
 #### berberis three-tier translation pipeline (riscv64 guest, x86_64 host)
-
 ```mermaid
 flowchart LR
   guest["riscv64 guest code<br/>(native_bridge)"] --> dec["cpu_emulation/decoder"]
@@ -107,7 +105,7 @@ flowchart LR
   backend --> host["host x86_64 code"]
 ```
 
-**AIDL toolchain.** `system/tools/aidl` (78 commits) gains the `@VersionSupport(version=N)` interface annotation. It is registered in `system/tools/aidl/aidl_language.cpp` (`AidlAnnotation::Type::VERSION_SUPPORT`) and enforced by `AidlInterface::VersionSpecificCheckValid()` plus `GetVersionSupportVersion()` in `aidl_language.h:372`. The annotation pins a declared version to the interface's actual version. The Rust backend gains `no_std` variants, Soong rules are progressively sandboxed, and C++ tracing in generated code is now off by default.
+**AIDL toolchain.** `system/tools/aidl` (78 commits) gains the `@VersionSupport(version=N)` interface annotation. It is registered in `system/tools/aidl/aidl_language.cpp` (`AidlAnnotation::Type::VERSION_SUPPORT`) and enforced by `AidlInterface::VersionSpecificCheckValid()` plus `GetVersionSupportVersion()` in `aidl_language.h`. The annotation pins a declared version to the interface's actual version. The Rust backend gains `no_std` variants, Soong rules are progressively sandboxed, and C++ tracing in generated code is now off by default.
 
 **VINTF.** `system/libvintf` is quiet (8 commits, no contract change). However, the compatibility surface advances via the new `compatibility_matrix.202704.xml` FCM plus placeholder values for the next dessert release.
 
@@ -134,7 +132,6 @@ On the media side, codec2 splits a stable NDK codec surface (`libapexcodecs`) ou
 `RenderCommandBufferProducer` (`frameworks/native/libs/gui/include/gui/RenderCommandBufferProducer.h`) owns the ashmem `IpcRenderRegion` and exposes `startRecording()`/`finishRecordingAndPostFrame()`. It attaches to a layer via a new `SurfaceComposerClient::Transaction` setter. Bulk uploads move through the lock-free `MagicRingBuffer`. SF-side support adds `RenderResourceCache` (`frameworks/native/services/surfaceflinger/RenderResourceCache.{h,cpp}`), composition shaders, a frameId plumbed end-to-end for sync, and OOPR-aware stats. The path sits behind an aconfig flag; in 17 it is infrastructure, not yet the default render path.
 
 #### OOPR render-command channel versus the classic buffer-queue path
-
 ```mermaid
 flowchart LR
   subgraph client["Client process"]
@@ -169,7 +166,7 @@ flowchart LR
 - **Dynamic camera session output updates + logical multi-camera metadata.** `CameraCaptureSession.updateOutputConfigurations(List<OutputConfiguration>)` (`frameworks/base/core/java/android/hardware/camera2/CameraCaptureSession.java`, AIDL `ICameraDeviceUser.aidl`) swaps a session's output surfaces in place without a teardown. `LOGICAL_MULTI_CAMERA_ADDITIONAL_RESULTS` (`CaptureRequest.java`) requests per-physical-camera metadata without dedicated physical streams.
 - **Background audio hardening at SDK 37.** `HardeningEnforcer` (`frameworks/base/services/core/java/com/android/server/audio/HardeningEnforcer.java`) blocks audio-focus and volume-control requests from background apps that target SDK 37, unless they hold an exemption. `AudioService` enforces this through AppOps (`OP_TAKE_AUDIO_FOCUS`, `OP_CONTROL_AUDIO`).
 - **Audio-managed Bluetooth SCO.** The audio HAL gains `IBluetooth.setScoConfig(ScoConfig)` (`hardware/interfaces/audio/aidl/android/hardware/audio/core/IBluetooth.aidl`). With it, the audio framework owns the SCO link lifecycle (selected via `AudioManager.setCommunicationDevice`) rather than the Bluetooth stack. The change is gated by `bluetooth.sco.managed_by_audio` and `AudioDeviceBroker`'s `mScoManagedByAudio`.
-- **Dedicated Assistant volume stream.** Android 17 adds `AudioManager.MODE_ASSISTANT_CONVERSATION` (= `AudioSystem.MODE_ASSISTANT_CONVERSATION = 7`, `frameworks/base/media/java/android/media/AudioSystem.java:236`, `AudioManager.java:3869`). Assistant playback, tagged `USAGE_ASSISTANT` (`AudioAttributes.java:216`), gets its own volume curve. This lets assistant playback be raised or muted independently of media. A companion capture permission `BYPASS_CONCURRENT_RECORD_AUDIO_RESTRICTION` (`frameworks/base/core/res/AndroidManifest.xml:7511`) lets a privileged assistant or accessibility component capture audio during a call or another otherwise-exclusive session. See Chapter 15, Section 15.3.13.
+- **Dedicated Assistant volume stream.** Android 17 adds `AudioManager.MODE_ASSISTANT_CONVERSATION` (= `AudioSystem.MODE_ASSISTANT_CONVERSATION = 7`, `frameworks/base/media/java/android/media/AudioSystem.java`, `AudioManager.java`). Assistant playback, tagged `USAGE_ASSISTANT` (`AudioAttributes.java`), gets its own volume curve. This lets assistant playback be raised or muted independently of media. A companion capture permission `BYPASS_CONCURRENT_RECORD_AUDIO_RESTRICTION` (`frameworks/base/core/res/AndroidManifest.xml`) lets a privileged assistant or accessibility component capture audio during a call or another otherwise-exclusive session. See Chapter 15, Section 15.3.13.
 - **WebGPU is announced but is not in the platform image.** The Android 17 developer materials list a WebGPU Kotlin/Java graphics-and-compute API over Vulkan, but it is not part of the AOSP platform source. There is no `external/dawn` / `external/webgpu` project and no `webgpu` API surface in `frameworks/base`. The only in-tree WebGPU/Dawn code is Skia's internal Graphite/Dawn GPU backend and its WGSL shader codegen inside `external/skia`. This is rendering infrastructure, not an app-facing Android API. The developer-facing WebGPU surface ships as a Jetpack/library layer on top of the platform's Vulkan stack (Chapter 13).
 
 ## D.5 Runtime
@@ -189,12 +186,11 @@ The classic `frameworks/base` `ZygoteInit` Java path still exists; `zygote_next`
 
 ### Architecture changes
 
-**The Species / subspecies process model.** Rather than the old fork-and-specialize flow, `zygote_next` models each preload-and-spawn environment as a *Species* (`system/zygote/zygote/src/species.rs`). The `Species` trait (lines 82-181) is a vtable of callbacks (`gather_reinitialization_data`, `speciate`, `gestate`, `set_seccomp_filters`, `sync_fd_state`, file/socket allow-list checks). Three implementations are registered statically: `AndroidNative` (`.../species/android_native.rs`), `LibApp`, and a `Mock` "Turtle" used in tests.
+**The Species / subspecies process model.** Rather than the old fork-and-specialize flow, `zygote_next` models each preload-and-spawn environment as a *Species* (`system/zygote/zygote/src/species.rs`). The `Species` trait is a vtable of callbacks (`gather_reinitialization_data`, `speciate`, `gestate`, `set_seccomp_filters`, `sync_fd_state`, file/socket allow-list checks). Three implementations are registered statically: `AndroidNative` (`.../species/android_native.rs`), `LibApp`, and a `Mock` "Turtle" used in tests.
 
-A key new capability is the **subspecies**. The schema defines `SpawnSubspecies` and the `SpawnSubspeciesAndroidNative` payload (`messages.fbs` lines 31-43, 87-93). The server can spawn a *native child Zygote* on demand that re-initializes itself as a subspecies (`speciate()` runs before `re_initialize_as_subspecies()`). This generalizes the old "child zygote" idea into a first-class, per-payload spawn command. The command carries its own library paths, ABI list, preload function, and UID/GID range.
+A key new capability is the **subspecies**. The schema defines `SpawnSubspecies` and the `SpawnSubspeciesAndroidNative` payload (`messages.fbs` ). The server can spawn a *native child Zygote* on demand that re-initializes itself as a subspecies (`speciate()` runs before `re_initialize_as_subspecies()`). This generalizes the old "child zygote" idea into a first-class, per-payload spawn command. The command carries its own library paths, ABI list, preload function, and UID/GID range.
 
 Native Zygote spawn dispatch through the Species abstraction
-
 ```mermaid
 flowchart TD
     SS["system_server"] -->|"FlatBuffers Parcel<br/>(Spawn / SpawnSubspecies)"| SRV["zygote_next Server<br/>(epoll event loop)"]
@@ -208,17 +204,17 @@ flowchart TD
     SPEC --> APP["new app process"]
 ```
 
-FD inheritance is now governed by explicit, dated allow-lists in each species (`android_native.rs` lines 41-77). Each `AllowListEntry` records a reviewer and review date. A unit test (`species.rs` `allow_list_audit`) fails the build when an entry goes stale (> 365 days). The transport also moved from a hand-rolled loop to `epoll`. It has coalesced `SIGCHLD` handling, and child exit status is forwarded to ActivityManager over the unsolicited Zygote socket.
+FD inheritance is now governed by explicit, dated allow-lists in each species (`android_native.rs` ). Each `AllowListEntry` records a reviewer and review date. A unit test (`species.rs` `allow_list_audit`) fails the build when an entry goes stale (> 365 days). The transport also moved from a hand-rolled loop to `epoll`. It has coalesced `SIGCHLD` handling, and child exit status is forwarded to ActivityManager over the unsolicited Zygote socket.
 
-**ART: pantherlake x86 target.** ART adds Intel **Panther Lake** as a recognized x86 / x86-64 instruction-set variant (`art/runtime/arch/x86/instruction_set_features_x86.cc` lines 43-115). Panther Lake is Intel's client (consumer/mobile) CPU generation, newer than the Kaby Lake / Alder Lake parts already known to ART.
+**ART: pantherlake x86 target.** ART adds Intel **Panther Lake** as a recognized x86 / x86-64 instruction-set variant (`art/runtime/arch/x86/instruction_set_features_x86.cc` ). Panther Lake is Intel's client (consumer/mobile) CPU generation, newer than the Kaby Lake / Alder Lake parts already known to ART.
 
 Like other Intel client silicon, it exposes AVX/AVX2 but not server-only AVX-512. So the variant is registered with SSSE3, SSE4.1/4.2, POPCNT, and AVX/AVX2 (feature string `ssse3,sse4.1,sse4.2,avx,avx2,popcnt`, bitmap 63). This is the same AVX2 tier as `alderlake`/`kabylake`. The `X86FeaturesFromPantherlakeVariant` unit test verifies it for both 32- and 64-bit. This named variant lets `dex2oat` emit 256-bit AVX2-vectorized code for these CPUs on x86-64 Android targets such as the emulator and x86 form factors.
 
-**DEX container format V41.** The runtime treats DEX **version 41** as the container format (`art/libdexfile/dex/dex_file.h` line 112, `kDexContainerVersion = 41`; `HeaderV41` at line 181). V41 files carry a container offset/size so multiple logical DEX files share one backing buffer. Profile machinery was updated for the V41-only location syntax. `HasDexContainer()` / `ContainerSize()` (lines 165-174) gate the new behavior.
+**DEX container format V41.** The runtime treats DEX **version 41** as the container format (`art/libdexfile/dex/dex_file.h`, `kDexContainerVersion = 41`; `HeaderV41`). V41 files carry a container offset/size so multiple logical DEX files share one backing buffer. Profile machinery was updated for the V41-only location syntax. `HasDexContainer()` / `ContainerSize()` gate the new behavior.
 
-**Value and record classes.** `mirror::Class` gains first-class `IsValueClass()`/`SetValueClass()` and `IsRecordClass()`/`SetRecordClass()` accessors (`art/runtime/mirror/class.h` lines 341-357), backed by new `mirror::Class` flags (`kClassFlagValue`/`kClassFlagRecord`). This is groundwork for Valhalla-style value classes; records are now treated as normal classes carrying the record flag.
+**Value and record classes.** `mirror::Class` gains first-class `IsValueClass()`/`SetValueClass()` and `IsRecordClass()`/`SetRecordClass()` accessors (`art/runtime/mirror/class.h` ), backed by new `mirror::Class` flags (`kClassFlagValue`/`kClassFlagRecord`). This is groundwork for Valhalla-style value classes; records are now treated as normal classes carrying the record flag.
 
-**GC tuning.** The collector re-enables eager `MADV_FREE`-based page release under the concurrent-copying GC. This reverts an earlier temporary disable (`art/runtime/gc/collector/garbage_collector.cc` ~line 465). GC knobs are now reported through the `ArtDeviceStatus` pulled atom for fleet telemetry.
+**GC tuning.** The collector re-enables eager `MADV_FREE`-based page release under the concurrent-copying GC. This reverts an earlier temporary disable (`art/runtime/gc/collector/garbage_collector.cc` ~). GC knobs are now reported through the `ArtDeviceStatus` pulled atom for fleet telemetry.
 
 **Generational mark-compact (CMC) GC.** The mark-compact collector gains a generational mode behind the `use_generational_cmc` aconfig flag (`art/build/flags/art-flags.aconfig`, `art_performance` namespace), gated at runtime by `ShouldUseGenerationalGC()` (`art/runtime/gc/collector/mark_compact.cc`). A minor GC traces and compacts only recently-allocated objects rather than the whole heap, promoting survivors by age.
 
@@ -228,9 +224,9 @@ Like other Intel client silicon, it exposes AVX/AVX2 but not server-only AVX-512
 
 ### Notable integrations
 
-**APEX: shrinking the runtime mount surface.** `apexd` continues to remove runtime components from the bootstrap APEX set. The `com.android.runtime` APEX is now gated behind `RELEASE_DEPRECATE_RUNTIME_APEX` in the bootstrap list (`system/apex/apexd/apexd.cpp` lines 169-180). When the flag is set, the runtime APEX disappears and its contents move into the base system image.
+**APEX: shrinking the runtime mount surface.** `apexd` continues to remove runtime components from the bootstrap APEX set. The `com.android.runtime` APEX is now gated behind `RELEASE_DEPRECATE_RUNTIME_APEX` in the bootstrap list (`system/apex/apexd/apexd.cpp` ). When the flag is set, the runtime APEX disappears and its contents move into the base system image.
 
-**EROFS file-backed mounts (no loop device).** A major mounting change lets `apexd` mount EROFS-format APEX payloads directly from the file. It skips the loop device entirely (`system/apex/apexd/apexd.cpp` lines 522-534). When file-backed mount is enabled, the payload is mounted with a `fsoffset=` option that points at the in-APEX image. This is controlled by the `erofs_file_backed_mount` aconfig flag and runtime properties (`apexd_mount.cpp` lines 38-120).
+**EROFS file-backed mounts (no loop device).** A major mounting change lets `apexd` mount EROFS-format APEX payloads directly from the file. It skips the loop device entirely (`system/apex/apexd/apexd.cpp` ). When file-backed mount is enabled, the payload is mounted with a `fsoffset=` option that points at the in-APEX image. This is controlled by the `erofs_file_backed_mount` aconfig flag and runtime properties (`apexd_mount.cpp` ).
 
 A companion `microdroid_no_loop_device` flag lets Microdroid activate block APEXes via `dm-linear` instead of loop devices. Together these cut the per-APEX loop-device cost as the mainline module set keeps growing. `apexd` also enables Direct I/O on loop devices and dm-verity verification in a tasklet for APEX payloads.
 
@@ -242,8 +238,8 @@ The Framework Core delta is dominated by `frameworks/base` (15,196 commits). Thi
 
 Android 17 is API level 37, codename **CINNAMON_BUN**. The constant lives in `frameworks/base/core/java/android/os/Build.java`:
 
-- `VERSION_CODES.CINNAMON_BUN = 37` (Build.java:1318), following `BAKLAVA = 36`.
-- `VERSION_CODES_FULL.CINNAMON_BUN = 3700000` (Build.java:1545) — the full-version encoding (`SDK_INT_MULTIPLIER = 100000`) introduced to carry minor versions alongside the major `SDK_INT`. Both `SDK_INT_FULL` and `VERSION_CODES_FULL.CINNAMON_BUN` are public API (`core/api/current.txt:34998`, `:35049`).
+- `VERSION_CODES.CINNAMON_BUN = 37` (Build.java), following `BAKLAVA = 36`.
+- `VERSION_CODES_FULL.CINNAMON_BUN = 3700000` (Build.java) — the full-version encoding (`SDK_INT_MULTIPLIER = 100000`) introduced to carry minor versions alongside the major `SDK_INT`. Both `SDK_INT_FULL` and `VERSION_CODES_FULL.CINNAMON_BUN` are public API (`core/api/current.txt`).
 
 The 17 public API surface is `core/api/current.txt`; new feature areas surface there and in `core/api/system-current.txt`.
 
@@ -251,19 +247,19 @@ The 17 public API surface is `core/api/current.txt`; new feature areas surface t
 
 **AdvancedProtectionService** — a new device-hardening framework (Advanced Protection Mode). A single user-facing toggle drives a set of independent security "features" that each tighten one subsystem.
 
-- System service: `frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java`, registered in `services/java/com/android/server/SystemServer.java:1868`.
-- Public/system API: `frameworks/base/core/java/android/security/advancedprotection/AdvancedProtectionManager.java`, reachable via `Context.ADVANCED_PROTECTION_SERVICE = "advanced_protection"` (`Context.java:6873`); `isAdvancedProtectionEnabled()` plus register/unregister callbacks are public (`core/api/current.txt:42225`).
+- System service: `frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java`, registered in `services/java/com/android/server/SystemServer.java`.
+- Public/system API: `frameworks/base/core/java/android/security/advancedprotection/AdvancedProtectionManager.java`, reachable via `Context.ADVANCED_PROTECTION_SERVICE = "advanced_protection"` (`Context.java`); `isAdvancedProtectionEnabled()` plus register/unregister callbacks are public (`core/api/current.txt`).
 - Feature hooks under `.../advancedprotection/features/`: `DisallowCellular2GAdvancedProtectionHook`, `DisallowInstallUnknownSourcesAdvancedProtectionHook`, `UsbDataAdvancedProtectionHook`, `MemoryTaggingExtensionHook` (MTE). `AdvancedProtectionManager` declares seven `@SystemApi` feature IDs, but only four (DISALLOW_CELLULAR_2G=0, DISALLOW_INSTALL_UNKNOWN_SOURCES=1, DISALLOW_USB=2, ENABLE_MTE=4) have matching hook classes registered by `AdvancedProtectionService`. DISALLOW_WEP=3, DISALLOW_INSECURE_WIFI_AUTOJOIN=5, and RESTRICT_NON_TOOL_A11Y_SERVICES=6 are enforced elsewhere (e.g. via `WifiManagerFeatureProvider`) rather than by hooks in `.../advancedprotection/features/`.
 
 **SupervisionService** — a first-class supervision (parental-controls) framework, splitting supervision out from DevicePolicy.
 
-- System service: `frameworks/base/services/supervision/java/com/android/server/supervision/SupervisionService.java` (with `SupervisionSettings`, `SupervisionUserData`, `SupervisionPolicyMigrator`, `SupervisionRecoveryInfoStorage`), registered at `SystemServer.java:1705`.
+- System service: `frameworks/base/services/supervision/java/com/android/server/supervision/SupervisionService.java` (with `SupervisionSettings`, `SupervisionUserData`, `SupervisionPolicyMigrator`, `SupervisionRecoveryInfoStorage`), registered at `SystemServer.java`.
 - API/AIDL surface: `frameworks/base/core/java/android/app/supervision/` — `SupervisionManager.java`, `ISupervisionManager.aidl`, `Policy.java`/`PolicyKey.java`, `PackageUsagePolicy.java`, `SupervisionRecoveryInfo`. SystemUI and SettingsLib gained `supervision/` packages consuming it.
 
 **AiSeal** — a new system service mediating access to an AiSeal virtual machine for on-device AI host services (landed very late, Nov 2025).
 
-- Service: `AiSealSystemService`, registered at `SystemServer.java:3024`.
-- API (`@SystemApi`, flag-gated `android.aiseal.aiseal_host_apis`): `frameworks/base/core/java/android/aiseal/AiSealManager.java` with `connectService(String)`, plus `Context.AISEAL_HOST_SERVICE = "aiseal_host"` and `PackageManager.FEATURE_AISEAL` (`core/api/system-current.txt:674`, `:4513`, `:5065`).
+- Service: `AiSealSystemService`, registered at `SystemServer.java`.
+- API (`@SystemApi`, flag-gated `android.aiseal.aiseal_host_apis`): `frameworks/base/core/java/android/aiseal/AiSealManager.java` with `connectService(String)`, plus `Context.AISEAL_HOST_SERVICE = "aiseal_host"` and `PackageManager.FEATURE_AISEAL` (`core/api/system-current.txt`).
 
 **NpuManager** (`npu`) — a flag-gated (`com.android.npumanager.npumanager_enabled`) NPU model-management surface. Only mock dirs exist under `core/java/android/npumanager/mock` and `core/java/android/ranging/mock`. The API hooks (`Context.NPU_SERVICE = "npu"`, `PackageManager.FEATURE_NEURAL_PROCESSING_UNIT`, system permissions) are declared in `core/api/*.txt` behind the flag. Therefore, treat this as a reserved/preview surface in `frameworks/base` rather than a shipped service (the real module lives under `packages/modules/NpuManager`, see D.12).
 
@@ -272,7 +268,6 @@ The 17 public API surface is `core/api/current.txt`; new feature areas surface t
 **Desktop windowing maturation (WindowManager Shell).** The largest WM-Shell expansion is the `desktopmode` package. `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/` is now one of WM-Shell's largest packages. `DesktopTasksController.kt` is the core orchestrator. Supporting pieces include `DesktopImmersiveController`, `DesktopUserRepositories`, `DesktopMixedTransitionHandler`, `DragToDesktopTransitionHandler`, `DesktopModeMoveToDisplayTransitionHandler`/`CrossDisplay` handling, `DesktopWallpaperActivity`, and a sibling `desktopai/` package. Multi-display desktop (move-to-display, cross-display transitions), home-screen peek hot corners, and per-user desktop repositories are the notable additions over 16.
 
 Desktop windowing transition flow (Shell):
-
 ```mermaid
 flowchart TD
   User["User drag / caption action"] --> Ctrl["DesktopTasksController"]
@@ -298,8 +293,8 @@ flowchart TD
 
 **SDK Extensions version 22 + new "C" extension.** `packages/modules/SdkExtensions` bumped the extension database to **version 22**. In the tail of `gen_sdk/extensions_db.textpb`, ART/CONSCRYPT/MEDIA/MEDIAPROVIDER/PERMISSIONS/STATSD/TETHERING/APPSEARCH/etc. are all at 22. The releases mechanism gained a new per-dessert extension axis for Android 17, "**c**":
 
-- `derive_sdk/derive_sdk.cpp:85` iterates desserts `{"r","s","t","ad_services","u","v","b","c"}`; `:244` adds `relevant_modules.insert(kCModules…)` and sets the `c` extension when `IsAtLeastC()`.
-- `sdk-extensions-info.xml` gained the C extension entries; Conscrypt was added to SDK extensions (incl. `EchConfigList`/`InvalidEchDataException` ECH APIs), and `android.net.dns`/`DnsResolver` were exposed S+. AD_SERVICES/EXT_SERVICES are frozen at 20 per `gen_sdk/gen_sdk.py:134`.
+- `derive_sdk/derive_sdk.cpp` iterates desserts `{"r","s","t","ad_services","u","v","b","c"}` and adds `relevant_modules.insert(kCModules…)` and sets the `c` extension when `IsAtLeastC()`.
+- `sdk-extensions-info.xml` gained the C extension entries; Conscrypt was added to SDK extensions (incl. `EchConfigList`/`InvalidEchDataException` ECH APIs), and `android.net.dns`/`DnsResolver` were exposed S+. AD_SERVICES/EXT_SERVICES are frozen at 20 per `gen_sdk/gen_sdk.py`.
 
 This is the mainline-API mechanism that lets modules ship API additions to older OS versions independently of the OS dessert. v22 is the Android 17 baseline, and the new `c` axis lets future module updates target "Android 17+".
 
@@ -311,17 +306,17 @@ Android 17 reorganizes several framework-service-adjacent subsystems. The headli
 
 **`system/memory/mmd` (Modern Memory Daemon).** Android 17 introduces `mmd`, a new native Rust daemon (`system/memory/mmd/README.md`). It centralizes memory-management configuration and ZRAM tunables, and it unifies what was fragmented across `swapon_all`, `config.xml` overlays and `ro.zram.*` properties. It also pulls swap management out of system_server.
 
-It registers a Binder service named `mmd` (`system/memory/mmd/src/main.rs:203-205`) exposing the `IMmd` AIDL interface (`system/memory/mmd/aidl/android/os/IMmd.aidl`). A dedicated `mmd_setup` service (`system/memory/mmd/src/mmd_setup.rs`), started by init, performs first-boot ZRAM activation. When `mmd.zram.enabled` is set, ZRAM setup inside `swapon_all` becomes a no-op and the legacy overlay config is ignored.
+It registers a Binder service named `mmd` (`system/memory/mmd/src/main.rs`) exposing the `IMmd` AIDL interface (`system/memory/mmd/aidl/android/os/IMmd.aidl`). A dedicated `mmd_setup` service (`system/memory/mmd/src/mmd_setup.rs`), started by init, performs first-boot ZRAM activation. When `mmd.zram.enabled` is set, ZRAM setup inside `swapon_all` becomes a no-op and the legacy overlay config is ignored.
 
 ### New modules
 
-**UprobeStats prebuilt module SDK.** The uprobe-based tracing module (attaching BPF uprobes to instrument method calls and emitting results as statsd atoms) now ships a prebuilt module SDK: `sdk { name: "uprobestats-module-sdk" }` (`packages/modules/UprobeStats/apex/Android.bp:87-88`). In A17 its Rust `core` crate gained a typed `UprobeStatsError` and a `Handler` trait that carries `MAP_PATH`/`PROG_PATH` constants. It also gained granular BPF-attachment error reporting and batched event delivery in `UprobeStatsBridgeServiceImpl`. New BPF handlers cover accessibility and "disruptive app" detection, plus generic instrumentation resolving primitive call arguments from registers.
+**UprobeStats prebuilt module SDK.** The uprobe-based tracing module (attaching BPF uprobes to instrument method calls and emitting results as statsd atoms) now ships a prebuilt module SDK: `sdk { name: "uprobestats-module-sdk" }` (`packages/modules/UprobeStats/apex/Android.bp`). In A17 its Rust `core` crate gained a typed `UprobeStatsError` and a `Handler` trait that carries `MAP_PATH`/`PROG_PATH` constants. It also gained granular BPF-attachment error reporting and batched event delivery in `UprobeStatsBridgeServiceImpl`. New BPF handlers cover accessibility and "disruptive app" detection, plus generic instrumentation resolving primitive call arguments from registers.
 
-**Profiling prebuilt module SDK + anomaly detector.** The on-device Profiling module likewise ships `sdk { name: "profiling-module-sdk" }` (`packages/modules/Profiling/apex/Android.bp:103-104`). A17 adds an `AnomalyDetectorService` (`.../anomaly-detector/service/java/com/android/os/profiling/anomaly/AnomalyDetectorService.java`), gated by an `anomaly_detector_core_c` flag, that evaluates rule-based signals (such as a `BinderSpamAnomalyDetector`) and triggers Perfetto traces. A dedicated `MemoryAnomalyRateLimiter` throttles memory-limit anomaly profiling before requests reach `ProfilingService`.
+**Profiling prebuilt module SDK + anomaly detector.** The on-device Profiling module likewise ships `sdk { name: "profiling-module-sdk" }` (`packages/modules/Profiling/apex/Android.bp`). A17 adds an `AnomalyDetectorService` (`.../anomaly-detector/service/java/com/android/os/profiling/anomaly/AnomalyDetectorService.java`), gated by an `anomaly_detector_core_c` flag, that evaluates rule-based signals (such as a `BinderSpamAnomalyDetector`) and triggers Perfetto traces. A dedicated `MemoryAnomalyRateLimiter` throttles memory-limit anomaly profiling before requests reach `ProfilingService`.
 
 **Web App (PWA) service.** New `com.android.webapp` APEX installs/manages Progressive Web Apps, publishing `WebAppManager` under `Context.WEB_APP_SERVICE` (`"web_app"`) via an AIDL system service, gated by `enable_web_app_service_v2` (namespace `lse_desktop_experience`) (`packages/modules/WebApp/framework/java/android/content/pm/webapp/WebAppManager.java`).
 
-**Wired Serial API + native daemon.** A wired serial-port API (`Context.SERIAL_SERVICE`, `"serial"`), distinct from USB serial: `SerialManager`/`SerialPort` in `frameworks/base/core/java/android/hardware/serial/`, backed by `SerialManagerService` in `SystemServer.java`. A Rust daemon registers the lazy binder `native_serial` behind the `enable_wired_serial_api` flag (`frameworks/native/services/serialservice/rust/service.rs:53`).
+**Wired Serial API + native daemon.** A wired serial-port API (`Context.SERIAL_SERVICE`, `"serial"`), distinct from USB serial: `SerialManager`/`SerialPort` in `frameworks/base/core/java/android/hardware/serial/`, backed by `SerialManagerService` in `SystemServer.java`. A Rust daemon registers the lazy binder `native_serial` behind the `enable_wired_serial_api` flag (`frameworks/native/services/serialservice/rust/service.rs`).
 
 **Process Memory Guardian Daemon (pmgd).** Native Rust per-process daemon. It watches each target process's cgroup-v2 `memory.high` pressure and `anon_limit_in_mb`. It kills offenders after a reclaim grace period and emits kill telemetry as statsd atoms (`system/memory/guardian/README.md`). Complements `mmd` with granular per-process enforcement.
 
@@ -329,14 +324,13 @@ It registers a Binder service named `mmd` (`system/memory/mmd/src/main.rs:203-20
 
 ### Architecture changes
 
-**mmd ZRAM lifecycle and per-process writeback/prefetch.** After boot, `mmd_setup` activates ZRAM and calls `swapon` with an optional swap priority. A17 added explicit swap-priority and multi-device support (`mmd.zram.num_devices`, per-device properties). The priority is packed into the swap flags via `SWAP_FLAG_PREFER` (`system/memory/mmd/src/zram/setup.rs:40-73`). ZRAM maintenance (idle writeback, recompression) is no longer driven by system_server's own logic; system_server sends `doZramMaintenanceAsync()` hints over Binder and `mmd` applies its own policy.
+**mmd ZRAM lifecycle and per-process writeback/prefetch.** After boot, `mmd_setup` activates ZRAM and calls `swapon` with an optional swap priority. A17 added explicit swap-priority and multi-device support (`mmd.zram.num_devices`, per-device properties). The priority is packed into the swap flags via `SWAP_FLAG_PREFER` (`system/memory/mmd/src/zram/setup.rs`). ZRAM maintenance (idle writeback, recompression) is no longer driven by system_server's own logic; system_server sends `doZramMaintenanceAsync()` hints over Binder and `mmd` applies its own policy.
 
-The genuinely new low-memory path is **per-process** ZRAM operations. `IMmd` gained `supportsProcessMemoryZramOps()`, `asyncWritebackProcessZramMemory(pidfd, callback)` and `asyncPrefetchProcessZramMemory(pidfd)` (`system/memory/mmd/aidl/android/os/IMmd.aidl:51-80`). Writeback targets a single process by `pidfd`, pushes its ZRAM-resident pages to the backing device, and reports a `WritebackStatus` plus bytes written through `IMmdProcessWritebackCallback`. Prefetch is the inverse: it pulls a process's written-back pages back into the compressed pool before a cached app is resumed. These ride new zram kernel ioctls (`ZRAM_ANDROID_IOC_PROCESS_WRITEBACK_CMD`, `..._PREFETCH_CMD`) wrapped in `system/memory/mmd/src/zram/per_process_ioctls.rs`.
+The genuinely new low-memory path is **per-process** ZRAM operations. `IMmd` gained `supportsProcessMemoryZramOps()`, `asyncWritebackProcessZramMemory(pidfd, callback)` and `asyncPrefetchProcessZramMemory(pidfd)` (`system/memory/mmd/aidl/android/os/IMmd.aidl`). Writeback targets a single process by `pidfd`, pushes its ZRAM-resident pages to the backing device, and reports a `WritebackStatus` plus bytes written through `IMmdProcessWritebackCallback`. Prefetch is the inverse: it pulls a process's written-back pages back into the compressed pool before a cached app is resumed. These ride new zram kernel ioctls (`ZRAM_ANDROID_IOC_PROCESS_WRITEBACK_CMD`, `..._PREFETCH_CMD`) wrapped in `system/memory/mmd/src/zram/per_process_ioctls.rs`.
 
-Internally `MmdService` runs a two-level work queue (`system/memory/mmd/src/service.rs:68-146`): prefetch goes on a high-priority `prefetch_work` deque, writeback and periodic maintenance on low-priority `other_work`. A prefetch request for a pid cancels any still-pending writeback for that process (matched via `pidfds_likely_equals`). As a result, a resume cannot race a writeback about to evict the very pages being prefetched.
+Internally `MmdService` runs a two-level work queue (`system/memory/mmd/src/service.rs`): prefetch goes on a high-priority `prefetch_work` deque, writeback and periodic maintenance on low-priority `other_work`. A prefetch request for a pid cancels any still-pending writeback for that process (matched via `pidfds_likely_equals`). As a result, a resume cannot race a writeback about to evict the very pages being prefetched.
 
 mmd per-process ZRAM writeback and prefetch flow
-
 ```mermaid
 flowchart TD
     SS["system_server<br/>(LMK / cached-app policy)"] -->|"asyncWritebackProcessZramMemory(pidfd, cb)"| MS["mmd MmdService<br/>(IMmd binder)"]
@@ -358,13 +352,13 @@ Second, Private Compute Core awareness threads through permission/Safety Center 
 
 ### Notable integrations
 
-**statsd metrics pipeline and io_uring.** The StatsD module (130 commits) added an `io_uring`-based socket listener for atom ingestion. It is guarded behind a new minimum API level 37: `IO_URING_API_VERSION 37`. It is activated only when both `flags::use_iouring_socket_listener()` and runtime support are present (`packages/modules/StatsD/statsd/src/main.cpp:52-119`). statsd also handles `SIGTERM` cleanly via its `stop()` path and refines UID mapping for sandbox/SDK-sandbox UIDs.
+**statsd metrics pipeline and io_uring.** The StatsD module (130 commits) added an `io_uring`-based socket listener for atom ingestion. It is guarded behind a new minimum API level 37: `IO_URING_API_VERSION 37`. It is activated only when both `flags::use_iouring_socket_listener()` and runtime support are present (`packages/modules/StatsD/statsd/src/main.cpp`). statsd also handles `SIGTERM` cleanly via its `stop()` path and refines UID mapping for sandbox/SDK-sandbox UIDs.
 
-**mmd as a statsd producer.** `mmd` reports its own ZRAM telemetry as statsd atoms via `statslog_rust`: `ZramSetupExecuted` from the setup service, plus `ZramMaintenanceExecuted`/`ZramMmStatMmd`/`ZramIoStatMmd`/`ZramBdStatMmd` from maintenance (`system/memory/mmd/src/atom.rs:29-39`). UprobeStats and the Profiling anomaly detector are likewise statsd producers. As a result, A17's memory, tracing, profiling and metrics subsystems are increasingly stitched together through the statsd pipeline.
+**mmd as a statsd producer.** `mmd` reports its own ZRAM telemetry as statsd atoms via `statslog_rust`: `ZramSetupExecuted` from the setup service, plus `ZramMaintenanceExecuted`/`ZramMmStatMmd`/`ZramIoStatMmd`/`ZramBdStatMmd` from maintenance (`system/memory/mmd/src/atom.rs`). UprobeStats and the Profiling anomaly detector are likewise statsd producers. As a result, A17's memory, tracing, profiling and metrics subsystems are increasingly stitched together through the statsd pipeline.
 
 **PartnerBookmarksProvider** (`packages/providers/PartnerBookmarksProvider`) is a small read-only provider that exposes an OEM/carrier's preloaded browser bookmarks. `query()` serves rows from `res/values/` string arrays through a `MatrixCursor`. `insert`/`update`/`delete` throw `UnsupportedOperationException`.
 
-**Notification semantic color API.** `Notification.createSemanticStyleAnnotation(int)` (`frameworks/base/core/java/android/app/Notification.java:1039`, flag `api_notification_semantic_style`) lets a Live Update tag text spans with a *meaning*. The meanings are `SEMANTIC_STYLE_INFO`/`SAFE`/`CAUTION`/`DANGER` (`Notification.java:967`-1009). The platform picks a palette (blue/green/orange/red) that survives Material You theming, dark mode, and high-contrast accessibility, unlike hard-coded RGB. See Chapter 28, Section 28.20.5.
+**Notification semantic color API.** `Notification.createSemanticStyleAnnotation(int)` (`frameworks/base/core/java/android/app/Notification.java`, flag `api_notification_semantic_style`) lets a Live Update tag text spans with a *meaning*. The meanings are `SEMANTIC_STYLE_INFO`/`SAFE`/`CAUTION`/`DANGER` (`Notification.java`-1009). The platform picks a palette (blue/green/orange/red) that survives Material You theming, dark mode, and high-contrast accessibility, unlike hard-coded RGB. See Chapter 28, Section 28.20.5.
 
 ## D.8 Connectivity
 
@@ -374,30 +368,29 @@ Android 17's connectivity surface is dominated by one cross-cutting theme: **gen
 
 **`hardware/nxp/uwb` -- NXP UWB vendor HAL.** A new repository providing a concrete vendor implementation of the `android.hardware.uwb` AIDL HAL for NXP's SR1XX UWB chipset family. Previously the tree shipped only the HAL interface and a stub; this repo carries a shippable implementation OEMs using NXP silicon can build directly.
 
-The AIDL service implements `IUwb`/`IUwbChip` (`hardware/nxp/uwb/aidl/uwb.h:33`, `uwb_chip.h:35`) and registers as `android.hardware.uwb-service.nxp` (init service `vendor.uwb_hal`, declaring `IUwb` v1). The thin AIDL layer bridges into the legacy NXP HAL core. `open()`/`coreInit()`/`sendUciMessage()` forward to `phNxpUciHal_open`/`_coreInitialization`/`_write` (`hardware/nxp/uwb/aidl/uwb_chip.cpp:69,90,101`). The bulk of the logic (HBCI firmware download, TML transport, calibration, session/time-sync) sits under `halimpl/` and board profiles like `example_config/SR1XX`. This is what makes UWB hardware ranging work on NXP-based devices feeding the ranging stack below.
+The AIDL service implements `IUwb`/`IUwbChip` (`hardware/nxp/uwb/aidl/uwb.h`, `uwb_chip.h`) and registers as `android.hardware.uwb-service.nxp` (init service `vendor.uwb_hal`, declaring `IUwb` v1). The thin AIDL layer bridges into the legacy NXP HAL core. `open()`/`coreInit()`/`sendUciMessage()` forward to `phNxpUciHal_open`/`_coreInitialization`/`_write` (`hardware/nxp/uwb/aidl/uwb_chip.cpp`). The bulk of the logic (HBCI firmware download, TML transport, calibration, session/time-sync) sits under `halimpl/` and board profiles like `example_config/SR1XX`. This is what makes UWB hardware ranging work on NXP-based devices feeding the ranging stack below.
 
 ### New modules
 
-**Generic Ranging stack (`packages/modules/Uwb/ranging`).** A new multi-technology ranging subsystem ships inside the UWB module. It exposes the public `android.ranging` framework (50 classes under `packages/modules/Uwb/ranging/framework/java/android/ranging`), fronted by `RangingManager` registered as the `Context.RANGING_SERVICE` system service (`RangingManager.java:55`). The backing `RangingService extends SystemService` and `publishBinderService(Context.RANGING_SERVICE, ...)` (`service/.../RangingService.java:25,38`); SystemServer loads it from the UWB apex JAR via `startServiceFromJar(RANGING_SERVICE_CLASS, RANGING_APEX_SERVICE_JAR_PATH)` (`frameworks/base/services/java/com/android/server/SystemServer.java:3310-3312`).
+**Generic Ranging stack (`packages/modules/Uwb/ranging`).** A new multi-technology ranging subsystem ships inside the UWB module. It exposes the public `android.ranging` framework (50 classes under `packages/modules/Uwb/ranging/framework/java/android/ranging`), fronted by `RangingManager` registered as the `Context.RANGING_SERVICE` system service (`RangingManager.java`). The backing `RangingService extends SystemService` and `publishBinderService(Context.RANGING_SERVICE, ...)` (`service/.../RangingService.java`); SystemServer loads it from the UWB apex JAR via `startServiceFromJar(RANGING_SERVICE_CLASS, RANGING_APEX_SERVICE_JAR_PATH)` (`frameworks/base/services/java/com/android/server/SystemServer.java`).
 
-The service abstracts six underlying technologies behind a common `RangingAdapter` (`service/.../RangingTechnology.java:39-46`). The technologies are `UWB`, `CS` (Bluetooth Channel Sounding, formerly HADM), `RTT` and `RTT_STATION` (Wi-Fi 802.11mc), `RSSI` (BLE) and `WIFI_PD` (Wi-Fi Proximity Detection). Per-technology API params live in subpackages (`ble/cs/BleCsRangingParams`, `wifi/rtt/RttRangingParams`, `wifi/pd/WifiPdRangingParams`, `uwb/UwbRangingParams`). Apps express a `RangingPreference`/`SessionConfig`. The service picks, fuses and switches technologies at runtime through a `fusion` engine (`FilteringFusionEngine`, `DataFusers`) and session `engine` classes, including make-before-break / break-before-make handoff. Out-of-band negotiation (`oob/`) lets two devices agree on a technology over BLE.
+The service abstracts six underlying technologies behind a common `RangingAdapter` (`service/.../RangingTechnology.java`). The technologies are `UWB`, `CS` (Bluetooth Channel Sounding, formerly HADM), `RTT` and `RTT_STATION` (Wi-Fi 802.11mc), `RSSI` (BLE) and `WIFI_PD` (Wi-Fi Proximity Detection). Per-technology API params live in subpackages (`ble/cs/BleCsRangingParams`, `wifi/rtt/RttRangingParams`, `wifi/pd/WifiPdRangingParams`, `uwb/UwbRangingParams`). Apps express a `RangingPreference`/`SessionConfig`. The service picks, fuses and switches technologies at runtime through a `fusion` engine (`FilteringFusionEngine`, `DataFusers`) and session `engine` classes, including make-before-break / break-before-make handoff. Out-of-band negotiation (`oob/`) lets two devices agree on a technology over BLE.
 
-**Wi-Fi USD service (`packages/modules/Wifi/.../usd`).** Unsynchronized Service Discovery gets a dedicated `@SystemApi UsdManager` (`framework/java/android/net/wifi/usd/UsdManager.java:65-67`, gated on `Flags.FLAG_USD`) registered as `Context.WIFI_USD_SERVICE` (`WifiFrameworkInitializer.java:124-132`), with `PublishSession`/`SubscribeSession` and a new `IUsdManager` AIDL. USD also threads into Wi-Fi Aware and Wi-Fi P2P (`WifiP2pUsdBasedServiceDiscoveryConfig`, plus `WifiP2pUsdBasedServiceResponse` in the `nsd/` subpackage).
+**Wi-Fi USD service (`packages/modules/Wifi/.../usd`).** Unsynchronized Service Discovery gets a dedicated `@SystemApi UsdManager` (`framework/java/android/net/wifi/usd/UsdManager.java`, gated on `Flags.FLAG_USD`) registered as `Context.WIFI_USD_SERVICE` (`WifiFrameworkInitializer.java`), with `PublishSession`/`SubscribeSession` and a new `IUsdManager` AIDL. USD also threads into Wi-Fi Aware and Wi-Fi P2P (`WifiP2pUsdBasedServiceDiscoveryConfig`, plus `WifiP2pUsdBasedServiceResponse` in the `nsd/` subpackage).
 
-**USB device authorization (`frameworks/native/services/usbauthservice`).** A new Rust daemon implements the `IUsbAuthManager` binder service (`service.rs:15`). The service sits behind the framework-internal `android.hardware.usb.auth` AIDL interface (`Android.bp:23`, depends on `android.hardware.usb.auth-rust`; defined in `frameworks/base/core/java/Android.bp`, not a vendor HAL). It authorizes attached USB devices against an allow / interactive-PIN policy engine (`rules.rs`, `authorization.rs`) -- desktop / large-screen security hardening.
+**USB device authorization (`frameworks/native/services/usbauthservice`).** A new Rust daemon implements the `IUsbAuthManager` binder service (`service.rs`). The service sits behind the framework-internal `android.hardware.usb.auth` AIDL interface (`Android.bp`, depends on `android.hardware.usb.auth-rust`; defined in `frameworks/base/core/java/Android.bp`, not a vendor HAL). It authorizes attached USB devices against an allow / interactive-PIN policy engine (`rules.rs`, `authorization.rs`) -- desktop / large-screen security hardening.
 
-**AOSP IMS stack (`packages/modules/ImsStack`).** A full in-tree IMS stack shipped as the `com.android.imsstack` privileged app (`java/.../ImsStackApp.java`, `java/Android.bp:111`). It is a Java service over JNI that drives a native `libimsstack` C++ SIP engine (`native/libimsstack/Android.bp`, `cc_library_shared "libimsstack"`).
+**AOSP IMS stack (`packages/modules/ImsStack`).** A full in-tree IMS stack shipped as the `com.android.imsstack` privileged app (`java/.../ImsStackApp.java`, `java/Android.bp`). It is a Java service over JNI that drives a native `libimsstack` C++ SIP engine (`native/libimsstack/Android.bp`, `cc_library_shared "libimsstack"`).
 
-**LE Audio Peripheral (server) role (`packages/modules/Bluetooth`).** The stack gained an in-stack LE Audio server/acceptor role, the "BAP Peripheral" `LeAudioServer` (`system/bta/le_audio/server/server.cc:63,66`). New Rust ISO and periodic-sync managers (`system/rust/src/le_audio/iso_manager/manager.rs`, `periodic_advertising_sync/manager.rs`) back it. They complement the LE Audio HAL / broadcast-sink noted in D.3.
+**LE Audio Peripheral (server) role (`packages/modules/Bluetooth`).** The stack gained an in-stack LE Audio server/acceptor role, the "BAP Peripheral" `LeAudioServer` (`system/bta/le_audio/server/server.cc`). New Rust ISO and periodic-sync managers (`system/rust/src/le_audio/iso_manager/manager.rs`, `periodic_advertising_sync/manager.rs`) back it. They complement the LE Audio HAL / broadcast-sink noted in D.3.
 
-**Mainline supplicant (`packages/modules/Wifi`) -- architecture change.** wpa_supplicant is moving into the Wi-Fi mainline module via the unstable `IMainlineSupplicant` AIDL (`aidl/mainline_supplicant/.../IMainlineSupplicant.aidl:26`), reached through `MainlineSupplicantAidlManager` binding the `wifi_mainline_supplicant` service (`service/.../MainlineSupplicantAidlManager.java:44,46`).
+**Mainline supplicant (`packages/modules/Wifi`) -- architecture change.** wpa_supplicant is moving into the Wi-Fi mainline module via the unstable `IMainlineSupplicant` AIDL (`aidl/mainline_supplicant/.../IMainlineSupplicant.aidl`), reached through `MainlineSupplicantAidlManager` binding the `wifi_mainline_supplicant` service (`service/.../MainlineSupplicantAidlManager.java`).
 
 ### Architecture changes
 
-**Bluetooth Channel Sounding feeds the ranging stack.** The Bluetooth stack gained a Channel Sounding pipeline. It has the GD HCI `channel_sounding/` metrics layer and the RAS (Ranging Service GATT profile) types under `system/bta/ras/`. A `distance_measurement_manager_impl` drives `METHOD_CS` sessions with security levels and produces distance/velocity results (`system/gd/hci/distance_measurement_manager_impl.cc:45,361`). A new `enforce_security_for_ranging` flag hardens CS ranging sessions, and the results surface to apps via the `CS` adapter in the generic ranging service. Bluetooth (`packages/modules/Bluetooth`, the release's largest module delta) also continued its LE Audio buildout in parallel.
+**Bluetooth Channel Sounding feeds the ranging stack.** The Bluetooth stack gained a Channel Sounding pipeline. It has the GD HCI `channel_sounding/` metrics layer and the RAS (Ranging Service GATT profile) types under `system/bta/ras/`. A `distance_measurement_manager_impl` drives `METHOD_CS` sessions with security levels and produces distance/velocity results (`system/gd/hci/distance_measurement_manager_impl.cc`). A new `enforce_security_for_ranging` flag hardens CS ranging sessions, and the results surface to apps via the `CS` adapter in the generic ranging service. Bluetooth (`packages/modules/Bluetooth`, the release's largest module delta) also continued its LE Audio buildout in parallel.
 
 How the generic ranging service multiplexes the radios:
-
 ```mermaid
 graph TD
   App["App"] -->|"RangingManager / RangingPreference"| RS["RangingService (RANGING_SERVICE)"]
@@ -421,7 +414,6 @@ graph TD
 On the app side, `packages/services/Telephony` tracked these with satellite messaging/SOS UI and carrier-config plumbing.
 
 **NFC gesture exchange / tap-to-X.** NFC added a `NfcGestureExchangeCallbackListener` and `PERFORM_GESTURE_EXCHANGE`-gated APIs (`packages/modules/Nfc/framework/java/android/nfc/`) plus home-screen tap-to-X routing, building on the existing observe-mode and wallet-role infrastructure. Observe mode's "always on" variant was removed.
-
 
 **Wi-Fi Aware.** Aware reporting and pairing matured. The changes are group-key cipher-suite reporting, `AwarePairingConfig` / supplicant-driven pairing verification with NPKSA handling, USD-based discovery, and `UsdPeerId` carried in `RangingResult`. This is another path that connects Aware discovery to the unified ranging results.
 
@@ -461,7 +453,7 @@ The 42 commits add two DICE-chain modes per instance id, override points for DIC
 
 **`external/lfi/*` — LFI toolchain (external, integration only).** Upstream components are vendored to back the in-process sandbox. These include `lfi-verifier` (validates an ELF emits only sandbox-safe instructions). They also include `lfi-runtime` (`liblfi`: reserves/maps the sandbox address space, transfers control in/out, emulates host calls). The rest are `lfi-bind` (Go trampoline generator), `rlbox`/`rlbox-lfi` (RLBox API with an LFI backend), and `disarm`/`fadec` (AArch64/x86 decoders for the verifier).
 
-Integrated, not modified. The build links `liblfi` and the sandboxed `libopus_lfi` into `frameworks/av/media/module/libapexcodecs`. Codec2 takes the in-process path when `android.media.codec.in_process_sw_codec_lfi` is set (`frameworks/av/media/codec2/hal/client/client.cpp:1909,2034`). This runs an untrusted software decoder inside the codec process with memory safety enforced by verified code rather than a separate process.
+Integrated, not modified. The build links `liblfi` and the sandboxed `libopus_lfi` into `frameworks/av/media/module/libapexcodecs`. Codec2 takes the in-process path when `android.media.codec.in_process_sw_codec_lfi` is set (`frameworks/av/media/codec2/hal/client/client.cpp`). This runs an untrusted software decoder inside the codec process with memory safety enforced by verified code rather than a separate process.
 
 **`external/keyattestation` — Android Key Attestation verifier (external, integration only).** A Kotlin library (`Android.bp` builds `java_library "keyattestation"`, visible to `//frameworks/base/core/java` and vendor) verifying key-attestation certificate chains produced by KeyMint/RKP. Its `Verifier` takes trust-anchor, revoked-serial, and time sources. It returns a `VerificationResult` that exposes the attested public key, security level, verified-boot state, and device info. It supports pluggable `ChallengeChecker`s. It ships its own root set (`roots.json`, `keyattestation_roots` filegroup), mirrored from `github.com/android/keyattestation`.
 
@@ -478,7 +470,6 @@ KeyMint also reworks attestation. Attestation IDs are parsed out of the `KeyPara
 The diagram below shows how an untrusted software codec runs inside the trusted swcodec process under LFI.
 
 #### LFI in-process software-codec sandbox flow
-
 ```mermaid
 flowchart TD
   subgraph build["Build time (Soong)"]
@@ -504,7 +495,7 @@ flowchart TD
 - **Lock-screen lockout UX.** `LockPatternUtils.getLockoutEndTime(int)` (`frameworks/base/core/java/com/android/internal/widget/LockPatternUtils.java`, backed by `ILockSettings.aidl`) returns when a throttled user may retry, and a new `config_lockscreenLockoutShortlink` string surfaces an account-recovery link in the lockout UI.
 - **SEPolicy `memfd_class` / `memfd_file`.** When the kernel enables the `memfd_class` policy capability, `memfd_create()` descriptors are labeled with the new `memfd_file` SELinux class (`system/sepolicy/private/security_classes`) rather than generic `file`. Android 17 policy names `memfd_file` in its allow rules (`domain.te`, `app.te`). Therefore, devices must enable the capability to match shipped policy.
 - **PCC / Private Compute Core** is granted keystore access in sepolicy ("Allow keystore operations from within PCC").
-- **Per-app Keystore key limit at API 37.** `keystore2` caps the number of keys a single UID may hold. A `DEFAULT_PER_UID_KEY_LIMIT = 200_000` fallback applies to all apps. A tighter `API_37_PER_UID_KEY_LIMIT = 50_000` applies to apps that target Android 17 (`system/security/keystore2/src/security_level.rs:79`/82). Enforcement is gated by the `limit_keys_per_uid` aconfig flag (`security_level.rs:563`, checked at line 584); per-UID counts are surfaced for diagnostics via `KEYS_PER_UID_MAX_UIDS`/`KEYS_PER_UID_MIN_KEY_COUNT` (`maintenance.rs:436`). See Chapter 40, Section 40.10.10.
+- **Per-app Keystore key limit at API 37.** `keystore2` caps the number of keys a single UID may hold. A `DEFAULT_PER_UID_KEY_LIMIT = 200_000` fallback applies to all apps. A tighter `API_37_PER_UID_KEY_LIMIT = 50_000` applies to apps that target Android 17 (`system/security/keystore2/src/security_level.rs`/82). Enforcement is gated by the `limit_keys_per_uid` aconfig flag (`security_level.rs`, checked); per-UID counts are surfaced for diagnostics via `KEYS_PER_UID_MAX_UIDS`/`KEYS_PER_UID_MIN_KEY_COUNT` (`maintenance.rs`). See Chapter 40, Section 40.10.10.
 
 ## D.10 UI Framework
 
@@ -523,7 +514,6 @@ Launcher3's recents/overview is now built as a *windowed* surface rather than a 
 **Desktop windowing in Launcher.** `TaskbarDesktopModeController` (`quickstep/src/com/android/launcher3/taskbar/TaskbarDesktopModeController.kt`) listens to `DesktopVisibilityController` and exposes display-scoped queries (`isInDesktopMode(displayId)`). `TaskbarRecentAppsController.kt` switches the taskbar's app row by mode: fullscreen shows most-recent tasks, desktop mode shows currently *running* tasks as `GroupTask`s. Desktop app launches route through dedicated remote transitions in the new `com.android.launcher3.desktop` package (`DesktopAppLaunchTransitionManager.kt` and siblings). Desktop mode resolves through `DesktopStateProvider.kt`, now gated by the platform `android.window.DesktopExperienceFlags` mechanism rather than ad-hoc Launcher flags.
 
 #### Launcher3 desktop-windowing surface ownership
-
 ```mermaid
 flowchart TD
     DM["DisplayModel&lt;PerDisplayTaskbarResource&gt;<br/>(SparseArray keyed by displayId)"]
@@ -546,7 +536,7 @@ flowchart TD
 
 ### Notable integrations
 
-**ANGLE as the default GLES driver.** Android 17 ships the ANGLE (GLES-over-Vulkan) drivers in every base system image: `base_system.mk` unconditionally adds `libEGL_angle`, `libGLESv1_CM_angle`, and `libGLESv2_angle` to `PRODUCT_PACKAGES` (`build/make/target/product/base_system.mk:493`).
+**ANGLE as the default GLES driver.** Android 17 ships the ANGLE (GLES-over-Vulkan) drivers in every base system image: `base_system.mk` unconditionally adds `libEGL_angle`, `libGLESv1_CM_angle`, and `libGLESv2_angle` to `PRODUCT_PACKAGES` (`build/make/target/product/base_system.mk`).
 
 A product can make ANGLE the *default* GLES implementation by inheriting `angle_default.mk`, which sets `persist.graphics.egl=angle` via `PRODUCT_SYSTEM_EXT_PROPERTIES`. With that property set, the platform EGL loader resolves `libEGL`/`libGLESv2` to ANGLE instead of the vendor GL driver. As a result, every GLES app runs through ANGLE's translator onto Vulkan. This is one conformance-tested, driver-independent front end. (The 1335 ANGLE commits are an upstream refresh; only the build-time integration above is platform-visible.)
 
@@ -623,7 +613,6 @@ The system-server side (`service/java/com/android/server/npumanager/`, `NpuManag
 The module is paired with a new vendor HAL, `android.hardware.npu` (`hardware/interfaces/npu/`, AIDL v1). NpuManager informs the NPU of per-app priorities and receives work callbacks through this HAL (`IScheduling`, `ISchedulingCallback`, `WorkInfo`, `StartReason`, `EndReason`, `SchedulingConfig`).
 
 #### NpuManager admission-control flow
-
 ```mermaid
 flowchart LR
     App["App<br/>(NpuManager API)"] -->|"canLoadModel(request)"| Svc["NpuManagerServiceImpl<br/>(system server)"]
@@ -659,9 +648,9 @@ Health Connect (`packages/modules/HealthFitness`, 689 commits) is mostly increme
 
 **CompanionDeviceManager: device-trust and power-exemption processors.** The CDM service grows two new processor packages in 17, both under `frameworks/base/services/companion/java/com/android/server/companion/`. `devicetrust/` (`TrustedDeviceProcessor`, `TrustedDeviceStore`) is for trusted-device key exchange. `powerexemption/` (`CompanionExemptionProcessor`, `CompanionExemptionStore`) is for power and auto-revoke exemptions. The existing `actionrequest/` processor (present since 16) gained additional result constants. The `DEVICE_PROFILE_FITNESS_TRACKER` / `DEVICE_PROFILE_MEDICAL` association profiles in `AssociationRequest` (`frameworks/base/core/java/android/companion/AssociationRequest.java`, flags `FLAG_BAND_DEVICE_PROFILE` / `FLAG_ENABLE_MEDICAL_PROFILE`) already shipped in Android 16, so they are not a 16-to-17 addition.
 
-**Handoff (Task Continuity): cross-device activity continuity.** Android 17 adds the user-facing Handoff feature on top of the CDM transport. An activity opts in with `Activity.setHandoffEnabled()` and supplies resumable state through `onHandoffActivityDataRequested()` (`frameworks/base/core/java/android/app/Activity.java:7789`/10240). The method returns a `HandoffActivityData`. This is a `ComponentName` plus a `PersistableBundle` of extras plus an optional web `fallbackUri` (`HandoffActivityData.java:48`).
+**Handoff (Task Continuity): cross-device activity continuity.** Android 17 adds the user-facing Handoff feature on top of the CDM transport. An activity opts in with `Activity.setHandoffEnabled()` and supplies resumable state through `onHandoffActivityDataRequested()` (`frameworks/base/core/java/android/app/Activity.java`/10240). The method returns a `HandoffActivityData`. This is a `ComponentName` plus a `PersistableBundle` of extras plus an optional web `fallbackUri` (`HandoffActivityData.java`).
 
-A new `TaskContinuityManager` system service (`@SystemService(Context.TASK_CONTINUITY_SERVICE)`) and its `RemoteTask` descriptors let a launcher surface tasks from paired devices. Payloads travel as `MESSAGE_ONEWAY_TASK_CONTINUITY` (`CompanionDeviceManager.java:361`) over the secure CDM channel between two real, user-owned devices. Gated by the `task_continuity` aconfig flag (`frameworks/base/core/java/android/companion/flags.aconfig:69`, namespace `companion`) / `CompanionDeviceManager.FLAG_TASK_CONTINUITY`. See Chapter 52, Sections 52.3.9-52.3.11.
+A new `TaskContinuityManager` system service (`@SystemService(Context.TASK_CONTINUITY_SERVICE)`) and its `RemoteTask` descriptors let a launcher surface tasks from paired devices. Payloads travel as `MESSAGE_ONEWAY_TASK_CONTINUITY` (`CompanionDeviceManager.java`) over the secure CDM channel between two real, user-owned devices. Gated by the `task_continuity` aconfig flag (`frameworks/base/core/java/android/companion/flags.aconfig`, namespace `companion`) / `CompanionDeviceManager.FLAG_TASK_CONTINUITY`. See Chapter 52, Sections 52.3.9-52.3.11.
 
 ## D.13 Infrastructure
 
@@ -693,7 +682,6 @@ Most legacy mock data and proprietary scripts moved out to `vendor/google/train_
 The pipeline below shows how module providers feed the database that downstream SBOM/compliance tooling consumes.
 
 Soong API database collection and export pipeline
-
 ```mermaid
 flowchart TD
     MODS["All module proxies<br/>(VisitAllModuleProxies)"] --> SING["soong_api_db singleton"]
@@ -768,7 +756,6 @@ Non-SDV-aware native/Java apps reach the fabric through the **SDV Gateway** (`sd
 **Display safety.** On the IVI side, `packages/services/display_safety` runs the HARry Driver-UI as an SDV service bundle (`har-sdv-service`) with a `safety-monitor` enforcing distraction/safety constraints. The window migrated the ADAS framework crates and DriverUI SEPolicy into this repo, and ships `com.google.display_safety.har.apex` only for SDV builds.
 
 The stack:
-
 ```mermaid
 %% SDV stack: Core VM services, comm fabric, SOME/IP, and the IVI VM with display safety
 graph TB
@@ -834,12 +821,12 @@ Practical dev/test tooling moved modestly. Cuttlefish (290 commits) gained a new
 
 ### New projects
 
-`vsoc_x86_64_only/desktop/` is a new Cuttlefish product, `aosp_cf_x86_64_desktop` (registered in `AndroidProducts.mk:40`), targeting the Android Desktop form factor. It is HSUM-only (`PRODUCT_USE_HSUM := true`), 64-bit only, uses dynamic partitions with lz4 virtual-AB compression. It also ships a `desktop_init_dev_config` service that picks APEX/device config at first boot (`shared/desktop/common.mk`). The product turns on verity+encryption by default and enables Trusty gatekeeper/keymint plus `pvmfw-cf` (`vsoc_x86_64_only/desktop/desktop.mk`).
+`vsoc_x86_64_only/desktop/` is a new Cuttlefish product, `aosp_cf_x86_64_desktop` (registered in `AndroidProducts.mk`), targeting the Android Desktop form factor. It is HSUM-only (`PRODUCT_USE_HSUM := true`), 64-bit only, uses dynamic partitions with lz4 virtual-AB compression. It also ships a `desktop_init_dev_config` service that picks APEX/device config at first boot (`shared/desktop/common.mk`). The product turns on verity+encryption by default and enables Trusty gatekeeper/keymint plus `pvmfw-cf` (`vsoc_x86_64_only/desktop/desktop.mk`).
 
 ### New modules
 
 - `guest/commands/vkms_controller/` is a new guest-side binary for Virtual Kernel Mode Setting (`main.cpp`). It consolidates fragmented VKMS logic. As a result, the host CLI is a stateless `adb shell vkms_controller ...` proxy, and test frameworks share one setup path. The guest correlates virtual hardware (ConfigFS indices) to SurfaceFlinger display IDs. Ships as a `vendor` `cc_binary` (`guest/commands/vkms_controller/Android.bp`).
-- NPU support: `shared/device.mk:489` installs the `com.android.hardware.npu.cf` HAL APEX and copies `android.hardware.npu.xml` as a vendor feature permission, advertising the new NPU HAL surface on virtual devices.
+- NPU support: `shared/device.mk` installs the `com.android.hardware.npu.cf` HAL APEX and copies `android.hardware.npu.xml` as a vendor feature permission, advertising the new NPU HAL surface on virtual devices.
 
 ### Architecture changes
 
@@ -849,10 +836,10 @@ Practical dev/test tooling moved modestly. Cuttlefish (290 commits) gained a new
 
 ### Notable integrations
 
-Traceur adds two Perfetto trace categories developers can toggle in the system tracing UI (`src_common/com/android/traceur/TraceUtils.java:127`):
+Traceur adds two Perfetto trace categories developers can toggle in the system tracing UI (`src_common/com/android/traceur/TraceUtils.java`):
 
-- `wattson` ("Wattson power estimation"): when enabled, Traceur emits a minimum Perfetto config. The config has `linux.sys_stats` (cpufreq/cpuidle polling) and a `linux.ftrace` block that captures CPU-hotplug, devfreq, cpu_frequency/idle, suspend_resume, and sched_switch events (`src_common/com/android/traceur/PerfettoUtils.java:821`).
-- `mq` ("messagequeue tracing"): enables the `mq` `track_event` category for Looper/MessageQueue dispatch tracing (`src_common/com/android/traceur/PerfettoUtils.java:851`).
+- `wattson` ("Wattson power estimation"): when enabled, Traceur emits a minimum Perfetto config. The config has `linux.sys_stats` (cpufreq/cpuidle polling) and a `linux.ftrace` block that captures CPU-hotplug, devfreq, cpu_frequency/idle, suspend_resume, and sched_switch events (`src_common/com/android/traceur/PerfettoUtils.java`).
+- `mq` ("messagequeue tracing"): enables the `mq` `track_event` category for Looper/MessageQueue dispatch tracing (`src_common/com/android/traceur/PerfettoUtils.java`).
 
 Traceur also bumped `targetSdk` to 36, enabled R8 bytecode optimization, and removed the dead `bitmaps_in_traceur` flag and the WinscopeUtils/view-capture path.
 
@@ -862,15 +849,15 @@ Traceur also bumped `targetSdk` to 36, enabled R8 bytecode optimization, and rem
 
 | Part | Key files |
 | --- | --- |
-| Kernel & Boot | `system/usb/aoa/{aidl/.../IUsbAoa.aidl, daemon/main.cpp, daemon/VendorControlRequestMonitor.h, daemon/aoad.rc}`; `system/core/init/first_stage_mount_android.cpp`; `system/update_engine/update_metadata.proto:385`; `kernel/configs` (`android17-6.18`) |
+| Kernel & Boot | `system/usb/aoa/{aidl/.../IUsbAoa.aidl, daemon/main.cpp, daemon/VendorControlRequestMonitor.h, daemon/aoad.rc}`; `system/core/init/first_stage_mount_android.cpp`; `system/update_engine/update_metadata.proto`; `kernel/configs` (`android17-6.18`) |
 | Native Foundation | `hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml`; `hardware/interfaces/{motioncontext,npu,security/see}/aidl/`; `frameworks/libs/binary_translation/cpu_emulation/`; `system/tools/aidl/aidl_language.cpp` |
 | Native Services & Media | `frameworks/av/media/module/libapexcodecs/include/apex/ApexCodecs.h`; `frameworks/native/libs/gui/include/gui/RenderCommandBufferProducer.h`; `frameworks/native/services/surfaceflinger/RenderResourceCache.{h,cpp}`; `frameworks/native/libs/binder/BinderNetlink.cpp`; `system/media/camera/include/system/camera_metadata_tags.h` |
 | Runtime | `system/zygote/{Android.bp, zygote/src/species.rs, zygote/src/species/android_native.rs, zygote-messages/schemas/messages.fbs}`; `art/runtime/arch/x86/instruction_set_features_x86.cc`; `art/libdexfile/dex/dex_file.h`; `system/apex/apexd/apexd.cpp` |
 | Framework Core | `frameworks/base/core/java/android/os/Build.java`; `.../services/core/.../advancedprotection/AdvancedProtectionService.java`; `.../services/supervision/.../SupervisionService.java`; `.../libs/WindowManager/Shell/.../desktopmode/`; `packages/modules/SdkExtensions/derive_sdk/derive_sdk.cpp` |
 | Framework Services | `system/memory/mmd/{src/main.rs, aidl/android/os/IMmd.aidl, src/service.rs, src/zram/per_process_ioctls.rs, src/atom.rs}`; `packages/modules/{UprobeStats,Profiling}/apex/Android.bp`; `packages/modules/StatsD/statsd/src/main.cpp` |
 | Connectivity | `hardware/nxp/uwb/aidl/{uwb_chip.cpp, nxp-uwb-service.rc}`; `packages/modules/Uwb/ranging/{framework/.../RangingManager.java, service/.../RangingTechnology.java}`; `packages/modules/Wifi/.../usd/UsdManager.java`; `system/gd/hci/distance_measurement_manager_impl.cc` |
-| Security | `system/lfi/{boxrt/boxrt_minimal.c, allocator/alloc.c, relocator/relocate.c, Android.bp}`; `frameworks/av/media/codec2/hal/client/client.cpp:1909`; `system/weaver/{ta/src/lib.rs, hal/src/lib.rs}`; `system/see/authmgr/authmgr-fe/src/authorization.rs`; `external/keyattestation/{Android.bp, roots.json}`; `system/keymint`; `system/sepolicy` accessor service contexts |
-| UI Framework | `frameworks/libs/systemui/dynamiccolors/Android.bp`; `quickstep/src/com/android/quickstep/{window/RecentsWindowManager.kt, DisplayModel.kt}`; `.../launcher3/taskbar/TaskbarManagerImpl.java`; `frameworks/libs/systemui/monet/.../ColorScheme.java`; `build/make/target/product/{base_system.mk:493, angle_default.mk}` |
+| Security | `system/lfi/{boxrt/boxrt_minimal.c, allocator/alloc.c, relocator/relocate.c, Android.bp}`; `frameworks/av/media/codec2/hal/client/client.cpp`; `system/weaver/{ta/src/lib.rs, hal/src/lib.rs}`; `system/see/authmgr/authmgr-fe/src/authorization.rs`; `external/keyattestation/{Android.bp, roots.json}`; `system/keymint`; `system/sepolicy` accessor service contexts |
+| UI Framework | `frameworks/libs/systemui/dynamiccolors/Android.bp`; `quickstep/src/com/android/quickstep/{window/RecentsWindowManager.kt, DisplayModel.kt}`; `.../launcher3/taskbar/TaskbarManagerImpl.java`; `frameworks/libs/systemui/monet/.../ColorScheme.java`; `build/make/target/product/{base_system.mk, angle_default.mk}` |
 | System Apps | `packages/apps/Settings/src/com/android/settings/{supervision/SupervisionDashboardScreen.kt, development/desktopexperience/}`; `packages/apps/DocumentsUI/src/com/android/documentsui/{util/FlagUtils.kt, files/getinfo/, queries/}` |
 | AI & Devices | `packages/modules/NpuManager/{apex/Android.bp, framework/.../NpuManager.java, service/.../NpuManagerServiceImpl, ndk/include/android/npumanager/buffer.h}`; `packages/apps/PersonalContext/AndroidManifest.xml`; `system/chre/{chre_api/include/chre_api/chre/data_flow.h, data_flow/}`; `external/openxr-sdk` |
 | Infrastructure | `tools/mainline/train_build/{Android.bp, primary_train_build_action.py}`; `build/soong/{soong_api/soong_api.go, android/cipd/cipd_package.go, filesystem/prebuilt.go}`; `packages/modules/Virtualization/{docs/multitenancy.md, guest/trusty/docs/trusty_vm.md, guest/trusty/tools/Android.bp}` |

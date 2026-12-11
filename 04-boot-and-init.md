@@ -24,7 +24,6 @@ governs when each component starts.
 The Android boot sequence consists of eight major stages. Each stage hands off
 control to the next in a carefully defined order, with strict dependencies that
 determine what can happen when.
-
 ```mermaid
 flowchart TD
     A["<b>1. Power On</b><br/>ROM code / BROM<br/>executes from SoC mask ROM"]
@@ -147,7 +146,6 @@ Modern Android devices use a multi-partition boot image layout. Understanding th
 partitions is critical for anyone working on boot.
 
 #### Multi-Partition Boot Image Layout
-
 ```mermaid
 flowchart LR
     subgraph "Boot Partitions"
@@ -194,30 +192,30 @@ GKI (Generic Kernel Image) updates.
 
 Android 17 QPR2 adds two more boot-image layouts in Soong and Make. An
 `android_esp` partition (`android_esp.img`) stages UEFI GBL binaries for
-EFI-based targets (`build/soong/fsgen/filesystem_creator.go:1102-1115`). An
+EFI-based targets (`build/soong/fsgen/filesystem_creator.go`). An
 isolated `ota_recovery_ramdisk` target packages lightweight OTA recovery images
-separate from standard `recovery` builds (`build/soong/filesystem/ota_recovery.go:26-34`).
-On `x86_64` targets, `build/make/core/Makefile:1703-1734` can also prepend an
+separate from standard `recovery` builds (`build/soong/filesystem/ota_recovery.go`).
+On `x86_64` targets, `build/make/core/Makefile` can also prepend an
 uncompressed Intel microcode CPIO archive ahead of compressed vendor and
 recovery-media ramdisks (Section 4.14.5).
 
 #### `system/tools/mkbootimg/` Packaging and GKI Tooling
 
-Host Python tools in `system/tools/mkbootimg/` (`Android.bp:24-68`) assemble,
+Host Python tools in `system/tools/mkbootimg/` (`Android.bp`) assemble,
 inspect, and certify these partition layouts:
 
-- **`mkbootimg.py`** (`mkbootimg.py:114-198`): `write_header_v3_and_above()`
+- **`mkbootimg.py`** (`mkbootimg.py`): `write_header_v3_and_above()`
     writes v3 headers (`1580` bytes, fixed 4096-byte page size) and v4 headers
     (`1584` bytes, adding `boot_signature_size`). `write_vendor_boot_header()`
     writes `vendor_boot_img_hdr_v3` (`2112` bytes) and v4 (`2128` bytes), adding
     the `vendor_ramdisk_table` (`PLATFORM`, `RECOVERY`, `DLKM` fragments) and
-    trailing `bootconfig` section (`include/bootimg/bootimg.h:299-396`).
+    trailing `bootconfig` section (`include/bootimg/bootimg.h`).
 - **`unpack_bootimg.py` and `repack_bootimg.py`**: `unpack_bootimg()`
-    (`unpack_bootimg.py:38-100`) extracts the kernel, ramdisks, DTB, and
+    (`unpack_bootimg.py`) extracts the kernel, ramdisks, DTB, and
     bootconfig sections, while `repack_bootimg.py` swaps components during
     repacking.
 - **`gki/certify_bootimg.py` and `gki/generate_gki_certificate.py`**:
-    `add_certificate()` (`certify_bootimg.py:44-80`) uses `avbtool` to append
+    `add_certificate()` (`certify_bootimg.py`) uses `avbtool` to append
     `boot` and `generic_kernel` hash-footer certificates to GKI v4 boot images.
 
 ### 4.2.3 Android Verified Boot (AVB)
@@ -245,8 +243,7 @@ The core AVB library is at `external/avb/libavb/`. The master header file is
 #### VBMeta Image Structure
 
 The VBMeta image is the cornerstone of AVB. As defined in
-`external/avb/libavb/avb_vbmeta_image.h` (lines 64-116):
-
+`external/avb/libavb/avb_vbmeta_image.h`:
 ```
 +-----------------------------------------+
 | Header data - fixed size (256 bytes)    |
@@ -258,8 +255,7 @@ The VBMeta image is the cornerstone of AVB. As defined in
 ```
 
 The header is exactly `AVB_VBMETA_IMAGE_HEADER_SIZE` (256) bytes and begins with
-the magic bytes `AVB0` (`AVB_MAGIC`). From the source at line 42-46:
-
+the magic bytes `AVB0` (`AVB_MAGIC`). From the source:
 ```c
 // external/avb/libavb/avb_vbmeta_image.h, lines 42-46
 #define AVB_VBMETA_IMAGE_HEADER_SIZE 256
@@ -268,8 +264,7 @@ the magic bytes `AVB0` (`AVB_MAGIC`). From the source at line 42-46:
 #define AVB_RELEASE_STRING_SIZE 48
 ```
 
-The vbmeta flags control verification behavior. From line 59-62:
-
+The vbmeta flags control verification behavior. From :
 ```c
 // external/avb/libavb/avb_vbmeta_image.h, lines 59-62
 typedef enum {
@@ -283,7 +278,6 @@ typedef enum {
 Both flags can only be set when the device is unlocked.
 
 #### The Verification Process
-
 ```mermaid
 sequenceDiagram
     participant BL as Bootloader
@@ -313,9 +307,8 @@ sequenceDiagram
 ```
 
 The central function is `avb_slot_verify()`, defined in
-`external/avb/libavb/avb_slot_verify.h`. The result codes (lines 48-58) tell the
+`external/avb/libavb/avb_slot_verify.h`. The result codes tell the
 bootloader exactly what happened:
-
 ```c
 // external/avb/libavb/avb_slot_verify.h, lines 48-58
 typedef enum {
@@ -347,7 +340,6 @@ Linux kernel device-mapper target that verifies data blocks on-the-fly as they a
 read from disk.
 
 dm-verity uses a Merkle tree (hash tree) structure:
-
 ```mermaid
 flowchart TD
     R["Root Hash<br/>(stored in VBMeta)"]
@@ -390,8 +382,7 @@ When a data block is read, the kernel computes its hash and walks up the tree to
 verify it against the root hash. If any block has been modified, the hash mismatch
 is detected and the kernel takes action based on the configured error mode.
 
-The hashtree error modes are defined in `avb_slot_verify.h` (lines 89-96):
-
+The hashtree error modes are defined in `avb_slot_verify.h`:
 ```c
 // external/avb/libavb/avb_slot_verify.h, lines 89-96
 typedef enum {
@@ -439,9 +430,8 @@ updates (OTAs) and performing factory resets. The recovery code lives in
 `bootable/recovery/`.
 
 Recovery operates through boot modes. The `BootMode` enum is declared in
-`system/core/init/util.h` (lines 43-47), shared between first-stage and second-stage
+`system/core/init/util.h`, shared between first-stage and second-stage
 init:
-
 ```cpp
 // system/core/init/util.h, lines 43-47
 enum class BootMode {
@@ -452,8 +442,7 @@ enum class BootMode {
 ```
 
 When in recovery mode, first-stage init takes a different path -- skipping the normal
-first-stage mount procedure. From `first_stage_init.cpp` lines 544-545:
-
+first-stage mount procedure. From `first_stage_init.cpp` :
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 544-545
 if (IsRecoveryMode()) {
@@ -461,9 +450,8 @@ if (IsRecoveryMode()) {
 ```
 
 Modern A/B devices boot the recovery ramdisk from the regular boot partition rather
-than a separate recovery partition. The `ForceNormalBoot()` function (lines 116-128)
+than a separate recovery partition. The `ForceNormalBoot()` function
 determines whether to redirect from recovery into normal boot:
-
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 116-128
 bool ForceNormalBoot(const std::string& cmdline, const std::string& bootconfig) {
@@ -485,15 +473,15 @@ This allows the same boot image to serve both normal and recovery boots, with th
 bootconfig parameter controlling which path is taken. In Android 17 QPR2,
 `ForceNormalBoot()` parses `androidboot.force_normal_boot` with
 `android::fs_mgr::GetBootconfigFromString()` instead of substring matching. It
-also checks `ShouldOverrideForceNormalBoot()` (`system/core/init/util.cpp:678-681`)
+also checks `ShouldOverrideForceNormalBoot()` (`system/core/init/util.cpp`)
 first, letting `androidboot.override_force_normal_boot` keep `ota_recovery`
 targets in recovery mode.
 
 Recovery and the bootloader also exchange state through the `/misc` partition
 using `bootable/recovery/bootloader_message/`. Android 17 QPR2 extends
-`struct misc_system_space_layout` (`bootloader_message_core.h:134-141, 185-191`)
+`struct misc_system_space_layout` (`bootloader_message_core.h`)
 with a 64-byte `misc_gsi_message` (`MISC_GSI_MAGIC_HEADER`, `0x6d677369`).
-`ReadMiscGsiMessage()` and `WriteMiscGsiMessage()` (`bootloader_message.cpp:342-350`)
+`ReadMiscGsiMessage()` and `WriteMiscGsiMessage()` (`bootloader_message.cpp`)
 expose DSU/GSI slot metadata so `fastboot gsi` works in bootloader mode.
 
 ---
@@ -521,7 +509,6 @@ as separate executions of the same binary.
 
 The entry point is `system/core/init/main.cpp`. This single main() function acts as
 a dispatch point for all init's execution modes:
-
 ```cpp
 // system/core/init/main.cpp, lines 53-87
 int main(int argc, char** argv) {
@@ -578,14 +565,13 @@ or `RECOVERY` defined. The `/system/bin/init` binary (built as `init_second_stag
 in `system/core/init/Android.bp` without those defines) instead aborts with
 `LOG(FATAL)` if invoked without an argument.
 
-Note line 60: the process priority is immediately boosted to -20 (highest priority)
+Note : the process priority is immediately boosted to -20 (highest priority)
 to ensure init gets as much CPU time as possible during boot. This priority is
-restored to 0 (normal) later, at line 1306 of `init.cpp`, just before entering the
+restored to 0 (normal) later, `init.cpp`, just before entering the
 main event loop.
 
 The first-stage init has a separate, minimal entry point at
 `system/core/init/first_stage_main.cpp`:
-
 ```cpp
 // system/core/init/first_stage_main.cpp, lines 19-21
 int main(int argc, char** argv) {
@@ -599,14 +585,13 @@ lives in the ramdisk. The full `main.cpp` binary lives on the `/system` partitio
 ### 4.3.2 First-Stage Init: Building the Foundation
 
 First-stage init's implementation is in `system/core/init/first_stage_init.cpp`. The
-`FirstStageMain()` function (it starts at line 347) is one of the most critical
+`FirstStageMain()` function (it starts) is one of the most critical
 pieces of code in all of Android. If it fails, the device will not boot.
 
 #### Phase 1: Emergency Infrastructure
 
 The very first thing init does is record a boot-clock start time, then build the
 minimal filesystem infrastructure needed to communicate with the outside world:
-
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 347-361
 int FirstStageMain(int argc, char** argv) {
@@ -632,9 +617,7 @@ is not yet initialized. We do not even have `/dev/kmsg` yet, so we cannot report
 errors until the basic filesystem mounts complete. On Android 17, panic handlers
 are installed later, once devices exist and no unverified OTA is active (Phase 3).
 
-The critical filesystem setup continues with device nodes and pseudo-filesystems
-(lines 362-415):
-
+The critical filesystem setup continues with device nodes and pseudo-filesystems:
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 362-391
 CHECKCALL(mkdir("/dev/pts", 0755));
@@ -665,7 +648,6 @@ Note the security-conscious choices here:
   later
 
 Only after these mounts complete can init actually log messages:
-
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 422-434
 SetStdioToDevNull(argv);
@@ -689,7 +671,6 @@ Modern Android devices have modular kernels where many drivers are loaded as ker
 modules rather than being compiled into the kernel. First-stage init must load these
 modules before it can mount partitions (because the storage controller driver might
 itself be a module):
-
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 462-479
 boot_clock::time_point module_start_time = boot_clock::now();
@@ -714,16 +695,14 @@ if (module_count > 0) {
 ```
 
 On Android 17, parallel module loading is no longer a simple on/off boolean. The
-`want_parallel_mode` is selected from the bootconfig before the call above (lines
-448-460). `androidboot.load_modules_parallel` can be `"true"` (NORMAL),
+`want_parallel_mode` is selected from the bootconfig before the call above. `androidboot.load_modules_parallel` can be `"true"` (NORMAL),
 `"performance"` (PERFORMANCE), or `"conservative"` (CONSERVATIVE). Each value sets how
 aggressively `libmodprobe` parallelizes the dependency graph. NONE is the default.
 
 A separate `androidboot.load_modules_parallel_test=true` enables a test
-mode. The `LoadKernelModules()` function (lines 227-305) searches for module
+mode. The `LoadKernelModules()` function searches for module
 directories under `/lib/modules/`, matching the running kernel version, and applies
 the selected parallel mode:
-
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 296-299
 bool retval = (want_parallel_mode != Modprobe::LoadParallelMode::NONE)
@@ -735,17 +714,15 @@ bool retval = (want_parallel_mode != Modprobe::LoadParallelMode::NONE)
 The module directory search is also page-size aware on Android 17. It skips
 directories with a `_16k` or `_64k` suffix unless the suffix matches the running
 kernel's page size. So a single `/lib/modules` tree can ship 4K, 16K, and 64K module
-sets side by side (`GetPageSizeSuffix()`, lines 174-195).
+sets side by side (`GetPageSizeSuffix()`).
 
 For standalone shell and init.rc module loading, Android 17 QPR2 moves `modprobe`
-out of `toolbox` into `system/core/modprobe/`. `system/core/modprobe/Android.bp`
-(lines 21-77) links `libmodprobe` into dedicated static executables
+out of `toolbox` into `system/core/modprobe/`. `system/core/modprobe/Android.bp` links `libmodprobe` into dedicated static executables
 (`modprobe_ramdisk`, `modprobe.vendor_ramdisk`, and `modprobe.recovery`)
 alongside `modprobe` and `modprobe_vendor`.
 
 The module load list varies by boot mode. Charger mode loads fewer modules since the
 device only needs to display a charging animation:
-
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 199-224
 std::string GetModuleLoadList(BootMode boot_mode, const std::string& dir_path) {
@@ -769,10 +746,9 @@ std::string GetModuleLoadList(BootMode boot_mode, const std::string& dir_path) {
 
 With kernel modules loaded (including storage drivers), first-stage init can now
 mount the essential partitions. On Android 17 a hibernation-resume hook runs first.
-`MaybeResumeFromHibernation()` (line 481) checks for `androidboot.hibernation_resume_device`
+`MaybeResumeFromHibernation()` checks for `androidboot.hibernation_resume_device`
 in the bootconfig. If it is present, it is written to `/sys/power/resume`.
 This lets the kernel restore a hibernation image instead of cold-booting. Then the first-stage mount runs:
-
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 547-562
 if (!fsm) {
@@ -795,15 +771,15 @@ if (!fsm->DoFirstStageMount()) {
 
 Note where the reboot-on-panic handlers are installed on Android 17. This happens
 only after the required block devices exist and only when `IsUnverifiedOtaInProgress()`
-(`system/core/init/ota_utils.cpp:26-32`) is false. That helper checks whether
+(`system/core/init/ota_utils.cpp`) is false. That helper checks whether
 `/metadata/ota/state` contains `"Unverified"`. Suppressing bootloader-panic
 handlers during an unverified OTA lets the device reboot normally and exhaust
 the bootloader slot retry counter.
 
 Android 17 QPR2 adds a companion check, `AttemptingToBootNewSlot()`
-(`system/core/init/ota_utils.cpp:34-44`). It compares `/metadata/ota/snapshot-boot`
+(`system/core/init/ota_utils.cpp`). It compares `/metadata/ota/snapshot-boot`
 against the current slot suffix from `fs_mgr_get_slot_suffix()`. In second-stage
-init, `reboot_into_recovery()` (`system/core/init/builtins.cpp:168-178`) checks
+init, `reboot_into_recovery()` (`system/core/init/builtins.cpp`) checks
 this helper and triggers `reboot,unverified_ota` instead of a recovery data-wipe
 prompt (Section 4.14.6).
 
@@ -813,11 +789,11 @@ holds the device-independent logic (reading the fstab, creating device-mapper no
 mounting partitions). The Android-specific behavior lives in the
 `FirstStageMountAndroid` subclass in `system/core/init/first_stage_mount_android.cpp`.
 This behavior includes logical/super partitions (including multi-block `super`
-backing devices via `InitDmLinearBackingDevices()`, lines 125-141), DSU,
+backing devices via `InitDmLinearBackingDevices()`), DSU,
 snapuserd, overlays, and verity.
 
 The factory
-`FirstStageMount::Create()` (in `first_stage_mount_android.cpp`, line 47) builds the
+`FirstStageMount::Create()` (in `first_stage_mount_android.cpp`) builds the
 right subclass; Microdroid uses a separate `first_stage_mount_microdroid.cpp`. This
 refactor isolates Android-only mount code from the lightweight Microdroid VM path.
 
@@ -825,7 +801,6 @@ refactor isolates Android-only mount code from the lightweight Microdroid VM pat
 
 After partitions are mounted, first-stage init prepares for the SELinux transition
 and `exec()`s itself as the "selinux_setup" phase:
-
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 580-602
 const char* path = "/system/bin/init";
@@ -845,10 +820,9 @@ PLOG(FATAL) << "execv(\"" << path << "\") failed";
 Note the critical detail: the `execv()` call replaces the first-stage init binary
 (from the ramdisk) with the full init binary from `/system/bin/init`. This is now
 possible because `/system` has been mounted. Before the exec, the ramdisk
-filesystem is freed to reclaim memory (line 572). The first-stage start time is also
+filesystem is freed to reclaim memory. The first-stage start time is also
 exported to the environment (via `kEnvFirstStageStartedAt`). The second stage can then
 record stage boot times for bootstat:
-
 ```cpp
 // system/core/init/first_stage_init.cpp, lines 571-573
 if (old_root_dir && old_root_info.st_dev != new_root_info.st_dev) {
@@ -859,15 +833,14 @@ if (old_root_dir && old_root_info.st_dev != new_root_info.st_dev) {
 ### 4.3.3 SELinux Setup: The Security Transition
 
 The SELinux setup phase is implemented in `system/core/init/selinux.cpp`. The file
-begins with an excellent comment block (lines 18-50) that explains the entire
+begins with an excellent comment block that explains the entire
 SELinux policy loading strategy. The two key concepts are:
 
 1. **Monolithic policy**: Legacy devices use a single `/sepolicy` file
 2. **Split policy**: Treble devices combine policy from `/system`, `/vendor`,
    `/product`, and `/odm` partitions
 
-The `SetupSelinux()` function (lines 782-838) orchestrates the process:
-
+The `SetupSelinux()` function orchestrates the process:
 ```cpp
 // system/core/init/selinux.cpp, lines 782-838 (abridged)
 int SetupSelinux(char** argv) {
@@ -895,9 +868,8 @@ int SetupSelinux(char** argv) {
     execv(path, const_cast<char**>(args));
 ```
 
-The `LoadSelinuxPolicyAndroid()` function (lines 687-710) demonstrates the careful
+The `LoadSelinuxPolicyAndroid()` function demonstrates the careful
 five-step process needed when snapuserd (Virtual A/B snapshot daemon) is running:
-
 ```cpp
 // system/core/init/selinux.cpp, lines 677-710 (comment + function)
 // We use a five-step process to address this:
@@ -933,12 +905,11 @@ After loading SELinux policy and setting enforcement mode, `SetupSelinux()` perf
 a `restorecon` on `/system/bin/init` itself. This lets the next `exec()` transition
 init from the kernel domain to the proper `init` SELinux domain. On debuggable
 builds with `adb remount` overlays active, `SetupSelinux()`
-(`system/core/init/selinux.cpp:795, 827`) hands control to `overlay_remounter`
+(`system/core/init/selinux.cpp`) hands control to `overlay_remounter`
 before launching second-stage init (Section 4.14.7). Otherwise, it execs
 second-stage init directly.
 
 ### 4.3.4 The Complete First-Stage Flow
-
 ```mermaid
 flowchart TD
     Start["Kernel launches /init (PID 1)"]
@@ -964,11 +935,10 @@ flowchart TD
 ### 4.3.5 Second-Stage Init: The Main Event
 
 Second-stage init is where the real orchestration begins. The `SecondStageMain()`
-function in `system/core/init/init.cpp` (starting at line 1083) is the heart of
+function in `system/core/init/init.cpp` (starting) is the heart of
 Android's userspace startup.
 
 #### Initial Setup
-
 ```cpp
 // system/core/init/init.cpp, lines 1083-1098
 int SecondStageMain(int argc, char** argv) {
@@ -989,22 +959,21 @@ int SecondStageMain(int argc, char** argv) {
 
 The second-stage init then performs a rapid series of setup steps:
 
-1. **Property initialization** (line 1143): `PropertyInit()` sets up the property
+1. **Property initialization**: `PropertyInit()` sets up the property
    system, which is Android's global key-value configuration store
 
-2. **SELinux context restoration** (lines 1157-1158): Restores security labels on
+2. **SELinux context restoration**: Restores security labels on
    `/dev` nodes created during first-stage
 
-3. **Epoll event loop setup** (lines 1160-1171): Creates the event loop that will
+3. **Epoll event loop setup**: Creates the event loop that will
    drive init's main loop, registers signal handlers for SIGCHLD (child death) and
    SIGTERM
 
-4. **Property service startup** (line 1172): `StartPropertyService()` launches the
+4. **Property service startup**: `StartPropertyService()` launches the
    property service thread that handles property set requests from other processes
 
-5. **Boot scripts loading** (line 1220): `LoadBootScripts()` parses all the init.rc
+5. **Boot scripts loading**: `LoadBootScripts()` parses all the init.rc
    files
-
 ```cpp
 // system/core/init/init.cpp, lines 1143-1220
 PropertyInit();
@@ -1036,7 +1005,6 @@ LoadBootScripts(am, sm);
 #### Loading Boot Scripts
 
 The `LoadBootScripts()` function is where init.rc files are parsed:
-
 ```cpp
 // system/core/init/init.cpp, lines 347-371
 static void LoadBootScripts(ActionManager& action_manager, ServiceList& service_list) {
@@ -1073,8 +1041,7 @@ Init.rc files are loaded from six locations in a specific order:
 5. `/odm/etc/init/` -- ODM (Original Design Manufacturer) services
 6. `/product/etc/init/` -- product-specific services
 
-The parser recognizes three section types (from `CreateParser()`, lines 283-292):
-
+The parser recognizes three section types (from `CreateParser()`):
 ```cpp
 // system/core/init/init.cpp, lines 283-292
 Parser CreateParser(ActionManager& action_manager, ServiceList& service_list) {
@@ -1094,7 +1061,6 @@ Parser CreateParser(ActionManager& action_manager, ServiceList& service_list) {
 
 After all scripts are loaded, init queues the trigger sequence that drives the
 entire boot:
-
 ```cpp
 // system/core/init/init.cpp, lines 1250-1303
 am.QueueBuiltinAction(SetupCgroupsAction, "SetupCgroups");
@@ -1131,24 +1097,23 @@ am.QueueBuiltinAction(queue_property_triggers_action, "queue_property_triggers")
 
 This establishes the trigger ordering: `early-init` -> `post-early-init` ->
 `init` -> `late-init`, which is the backbone of the init.rc trigger chain.
-Android 17 QPR2 adds `post-early-init` (`system/core/init/init.cpp:1275`,
-documented in `system/core/init/README.md:527-529`) to allow background
+Android 17 QPR2 adds `post-early-init` (`system/core/init/init.cpp`,
+documented in `system/core/init/README.md`) to allow background
 services started during `early-init` to run concurrently.
 
 Services such as `kcmdlinemodprobe` or Cuttlefish's `modprobe_zram` and
-`modprobe_vkms` (`device/google/cuttlefish/shared/config/init.vendor.rc:7-17`)
+`modprobe_vkms` (`device/google/cuttlefish/shared/config/init.vendor.rc`)
 can start asynchronously in `early-init`. An `on post-early-init` block then
 synchronizes on their completion with `wait_for_prop` before `init` begins.
 Security-critical daemons also anchor to early boot and shutdown. `prng_seeder`
-(`system/security/prng_seeder/prng_seeder.rc:5-12`) starts `on early-init` to
+(`system/security/prng_seeder/prng_seeder.rc`) starts `on early-init` to
 condition `/dev/hw_random` entropy (Chapter 40). Meanwhile, vendor `watchdogd`
-(`system/core/watchdogd/watchdogd.cpp:28-67`) stays active as shutdown-critical
-until reboot completes (`system/core/init/reboot.cpp:880-892`).
+(`system/core/watchdogd/watchdogd.cpp`) stays active as shutdown-critical
+until reboot completes (`system/core/init/reboot.cpp`).
 
 #### The Main Event Loop
 
 Init then enters its infinite event loop:
-
 ```cpp
 // system/core/init/init.cpp, lines 1305-1357
 // Restore prio before main loop
@@ -1223,10 +1188,8 @@ Properties follow naming conventions that determine their behavior:
 | `next_boot.*` | Persisted, applied on next boot |
 
 The property service enforces SELinux MAC (Mandatory Access Control) on all property
-operations. From `property_service.cpp`, the `CheckPermissions()` function (declared
-around line 502) validates that the calling process has SELinux permission to set a
+operations. From `property_service.cpp`, the `CheckPermissions()` function (declared) validates that the calling process has SELinux permission to set a
 given property:
-
 ```cpp
 // system/core/init/property_service.cpp, lines 502-503
 uint32_t CheckPermissions(const std::string& name, const std::string& value,
@@ -1236,9 +1199,8 @@ uint32_t CheckPermissions(const std::string& name, const std::string& value,
 
 Control properties (`ctl.*`) get special handling. When a process sets `ctl.start`
 to a service name, the property service forwards this as a control message to init's
-main loop. Init then starts the service. From lines 439-465, the
+main loop. Init then starts the service. From, the
 `SendControlMessage()` function handles this:
-
 ```cpp
 // system/core/init/property_service.cpp, lines 439-466
 static uint32_t SendControlMessage(const std::string& msg, const std::string& name,
@@ -1254,9 +1216,8 @@ static uint32_t SendControlMessage(const std::string& msg, const std::string& na
     bool queue_success = QueueControlMessage(msg, name, pid, fd);
 ```
 
-The `PropertyChanged()` function in `init.cpp` (lines 373-396) shows how property
+The `PropertyChanged()` function in `init.cpp` shows how property
 changes flow through the system:
-
 ```cpp
 // system/core/init/init.cpp, lines 373-396
 void PropertyChanged(const std::string& name, const std::string& value) {
@@ -1287,7 +1248,6 @@ actions that init manages. The master file is at `system/core/rootdir/init.rc`.
 
 The init.rc file begins with import statements that bring in additional configuration
 files:
-
 ```
 # system/core/rootdir/init.rc, lines 7-13
 import /init.environ.rc
@@ -1305,7 +1265,6 @@ hardware name. `${ro.zygote}` determines which Zygote configuration is used
 #### Actions and Triggers
 
 Actions are blocks of commands that execute when a trigger condition is met:
-
 ```
 on <trigger>
     <command>
@@ -1314,7 +1273,6 @@ on <trigger>
 ```
 
 The `early-init` trigger runs first and sets up basic kernel parameters:
-
 ```
 # system/core/rootdir/init.rc, lines 15-40
 on early-init
@@ -1344,7 +1302,6 @@ on early-init
 
 The `late-init` trigger is the main boot orchestrator, chaining together the
 filesystem mount and service start sequence:
-
 ```
 # system/core/rootdir/init.rc, lines 484-515
 on late-init
@@ -1382,7 +1339,6 @@ bpf.progs_loaded 1`); that extra trigger was removed, so do not expect it in the
 current `init.rc`.
 
 The trigger chain diagram:
-
 ```mermaid
 flowchart TD
     LI["late-init"]
@@ -1405,7 +1361,6 @@ flowchart TD
 
 The `post-fs-data` trigger is particularly important because it prepares the `/data`
 partition:
-
 ```
 # system/core/rootdir/init.rc, lines 629-646
 on post-fs-data
@@ -1428,13 +1383,12 @@ on post-fs-data
     bootchart start
 ```
 
-Android 17 QPR2 also installs `system/core/rootdir/init.zapts.rc` (lines 1-3,
-required by `init.rc` in `system/core/rootdir/Android.bp:27, 174-178`). During
+Android 17 QPR2 also installs `system/core/rootdir/init.zapts.rc` (
+required by `init.rc` in `system/core/rootdir/Android.bp`). During
 `post-fs-data`, it snapshots `persist.device_config.memory_management_native_boot.zapts.ptshare`
 into `ro.zapts.ptshare` (defaulting to `false`) before Zygote starts.
 
 The `zygote-start` trigger is where the critical Java runtime begins:
-
 ```
 # system/core/rootdir/init.rc, lines 1058-1064
 on zygote-start
@@ -1453,7 +1407,6 @@ the ART artifacts that Zygote will load have been verified.
 #### Property Triggers
 
 Actions can also be triggered by property changes:
-
 ```
 on property:sys.boot_completed=1 && property:ro.config.batteryless=true
     write /proc/sys/vm/dirty_expire_centisecs 200
@@ -1468,7 +1421,6 @@ all conditions to be true simultaneously.
 
 Services are persistent processes that init manages. Here is the primary Zygote
 service definition from `system/core/rootdir/init.zygote64.rc`:
-
 ```
 # system/core/rootdir/init.zygote64.rc, lines 1-23
 service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote --start-system-server --socket-name=zygote
@@ -1512,9 +1464,8 @@ Let us break down each directive:
 | `critical window=...` | If Zygote crashes too frequently, reboot the device |
 | `setenv LD_PTSHARE ...` | Passes the `ro.zapts.ptshare` snapshot to the dynamic linker for ZAPTS |
 
-In Android 17 QPR2, `Service::RunService()` (`system/core/init/service.cpp:533-541`)
-expands `${...}` system properties inside `setenv` directives. `init.zygote64.rc`
-(line 23) uses this to pass `ro.zapts.ptshare` as `LD_PTSHARE` to Zygote.
+In Android 17 QPR2, `Service::RunService()` (`system/core/init/service.cpp`)
+expands `${...}` system properties inside `setenv` directives. `init.zygote64.rc` uses this to pass `ro.zapts.ptshare` as `LD_PTSHARE` to Zygote.
 Zygote-Aware Page Table Sharing (ZAPTS) stays gated behind the
 `RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING` build flag (enabled in `trunk_staging`,
 off by default in `cp4a`).
@@ -1528,7 +1479,6 @@ when no target is given. This prevents a crash loop (`Service::Reap()` in
 
 For devices that support both 64-bit and 32-bit apps, the file
 `init.zygote64_32.rc` is used:
-
 ```
 # system/core/rootdir/init.zygote64_32.rc, lines 1-14
 import /system/etc/init/hw/init.zygote64.rc
@@ -1552,7 +1502,6 @@ preloading until the first app fork request. This saves boot time because 32-bit
 apps are relatively rare on modern devices.
 
 ### 4.3.8 init.rc Parsing Flow
-
 ```mermaid
 flowchart TD
     PS["Parse /system/etc/init/hw/init.rc"]
@@ -1610,7 +1559,6 @@ Note that `import` does not appear in this table. Although it looks like a
 command, it is a *section keyword* rather than a builtin. It is absent from
 `GetBuiltinFunctionMap()` in `system/core/init/builtins.cpp`. Instead it is
 registered as a section parser in `system/core/init/init.cpp`:
-
 ```cpp
 parser.AddSectionParser("import", std::make_unique<ImportParser>(&parser));
 ```
@@ -1635,9 +1583,8 @@ When init starts the Zygote service, it executes `app_process64` (or
 `app_process32`), which is the native entry point defined in
 `frameworks/base/cmds/app_process/app_main.cpp`.
 
-The `main()` function at line 173 begins by creating the `AppRuntime`, a subclass of
+The `main()` function begins by creating the `AppRuntime`, a subclass of
 `AndroidRuntime` that customizes behavior for the app_process context:
-
 ```cpp
 // frameworks/base/cmds/app_process/app_main.cpp, lines 173-189
 int main(int argc, char* const argv[])
@@ -1650,9 +1597,7 @@ int main(int argc, char* const argv[])
     argv++;
 ```
 
-After parsing command-line arguments, the critical decision point occurs at lines
-257-282 where the `--zygote` flag determines the execution path:
-
+After parsing command-line arguments, the critical decision point occurs where the `--zygote` flag determines the execution path:
 ```cpp
 // frameworks/base/cmds/app_process/app_main.cpp, lines 257-282
 bool zygote = false;
@@ -1685,7 +1630,6 @@ while (i < argc) {
 
 In Zygote mode, the Dalvik cache is created, ABI information is gathered, and then
 the Android runtime is started with `ZygoteInit` as the entry class:
-
 ```cpp
 // frameworks/base/cmds/app_process/app_main.cpp, lines 305-343
 if (!className.empty()) {
@@ -1722,9 +1666,8 @@ class, and calls its `main()` method. This is the transition from native C++ cod
 to Java code.
 
 The `AppRuntime` class provides callback methods for lifecycle events. The
-`onZygoteInit()` callback (lines 92-97) starts the Binder thread pool when a process
+`onZygoteInit()` callback starts the Binder thread pool when a process
 is forked from Zygote:
-
 ```cpp
 // frameworks/base/cmds/app_process/app_main.cpp, lines 92-97
 virtual void onZygoteInit()
@@ -1742,9 +1685,8 @@ specialization. This is what enables IPC for application processes.
 ### 4.4.2 ZygoteInit.java: The Java-Side Entry Point
 
 `ZygoteInit.main()` in
-`frameworks/base/core/java/com/android/internal/os/ZygoteInit.java` (line 791) is
+`frameworks/base/core/java/com/android/internal/os/ZygoteInit.java` is
 the Java entry point:
-
 ```java
 // frameworks/base/core/java/com/android/internal/os/ZygoteInit.java, lines 791-834 (abridged)
 @UnsupportedAppUsage
@@ -1790,9 +1732,8 @@ primitives are then in an undefined state.
 
 ### 4.4.3 Class and Resource Preloading
 
-The `preload()` method (lines 124-171) is where Zygote pays the one-time cost of
+The `preload()` method is where Zygote pays the one-time cost of
 loading the Android framework:
-
 ```java
 // frameworks/base/core/java/com/android/internal/os/ZygoteInit.java, lines 124-171 (abridged)
 static void preload(TimingsTraceLog bootTimingsTraceLog) {
@@ -1830,7 +1771,7 @@ static void preload(TimingsTraceLog bootTimingsTraceLog) {
 The preloading sequence:
 
 1. **`preloadClasses()`**: Loads ~19,000 classes from `/system/etc/preloaded-classes`
-   (the path is defined at line 108 as `PRELOADED_CLASSES`). Each line in the file is
+   (the path is defined as `PRELOADED_CLASSES`). Each line in the file is
    a fully qualified class name that is loaded via `Class.forName()`.
 
 2. **`cacheNonBootClasspathClassLoaders()`**: Pre-creates class loaders for legacy
@@ -1850,17 +1791,16 @@ The preloading sequence:
    graphics driver into memory.
 
 6. **`preloadTextResources()` and `preloadCompatConfig()`**: Initializes
-   hyphenation tables (`Hyphenator.init()`, line 210) and loads system app
-   compatibility rules (`CompatibilityRules.loadSystemRules()`, line 215). When
+   hyphenation tables (`Hyphenator.init()`) and loads system app
+   compatibility rules (`CompatibilityRules.loadSystemRules()`). When
    `preloadHttpengineInZygote()` is enabled, `HttpEngine.preload()` runs next.
 
 7. **`warmUpJcaProviders()`**: Pre-initializes Java Cryptography Architecture
    providers to avoid cold-start delays for crypto operations.
 
-The `preloadClasses()` method (lines 270-378) is the most time-consuming step. It
+The `preloadClasses()` method is the most time-consuming step. It
 temporarily drops root privileges while loading classes (to prevent static
 initializers from gaining unintended access), then restores them afterward:
-
 ```java
 // frameworks/base/core/java/com/android/internal/os/ZygoteInit.java, lines 291-301
 boolean droppedPriviliges = false;
@@ -1878,8 +1818,7 @@ if (reuid == ROOT_UID && regid == ROOT_GID) {
 ### 4.4.4 Forking system_server
 
 After preloading, Zygote forks its first and most important child process:
-`system_server`. The `forkSystemServer()` method (lines 662-776) sets up the fork:
-
+`system_server`. The `forkSystemServer()` method sets up the fork:
 ```java
 // frameworks/base/core/java/com/android/internal/os/ZygoteInit.java, lines 691-702
 /* Hardcoded command line to start the system server */
@@ -1905,8 +1844,7 @@ Key details:
   including `CAP_KILL`, `CAP_NET_ADMIN`, `CAP_SYS_NICE`, etc.
 - **Entry class**: `com.android.server.SystemServer`
 
-The actual fork happens at line 750:
-
+The actual fork happens:
 ```java
 // frameworks/base/core/java/com/android/internal/os/ZygoteInit.java, lines 749-756
 /* Request to fork the system server process */
@@ -1921,7 +1859,6 @@ pid = Zygote.forkSystemServer(
 
 In the child process (pid == 0), the server socket is closed (the child does not
 accept fork requests) and the system server initialization begins:
-
 ```java
 // frameworks/base/core/java/com/android/internal/os/ZygoteInit.java, lines 761-773
 /* For child process */
@@ -1938,7 +1875,6 @@ if (pid == 0) {
 
 After forking system_server, Zygote enters its select loop to wait for fork requests
 from `system_server` (via the `zygote` socket):
-
 ```java
 // frameworks/base/core/java/com/android/internal/os/ZygoteInit.java, lines 878-893
 if (startSystemServer) {
@@ -1970,13 +1906,11 @@ simply specialized. This reduces app startup latency.
 
 The USAP socket is created alongside the main Zygote socket (as seen in the
 `init.zygote64.rc` service definition):
-
 ```
 socket usap_pool_primary stream 660 root system
 ```
 
 ### 4.4.7 The Complete Zygote Flow
-
 ```mermaid
 flowchart TD
     IS["init starts<br/>app_process64 --zygote"]
@@ -2033,8 +1967,7 @@ applications depend on. The entry point is `SystemServer.java` at
 
 ### 4.5.1 SystemServer Entry Point
 
-The `main()` method at line 734 is strikingly simple:
-
+The `main()` method is strikingly simple:
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, lines 734-736
 public static void main(String[] args) {
@@ -2042,8 +1975,7 @@ public static void main(String[] args) {
 }
 ```
 
-The constructor (lines 738-751) records startup information:
-
+The constructor records startup information:
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, lines 738-751
 public SystemServer() {
@@ -2066,9 +1998,8 @@ and was restarted by Zygote, which itself was restarted by init).
 
 ### 4.5.2 The run() Method: Bootstrap
 
-The private `run()` method (lines 860-1097) contains the complete system_server
+The private `run()` method contains the complete system_server
 initialization sequence. It begins with critical setup:
-
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, lines 860-1009 (abridged)
 private void run() {
@@ -2115,7 +2046,7 @@ Key setup steps:
 - **`clearGrowthLimit()`**: Removes the heap growth limit, giving system_server
   access to all available heap memory
 - **`setMaxThreads(31)`**: Sets the maximum Binder thread count to 31 (the constant
-  `sMaxBinderThreads` at line 518), much higher than the default for regular apps
+  `sMaxBinderThreads`), much higher than the default for regular apps
 - **`Looper.prepareMainLooper()`**: Sets up the message loop for the main thread
 - **`System.loadLibrary("android_servers")`**: Loads the native companion library
   containing JNI implementations for system services
@@ -2123,9 +2054,7 @@ Key setup steps:
 
 ### 4.5.3 The Four Service Start Phases
 
-After initialization, `run()` starts services in four distinct phases (lines
-1049-1052):
-
+After initialization, `run()` starts services in four distinct phases:
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, lines 1043-1056
 // Start services.
@@ -2145,7 +2074,6 @@ try {
 ```
 
 After all services are started, system_server enters its main loop:
-
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, lines 1095-1097
 // Loop forever.
@@ -2155,10 +2083,9 @@ throw new RuntimeException("Main thread loop unexpectedly exited");
 
 ### 4.5.4 Bootstrap Services
 
-The `startBootstrapServices()` method (lines 1191-1464) starts the services that
+The `startBootstrapServices()` method starts the services that
 have complex mutual dependencies and must be initialized together. These are the
 absolute foundation of the system:
-
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, lines 1185-1191
 /**
@@ -2203,8 +2130,7 @@ The bootstrap service start order (extracted from the actual source):
 | 28 | SensorPrivacyService | 1449 | Sensor access control |
 | 29 | SensorService | 1461 | Hardware sensor management |
 
-Note the `PHASE_WAIT_FOR_DEFAULT_DISPLAY` at step 22 (line 1358):
-
+Note the `PHASE_WAIT_FOR_DEFAULT_DISPLAY` at step 22:
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, lines 1356-1359
 // We need the default display before we can initialize the package manager.
@@ -2219,7 +2145,7 @@ is available.
 
 ### 4.5.5 Core Services
 
-The `startCoreServices()` method (lines 1470-1556) starts essential services that
+The `startCoreServices()` method starts essential services that
 do not have the complex interdependencies of bootstrap services:
 
 | Order | Service | Purpose |
@@ -2239,7 +2165,7 @@ do not have the complex interdependencies of bootstrap services:
 
 ### 4.5.6 Other Services
 
-The `startOtherServices()` method (lines 1562 onward) starts the remaining
+The `startOtherServices()` method ( onward) starts the remaining
 ~70+ system services. This is the longest method in all of SystemServer, starting
 services like:
 
@@ -2263,7 +2189,6 @@ reached, allowing them to perform additional initialization that depends on othe
 services being available.
 
 #### System Service Boot Phase Progression
-
 ```mermaid
 flowchart LR
     P1["<b>PHASE_WAIT_FOR_<br/>DEFAULT_DISPLAY</b><br/>(100)<br/>Display available"]
@@ -2294,9 +2219,8 @@ flowchart LR
 
 `ActivityManagerService.finishBooting()` drives the final phase: it calls
 `startBootPhase(t, SystemService.PHASE_BOOT_COMPLETED)`
-(`frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java`,
-line 6404) and afterwards sets the system properties `sys.boot_completed=1` and
-`dev.bootcomplete=1` (lines 6428-6429). This is the signal to all system components
+(`frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java`) and afterwards sets the system properties `sys.boot_completed=1` and
+`dev.bootcomplete=1`. This is the signal to all system components
 that the device is fully operational. Note that this phase does not cause the boot
 animation dismissal or the launcher start. Both happen earlier in the boot sequence
 (see the next section).
@@ -2306,7 +2230,6 @@ animation dismissal or the launcher start. Both happen earlier in the boot seque
 The boot animation process (`bootanim`) is declared as an init service, but not
 in `init.rc`. Its definition lives in
 `frameworks/base/cmds/bootanimation/bootanim.rc`:
-
 ```
 service bootanim /system/bin/bootanimation
     class core animation
@@ -2322,8 +2245,7 @@ The `disabled` keyword means `class_start core` will not launch it -- something
 has to start it explicitly. That something is SurfaceFlinger. When the display
 is ready, SurfaceFlinger clears the exit and progress properties. Then it requests
 the service through init's control property
-(`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`, lines 1259-1261):
-
+(`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`):
 ```cpp
 property_set("service.bootanim.exit", "0");
 property_set("service.bootanim.progress", "0");
@@ -2334,12 +2256,10 @@ Once running, `bootanimation` loops and shows either a default Android logo or
 a custom manufacturer animation. It continues until
 `WindowManagerService.performEnableScreen()`
 sets the `service.bootanim.exit` property to `1`
-(`frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java`,
-line 4421). This happens once all system-decor windows are drawn. It happens before
+(`frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java`). This happens once all system-decor windows are drawn. It happens before
 `PHASE_BOOT_COMPLETED` is reached, not as part of it.
 
 ### 4.5.9 Full system_server Boot Timeline
-
 ```mermaid
 sequenceDiagram
     participant Z as Zygote
@@ -2410,7 +2330,6 @@ every Android platform developer needs to understand.
 Init.rc files consist of three types of sections:
 
 **Actions** begin with the `on` keyword:
-
 ```
 on <trigger> [&& <trigger>]*
     <command>
@@ -2419,7 +2338,6 @@ on <trigger> [&& <trigger>]*
 ```
 
 **Services** begin with the `service` keyword:
-
 ```
 service <name> <pathname> [ <argument> ]*
     <option>
@@ -2428,7 +2346,6 @@ service <name> <pathname> [ <argument> ]*
 ```
 
 **Imports** bring in additional rc files:
-
 ```
 import <path>
 ```
@@ -2459,7 +2376,6 @@ Init supports several trigger types:
 | `charger` | Device is in charger-only mode |
 
 **Property triggers** fire when a property matches a value:
-
 ```
 on property:ro.debuggable=1
     start adbd
@@ -2469,7 +2385,6 @@ on property:sys.boot_completed=1
 ```
 
 **Compound triggers** combine boot and property triggers:
-
 ```
 on boot && property:ro.config.low_ram=true
     write /proc/sys/vm/dirty_expire_centisecs 200
@@ -2482,9 +2397,8 @@ the property changes to the specified value AND all other conditions are met.
 
 ### 4.6.3 The init Trigger: System Configuration
 
-The `init` trigger (at line 112 of `system/core/rootdir/init.rc`) performs foundational
+The `init` trigger (`system/core/rootdir/init.rc`) performs foundational
 system configuration. Here is the full action with annotations:
-
 ```
 # system/core/rootdir/init.rc, lines 112-184 (selected)
 on init
@@ -2587,7 +2501,6 @@ device nodes in `/dev/` with appropriate permissions.
 
 Ueventd's configuration is in `ueventd.rc` files. These define ownership and
 permissions for device nodes:
-
 ```
 # system/core/rootdir/ueventd.rc, selected rules
 /dev/null                 0666   root       root
@@ -2602,18 +2515,18 @@ permissions for device nodes:
 /dev/udmabuf              0444   root       root
 ```
 
-In Android 17 QPR2, `system/core/rootdir/ueventd.rc` (line 67) tightens
+In Android 17 QPR2, `system/core/rootdir/ueventd.rc` tightens
 `/dev/udmabuf` to read-only (`0444`), dropping write permissions to match
-`/dev/dma_heap/*` (lines 59-61).
+`/dev/dma_heap/*`.
 
 Android 17 QPR2 also adds the `priority_subsystems` coldboot directive.
-`ParsePrioritySubsystemsLine()` (`system/core/init/ueventd_parser.cpp:168-182`)
+`ParsePrioritySubsystemsLine()` (`system/core/init/ueventd_parser.cpp`)
 parses the directive, and `ColdBoot::RegenerateUevents()`
-(`system/core/init/coldboot.cpp:47-73`) partitions matching subsystem uevents
-to the front of `uevent_queue_`. `system/core/rootdir/ueventd.rc` (line 33)
+(`system/core/init/coldboot.cpp`) partitions matching subsystem uevents
+to the front of `uevent_queue_`. `system/core/rootdir/ueventd.rc`
 configures `priority_subsystems drm` so display nodes appear earlier during
 coldboot. This feature is guarded by `com.android.init.flags.ueventd_priority_subsystems`
-(`system/core/init/init.aconfig:12-18`, fixed read-only; enabled in
+(`system/core/init/init.aconfig`, fixed read-only; enabled in
 `trunk_staging`, off by default in `cp4a`).
 
 A separate Rust library, `system/libueventd-rs/`, provides safe abstractions for
@@ -2665,10 +2578,9 @@ efficient lookup. Each property area file is memory-mapped into every process th
 reads properties, making reads extremely fast (no IPC needed).
 
 The property storage is initialized in `PropertyInit()`, which is called from
-`SecondStageMain()` in `init.cpp` (line 1143). The property info area
+`SecondStageMain()` in `init.cpp`. The property info area
 (`/dev/__properties__/property_info`) describes the trie structure and is parsed by
-`property_info_area` (defined in `property_service.cpp` line 116):
-
+`property_info_area` (defined in `property_service.cpp` ):
 ```cpp
 // system/core/init/property_service.cpp, line 116
 [[clang::no_destroy]] static PropertyInfoAreaFile property_info_area;
@@ -2679,7 +2591,6 @@ The property storage is initialized in `PropertyInit()`, which is called from
 When a process calls `SystemProperties.set()` (Java) or `__system_property_set()`
 (native), the request flows through a UNIX domain socket. The socket leads to the
 property service thread, which runs inside the init process. The flow is:
-
 ```mermaid
 sequenceDiagram
     participant App as App Process
@@ -2713,9 +2624,8 @@ sequenceDiagram
 ### 4.7.3 SELinux Property Access Control
 
 Every property set operation is checked against SELinux policy. The
-`CheckMacPerms()` function (lines 162-176 of `property_service.cpp`) performs this
+`CheckMacPerms()` function (`property_service.cpp`) performs this
 check:
-
 ```cpp
 // system/core/init/property_service.cpp, lines 162-176
 static bool CheckMacPerms(const std::string& name, const char* target_context,
@@ -2740,8 +2650,7 @@ The property info area maps property names to SELinux contexts. For example,
 to `system_prop`. Each context has separate SELinux rules controlling which domains
 can read or write properties with that context.
 
-The audit callback (lines 123-134) provides detailed logging for SELinux denials:
-
+The audit callback provides detailed logging for SELinux denials:
 ```cpp
 // system/core/init/property_service.cpp, lines 123-134
 static int PropertyAuditCallback(void* data, security_class_t /*cls*/,
@@ -2764,9 +2673,8 @@ static int PropertyAuditCallback(void* data, security_class_t /*cls*/,
 The property service runs in its own thread, separate from init's main loop. This
 design is important. Property set requests can arrive at any time from any process,
 and handling them in the main loop would delay action execution. The
-`SocketConnection` class (starting at line 223) handles the wire protocol for
+`SocketConnection` class (starting) handles the wire protocol for
 property requests:
-
 ```cpp
 // system/core/init/property_service.cpp, lines 223-226
 class SocketConnection {
@@ -2784,7 +2692,6 @@ combined with the SELinux context, determine whether the property set is allowed
 Properties with the `persist.` prefix are stored persistently on disk under
 `/data/property/`. They survive reboots. The write is handled asynchronously to
 avoid blocking property set calls on disk I/O:
-
 ```cpp
 // system/core/init/property_service.cpp, lines 416-425
 bool need_persist = StartsWith(name, "persist.") || StartsWith(name, "next_boot.");
@@ -2803,9 +2710,8 @@ on the next boot rather than immediately.
 ### 4.7.6 Property Change Notification
 
 When a property changes, all interested parties are notified. The
-`NotifyPropertyChange()` function (lines 178-185) bridges the property service thread
+`NotifyPropertyChange()` function bridges the property service thread
 and init's main loop:
-
 ```cpp
 // system/core/init/property_service.cpp, lines 178-185
 void NotifyPropertyChange(const std::string& name, const std::string& value) {
@@ -2818,8 +2724,7 @@ void NotifyPropertyChange(const std::string& name, const std::string& value) {
 
 This calls `PropertyChanged()` in `init.cpp`, which queues property triggers and
 wakes the main thread. The wake-up mechanism uses an eventfd, as shown in
-`InstallInitNotifier()` (`init.cpp` lines 150-164):
-
+`InstallInitNotifier()` (`init.cpp` ):
 ```cpp
 // system/core/init/init.cpp, lines 150-164
 static void InstallInitNotifier(Epoll* epoll) {
@@ -2842,10 +2747,9 @@ static void InstallInitNotifier(Epoll* epoll) {
 ### 4.7.7 Kernel Boot Property Mapping
 
 During `PropertyInit()`, `ExportKernelBootProps()`
-(`system/core/init/property_service.cpp:1340-1365`) copies selected `ro.boot.*`
+(`system/core/init/property_service.cpp`) copies selected `ro.boot.*`
 properties (imported from the kernel command line, bootconfig, and device tree)
 into standard `ro.*` system properties:
-
 ```cpp
 // system/core/init/property_service.cpp, lines 1347-1360
         { "ro.boot.serialno",   "ro.serialno",   UNSET, },
@@ -2861,10 +2765,10 @@ into standard `ro.*` system properties:
 #endif
 ```
 
-Android 17 QPR2 adds two mappings here. Lines 1354-1355 map
+Android 17 QPR2 adds two mappings here.  map
 `ro.boot.product.model` and `ro.boot.product.name` to `ro.product.model` and
 `ro.product.name`, allowing bootloaders to inject product identity dynamically
-via bootconfig. Lines 1356-1358 map `ro.boot.force_normal_boot` to
+via bootconfig.  map `ro.boot.force_normal_boot` to
 `ro.force_normal_boot` when `OVERRIDE_FORCE_NORMAL_BOOT` is defined for
 `ota_recovery` init builds.
 
@@ -2877,13 +2781,12 @@ key services is essential for platform developers.
 
 ### 4.8.1 startOtherServices: The Bulk of the Framework
 
-The `startOtherServices()` method in `SystemServer.java` (starting at line 1562) is
+The `startOtherServices()` method in `SystemServer.java` (starting) is
 the longest method in the class. It starts the "grab bag" of services that constitute
 the Android framework. Here is a detailed breakdown of the key services started in
 this method:
 
 **Input and Display Services (lines ~1707-1765):**
-
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java
 t.traceBegin("StartInputManagerService");
@@ -2904,7 +2807,6 @@ Note the `PHASE_WAIT_FOR_SENSOR_SERVICE` boot phase gate -- WindowManagerService
 needs the sensor service (for rotation detection) before it can fully initialize.
 
 **Storage and Content Services:**
-
 ```java
 t.traceBegin("StartStorageManagerService");
 mSystemServiceManager.startService(StorageManagerService.Lifecycle.class);
@@ -2919,7 +2821,6 @@ notifications about USB connections and storage events depend on it.
 **Connectivity Services:**
 
 The networking stack is particularly complex, with multiple interdependent services:
-
 ```java
 t.traceBegin("StartBluetoothService");
 mSystemServiceManager.startServiceFromJar(BLUETOOTH_SERVICE_CLASS,
@@ -2954,7 +2855,6 @@ the service class from a JAR inside the APEX mount:
 
 These services are loaded from JAR files inside their respective APEX mounts under
 `/apex/`. For example:
-
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java
 private static final String WIFI_APEX_SERVICE_JAR_PATH =
@@ -2975,8 +2875,7 @@ modules use this mechanism, such as `com.android.scheduling`
 ### 4.8.3 Safe Mode Detection
 
 Before starting the bulk of other services, WindowManagerService checks for safe
-mode (line 1925):
-
+mode:
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, line 1925
 final boolean safeMode = wm.detectSafeMode();
@@ -2994,7 +2893,6 @@ mode, third-party apps are disabled, and airplane mode is automatically enabled.
 The system_server uses a `SystemServerInitThreadPool` to parallelize initialization
 where possible. For example, the secondary Zygote preload and HIDL service
 initialization run in background threads:
-
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, lines 1807-1812
 SystemServerInitThreadPool.submit(() -> {
@@ -3013,8 +2911,7 @@ earliest possible point.
 ### 4.8.5 The Final Handoff
 
 When all services are started and boot phases are complete, system_server enters its
-main Looper (line 1096):
-
+main Looper:
 ```java
 // frameworks/base/services/java/com/android/server/SystemServer.java, lines 1095-1097
 // Loop forever.
@@ -3048,11 +2945,10 @@ Init records timing information in system properties:
 | `ro.boottime.init.modules` | Duration of kernel module loading |
 | `ro.boottime.init.cold_boot_wait` | Time init waited for ueventd |
 
-The first four are set in `RecordStageBoottimes()` (`init.cpp` lines 905-932).
+The first four are set in `RecordStageBoottimes()` (`init.cpp` ).
 `ro.boottime.init.cold_boot_wait` is set separately in
-`PropWaiterState::CheckAndResetWait()` (`init.cpp` line 203). This happens when the
+`PropWaiterState::CheckAndResetWait()` (`init.cpp` ). This happens when the
 cold-boot-done property arrives from ueventd:
-
 ```cpp
 // system/core/init/init.cpp, lines 905-932
 static void RecordStageBoottimes(const boot_clock::time_point& second_stage_start_time) {
@@ -3082,7 +2978,6 @@ Android supports bootchart, a tool that records CPU, disk I/O, and process activ
 during boot. On Android 17, bootchart starts in two places. To capture from the very
 beginning of second-stage init, the `on early-init` block starts it on a tmpfs
 directory:
-
 ```
 # system/core/rootdir/init.rc, lines 16-18
 # Allow bootchart to capture from the beginning of second-stage init.
@@ -3092,7 +2987,6 @@ bootchart start
 
 It is restarted later from `on post-fs-data`, once `/data` is mounted, so the trace
 can be persisted across the reboot:
-
 ```
 # system/core/rootdir/init.rc, lines 645-646
 mkdir /data/bootchart 0755 shell shell encryption=Require
@@ -3102,10 +2996,9 @@ bootchart start
 Android 17 also added early bootcharting. It can be enabled directly from the kernel
 command line / bootconfig (`ro.boot.bootchart.enabled`), so the chart can begin even
 before the `bootchart start` command runs. `on early-init && property:ro.boot.bootchart.enabled=""`
-(`init.rc` line 109) removes the directory when the feature is off.
+(`init.rc` ) removes the directory when the feature is off.
 
 To capture a bootchart:
-
 ```bash
 # Enable bootchart (requires userdebug/eng build)
 adb shell touch /data/bootchart/enabled
@@ -3123,7 +3016,6 @@ adb pull /data/local/tmp/bootchart.tgz
 Android's tracing infrastructure (Perfetto) can capture boot traces. system_server
 uses `TimingsTraceAndSlog` throughout its initialization to record precise timing
 for each service start:
-
 ```java
 // Example from SystemServer.java
 t.traceBegin("StartActivityManager");
@@ -3132,7 +3024,6 @@ t.traceEnd();
 ```
 
 These traces can be captured with:
-
 ```bash
 # Capture a boot trace
 adb shell atrace --async_start -b 32768 -c am wm dalvik
@@ -3146,12 +3037,10 @@ adb pull /data/local/tmp/boot_trace
 
 For debuggable builds, init supports a boot timeout monitor that triggers a kernel
 panic if boot does not complete within a specified time. In Android 17 QPR2,
-`InstallSecondStageBootDebugHook()` (`init.cpp` lines 1073-1081, called at line
-1178) gates startup on `ro.debuggable` and `GetBootMode() == BootMode::NORMAL_MODE`.
-`StartSecondStageBootMonitor()` (lines 1059-1071) reads `ro.board.boot_timeout`
+`InstallSecondStageBootDebugHook()` (`init.cpp`, called) gates startup on `ro.debuggable` and `GetBootMode() == BootMode::NORMAL_MODE`.
+`StartSecondStageBootMonitor()` reads `ro.board.boot_timeout`
 first and lets `ro.boot.boot_timeout` take precedence. It then spawns a detached
-thread running `SecondStageBootMonitor()` (lines 1036-1055):
-
+thread running `SecondStageBootMonitor()`:
 ```cpp
 // system/core/init/init.cpp, lines 1036-1081
 static void SecondStageBootMonitor(int timeout_sec) {
@@ -3216,14 +3105,13 @@ device into the bootloader.)
    using a thread pool for independent services
 
 4. **Mount-before-data APEX activation**: When `CanMountApexBeforeData()`
-   (`system/core/init/apex_init_util.cpp:163-192`) returns true, apexd activates
+   (`system/core/init/apex_init_util.cpp`) returns true, apexd activates
    APEXes before `/data` is mounted. To avoid apexd stalling on the
    `/dev/block/by-name/userdata` symlink, first-stage init pre-initializes the
    `userdata` block device. In Android 17 QPR2, `com.android.apex.flags.mount_before_data`
    was removed, so `FirstStageMountAndroid::GetExtraBlockDevices()`
-   (`system/core/init/first_stage_mount_android.cpp:116-123`) now inserts
+   (`system/core/init/first_stage_mount_android.cpp`) now inserts
    `"userdata"` unconditionally whenever `data_on_userdata_` is true:
-
     ```cpp
     // system/core/init/first_stage_mount_android.cpp, lines 116-123
     void FirstStageMountAndroid::GetExtraBlockDevices(std::set<std::string>* devices) {
@@ -3238,15 +3126,15 @@ device into the bootloader.)
 
     `CanMountApexBeforeData()` checks `apexd.config.use_fiemap` and confirms the
     device is not running a GSI. On first boot, it requires
-    `apexd.config.compressed_apex` to be `false` (line 188); on later boots, it
+    `apexd.config.compressed_apex` to be `false`; on later boots, it
     checks for `/metadata/apex/config/mount_before_data`. When true,
-    `NeedsTwoMountNamespaces()` (`system/core/init/mount_namespace.cpp:84-100`)
+    `NeedsTwoMountNamespaces()` (`system/core/init/mount_namespace.cpp`)
     keeps a single mount namespace.
 
 5. **Parallel `early-init` and prioritized coldboot**: Android 17 QPR2 lets
    `early-init` launch background services and synchronize on them in
-   `on post-early-init` (`system/core/init/init.cpp:1275`). Ueventd also adds
-   `priority_subsystems` (`system/core/rootdir/ueventd.rc:33`) to bring up
+   `on post-early-init` (`system/core/init/init.cpp`). Ueventd also adds
+   `priority_subsystems` (`system/core/rootdir/ueventd.rc`) to bring up
    display (`drm`) nodes earlier during coldboot when
    `com.android.init.flags.ueventd_priority_subsystems` is enabled.
 
@@ -3261,7 +3149,7 @@ reason, and reports boot telemetry to `statsd`.
 
 #### Init Triggers and `/data/misc/bootstat/` Storage
 
-`bootstat.rc` (`system/core/bootstat/bootstat.rc:6-73`) wires `bootstat` into
+`bootstat.rc` (`system/core/bootstat/bootstat.rc`) wires `bootstat` into
 four init milestones:
 
 1. **Mirror bootloader reason (`on post-fs`)**: Copies `ro.boot.bootreason` to
@@ -3276,38 +3164,38 @@ four init milestones:
    `bootstat --record_boot_complete --record_boot_reason --record_time_since_factory_reset -l`
    and flips the guard property to `1` so userspace reboots do not double-count.
 
-On debuggable builds, `bootstat-debug.rc:6-7` mirrors
-`persist.test.boot.reason` into `ro.boot.bootreason` for testing. Inside `boot_event_record_store.cpp:36-75`, `BootEventRecordStore` creates an
+On debuggable builds, `bootstat-debug.rc` mirrors
+`persist.test.boot.reason` into `ro.boot.bootreason` for testing. Inside `boot_event_record_store.cpp`, `BootEventRecordStore` creates an
 empty file per event under `/data/misc/bootstat/`. It encodes the integer value
 or timestamp in `st_mtime` via `utime()` to avoid small-file I/O overhead.
 
 #### Boot Stage Timestamps and Metrics (`bootstat.cpp`)
 
-`RecordBootComplete()` (`system/core/bootstat/bootstat.cpp:1393-1450`) collects
+`RecordBootComplete()` (`system/core/bootstat/bootstat.cpp`) collects
 uptime from `GetUptime()` and picks `boot_complete`, `ota_boot_complete`, or
 `factory_reset_boot_complete` by comparing `ro.build.date.utc` against the stored
-`build_date`. `RecordInitBootTimeProp()` (`lines 1236-1253`) converts
+`build_date`. `RecordInitBootTimeProp()` converts
 `ro.boottime.init` and `ro.boottime.event.*` nanosecond timestamps (`early-init`
 through `boot`) to milliseconds and saves each stage alongside `first_stage`,
 `selinux`, and `cold_boot_wait`.
 
-`RecordBootloaderTimings()` (`lines 1303-1310`) parses `ro.boot.boottime` stage
+`RecordBootloaderTimings()` parses `ro.boot.boottime` stage
 durations into `boottime.bootloader.*` records. `GetAbsoluteBootTime()` adds
 bootloader time (excluding `splash` and `SW` UI wait) to kernel uptime. Finally,
-`LogBootInfoToStatsd()` (`lines 1330-1345`) writes `BOOT_SEQUENCE_REPORTED`, and
-`LogBootEvents()` (`lines 185-210`) maps stored records via
-`kBootEventToAtomInfo` (`lines 68-181`) to `statsd` boot-time atoms.
+`LogBootInfoToStatsd()` writes `BOOT_SEQUENCE_REPORTED`, and
+`LogBootEvents()` maps stored records via
+`kBootEventToAtomInfo` to `statsd` boot-time atoms.
 
 #### Boot Reason Normalization (`sys.boot.reason`)
 
 Bootloaders report inconsistent strings in `ro.boot.bootreason`.
-`SetSystemBootReason()` (`bootstat.cpp:1347-1376`) invokes
-`BootReasonStrToReason()` (`lines 1018-1204`) to normalize them against
+`SetSystemBootReason()` (`bootstat.cpp`) invokes
+`BootReasonStrToReason()` to normalize them against
 `knownReasons` (`watchdog`, `kernel_panic`, `recovery`, `bootloader`, `cold`,
 `hard`, `warm`, `shutdown`, `reboot`) and vendor alias rules. If the reason
 remains blunt, `bootstat` inspects pstore console logs (`readPstoreConsole()`)
 for panic or shutdown markers and checks `last_reboot_reason_file`.
-`BootReasonAddToHistory()` (`lines 964-1015`) then writes the canonical value to
+`BootReasonAddToHistory()` then writes the canonical value to
 `sys.boot.reason` and shifts timestamped history into
 `persist.sys.boot.reason.history`.
 
@@ -3378,8 +3266,7 @@ For debugging first-stage init failures, you can enable a console. Add
 drops into a shell before first-stage mount. The shell lets you inspect the early boot
 environment.
 
-The console support is in `first_stage_init.cpp` (lines 447-497):
-
+The console support is in `first_stage_init.cpp`:
 ```cpp
 // system/core/init/first_stage_init.cpp, line 447
 auto want_console = ALLOW_FIRST_STAGE_CONSOLE ?
@@ -3389,7 +3276,6 @@ auto want_console = ALLOW_FIRST_STAGE_CONSOLE ?
 ### 4.10.4 Using adb to Debug init.rc
 
 Check which triggers have fired and which services are running:
-
 ```bash
 # List all services and their states
 adb shell getprop | grep init.svc
@@ -3421,8 +3307,7 @@ how it handles signals.
 
 When any child process dies, init receives SIGCHLD. This is how init knows to
 restart services. The signal handling setup is in `InstallSignalFdHandler()`
-(`init.cpp` lines 820-844):
-
+(`init.cpp` ):
 ```cpp
 // system/core/init/init.cpp, lines 820-844
 static void InstallSignalFdHandler(Epoll* epoll) {
@@ -3474,8 +3359,7 @@ Key design decisions:
 
 When init lacks the `CAP_SYS_BOOT` capability, the SIGTERM signalfd is registered.
 This is the case when `IsRebootCapable()` returns false, as in containerized Android.
-SIGTERM is then used to request graceful shutdown. From lines 753-761:
-
+SIGTERM is then used to request graceful shutdown. From :
 ```cpp
 // system/core/init/init.cpp, lines 753-761
 static void HandleSigtermSignal(const signalfd_siginfo& siginfo) {
@@ -3495,8 +3379,7 @@ userspace process sending SIGTERM to init is silently ignored.
 ### 4.11.3 Signal Handling in Child Processes
 
 When init forks a child (to start a service), the child must unblock signals that
-init blocked. The `UnblockSignals()` function (lines 785-797) handles this:
-
+init blocked. The `UnblockSignals()` function handles this:
 ```cpp
 // system/core/init/init.cpp, lines 785-797
 static void UnblockSignals() {
@@ -3530,7 +3413,6 @@ carefully orchestrated.
 ### 4.12.1 Triggering Shutdown
 
 Shutdown is triggered by setting the `sys.powerctl` property:
-
 ```bash
 # Reboot the device
 setprop sys.powerctl reboot
@@ -3545,9 +3427,8 @@ setprop sys.powerctl reboot,bootloader
 setprop sys.powerctl reboot,recovery
 ```
 
-The `PropertyChanged()` function in `init.cpp` (line 380) intercepts `sys.powerctl`
+The `PropertyChanged()` function in `init.cpp` intercepts `sys.powerctl`
 immediately, bypassing the normal event queue:
-
 ```cpp
 // system/core/init/init.cpp, lines 373-388
 void PropertyChanged(const std::string& name, const std::string& value) {
@@ -3562,8 +3443,7 @@ void PropertyChanged(const std::string& name, const std::string& value) {
 
 ### 4.12.2 The Shutdown State Machine
 
-The `ShutdownState` class (`init.cpp` lines 249-276) manages the shutdown process:
-
+The `ShutdownState` class (`init.cpp` ) manages the shutdown process:
 ```cpp
 // system/core/init/init.cpp, lines 249-276
 static class ShutdownState {
@@ -3597,7 +3477,6 @@ lock ensures that the shutdown command is safely transferred between threads.
 ### 4.12.3 Shutdown Process Order
 
 When shutdown is triggered, init executes the following sequence:
-
 ```mermaid
 flowchart TD
     T["sys.powerctl set"]
@@ -3628,9 +3507,7 @@ off.
 ### 4.13.1 Mount Namespaces
 
 Init supports mount namespaces to provide different filesystem views to different
-processes. The `SetupMountNamespaces()` function (called from `SecondStageMain()` at
-line 1210) creates separate mount namespaces:
-
+processes. The `SetupMountNamespaces()` function (called from `SecondStageMain()`) creates separate mount namespaces:
 ```cpp
 // system/core/init/init.cpp, lines 1210-1212
 if (!SetupMountNamespaces()) {
@@ -3653,8 +3530,7 @@ Init supports "subcontext" execution, where certain init commands run in a separ
 process with a different SELinux context. This is used for vendor init scripts that
 need to run with vendor-specific SELinux permissions.
 
-From `main.cpp` (lines 66-70):
-
+From `main.cpp`:
 ```cpp
 // system/core/init/main.cpp, lines 66-70
 if (!strcmp(argv[1], "subcontext")) {
@@ -3673,9 +3549,8 @@ granting those permissions to init itself.
 
 APEXes can include their own init.rc scripts. When an APEX is activated, init
 parses its scripts and integrates them into the action and service lists. The
-`CreateApexConfigParser()` function (init.cpp lines 320-345) creates a parser
+`CreateApexConfigParser()` function (init.cpp ) creates a parser
 specifically for APEX scripts:
-
 ```cpp
 // system/core/init/init.cpp, lines 320-345
 Parser CreateApexConfigParser(ActionManager& action_manager, ServiceList& service_list) {
@@ -3699,9 +3574,7 @@ scripts it will accept to those whose partition matches that subcontext.
 ### 4.13.4 Control Messages: start/stop/restart
 
 Control messages are the mechanism by which system services start and stop init-
-managed services at runtime. The control message map is defined in init.cpp
-(lines 528-542):
-
+managed services at runtime. The control message map is defined in init.cpp:
 ```cpp
 // system/core/init/init.cpp, lines 528-542
 static const std::map<std::string, ControlMessageFunction, std::less<>>&
@@ -3744,7 +3617,6 @@ multiplexing mechanism. The architecture deserves detailed examination because i
 the backbone of init's entire operation.
 
 The epoll instance is created in `SecondStageMain()`:
-
 ```cpp
 // system/core/init/init.cpp, lines 1160-1163
 Epoll epoll;
@@ -3771,7 +3643,6 @@ Three types of file descriptors are registered with epoll:
 
 The epoll has a "first callback" mechanism that ensures child reaping always happens
 before any other event processing:
-
 ```cpp
 // system/core/init/init.cpp, line 1168
 epoll.SetFirstCallback(ReapAnyOutstandingChildren);
@@ -3781,7 +3652,7 @@ This prevents a race condition. In this race, a service monitors another service
 exit (through `init.svc.*` properties) and requests a restart before init has reaped
 the zombie process.
 
-The main loop's structure (lines 1306-1357) follows a classic event-driven pattern:
+The main loop's structure follows a classic event-driven pattern:
 
 1. Check for pending shutdown
 2. Execute one queued action (from init.rc triggers)
@@ -3790,12 +3661,12 @@ The main loop's structure (lines 1306-1357) follows a classic event-driven patte
 5. Wait on epoll (with timeout)
 6. Handle control messages
 
-The single-action-per-iteration design (line 1322, `am.ExecuteOneCommand()`) is
+The single-action-per-iteration design (`am.ExecuteOneCommand()`) is
 deliberate: it prevents any single burst of actions from starving signal handling or
 property processing. If more actions are pending, the next action time is set to
 "now", which causes epoll to return immediately.
 
-When there is no pending work, init calls `mallopt(M_PURGE_ALL, 0)` (line 1347) to
+When there is no pending work, init calls `mallopt(M_PURGE_ALL, 0)` to
 release memory back to the kernel. This is a small but important optimization.
 During steady-state operation (after boot), init is mostly idle. Releasing its
 heap pages reduces memory pressure on the system.
@@ -3803,8 +3674,7 @@ heap pages reduces memory pressure on the system.
 ### 4.13.6 The GSI (Generic System Image) Check
 
 Init checks whether the device is running a GSI during second-stage startup
-(`init.cpp` lines 1227-1240):
-
+(`init.cpp` ):
 ```cpp
 // system/core/init/init.cpp, lines 1227-1240
 auto is_running = android::gsi::IsGsiRunning() ? "1" : "0";
@@ -3850,7 +3720,6 @@ creating the required block devices, and mounting partitions -- and exposes virt
 hooks that subclasses fill in:
 
 #### First-Stage Mount Class Hierarchy
-
 ```mermaid
 classDiagram
     class FirstStageMount {
@@ -3873,7 +3742,7 @@ classDiagram
 ```
 
 The factory `FirstStageMount::Create()` has two build-mutually-exclusive definitions.
-The Android build links `system/core/init/first_stage_mount_android.cpp` (line 47).
+The Android build links `system/core/init/first_stage_mount_android.cpp`.
 It reads the default fstab, decides whether `/data` is backed by the `userdata`
 partition, filters the fstab to first-stage entries, and returns a
 `FirstStageMountAndroid`. The Microdroid build instead links
@@ -3885,27 +3754,27 @@ Android-only logic is now isolated in the subclass rather than compiled into the
 Microdroid VM image.
 
 Android 17 QPR2 extends `FirstStageMountAndroid` with
-`InitDmLinearBackingDevices()` (`first_stage_mount_android.cpp:125-141`) so
+`InitDmLinearBackingDevices()` (`first_stage_mount_android.cpp`) so
 logical partitions can span multiple `super` block devices. It also renames
 `BlockDevInitializer` to `FirstStageDeviceInitializer`
 (`system/core/init/first_stage_device_initializer.h`) and replaces
-`use_snapuserd_` with `snapshots_active_` (`first_stage_mount_android.cpp:190`).
+`use_snapuserd_` with `snapshots_active_` (`first_stage_mount_android.cpp`).
 
 This refactor also supports the **mount-before-data** optimization. In Android
 17 QPR2, `com.android.apex.flags.mount_before_data` was removed, so
-`FirstStageMountAndroid::GetExtraBlockDevices()` (`first_stage_mount_android.cpp:116-123`)
+`FirstStageMountAndroid::GetExtraBlockDevices()` (`first_stage_mount_android.cpp`)
 always initializes `"userdata"` when `data_on_userdata_` is true. Runtime
 activation depends on `CanMountApexBeforeData()`
-(`system/core/init/apex_init_util.cpp:163-192`). It checks
+(`system/core/init/apex_init_util.cpp`). It checks
 `apexd.config.use_fiemap`, skips GSI boots, and checks
 `/metadata/apex/config/mount_before_data` (or requires
-`apexd.config.compressed_apex` to be `false` on first boot, line 188). When
+`apexd.config.compressed_apex` to be `false` on first boot). When
 active, `NeedsTwoMountNamespaces()`
-(`system/core/init/mount_namespace.cpp:84-100`, line 93) keeps a single mount
+(`system/core/init/mount_namespace.cpp`) keeps a single mount
 namespace.
 
 First-stage init also gained a hibernation-resume hook. `MaybeResumeFromHibernation()`
-in `system/core/init/first_stage_init.cpp` (line 481, called from `FirstStageMain()`)
+in `system/core/init/first_stage_init.cpp` (called from `FirstStageMain()`)
 reads `androidboot.hibernation_resume_device` from the bootconfig and, when present,
 writes it to `/sys/power/resume`. This lets the kernel restore a hibernation image
 instead of doing a full cold boot.
@@ -3919,14 +3788,13 @@ an alternative backend: the COW snapshots can be served through the kernel's
 `ublk` driver instead of `dm-user`.
 
 In Android 17 QPR2, `com.android.libsnapshot.vabc_with_ublk_support` was
-removed. `IsUblkEnabled()` (`system/fs/fs_mgr/libsnapshot/capabilities.cpp:39-52`)
+removed. `IsUblkEnabled()` (`system/fs/fs_mgr/libsnapshot/capabilities.cpp`)
 now gates UBLK solely on `ro.virtual_ab.ublk.enabled` (with
 `snapuserd.test.ublk.force_mode` test overrides) plus Linux kernel 6.6 or newer
-(`KernelSupportsUblk()`, lines 27-37).
+(`KernelSupportsUblk`).
 
 The choice is also plumbed through the update payload. `system/update_engine/update_metadata.proto`
 adds a `disable_ublk` field (field 8 of the dynamic-partition metadata):
-
 ```proto
 // system/update_engine/update_metadata.proto, lines 393-395
 // Whether to disable UBLK for OTA. This will force dm-user as OTA backend
@@ -3938,7 +3806,7 @@ So a device may be *configured* for UBLK-based snapshots, and the OTA payload ca
 still force the dm-user path with `disable_ublk`. After a successful update,
 update_engine reports whether UBLK was actually used. The cleanup action reads
 `report.ublk_used()` and folds it into the OTA metrics
-(`system/update_engine/aosp/cleanup_previous_update_action.cc`, line 500). On
+(`system/update_engine/aosp/cleanup_previous_update_action.cc`). On
 the init side, the snapuserd transition (described in section 4.3.3) re-attaches the
 snapshot daemon after policy load during SELinux setup. The UBLK work changes which
 kernel mechanism backs those snapshot devices. It does not change the five-step
@@ -3955,7 +3823,6 @@ DropBox, so it survives as a crash report. The code lives in the new repository
 
 The collector is a one-shot daemon started late in boot, declared in
 `system/acpi/bert_collector/bert_collector.rc`:
-
 ```
 # system/acpi/bert_collector/bert_collector.rc
 service bert_collector /system/bin/bert_collector
@@ -3970,7 +3837,6 @@ service does nothing on a healthy boot. It checks for the table, finds nothing, 
 exits. The flow is:
 
 #### BERT Collector Data Flow
-
 ```mermaid
 flowchart TD
     FW["UEFI/ACPI firmware<br/>detects fatal boot error"]
@@ -3998,15 +3864,14 @@ the variable-length `data/BERT` region (paths defined in
 `system/acpi/bert_collector/bert_collector.h`). It validates the table
 (`BertCheckTable()` confirms the `BERT` signature, the expected struct length, and a
 sane region length). In Android 17 QPR2, `decode_error_types()` and `match_error_type()`
-(`bert_collector.cpp:77-143`) decode ACPI CPER error-type GUIDs such as `memory`,
+(`bert_collector.cpp`) decode ACPI CPER error-type GUIDs such as `memory`,
 `pcie`, `firmware`, and `iommu`. They append the decoded list as a
-`BertErrorTypes` header line (lines 258-259).
+`BertErrorTypes` header line.
 
 It assembles a text report whose header carries `ro.build.fingerprint`,
 `ro.product.device`, `ro.revision`, and `/proc/version`. Then it Base64-encodes
 the raw table and data into the report body. Finally `DumpReport()` hands the
 report to `DropBoxManager` under the tag `DesktopFirmwareCrash`:
-
 ```cpp
 // system/acpi/bert_collector/bert_collector.cpp, lines 272-284 (DumpReport)
 bool DumpReport(const std::string &report, const android::String16 tag) {
@@ -4032,8 +3897,8 @@ workaround were removed, leaving two fixed read-only flags:
 
 | Flag | Status (`android-17.0.0_r2`) | Effect |
 |---|---|---|
-| `enable_init_event_timestamp` | Enabled (`cp2a`, `cp4a`, `trunk_staging`) | Records the timestamp of each `on <event>` trigger so boot-time analysis tools can attribute time to specific init phases (`init.cpp:1217`) |
-| `ueventd_priority_subsystems` | Enabled in `trunk_staging`; off by default in `cp4a` | Enables the `priority_subsystems` directive in `ueventd.rc` (`ueventd_parser.cpp:170`) |
+| `enable_init_event_timestamp` | Enabled (`cp2a`, `cp4a`, `trunk_staging`) | Records the timestamp of each `on <event>` trigger so boot-time analysis tools can attribute time to specific init phases (`init.cpp`) |
+| `ueventd_priority_subsystems` | Enabled in `trunk_staging`; off by default in `cp4a` | Enables the `priority_subsystems` directive in `ueventd.rc` (`ueventd_parser.cpp`) |
 
 The `enable_init_event_timestamp` flag pairs with the bootchart changes from section
 4.9.2. Early bootcharting can start from the kernel command line via
@@ -4055,42 +3920,40 @@ repositories: `bootable/prebuilts`, `bootable/libbootloader`, and
 binaries for `aarch64`, `x86_64`, and `riscv64` (`gbl_aarch64/gbl.efi`,
 `gbl_x86_64/gbl.efi`, `gbl_riscv64/gbl.efi`). `bootable/prebuilts/Android.bp`
 defines three `prebuilt_etc_host` modules (`bootloader_gbl_aarch64`,
-`bootloader_gbl_x86_64`, `bootloader_gbl_riscv64`, lines 1-20). It also
+`bootloader_gbl_x86_64`, `bootloader_gbl_riscv64`). It also
 defines two `prebuilt_esp_file` modules (`gbl_efi_esp` and
-`gbl_efi_esp_prebuilt_info`, lines 22-56) that stage
+`gbl_efi_esp_prebuilt_info`) that stage
 `EFI/BOOT/BOOT{AA64,X64,RISCV64}.EFI` and `EFI/BOOT/prebuilt-info.txt`.
 
-Soong registers `prebuilt_esp_file` in `build/soong/etc/prebuilt_etc.go`
-(lines 98 and 847-857) and generates `android_esp.img` in
-`build/soong/fsgen/filesystem_creator.go` (lines 1102-1115). Because the
+Soong registers `prebuilt_esp_file` in `build/soong/etc/prebuilt_etc.go` and generates `android_esp.img` in
+`build/soong/fsgen/filesystem_creator.go`. Because the
 bootloader lives inside `android_esp` and performs AVB itself, Soong leaves
-partition-level AVB disabled on `android_esp.img` (lines 1111-1113).
+partition-level AVB disabled on `android_esp.img`.
 
 **GBL image signing (`bootable/libbootloader`).**
 `bootable/libbootloader/gbl/signtool/gblsigntool.py` (synced from
 `gbl-mainline`) provides `info`, `sign`, `sign_archive`, `verify`, and `remove`
-commands (lines 436-504) for signing GBL PE/EFI binaries with AVB footers.
+commands for signing GBL PE/EFI binaries with AVB footers.
 Android 17 QPR2 updates `gblsigntool.py` with dynamic 4 KB block-aligned AVB
-footer search (`find_avb_footer()`, lines 82-109). It also tightens DOS header
-checks (`DOSHeader`, lines 126-140) and fixes certificate-table removal
-(`erase_existing_win_certificates()`, lines 226-242).
+footer search (`find_avb_footer()`). It also tightens DOS header
+checks (`DOSHeader`) and fixes certificate-table removal
+(`erase_existing_win_certificates`).
 
 **x86_64 early Intel microcode loading.** The new
 `external/intel-linux-microcode-data-files` repository provides Intel CPU
 microcode blobs under `intel-ucode/` and `intel-ucode-with-caveats/`. This
 integration is opt-in and restricted to `x86_64` builds: it activates only when
 `MICROCODE_UPDATE_ENABLED` is `true` and `BOARD_MICROCODE_BLOBS` lists target
-blobs (`build/make/core/Makefile:1703-1710`).
+blobs (`build/make/core/Makefile`).
 
-When enabled, `Makefile` (lines 1712-1734) concatenates `BOARD_MICROCODE_BLOBS`
+When enabled, `Makefile` concatenates `BOARD_MICROCODE_BLOBS`
 into `kernel/x86/microcode/GenuineIntel.bin` inside an uncompressed
 `microcode.cpio` archive. It then prepends `microcode.cpio` ahead of the
-compressed `vendor_ramdisk.img` (line 1730) and ahead of the recovery-media
-ramdisk (lines 3240-3293). The Linux kernel reads the uncompressed prefix first
+compressed `vendor_ramdisk.img` and ahead of the recovery-media
+ramdisk. The Linux kernel reads the uncompressed prefix first
 and applies CPU microcode updates before decompressing the Android ramdisk.
 
 #### UEFI GBL ESP Staging and x86_64 Early Microcode Ramdisk Flow
-
 ```mermaid
 flowchart LR
     subgraph GBL_ESP["UEFI GBL and ESP Staging"]
@@ -4118,35 +3981,35 @@ improvements across `system/core`.
 
 **Lightweight `ota_recovery_ramdisk` boot target.** Devices (including desktop
 targets using `ota_recovery_container.img` in
-`build/soong/filesystem/desktop_image.go:38`) can now build a minimal OTA
+`build/soong/filesystem/desktop_image.go`) can now build a minimal OTA
 recovery image separate from `recovery: true`. Soong registers specialized
 modules such as `ota_recovery_ramdisk_image` and `ota_recovery_container` in
-`build/soong/filesystem/ota_recovery.go` (lines 26-34). Four core modules form
+`build/soong/filesystem/ota_recovery.go`. Four core modules form
 the runtime inside this ramdisk:
 
 - **`libinit.ota_recovery` and `init_second_stage.ota_recovery`
-  (`system/core/init/Android.bp:348-394`)**: Built with
+  (`system/core/init/Android.bp`)**: Built with
   `ota_recovery_ramdisk: true` and `-DRECOVERY -DOVERRIDE_FORCE_NORMAL_BOOT`.
   Both targets exclude `libxml2`, `apex-info-list`, `libbinder`, and `libutils`
   to shrink the image.
 - **Force-normal-boot override**: `ForceNormalBoot()`
-  (`first_stage_init.cpp:119-122`) calls `ShouldOverrideForceNormalBoot()`
-  (`util.cpp:678-681`), which returns true when
+  (`first_stage_init.cpp`) calls `ShouldOverrideForceNormalBoot`
+  (`util.cpp`), which returns true when
   `androidboot.override_force_normal_boot` is set to `1`. When
   `OVERRIDE_FORCE_NORMAL_BOOT` is compiled in, `ExportKernelBootProps()`
-  (`property_service.cpp:1356-1358`) also maps `ro.boot.force_normal_boot` to
+  (`property_service.cpp`) also maps `ro.boot.force_normal_boot` to
   `ro.force_normal_boot`.
 - **`cgroups.ota_recovery.json`
-  (`system/core/libprocessgroup/profiles/Android.bp:32-37`)**: Mounts only two
+  (`system/core/libprocessgroup/profiles/Android.bp`)**: Mounts only two
   controllers -- `cpu` (v1 at `/dev/cpuctl`) and `cpuset` (v2 at
-  `/sys/fs/cgroup`, `cgroups.ota_recovery.json:1-23`).
+  `/sys/fs/cgroup`, `cgroups.ota_recovery.json`).
 - **Sideload and dynamic linker**: `update_engine_sideload_ota_recovery`
-  (`system/update_engine/Android.bp:799-805`) and `linker.ota_recovery`
-  (`bionic/linker/Android.bp:459-467`) provide OTA sideloading and dynamic
+  (`system/update_engine/Android.bp`) and `linker.ota_recovery`
+  (`bionic/linker/Android.bp`) provide OTA sideloading and dynamic
   linking inside the isolated ramdisk.
 
 **Standalone `modprobe` out of `toolbox`.** `modprobe` moves from `toolbox`
-into `system/core/modprobe/`. `system/core/modprobe/Android.bp` (lines 21-77)
+into `system/core/modprobe/`. `system/core/modprobe/Android.bp`
 defines `modprobe` and `modprobe_vendor` plus three static executables
 (`modprobe.recovery`, `modprobe_ramdisk`, and `modprobe.vendor_ramdisk`) with
 `static_executable: true`, `system_shared_libs: []`, and `bootstrap: true`.
@@ -4154,12 +4017,11 @@ defines `modprobe` and `modprobe_vendor` plus three static executables
 **Avoiding premature recovery data wipes during OTA.** During an unverified
 slot switch, transient `/data` mount errors should not trap a device at a
 recovery factory-reset prompt. `AttemptingToBootNewSlot()`
-(`system/core/init/ota_utils.cpp:34-44`) reads `/metadata/ota/snapshot-boot`
+(`system/core/init/ota_utils.cpp`) reads `/metadata/ota/snapshot-boot`
 and checks whether it differs from `fs_mgr_get_slot_suffix()`. In
-`reboot_into_recovery()` (`system/core/init/builtins.cpp:168-178`), if
+`reboot_into_recovery()` (`system/core/init/builtins.cpp`), if
 `AttemptingToBootNewSlot()` is true, init skips writing the recovery BCB and
 triggers `reboot,unverified_ota` (appending any `--reason=` suffixes):
-
 ```cpp
 // system/core/init/builtins.cpp, lines 168-178
 static Result<void> reboot_into_recovery(const std::vector<std::string>& options) {
@@ -4177,37 +4039,37 @@ static Result<void> reboot_into_recovery(const std::vector<std::string>& options
 
 This lets the bootloader decrement its slot retry counter and roll back to the
 previous working slot instead of prompting for a data wipe. Separately, panic
-signal handlers in `first_stage_init.cpp:556`, `selinux.cpp:786`, and
-`init.cpp:1084` guard on `!IsUnverifiedOtaInProgress()` (`ota_utils.cpp:26-32`).
+signal handlers in `first_stage_init.cpp`, `selinux.cpp`, and
+`init.cpp` guard on `!IsUnverifiedOtaInProgress()` (`ota_utils.cpp`).
 
 **Summary of remaining QPR2 init and recovery changes.**
 
 | Change | Source Location | Scope / Status |
 |---|---|---|
-| `post-early-init` trigger | `system/core/init/init.cpp:1275` | Default-on; lets `early-init` services (`kcmdlinemodprobe`, `modprobe_zram`) run concurrently |
-| `ueventd` `priority_subsystems drm` | `system/core/rootdir/ueventd.rc:33`, `coldboot.cpp:47-73` | Flag-gated by `ueventd_priority_subsystems` (`trunk_staging` only; off in `cp4a`) |
-| Dynamic `ro.boot.product.{name,model}` | `system/core/init/property_service.cpp:1354-1355` | Default-on when bootconfig provides those properties |
-| `init.zapts.rc` + `setenv` expansion | `system/core/rootdir/init.zapts.rc:1-3`, `init.zygote64.rc:23`, `service.cpp:533-541` | Snapshots `ro.zapts.ptshare` (defaults `false`); ZAPTS build flag is `trunk_staging`-only |
-| `/dev/udmabuf` `0444` permissions | `system/core/rootdir/ueventd.rc:67` | Default-on; removes write access to match `/dev/dma_heap/*` |
-| `/misc` `MiscGsiMessage` | `bootable/recovery/bootloader_message/bootloader_message.cpp:342-350` | Default-on; 64-byte `misc_gsi_message` for `fastboot gsi` in bootloader mode |
+| `post-early-init` trigger | `system/core/init/init.cpp` | Default-on; lets `early-init` services (`kcmdlinemodprobe`, `modprobe_zram`) run concurrently |
+| `ueventd` `priority_subsystems drm` | `system/core/rootdir/ueventd.rc`, `coldboot.cpp` | Flag-gated by `ueventd_priority_subsystems` (`trunk_staging` only; off in `cp4a`) |
+| Dynamic `ro.boot.product.{name,model}` | `system/core/init/property_service.cpp` | Default-on when bootconfig provides those properties |
+| `init.zapts.rc` + `setenv` expansion | `system/core/rootdir/init.zapts.rc`, `init.zygote64.rc`, `service.cpp` | Snapshots `ro.zapts.ptshare` (defaults `false`); ZAPTS build flag is `trunk_staging`-only |
+| `/dev/udmabuf` `0444` permissions | `system/core/rootdir/ueventd.rc` | Default-on; removes write access to match `/dev/dma_heap/*` |
+| `/misc` `MiscGsiMessage` | `bootable/recovery/bootloader_message/bootloader_message.cpp` | Default-on; 64-byte `misc_gsi_message` for `fastboot gsi` in bootloader mode |
 
 ### 4.14.7 `overlay_remounter` and Early-Boot Native Helpers
 
 **`system/core/overlay_remounter/` (`adb remount` SELinux isolation).** On
-debuggable builds, `system/core/init/Android.bp:315-318` installs the static
-`/system/xbin/overlay_remounter` binary (`system/core/overlay_remounter/Android.bp:17-34`).
+debuggable builds, `system/core/init/Android.bp` installs the static
+`/system/xbin/overlay_remounter` binary (`system/core/overlay_remounter/Android.bp`).
 When `adb remount` mounts read-only partitions with overlayfs during first-stage
 init, init remains in the `kernel` SELinux domain. That domain lacks permission
 to manipulate overlayfs mounts once policy loads.
 
-In `SetupSelinux()` (`system/core/init/selinux.cpp:713-774, 827`),
+In `SetupSelinux()` (`system/core/init/selinux.cpp`),
 `EarlySetupOverlays()` checks `/proc/mounts` for `overlay` entries and remounts
 `kSecondStageRes` without `MS_NOEXEC`. After loading SELinux policy, `SetupOverlays()` copies
 `/system/xbin/overlay_remounter` into that tmpfs directory and calls
 `selinux_android_restorecon()`. It then opens and unlinks the file before
 calling `fexecve()` to transition into the `overlay_remounter` domain.
 
-`overlay_remounter.cpp:24-78` loops over `/proc/mounts` and calls
+`overlay_remounter.cpp` loops over `/proc/mounts` and calls
 `umount_retry()` (up to 5 attempts with 1-second sleeps) on each `overlay`
 mount. It remounts each overlay with `MS_RDONLY | MS_NOATIME` (filtering `ro`,
 `seclabel`, and `noatime` options), then runs `execv()` on
@@ -4217,20 +4079,20 @@ mount. It remounts each overlay with `MS_RDONLY | MS_NOATIME` (filtering `ro`,
 `system/core/toolbox/` keeps only Android-specific applets that upstream
 `toybox` cannot provide. Those applets talk directly to Android's property
 service, `init` control socket, or kernel input labels.
-`system/core/toolbox/Android.bp:37-63` and `tools.h:1-6` compile five symlinks
-around `toolbox.c:28-59`: `getevent`, `getprop`, `setprop`, `start`, and `stop`
+`system/core/toolbox/Android.bp` and `tools.h` compile five symlinks
+around `toolbox.c`: `getevent`, `getprop`, `setprop`, `start`, and `stop`
 (built for platform, vendor, recovery, and static `toolbox_ramdisk`).
 
 **`system/core/watchdogd/` and `prng_seeder` integration.**
-`system/core/watchdogd/watchdogd.cpp:28-67` opens `/dev/watchdog`, configures
+`system/core/watchdogd/watchdogd.cpp` opens `/dev/watchdog`, configures
 `WDIOC_SETTIMEOUT` (`interval + margin`, falling back to `WDIOC_GETTIMEOUT`),
 and writes one byte every `interval` seconds. Vendor `init.rc` scripts start it, and
-`system/core/init/service_parser.cpp:644-648` rewrites legacy
+`system/core/init/service_parser.cpp` rewrites legacy
 `/sbin/watchdogd` paths to `/system/bin/watchdogd`. During shutdown,
-`reboot.cpp:880-892` starts or marks `watchdogd` shutdown-critical so the
-hardware timer stays petted until reboot finishes. Separately, `system/security/prng_seeder/prng_seeder.rc:5-12`
+`reboot.cpp` starts or marks `watchdogd` shutdown-critical so the
+hardware timer stays petted until reboot finishes. Separately, `system/security/prng_seeder/prng_seeder.rc`
 starts `prng_seeder` `on early-init` to read `/dev/hw_random`
-(`system/core/rootdir/ueventd.rc:50`) and serve conditioned NIST SP 800-90A CTR
+(`system/core/rootdir/ueventd.rc`) and serve conditioned NIST SP 800-90A CTR
 DRBG bytes over its `init`-managed Unix socket (Chapter 40).
 
 ---
@@ -4239,7 +4101,6 @@ DRBG bytes over its `init`-managed Unix socket (Chapter 40).
 
 The following diagram summarizes the entire boot sequence covered in this chapter,
 showing the flow between all major components:
-
 ```mermaid
 flowchart TD
     subgraph HW["1. Hardware / Firmware"]
@@ -4412,7 +4273,6 @@ daemon that starts during boot.
 Create a simple daemon that logs a message to the kernel log every few seconds.
 
 Create the file `device/generic/car/mybootdaemon/mybootdaemon.cpp`:
-
 ```cpp
 // device/generic/car/mybootdaemon/mybootdaemon.cpp
 #include <android-base/logging.h>
@@ -4440,7 +4300,6 @@ int main(int /* argc */, char** argv) {
 ### 4.17.2 Step 2: Create the Build File
 
 Create `device/generic/car/mybootdaemon/Android.bp`:
-
 ```json
 cc_binary {
     name: "mybootdaemon",
@@ -4463,7 +4322,6 @@ is one of the directories that init parses during `LoadBootScripts()`.
 ### 4.17.3 Step 3: Create the init.rc File
 
 Create `device/generic/car/mybootdaemon/mybootdaemon.rc`:
-
 ```
 service mybootdaemon /system/bin/mybootdaemon
     class late_start
@@ -4498,7 +4356,6 @@ For a real device, you must create SELinux policy for your daemon. Without it,
 SELinux will deny all operations and your daemon will fail to function.
 
 Create `device/generic/car/sepolicy/private/mybootdaemon.te`:
-
 ```
 # Define the mybootdaemon domain
 type mybootdaemon, domain;
@@ -4515,7 +4372,6 @@ get_prop(mybootdaemon, default_prop)
 ```
 
 And add the file context in `device/generic/car/sepolicy/private/file_contexts`:
-
 ```
 /system/bin/mybootdaemon      u:object_r:mybootdaemon_exec:s0
 ```
@@ -4523,13 +4379,11 @@ And add the file context in `device/generic/car/sepolicy/private/file_contexts`:
 ### 4.17.5 Step 5: Build and Test
 
 Add the module to your device makefile (e.g., `device/generic/car/device.mk`):
-
 ```makefile
 PRODUCT_PACKAGES += mybootdaemon
 ```
 
 Build the system image:
-
 ```bash
 source build/envsetup.sh
 lunch <your_target>
@@ -4537,7 +4391,6 @@ m mybootdaemon
 ```
 
 For a full system image build:
-
 ```bash
 m
 ```
@@ -4545,7 +4398,6 @@ m
 ### 4.17.6 Step 6: Verify
 
 After flashing the image or booting the emulator:
-
 ```bash
 # Check that the service is defined
 adb shell getprop init.svc.mybootdaemon
@@ -4577,7 +4429,6 @@ adb shell getprop init.svc.mybootdaemon
 **Problem: Service fails to start with "permission denied"**
 
 This is almost always a SELinux issue. Check the audit log:
-
 ```bash
 adb shell dmesg | grep "avc: denied"
 ```
@@ -4587,7 +4438,6 @@ Use `audit2allow` to generate the necessary policy rules.
 **Problem: Service starts but immediately exits**
 
 Check if init is killing the service. Look for the `SVC_RESTARTING` flag:
-
 ```bash
 adb shell getprop init.svc.mybootdaemon
 ```
@@ -4599,7 +4449,6 @@ be "stopped" -- this is expected behavior.
 **Problem: Service starts before a dependency is ready**
 
 Use property triggers to gate startup. For example, to wait for the network stack:
-
 ```
 on property:sys.boot_completed=1 && property:init.svc.netd=running
     start mybootdaemon
@@ -4608,14 +4457,12 @@ on property:sys.boot_completed=1 && property:init.svc.netd=running
 **Problem: Service runs as wrong SELinux context**
 
 Verify the file context:
-
 ```bash
 adb shell ls -Z /system/bin/mybootdaemon
 # Expected: u:object_r:mybootdaemon_exec:s0
 ```
 
 And verify the process context:
-
 ```bash
 adb shell ps -eZ | grep mybootdaemon
 # Expected: u:r:mybootdaemon:s0
@@ -4638,7 +4485,6 @@ There is no `starting` value. The fork happens synchronously inside
 `restarting`) to `running`. A failed fork leaves it at its previous value.
 
 The state machine:
-
 ```mermaid
 stateDiagram-v2
     [*] --> stopped
@@ -4655,9 +4501,8 @@ The restart delay (default: 5 seconds) prevents a crashing service from consumin
 all CPU by restarting in a tight loop. This delay can be customized per-service
 with the `restart_period` option.
 
-The `HandleProcessActions()` function (`init.cpp` lines 398-425) drives the restart
+The `HandleProcessActions()` function (`init.cpp` ) drives the restart
 logic:
-
 ```cpp
 // system/core/init/init.cpp, lines 398-425
 static std::optional<boot_clock::time_point> HandleProcessActions() {
@@ -4708,7 +4553,6 @@ timeout in the main loop.
 
 To create a daemon that is automatically restarted by init if it crashes, modify
 the rc file:
-
 ```
 service mybootdaemon /system/bin/mybootdaemon
     class late_start
@@ -4726,7 +4570,6 @@ with its class.
 
 For critical services that should trigger a device reboot if they crash too many
 times:
-
 ```
 service mybootdaemon /system/bin/mybootdaemon
     class late_start

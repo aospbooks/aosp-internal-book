@@ -48,7 +48,6 @@ Android operates NFC in three fundamental modes:
 
 The Android NFC implementation forms a layered stack that spans from application
 Java code down to vendor-specific hardware:
-
 ```mermaid
 graph TB
     subgraph "Application Layer"
@@ -130,7 +129,6 @@ The NFC implementation spans multiple directories in the AOSP tree:
 
 `NfcAdapter` is the application-facing singleton that gates all NFC operations.
 An application obtains it through a single static call:
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/NfcAdapter.java
 public final class NfcAdapter {
@@ -169,7 +167,6 @@ The adapter communicates with `NfcService` through a Binder interface
 system services.  It runs in the `com.android.nfc` process with the shared UID
 `android.uid.nfc` (see `NfcNci/AndroidManifest.xml`).  It is **not** part of
 `system_server` -- it runs in its own process:
-
 ```
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 public class NfcService implements DeviceHostListener, ForegroundUtils.Callback {
@@ -194,7 +191,6 @@ The HAL mediates between the NCI stack and the vendor's NFC controller driver.
 The current interface is AIDL-based (`android.hardware.nfc.INfc`) with
 `@VintfStability` for Mainline compatibility.  The HAL provides exactly the
 operations a NCI host needs:
-
 ```
 // Source: hardware/interfaces/nfc/aidl/aidl_api/android.hardware.nfc/current/
 //         android/hardware/nfc/INfc.aidl
@@ -221,7 +217,6 @@ The NFC Controller Interface (NCI) is the standardized protocol between the host
 is in `libnfc-nci`, a C library that implements the NCI 1.0 and 2.0 specs.
 
 The NCI protocol uses a command/response/notification model:
-
 ```mermaid
 sequenceDiagram
     participant Host as Host (libnfc-nci)
@@ -254,7 +249,6 @@ of full OS updates.  The APEX package (`packages/modules/Nfc/apex/Android.bp`) c
 - The experimental `libnfc_rust_jni` library (`libnfc_nci_rust` + Rust JNI, Section 38.14)
 
 The APEX manifest lives at:
-
 ```
 packages/modules/Nfc/apex/manifest.json
 ```
@@ -262,7 +256,6 @@ packages/modules/Nfc/apex/manifest.json
 ### 38.1.9 End-to-End: From RF Field to Intent
 
 When a user taps their phone against an NFC tag, this is the complete data path:
-
 ```mermaid
 sequenceDiagram
     participant Tag as NFC Tag
@@ -303,7 +296,6 @@ the name `"nfc"`.  The service persists for the entire lifetime of the NFC
 process.
 
 The lifecycle follows these phases:
-
 ```mermaid
 stateDiagram-v2
     [*] --> ProcessStart: NfcApplication.onCreate
@@ -320,7 +312,6 @@ stateDiagram-v2
 ```
 
 NfcService's state is tracked through the standard NfcAdapter state constants:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 final AtomicInteger mState = new AtomicInteger(); // NfcAdapter.STATE_ON, STATE_TURNING_ON,
@@ -331,7 +322,6 @@ final AtomicInteger mState = new AtomicInteger(); // NfcAdapter.STATE_ON, STATE_
 
 The NFC process starts through `NfcApplication`, the `Application` subclass
 declared in the manifest:
-
 ```xml
 <!-- Source: packages/modules/Nfc/NfcNci/AndroidManifest.xml -->
 <application android:name=".NfcApplication"
@@ -349,7 +339,6 @@ constructs the `NfcService` singleton and registers it.
 NFC hardware initialization is handled by an `AsyncTask` subclass called
 `EnableDisableTask`.  This avoids blocking the main thread during potentially
 slow firmware download and NFC controller initialization:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 static final int TASK_ENABLE = 1;
@@ -374,7 +363,6 @@ firmware download can be time-consuming on some hardware.
 
 NFC polling behavior is tightly coupled to screen state.  The system conserves
 power by reducing or stopping NFC polling when the screen is off:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 // minimum screen state that enables NFC polling
@@ -406,7 +394,6 @@ discovery parameters and updates the NFCC accordingly.
 
 NfcService processes events through a Handler message loop.  All critical
 operations funnel through message constants:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 static final int MSG_NDEF_TAG = 0;
@@ -442,7 +429,6 @@ tag dispatch, routing table commits, and screen state changes.
 
 When the NFC controller discovers a tag, the native layer delivers it through
 the `DeviceHostListener` callback:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 @Override
@@ -465,7 +451,6 @@ The `MSG_NDEF_TAG` handler then:
 
 `DeviceHost` is the interface that abstracts the native NFC stack.
 `NativeNfcManager` implements it, and `NfcService` implements its listener:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/DeviceHost.java
 public interface DeviceHost {
@@ -517,7 +502,6 @@ on a discovered tag, from raw transceive to NDEF read/write/format.
 native NCI stack through JNI.  In Android 17 QPR2, `loadLibrary()` switches
 between the C++ stack and the experimental Rust stack (Section 38.14) based on
 the `rust_stack` flag:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/nci/src/com/android/nfc/dhimpl/NativeNfcManager.java
 public class NativeNfcManager implements DeviceHost {
@@ -555,7 +539,6 @@ The JNI C++ implementation lives in `NfcNci/nci/jni/` with files including:
 When an application activates reader mode, NfcService reconfigures the NFC
 controller to disable card emulation and peer-to-peer, focusing exclusively on
 tag polling:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 ReaderModeParams mReaderModeParams;
@@ -571,7 +554,6 @@ static class ReaderModeParams {
 The `ReaderModeDeathRecipient` monitors the calling process.  If the process
 dies, reader mode is automatically disabled to prevent the NFC controller from
 being locked in a non-standard configuration:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -595,7 +577,6 @@ The NFCC maintains a routing table. The table determines where the NFCC
 sends incoming ISO-DEP, NFC-F, and other frames: to the host (application
 processor), to the eSE, or to the UICC.  NfcService orchestrates routing table updates
 through a delayed scheduler to coalesce multiple rapid changes:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 private final ScheduledExecutorService mRtUpdateScheduler =
@@ -622,7 +603,6 @@ Routing is governed by three dimensions:
 
 NfcService includes a watchdog mechanism to detect and recover from hardware
 hangs:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 static final int INIT_WATCHDOG_MS = 90000;     // 90s for init (firmware download)
@@ -631,7 +611,6 @@ static final int DISABLE_WATCHDOG_MS = 30000;  // 30s for deinitialization
 ```
 
 When `onHwErrorReported()` fires, the service performs a full stack restart:
-
 ```java
 @Override
 public void onHwErrorReported() {
@@ -653,7 +632,6 @@ private void restartStack() {
 
 Secure NFC restricts NFC operations to the unlocked screen state.  When enabled,
 the NFCC is configured to only respond when the device is unlocked:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 static final String PREF_SECURE_NFC_ON = "secure_nfc_on";
@@ -687,7 +665,6 @@ implement the AIDL version.
 
 The primary HAL interface defines the operations the NCI host stack can perform
 on the NFC controller:
-
 ```
 // Source: hardware/interfaces/nfc/aidl/aidl_api/android.hardware.nfc/current/
 //         android/hardware/nfc/INfc.aidl
@@ -725,7 +702,6 @@ Method semantics:
 
 The callback interface is how the HAL sends data and events back to the NCI
 host:
-
 ```
 // Source: hardware/interfaces/nfc/aidl/aidl_api/android.hardware.nfc/current/
 //         android/hardware/nfc/INfcClientCallback.aidl
@@ -744,7 +720,6 @@ interface INfcClientCallback {
 
 The `NfcConfig` parcelable contains the static hardware configuration that the
 NCI stack needs to operate correctly:
-
 ```
 // Source: hardware/interfaces/nfc/aidl/aidl_api/android.hardware.nfc/current/
 //         android/hardware/nfc/NfcConfig.aidl
@@ -786,7 +761,6 @@ Key fields:
 ### 38.3.5 NfcEvent and NfcStatus Enumerations
 
 The HAL uses strongly-typed enumerations for lifecycle events and status codes:
-
 ```
 // Source: hardware/interfaces/nfc/aidl/.../NfcEvent.aidl
 @Backing(type="int") @VintfStability
@@ -819,7 +793,6 @@ restart.
 ### 38.3.6 NfcCloseType and PresenceCheckAlgorithm
 
 `NfcCloseType` controls how the NFCC is shut down:
-
 ```
 @Backing(type="int") @VintfStability
 enum NfcCloseType {
@@ -830,7 +803,6 @@ enum NfcCloseType {
 
 `PresenceCheckAlgorithm` controls how the NCI stack verifies a tag is still in
 range:
-
 ```
 @Backing(type="byte") @VintfStability
 enum PresenceCheckAlgorithm {
@@ -849,7 +821,6 @@ stack configures in the NFCC.
 ### 38.3.8 HAL Open-Write-Close Lifecycle
 
 The HAL follows a strict lifecycle:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
@@ -875,7 +846,6 @@ post-initialization vendor-specific operations.
 ### 38.3.9 NCI Data Flow Through the HAL
 
 All NCI protocol data flows through two pathways:
-
 ```mermaid
 graph LR
     subgraph "Host to NFCC"
@@ -905,7 +875,6 @@ NCI protocol in C.  It manages:
 - Listen mode (card emulation) protocol handling
 
 The library structure:
-
 ```
 libnfc-nci/
   src/
@@ -920,7 +889,6 @@ libnfc-nci/
 ### 38.3.11 VTS Tests for the NFC HAL
 
 The VTS (Vendor Test Suite) tests for the NFC HAL ensure conformance:
-
 ```
 hardware/interfaces/nfc/aidl/vts/
 ```
@@ -937,30 +905,30 @@ These tests verify:
 
 AOSP provides a pure-Rust default AIDL V2 NFC HAL at
 `hardware/interfaces/nfc/aidl/default/`. Originally built as Cuttlefish's
-NFC HAL (`src/main.rs:15,31`), it moves into `hardware/interfaces/nfc/` as the
+NFC HAL (`src/main.rs`), it moves into `hardware/interfaces/nfc/` as the
 reference `android.hardware.nfc.INfc/default` service.
 
-`hardware/interfaces/nfc/aidl/default/Android.bp:20-55` builds the
+`hardware/interfaces/nfc/aidl/default/Android.bp` builds the
 `android.hardware.nfc-service` `rust_binary` and packages its init script
 (`nfc-service.rc`) into the `com.android.hardware.nfc` vendor APEX:
 
-- **Async Binder + Tokio runtime**: `Android.bp:25-39` links
+- **Async Binder + Tokio runtime**: `Android.bp` links
     `libbinder_tokio_rs`, `libtokio`, and `android.hardware.nfc-V2-rust`. In
-    `src/main.rs:15-55`, `main()` initializes `android_logger`, configures the
+    `src/main.rs`, `main()` initializes `android_logger`, configures the
     minimum Binder thread pool (`set_thread_pool_max_thread_count(0)`), and
     starts a multi-threaded Tokio `Runtime` before wrapping `NfcService` with
-    `BnNfc::new_async_binder()` (`src/main.rs:64-65`).
-- **PDL NCI codecs from Casimir**: `Android.bp:36,47` links `libpdl_runtime`
+    `BnNfc::new_async_binder()` (`src/main.rs`).
+- **PDL NCI codecs from Casimir**: `Android.bp` links `libpdl_runtime`
     and compiles `:casimir_nci_packets_rust_gen`
-    (`packages/modules/Nfc/libnfc-nci/tools/casimir/Android.bp:20`) alongside
-    `src/main.rs`. `src/nci.rs:21` includes the generated `nci_packets.rs` so
-    `src/nfc.rs:188-207` can decode and log NCI data and control packets.
-- **Virtio-console transport**: `nfc-service.rc:1-5` starts
+    (`packages/modules/Nfc/libnfc-nci/tools/casimir/Android.bp`) alongside
+    `src/main.rs`. `src/nci.rs` includes the generated `nci_packets.rs` so
+    `src/nfc.rs` can decode and log NCI data and control packets.
+- **Virtio-console transport**: `nfc-service.rc` starts
     `/apex/com.android.hardware.nfc/bin/hw/android.hardware.nfc-service --virtio-dev-path /dev/nfc_nci`
-    as `user nfc` and `group nfc`. `src/main.rs:34-38,62-63` parses
+    as `user nfc` and `group nfc`. `src/main.rs` parses
     `--virtio-dev-path` and passes it to `NfcService::new()`. That constructor
     opens `/dev/nfc_nci`, sets raw console mode when `isatty` is true, and
-    spawns separate async read and `mpsc` write tasks (`src/nfc.rs:112-185`).
+    spawns separate async read and `mpsc` write tasks (`src/nfc.rs`).
 
 ---
 
@@ -981,7 +949,6 @@ Android represents these as `android.nfc.NdefMessage` and
 `android.nfc.NdefRecord`.
 
 ### 38.4.2 NdefMessage: The Container
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/NdefMessage.java
 public final class NdefMessage implements Parcelable {
@@ -1008,7 +975,6 @@ uses it to determine which application to launch.
 ### 38.4.3 NdefRecord: The Payload Unit
 
 Each `NdefRecord` carries a typed payload:
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/NdefRecord.java
 public final class NdefRecord implements Parcelable {
@@ -1041,7 +1007,6 @@ public final class NdefRecord implements Parcelable {
 ### 38.4.4 TNF: Type Name Format
 
 The 3-bit TNF field classifies how the type field should be interpreted:
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/NdefRecord.java
 public static final short TNF_EMPTY = 0x00;
@@ -1067,7 +1032,6 @@ public static final short TNF_UNCHANGED = 0x06;
 
 The NFC Forum defines Record Type Definition (RTD) constants for common
 well-known types:
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/NdefRecord.java
 public static final byte[] RTD_TEXT = {0x54};              // "T"
@@ -1078,7 +1042,6 @@ public static final byte[] RTD_HANDOVER_CARRIER = {0x48, 0x63};    // "Hc"
 public static final byte[] RTD_HANDOVER_REQUEST = {0x48, 0x72};    // "Hr"
 public static final byte[] RTD_HANDOVER_SELECT = {0x48, 0x73};     // "Hs"
 ```
-
 ```mermaid
 graph TD
     WK["TNF_WELL_KNOWN (0x01)"]
@@ -1130,7 +1093,6 @@ Text records (`RTD_TEXT`) encode:
   length
 - Language code (IANA format, e.g., "en", "ja")
 - Text payload
-
 ```
 Byte layout:
 [Status] [Language Code] [Text]
@@ -1146,7 +1108,6 @@ Status byte:
 
 A Smart Poster (`RTD_SMART_POSTER`) is a nested NDEF message containing multiple
 records that together describe a "poster":
-
 ```mermaid
 graph TD
     SP["Smart Poster Record\nTNF=0x01, Type='Sp'"]
@@ -1166,7 +1127,6 @@ URI.
 
 MIME records (`TNF_MIME_MEDIA`) carry arbitrary binary data typed with a standard
 MIME type:
-
 ```java
 // Create a MIME record
 NdefRecord mimeRecord = NdefRecord.createMime(
@@ -1182,7 +1142,6 @@ to register for specific MIME types in their manifest.
 
 External type records (`TNF_EXTERNAL_TYPE`) use reverse-domain naming for custom
 types:
-
 ```java
 NdefRecord extRecord = NdefRecord.createExternal(
     "example.com",        // domain
@@ -1194,7 +1153,6 @@ NdefRecord extRecord = NdefRecord.createExternal(
 
 The **Android Application Record (AAR)** is a special external type that forces
 dispatch to a specific package:
-
 ```java
 NdefRecord aar = NdefRecord.createApplicationRecord("com.example.myapp");
 // TNF = TNF_EXTERNAL_TYPE
@@ -1209,7 +1167,6 @@ install it.
 ### 38.4.11 NDEF Binary Format on the Wire
 
 The binary format of an NDEF record header:
-
 ```
 Byte 0 (flags):
   Bit 7 (MB): Message Begin -- first record in message
@@ -1226,7 +1183,6 @@ Bytes N: TYPE
 Bytes N: ID (only if IL=1)
 Bytes N: PAYLOAD
 ```
-
 ```mermaid
 graph LR
     subgraph "NDEF Message"
@@ -1251,7 +1207,6 @@ graph LR
 ### 38.4.12 Creating NDEF Records in Code
 
 Common NDEF construction patterns:
-
 ```java
 // URI record
 NdefRecord uriRecord = NdefRecord.createUri("https://android.com");
@@ -1283,7 +1238,6 @@ byte[] rawBytes = message.toByteArray();
 
 Android's tag dispatch system follows a strict priority chain to determine
 which application handles a discovered tag:
-
 ```mermaid
 graph TD
     TAG["Tag Discovered"]
@@ -1318,7 +1272,6 @@ first `NdefRecord` in the first `NdefMessage` and constructs an intent with:
 
 - **URI data**: if the record is a URI or Smart Poster
 - **MIME type**: if the record is a MIME-type record
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcDispatcher.java
 public Intent setNdefIntent() {
@@ -1335,7 +1288,6 @@ public Intent setNdefIntent() {
 ```
 
 Activities register with intent filters to catch specific URIs or MIME types:
-
 ```xml
 <activity android:name=".NfcHandler">
     <intent-filter>
@@ -1354,7 +1306,6 @@ technologies rather than payload content.
 
 Activities declare interest through a `meta-data` element pointing to an XML
 resource:
-
 ```xml
 <!-- AndroidManifest.xml -->
 <activity android:name=".TechHandler">
@@ -1367,7 +1318,6 @@ resource:
 ```
 
 The filter XML uses AND within a `tech-list` and OR between `tech-list` groups:
-
 ```xml
 <!-- res/xml/nfc_tech_filter.xml -->
 <resources>
@@ -1392,7 +1342,6 @@ tag's technology list.
 `ACTION_TAG_DISCOVERED` is the lowest priority fallback.  It matches any NFC
 tag regardless of content or technology.  This is intended as a last resort --
 well-designed apps should use the more specific intents:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcDispatcher.java
 public Intent setTagIntent() {
@@ -1406,7 +1355,6 @@ public Intent setTagIntent() {
 ### 38.5.5 NfcDispatcher: The Dispatch Engine
 
 `NfcDispatcher` orchestrates the entire dispatch chain:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcDispatcher.java
 class NfcDispatcher {
@@ -1429,7 +1377,7 @@ The dispatch flow:
    type), then try AAR/OEM package targets
 3. If the NDEF URI is an http(s) web link, `tryNdef()` switches the intent to
    `ACTION_VIEW`.  It first checks `dispatch.isVerifiedAppLink()` using
-   `DomainVerificationManager` (`NfcDispatcher.java:405-453`) to launch verified
+   `DomainVerificationManager` (`NfcDispatcher.java`) to launch verified
    App Links directly.  Otherwise, `showWebLinkConfirmation()` posts a
    high-priority `NfcWeblinkNotification` (`NfcWeblinkNotification.java`) with
    Open and Cancel actions.
@@ -1442,7 +1390,6 @@ The dispatch flow:
 
 `DispatchInfo` is a helper class that constructs the dispatch intent with all
 necessary extras:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcDispatcher.java
 static class DispatchInfo {
@@ -1482,7 +1429,6 @@ Intent extras provided to the receiving activity:
 
 Foreground dispatch gives the currently visible activity highest priority for
 tag events, bypassing the normal dispatch chain:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcDispatcher.java
 public synchronized void setForegroundDispatch(PendingIntent intent,
@@ -1502,7 +1448,6 @@ When a foreground dispatch is active and a tag is discovered:
 
 If the activity goes to background, the dispatch is automatically cleared
 through a `ForegroundUtils.Callback`:
-
 ```java
 class ForegroundCallbackImpl implements ForegroundUtils.Callback {
     @Override
@@ -1520,7 +1465,6 @@ class ForegroundCallbackImpl implements ForegroundUtils.Callback {
 
 The tech-list XML file is parsed by `RegisteredComponentCache`, which maintains
 a cache of all activities with `ACTION_TECH_DISCOVERED` filters:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcDispatcher.java
 private final RegisteredComponentCache mTechListFilters;
@@ -1550,7 +1494,6 @@ Available technology classes for filters:
 
 Android supports a per-user preference list that controls which apps receive
 tag events.  Users can mute specific apps from receiving NFC tag dispatches:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 HashMap<Integer, HashMap<String, Boolean>> mTagAppPrefList =
@@ -1558,7 +1501,6 @@ HashMap<Integer, HashMap<String, Boolean>> mTagAppPrefList =
 ```
 
 The dispatch engine checks this list before delivering intents:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcDispatcher.java
 List<ResolveInfo> checkPrefList(List<ResolveInfo> activities, int userId) {
@@ -1579,7 +1521,6 @@ List<ResolveInfo> checkPrefList(List<ResolveInfo> activities, int userId) {
 
 Tag dispatch respects Android's multi-user model.  The dispatcher tries the
 current foreground user first, then falls back to other active user profiles:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcDispatcher.java
 boolean tryStartActivity() {
@@ -1601,7 +1542,6 @@ boolean tryStartActivity() {
 ### 38.5.11 Manifest Registration for Tag Intents
 
 A complete manifest registration for handling NFC tags:
-
 ```xml
 <manifest ...>
     <uses-permission android:name="android.permission.NFC" />
@@ -1684,7 +1624,6 @@ chooser ordering. It filters on `TECH_DISCOVERED` with a tech-list of a single
 technology, `android.nfc.tech.Ndef`
 (`packages/apps/Tag/res/xml/filter_nfc.xml`). It also has a `VIEW` filter for
 the `vnd.android.cursor.item/ndef_msg` MIME type:
-
 ```xml
 <!-- Source: packages/apps/Tag/AndroidManifest.xml -->
 <activity android:name="TagViewer"
@@ -1727,7 +1666,6 @@ instead of a dedicated Secure Element.  This enables:
 - Access control badges
 
 HCE was introduced in Android 4.4 (KitKat, API 19).
-
 ```mermaid
 graph LR
     subgraph "External Reader"
@@ -1759,7 +1697,6 @@ graph LR
 ### 38.6.2 Architecture: HostApduService
 
 Applications implement HCE by extending `HostApduService`:
-
 ```java
 public class MyPaymentService extends HostApduService {
     @Override
@@ -1780,7 +1717,6 @@ public class MyPaymentService extends HostApduService {
 ```
 
 The service is declared in the manifest with AID groups:
-
 ```xml
 <service android:name=".MyPaymentService"
          android:exported="true"
@@ -1797,7 +1733,6 @@ The service is declared in the manifest with AID groups:
 
 `CardEmulationManager` is the central coordinator for all card emulation
 functionality:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         CardEmulationManager.java
@@ -1822,7 +1757,6 @@ public class CardEmulationManager implements
 
 It manages eight subsystems (the ninth node, `AidRoutingManager`, is owned by
 `RegisteredAidCache` rather than by `CardEmulationManager` directly):
-
 ```mermaid
 graph TD
     CEM["CardEmulationManager"]
@@ -1841,7 +1775,6 @@ graph TD
 
 AID (Application Identifier) routing determines which service handles which
 card application.  AIDs follow ISO 7816-4 and are hex-encoded:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         CardEmulationManager.java
@@ -1868,7 +1801,6 @@ The routing table in the NFCC maps AIDs to destinations:
 ### 38.6.5 AID Groups and Categories
 
 Services declare AID groups in XML, each belonging to a category:
-
 ```xml
 <!-- res/xml/apdu_service.xml -->
 <host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
@@ -1902,7 +1834,6 @@ Two AID categories:
 
 `HostEmulationManager` manages the APDU exchange between the NFC controller
 and the bound `HostApduService`:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         HostEmulationManager.java
@@ -1932,7 +1863,6 @@ public class HostEmulationManager {
 
 The HCE state machine handles the lifecycle of a single card emulation
 transaction:
-
 ```mermaid
 stateDiagram-v2
     [*] --> IDLE
@@ -1962,7 +1892,6 @@ When a SELECT APDU arrives:
 
 The `RegisteredAidCache` maintains a `TreeMap` of AIDs to services.  It
 defines only the route qualifiers:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         RegisteredAidCache.java
@@ -1982,7 +1911,6 @@ in `AidRoutingManager.java`, queried via
 | Exact, subset, or prefix | `AID_MATCHING_EXACT_OR_SUBSET_OR_PREFIX` | Most flexible |
 
 Power state routing controls when a route is active:
-
 ```java
 static final int POWER_STATE_SWITCH_ON = 0x1;
 static final int POWER_STATE_SWITCH_OFF = 0x2;
@@ -1996,7 +1924,6 @@ static final int POWER_STATE_SCREEN_OFF_LOCKED = 0x20;
 
 `AidRoutingManager` translates the resolved AID map into the actual NFCC
 routing table:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         AidRoutingManager.java
@@ -2021,7 +1948,7 @@ public class AidRoutingManager {
 
 The routing table has a size limit imposed by the NFCC hardware
 (`mMaxAidRoutingTableSize`).  In `libnfc-nci`, `NFA_EE_MAX_AID_CFG_LEN` is
-defined as `944` bytes (`packages/modules/Nfc/libnfc-nci/src/nfa/include/nfa_ee_int.h:112`).
+defined as `944` bytes (`packages/modules/Nfc/libnfc-nci/src/nfa/include/nfa_ee_int.h`).
 When the table exceeds this limit, `AidRoutingManager` must prioritize or
 compress entries.
 
@@ -2030,7 +1957,6 @@ compress entries.
 Android designates one "preferred payment service" that handles payment AIDs
 by default.  This is tied to the **Wallet Role** (`RoleManager.ROLE_WALLET`),
 which replaced the older "default payment app" setting:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         CardEmulationManager.java
@@ -2040,7 +1966,6 @@ final PreferredServices mPreferredServices;
 
 `WalletRoleObserver` watches role changes through `RoleManager` and resolves the
 active holder per user:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         WalletRoleObserver.java
@@ -2077,7 +2002,6 @@ This enables:
 - Detecting reader presence before revealing card credentials
 - Implementing custom transaction flows
 - Supporting privacy-preserving payment protocols
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 @Override
@@ -2099,7 +2023,6 @@ The callback does not forward frames inline.  It batches them into
 `mCardEmulationManager.onPollingLoopDetected()` on the handler thread.
 
 The firmware can autonomously enable or disable observe mode:
-
 ```java
 @Override
 public void onObserveModeDisabledInFirmware(PollingFrame exitFrame) {
@@ -2117,7 +2040,6 @@ Apps toggle observe mode with `NfcAdapter.setObserveModeEnabled(boolean)`, gated
 by `isObserveModeSupported()`.  The service rejects the toggle if a transaction
 or tag operation is already in progress, so the state machine never flips
 mid-APDU:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 private boolean setObserveModeInternal(boolean enable, int callingUid,
@@ -2137,7 +2059,7 @@ private boolean setObserveModeInternal(boolean enable, int callingUid,
 
 Android 17 added `NfcAdapter.allowOneTransaction()`, and Android 17 QPR2
 removed its `nfcstack_26q2_updates` flag to promote the method to stable
-unflagged API (`NfcAdapter.java:3116-3127`).
+unflagged API (`NfcAdapter.java`).
 It temporarily disables observe mode for a *single* HCE transaction.  Then it
 re-enables observe mode automatically once the transaction completes or the RF
 field is lost.  This is the building block a wallet uses to let one tap-to-pay through
@@ -2155,7 +2077,6 @@ without involving the application processor.  This is used for:
 - High-security credentials
 
 The routing is configured through `NfcConfig`:
-
 ```
 // From NfcConfig:
 byte defaultOffHostRoute;       // Default off-host destination
@@ -2164,7 +2085,6 @@ byte[] offHostRouteEse;         // eSE route IDs
 ```
 
 Applications declare off-host services with `OffHostApduService`:
-
 ```xml
 <service android:name=".MyOffHostService"
          android:exported="true"
@@ -2209,7 +2129,6 @@ Java Card applets.  It provides a hardware-isolated execution environment for
 sensitive operations like payment credential storage.
 
 Three types of SE exist in Android devices:
-
 ```mermaid
 graph TD
     NFC["NFC Controller"]
@@ -2235,7 +2154,6 @@ application processor.  Key characteristics:
 - Connected to NFCC via SPI, I2C, or proprietary interface
 
 In `NfcConfig`, the eSE is identified by:
-
 ```
 byte[] offHostRouteEse;     // Route IDs for eSE
 byte offHostESEPipeId;      // HCI pipe ID for eSE
@@ -2253,7 +2171,6 @@ integrated SE.  It connects to the NFC controller via the Single Wire Protocol
 - Connection is interrupted when SIM is removed
 
 In `NfcConfig`:
-
 ```
 byte[] offHostRouteUicc;    // Route IDs for UICC
 byte offHostSIMPipeId;      // HCI pipe ID for SIM
@@ -2265,7 +2182,6 @@ byte[] offHostSimPipeIds;   // Multiple SIM pipe IDs
 OMAPI (Open Mobile API) allows applications to communicate directly with
 Secure Elements through the `android.se.omapi` package.  NfcService integrates
 with OMAPI through:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 private ISecureElementService mSEService;
@@ -2286,7 +2202,6 @@ in the SE itself.
 
 The NFCC maintains routing entries that direct contactless transactions to the
 appropriate SE:
-
 ```mermaid
 graph TD
     READER["External Reader"]
@@ -2311,7 +2226,6 @@ Routing dimensions:
 
 When an off-host SE processes a transaction, NfcService receives a notification
 and broadcasts it to interested applications:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 @Override
@@ -2322,7 +2236,6 @@ public void onNfcTransactionEvent(byte[] aid, byte[] data, String seName) {
 ```
 
 The `MSG_TRANSACTION_EVENT` handler broadcasts `ACTION_TRANSACTION_DETECTED`:
-
 ```java
 // NfcAdapter constant:
 public static final String ACTION_TRANSACTION_DETECTED =
@@ -2350,7 +2263,6 @@ The HAL's `NfcConfig` contains several SE-related parameters:
 ### 38.7.8 Off-Host Route Configuration
 
 The `RoutingOptionManager` centralizes off-host route configuration:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         AidRoutingManager.java
@@ -2365,13 +2277,11 @@ byte[] mOffHostRouteEse;   // from RoutingOptionManager
 
 The Host Controller Interface (HCI) network connects the NFC controller to
 Secure Elements.  HCI events are managed at the JNI layer:
-
 ```
 // Source: packages/modules/Nfc/NfcNci/nci/jni/HciEventManager.cpp
 ```
 
 The HCI network is reset when necessary:
-
 ```
 // NfcEvent enum:
 HCI_NETWORK_RESET = 4,
@@ -2414,7 +2324,6 @@ management tools.
 ### 38.8.2 enableReaderMode API
 
 The primary API:
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/NfcAdapter.java
 public void enableReaderMode(Activity activity, ReaderCallback callback,
@@ -2424,7 +2333,6 @@ public void enableReaderMode(Activity activity, ReaderCallback callback,
 ```
 
 Usage:
-
 ```java
 @Override
 protected void onResume() {
@@ -2461,7 +2369,6 @@ protected void onPause() {
 
 Foreground dispatch is an older mechanism that gives priority tag routing to
 the foreground activity but does not disable card emulation:
-
 ```java
 @Override
 protected void onResume() {
@@ -2513,7 +2420,6 @@ protected void onPause() {
 ### 38.8.4 Reader Mode Flags and Technology Masks
 
 Reader mode flags control which technologies are polled:
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/NfcAdapter.java
 public static final int FLAG_READER_NFC_A = 0x1;          // ISO 14443-3A
@@ -2526,7 +2432,6 @@ public static final int FLAG_READER_NO_PLATFORM_SOUNDS = 0x100; // Suppress tap 
 ```
 
 These map to NfcService's internal polling masks:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 static final int NFC_POLL_A = 0x01;
@@ -2541,7 +2446,6 @@ static final int NFC_POLL_KOVIO = 0x20;
 
 Presence checking determines if a tag is still in range.  Three algorithms
 are available:
-
 ```
 // Source: hardware/interfaces/nfc/aidl/.../PresenceCheckAlgorithm.aidl
 enum PresenceCheckAlgorithm {
@@ -2552,7 +2456,6 @@ enum PresenceCheckAlgorithm {
 ```
 
 NfcService configures the default presence check delay:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 static final int DEFAULT_PRESENCE_CHECK_DELAY = 125;  // milliseconds
@@ -2560,7 +2463,6 @@ static final int DEFAULT_PRESENCE_CHECK_DELAY = 125;  // milliseconds
 
 Applications can customize the delay through the extras Bundle passed to
 `enableReaderMode()`:
-
 ```java
 Bundle extras = new Bundle();
 extras.putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 500);
@@ -2571,7 +2473,6 @@ nfc.enableReaderMode(this, callback, flags, extras);
 
 `NfcDiscoveryParameters` encapsulates the NFC controller's configuration for
 discovery:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcDiscoveryParameters.java
 NfcDiscoveryParameters mCurrentDiscoveryParameters =
@@ -2588,7 +2489,6 @@ The parameters include:
 ### 38.8.7 Polling Technology Masks
 
 The default polling technology mask enables most common technologies:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 static final int DEFAULT_POLL_TECH = 0x2f;
@@ -2601,7 +2501,6 @@ static final int DEFAULT_LISTEN_TECH = 0xf;
 ```
 
 Users can customize the polling and listen technology masks through settings:
-
 ```java
 static final String PREF_POLL_TECH = "polling_tech_dfl";
 static final String PREF_LISTEN_TECH = "listen_tech_dfl";
@@ -2611,7 +2510,6 @@ static final String PREF_LISTEN_TECH = "listen_tech_dfl";
 
 Tag debouncing prevents the same tag from being dispatched multiple times in
 rapid succession:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 byte mDebounceTagUid[];
@@ -2625,7 +2523,6 @@ For the specified debounce period, any tag with the same UID is silently
 ignored.
 
 ### 38.8.9 Reader Mode vs Normal Discovery
-
 ```mermaid
 graph LR
     subgraph "Normal Discovery Mode"
@@ -2679,7 +2576,6 @@ operating at the standard 13.56 MHz NFC frequency.  Key characteristics:
 ### 38.9.2 NfcF Tag Technology Class
 
 The `NfcF` class provides access to NFC-F tag properties and raw communication:
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/tech/NfcF.java
 public final class NfcF extends BasicTagTechnology {
@@ -2711,7 +2607,6 @@ public final class NfcF extends BasicTagTechnology {
 ```
 
 Usage:
-
 ```java
 Tag tag = intent.getParcelableExtra(NfcAdapter.EXTRA_TAG);
 NfcF nfcF = NfcF.get(tag);
@@ -2736,7 +2631,6 @@ HCE-F allows Android to emulate a FeliCa card, enabling:
 - Software-based transit card emulation
 - Mobile payment using FeliCa protocols
 - Custom FeliCa-based services
-
 ```mermaid
 graph LR
     READER["FeliCa Reader"]
@@ -2748,7 +2642,6 @@ graph LR
 ### 38.9.4 HostNfcFService and HostNfcFEmulationManager
 
 Applications implement NFC-F emulation by extending `HostNfcFService`:
-
 ```java
 public class MyFeliCaService extends HostNfcFService {
     @Override
@@ -2766,7 +2659,6 @@ public class MyFeliCaService extends HostNfcFService {
 ```
 
 `HostNfcFEmulationManager` manages the NFC-F emulation lifecycle:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         HostNfcFEmulationManager.java
@@ -2785,7 +2677,6 @@ public class HostNfcFEmulationManager {
 
 NFC-F card emulation uses T3T (Type 3 Tag) identifiers instead of AIDs for
 routing:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 static final int MSG_REGISTER_T3T_IDENTIFIER = 12;
@@ -2794,7 +2685,6 @@ static final int MSG_DEREGISTER_T3T_IDENTIFIER = 13;
 
 The `RegisteredT3tIdentifiersCache` maintains the mapping of system codes
 and NFCID2 values to services:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         CardEmulationManager.java
@@ -2802,7 +2692,6 @@ final RegisteredT3tIdentifiersCache mT3tIdentifiersCache;
 ```
 
 System code routing is configured in the NFCC:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         AidRoutingManager.java
@@ -2826,7 +2715,6 @@ Key properties:
 - UID is 8 bytes (assigned by manufacturer)
 
 ### 38.9.7 NfcV Tag Technology Class
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/tech/NfcV.java
 public final class NfcV extends BasicTagTechnology {
@@ -2852,7 +2740,6 @@ public final class NfcV extends BasicTagTechnology {
 ```
 
 Usage:
-
 ```java
 Tag tag = intent.getParcelableExtra(NfcAdapter.EXTRA_TAG);
 NfcV nfcV = NfcV.get(tag);
@@ -2895,7 +2782,6 @@ All technology classes extend `BasicTagTechnology` which provides:
 - `close()` -- release communication
 - `isConnected()` -- check connection state
 - `getTag()` -- get the underlying Tag object
-
 ```mermaid
 classDiagram
     class TagTechnology {
@@ -2984,7 +2870,6 @@ NDEF dispatch, sound, or vibration, and the `tap_to_x` aconfig flag guards the
 whole surface.
 
 #### Mermaid: Tap to X gesture-exchange flow
-
 ```mermaid
 flowchart TD
     APP["Privileged app<br/>(holds PERFORM_GESTURE_EXCHANGE)"]
@@ -3009,7 +2894,6 @@ flowchart TD
 Tap to X is not an ordinary app capability.  Registering for gesture exchange
 requires the new signature-level permission `PERFORM_GESTURE_EXCHANGE`, enforced
 inside the service:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcPermissions.java
 static final String GESTURE_EXCHANGE_PERMISSION =
@@ -3031,7 +2915,6 @@ gesture.
 Apps do not talk to the service directly.  `NfcAdapter` keeps a single
 `NfcGestureExchangeCallbackListener`, which is itself an `IReaderCallback.Stub`
 binder object that multiplexes one or more app `ReaderCallback`s:
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/
 //         NfcGestureExchangeCallbackListener.java
@@ -3067,7 +2950,6 @@ so a gesture tap does not play the usual tag chirp or vibration.
 A gesture tap is detected by selecting a fixed application identifier rather
 than reading NDEF.  The primary AID is a constant in `NfcService`, returned to
 callers via `NfcAdapter.getGestureExchangeAid()`:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 public static final String GESTURE_EXCHANGE_AID = "A00000047609";
@@ -3083,7 +2965,6 @@ falls through to ordinary NDEF reading.  On an ISO-DEP endpoint with no reader
 mode active, `NfcService` transceives a `SELECT` for the (optional) secondary
 AID.  Then it does the same for the primary `GESTURE_EXCHANGE_AID`.  A
 `90 00` status word means the remote end is a gesture target:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/NfcService.java
 byte[] gestureAidCheckCmd = buildSelectAidCommand(GESTURE_EXCHANGE_AID);
@@ -3124,7 +3005,6 @@ chain (Section 38.5) rather than replacing it.  Within
    three-tier tag-dispatch intents.
 
 #### Tap-to-X dispatch precedence
-
 ```mermaid
 flowchart TD
     EP["ISO-DEP endpoint discovered"]
@@ -3163,7 +3043,6 @@ certificate.
 
 The opt-in is a manifest application property,
 `PROPERTY_ALLOW_SHARED_ROLE_PRIORITY`:
-
 ```java
 // Source: packages/modules/Nfc/framework/java/android/nfc/cardemulation/
 //         CardEmulation.java
@@ -3178,7 +3057,6 @@ even if signed differently).  `RegisteredAidCache` reads this property off the
 wallet holder (and, if that fails, the preferred payment service).  It records
 the associated package, even when that package owns no card-emulation service at
 all:
-
 ```java
 // Source: packages/modules/Nfc/NfcNci/src/com/android/nfc/cardemulation/
 //         RegisteredAidCache.java
@@ -3270,7 +3148,6 @@ OMAPI is split across three layers, each in a different part of the tree:
 The client `SEService` is a thin wrapper.  When an app constructs one, it
 first asks `ServiceManager` for the registered binder and only falls back to
 binding the `SecureElement` app's exported service:
-
 ```java
 // Source: frameworks/base/omapi/java/android/se/omapi/SEService.java
 private static final String SERVICE_NAME = "android.se.omapi.ISecureElementService/default";
@@ -3285,7 +3162,6 @@ mSecureElementService = ISecureElementService.Stub.asInterface(service);
 
 The bind target is the `<service>` declared by the SecureElement app, which
 filters on the `android.se.omapi.ISecureElementService` action:
-
 ```xml
 <!-- Source: packages/apps/SecureElement/AndroidManifest.xml -->
 <service android:name=".SecureElementService"
@@ -3306,7 +3182,6 @@ binders handed back by the service.
 `SecureElementService` is a `persistent`, `directBootAware` `Service`.  In
 `onCreate()` it enumerates the available SEs by trying to construct one
 `Terminal` per HAL instance, then publishes itself under two names:
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/SecureElementService.java
 public static final String UICC_TERMINAL = "SIM";
@@ -3329,7 +3204,6 @@ dynamically: a `BroadcastReceiver` for `ACTION_MULTI_SIM_CONFIG_CHANGED` calls
 count changes.
 
 The service registers under two service names, reflecting AIDL VINTF stability:
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/SecureElementService.java
 public static final String VSTABLE_SECURE_ELEMENT_SERVICE =
@@ -3356,7 +3230,6 @@ separate, system-stability publication that the client never looks up.
 A `Terminal` wraps the connection to one physical SE through the SE HAL.  It
 holds references for whichever HAL version is present and an
 `AccessControlEnforcer`:
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/Terminal.java
 private ISecureElement mSEHal;                                          // HIDL 1.0/1.1
@@ -3368,7 +3241,6 @@ private AccessControlEnforcer mAccessControlEnforcer;
 ```
 
 The AIDL interface a `Terminal` drives is small and APDU-centric:
-
 ```java
 // Source: hardware/interfaces/secure_element/aidl/android/hardware/secure_element/ISecureElement.aidl
 byte[] getAtr();
@@ -3399,7 +3271,6 @@ by its AID:
 both entry points.  Both validate that the session is open, the listener is
 non-null, and `p2` is one of the allowed `SELECT` values.  Then they resolve the
 caller's identity and delegate to the `Terminal`:
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/SecureElementService.java
 channel = mReader.getTerminal().openLogicalChannel(this, aid, p2, listener,
@@ -3412,7 +3283,6 @@ vendor-supplied UUID mapping, but **only for eSE terminals**.  UUID-based access
 is rejected on UICC.  Inside `Terminal.openLogicalChannel()`, the terminal first
 computes a `ChannelAccess` verdict (38.13.5), then issues the HAL call for the
 detected HAL version:
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/Terminal.java
 channelAccess = setUpChannelAccess(aid, packageName, uuid, pid, false);
@@ -3444,7 +3314,6 @@ order:
 3. For other AIDs on a UICC terminal, if the caller has **carrier privileges**
    (signed by a key the SIM authorizes), it gets carrier-privilege access.
 4. Otherwise the `AccessControlEnforcer` is consulted for a per-AID rule:
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/Terminal.java
 if (packageName != null && isPrivilegedApplication(packageName)) {
@@ -3466,7 +3335,6 @@ and falling back to ARF:
 - **ARF (Access Rule File)** -- a PKCS#15 file structure on the (typically UICC)
   SE, parsed by `ArfController` / `PKCS15Handler`, used when no ARA applet
   exists.
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/security/AccessControlEnforcer.java
 // 1 - Let's try to use ARA
@@ -3497,7 +3365,6 @@ against the SE's refresh tag so that newly provisioned rules take effect.
 The second enforcement point is per-APDU.  `Channel.transmit()` re-checks the
 caller PID, blocks `MANAGE CHANNEL` and (for non-privileged callers) `SELECT by
 DF name`, then calls back into the enforcer before the APDU reaches the HAL:
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/Channel.java
 checkCommand(command);
@@ -3516,7 +3383,6 @@ permit an applet but restrict which command APDUs are allowed.
 The diagram below traces a non-privileged app that opens a logical channel to an
 applet.  It shows where access control is enforced before any APDU reaches the
 SE.
-
 ```mermaid
 sequenceDiagram
     participant App as "App (android.se.omapi.Session)"
@@ -3559,7 +3425,6 @@ The two meet at the `NFC_AR_DO` access rule.  Before NfcService
 broadcasts an off-host transaction event (38.7.6), it asks the SecureElement
 service a question.  The question is whether a given package may receive events
 for that AID:
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/SecureElementService.java
 public synchronized boolean[] isNfcEventAllowed(String reader, byte[] aid,
@@ -3582,10 +3447,9 @@ is one rule store and two enforcement surfaces.
 
 The same SecureElement service also fronts the eUICC (embedded SIM) for eSIM
 profile management.  The `Terminal` delegates restricted-AID checks to
-`IccUtils.isRestrictedAid()` (`packages/apps/SecureElement/src/com/android/se/Terminal.java:1023-1037`),
+`IccUtils.isRestrictedAid()` (`packages/apps/SecureElement/src/com/android/se/Terminal.java`),
 blocking ISD-R (`A0000005591010`), ARA-M, ARA-D, ISD, PKCS#15, and null/empty
 AIDs from carrier-privilege bypass:
-
 ```java
 // Source: packages/apps/SecureElement/src/com/android/se/Terminal.java
 if (packageName != null && getName().startsWith(SecureElementService.UICC_TERMINAL)) {
@@ -3612,11 +3476,10 @@ Android 17 QPR2 introduces a native Rust OMAPI daemon (`/system/bin/omapi` at
 `system/secure_element/omapi/`) alongside the legacy Java
 `SecureElementService` (`packages/apps/SecureElement/`).  The Java app must
 wait for `ActivityManager` and app startup.  In contrast, the native daemon
-can start in `class early_hal` (`omapi_enabled.rc:1-4`) so early-boot StrongBox
+can start in `class early_hal` (`omapi_enabled.rc`) so early-boot StrongBox
 and SE updates do not time out.
 
 #### Dual Java/Rust OMAPI backend selection
-
 ```mermaid
 flowchart TD
     PROP["persist.sys.secure_element.backend<br/>(or DEFAULT_BACKEND from RELEASE_NATIVE_OMAPI*)"]
@@ -3635,8 +3498,8 @@ flowchart TD
 ```
 
 Build-time release flags select the default backend and init configuration in
-`system/secure_element/omapi/Android.bp:76-118` and
-`packages/apps/SecureElement/Android.bp:31-68`:
+`system/secure_element/omapi/Android.bp` and
+`packages/apps/SecureElement/Android.bp`:
 
 - **Release flags (`RELEASE_NATIVE_OMAPI` / `RELEASE_NATIVE_OMAPI_CUTTLEFISH`).**
     When either flag is `true`, the build installs `omapi_enabled.rc` and sets
@@ -3645,8 +3508,8 @@ Build-time release flags select the default backend and init configuration in
     instead of `omapi.xml` (V1).
 
 - **Runtime switchboard (`persist.sys.secure_element.backend`).** Both
-    `omapi_main.rs:38-57` and `SecureElementService.isJavaBackendEnabled()`
-    (`SecureElementService.java:228-238`) read
+    `omapi_main.rs` and `SecureElementService.isJavaBackendEnabled()`
+    (`SecureElementService.java`) read
     `persist.sys.secure_element.backend` (`"java"` or `"rust"`, falling back to
     `DEFAULT_BACKEND` when unset).  If `"rust"` is active, `SecureElementService`
     exits `onCreate()` early and returns `null` from `onBind()`.  If `"java"` is
@@ -3655,12 +3518,12 @@ Build-time release flags select the default backend and init configuration in
 
 Inside the Rust service (`system/secure_element/omapi/src/`), `Terminal`
 moves sole ownership of the AIDL `ISecureElement` HAL into a dedicated
-`HalWorker` thread (`terminal.rs:103-140`).  This serializes hardware calls
-without holding service mutexes across Binder IPC.  Access control (`access_enforcer.rs:186-280`)
+`HalWorker` thread (`terminal.rs`).  This serializes hardware calls
+without holding service mutexes across Binder IPC.  Access control (`access_enforcer.rs`)
 supports SE ARA-M, platform XML ARA-M rules (`/etc/`, `/vendor/etc/`, `/odm/etc/`),
 ARF on SIM terminals, and `SECURE_ELEMENT_PRIVILEGED_OPERATION`.
 Because `libstatssocket.so` is unavailable to `early_hal` processes,
-`StatsClient` (`stats_client.rs:22-150`) writes statsd events directly to
+`StatsClient` (`stats_client.rs`) writes statsd events directly to
 `/dev/socket/statsdw`.
 
 ---
@@ -3670,22 +3533,21 @@ Because `libstatssocket.so` is unavailable to `early_hal` processes,
 Android 17 QPR2 adds an experimental Rust implementation of the native NFC NCI
 stack under `packages/modules/Nfc/rust/`, compiled into `libnfc_nci_rust` and
 `libnfc_rust_jni`.  It lives alongside the C/C++ `libnfc-nci` stack inside the
-`com.android.nfcservices` APEX (`packages/modules/Nfc/apex/Android.bp:51-54`).
+`com.android.nfcservices` APEX (`packages/modules/Nfc/apex/Android.bp`).
 The stack is gated **off by default** behind the non-exported flag
 `com.android.nfc.module.nonexported.flags.rust_stack`
-(`packages/modules/Nfc/flags/non_exported_flags.aconfig:11-16`).
+(`packages/modules/Nfc/flags/non_exported_flags.aconfig`).
 
 ### 38.14.1 JNI Switching and Crate Layout
 
 When `Flags.rustStack()` is `true`, `NativeNfcManager.loadLibrary()`
-(`NativeNfcManager.java:85-92`) loads `libnfc_rust_jni` instead of
-`libnfc_nci_jni`.  The JNI crate (`packages/modules/Nfc/rust/jni/src/lib.rs:52-81`)
+(`NativeNfcManager.java`) loads `libnfc_rust_jni` instead of
+`libnfc_nci_jni`.  The JNI crate (`packages/modules/Nfc/rust/jni/src/lib.rs`)
 exports the same native methods expected by `NativeNfcManager`, `NativeNfcTag`,
 `RoutingOptionManager`, and `NativeT4tNfceeManager`, avoiding Java signature
 changes during the migration.
 
 #### Experimental Rust NFC NCI stack architecture
-
 ```mermaid
 flowchart TD
     JAVA["NativeNfcManager / NativeNfcTag<br/>(Java, Flags.rustStack())"]
@@ -3712,15 +3574,15 @@ flowchart TD
 
 ### 38.14.2 Async Actor, PDL Codecs, and TagWorker Engine
 
-The core crate (`packages/modules/Nfc/rust/core/src/lib.rs:18-34`) replaces GKI
-threads and C state machines with a Tokio-based `Actor` (`actor.rs:236-250`):
+The core crate (`packages/modules/Nfc/rust/core/src/lib.rs`) replaces GKI
+threads and C state machines with a Tokio-based `Actor` (`actor.rs`):
 
-- **`NfcStack` and `Actor` lifecycle.** `NfcStack::new()` (`api.rs:41-76`) builds
+- **`NfcStack` and `Actor` lifecycle.** `NfcStack::new()` (`api.rs`) builds
     a single-worker Tokio runtime and connects to
-    `android.hardware.nfc.INfc/default` via `binder_tokio` (`hal/mod.rs:24-29`).
+    `android.hardware.nfc.INfc/default` via `binder_tokio` (`hal/mod.rs`).
     It then loads `Config` and spawns `Actor` alongside a blocking `Notifier`
     task that dispatches JNI callbacks safely.
-    `actor/lifecycle.rs:65-120` runs the NCI 2.x startup sequence (`open()`,
+    `actor/lifecycle.rs` runs the NCI 2.x startup sequence (`open()`,
     `OPEN_CPLT`, `CORE_RESET`, `CORE_INIT`, `coreInitialized()`, and
     `POST_INIT_CPLT`), transitioning `Actor` from uninitialized `Base` to `Active`.
 
@@ -3729,14 +3591,14 @@ threads and C state machines with a Tokio-based `Actor` (`actor.rs:236-250`):
     defines ISO 7816-4 Type 4 Tag APDUs (`SelectAidApdu`, `SelectFileApdu`,
     `ReadBinaryApdu`, `UpdateBinaryApdu`) and `CapabilityContainer`.
 
-- **Domain managers.** Inside `Active` (`actor/active.rs:58-66`),
-    `DiscoveryManager` tracks the NCI `RfState` state machine (`discovery.rs:32-48`).
-    `ConnectionManager` (`connection.rs:27-85`) owns static RF connection credits
+- **Domain managers.** Inside `Active` (`actor/active.rs`),
+    `DiscoveryManager` tracks the NCI `RfState` state machine (`discovery.rs`).
+    `ConnectionManager` (`connection.rs`) owns static RF connection credits
     and fragment reassembly.  `RoutingManager` (`routing.rs`) compiles AID,
     protocol, technology, and system-code listen routes into NCI entries.
 
 - **`TagWorker` and `Endpoint` trait.** On ISO-DEP activation,
-    `spawn_tag_worker()` (`tag.rs:146-161`) spawns an async `TagWorker<T4t>` task.
+    `spawn_tag_worker()` (`tag.rs`) spawns an async `TagWorker<T4t>` task.
     The worker serializes `CheckNdef`, `ReadNdef`, `WriteNdef`, `Transceive`, and
     `PresenceCheck` commands over `mpsc` channels.  It routes APDUs through
     `WorkerCommand::TransmitStaticRf` (`tag/t4t.rs`).
@@ -3752,25 +3614,25 @@ Because `rust_stack` is an early experimental flag off by default, C/C++
 
 Android 17 QPR2 introduces fine-grained permission enforcement for contactless
 payment AIDs under `com.android.nfc.module.flags.nfc_payment_aid_permissions`
-(`packages/modules/Nfc/flags/flags.aconfig:93-99`).  `NfcService` loads the
+(`packages/modules/Nfc/flags/flags.aconfig`).  `NfcService` loads the
 protected payment AID list from `R.array.payment_aid_list`
-(`packages/modules/Nfc/NfcNci/res/values/payment_aids.xml:18-32`), covering
+(`packages/modules/Nfc/NfcNci/res/values/payment_aids.xml`), covering
 PPSE, PSE, Visa, Mastercard, American Express, Discover, Diners Club, JCB, and
 UnionPay AIDs.
 
 1. **Card emulation gating (`NFC_PAYMENT_AID_CE`).** `RegisteredServicesCache`
-    (`RegisteredServicesCache.java:825, 2060-2075`) checks
+    (`RegisteredServicesCache.java`) checks
     `android.permission.NFC_PAYMENT_AID_CE` before registering static or dynamic
     payment AIDs for an HCE service.
 
 2. **Reader gating (`NFC_PAYMENT_AID_READER`).** `NfcService.TagService.transceive()`
-    (`NfcService.java:5083-5088`) extracts the target AID with
-    `extractSelectAid()` (`NfcService.java:2816-2829`) and enforces
+    (`NfcService.java`) extracts the target AID with
+    `extractSelectAid()` (`NfcService.java`) and enforces
     `android.permission.NFC_PAYMENT_AID_READER` whenever `isPaymentAid()` matches
     (exact or prefix).
 
 3. **Public query API.** `NfcAdapter.getAidsForPaymentPermission()`
-    (`NfcAdapter.java:3134-3142`) returns the unmodifiable list of protected
+    (`NfcAdapter.java`) returns the unmodifiable list of protected
     payment AIDs so callers can inspect which AIDs require these permissions.
 
 ### 38.15.2 NfcOemExtension Retail Demo, Reader Protection, and EE Selection
@@ -3780,32 +3642,32 @@ gains two sets of privileged system APIs in Android 17 QPR2:
 
 - **Retail Demo Mode and reader-mode overwrite lock (`nfcstack_27q2_updates`).**
     `setRetailDemoModeEnabled(boolean)` and `isRetailDemoModeEnabled()`
-    (`NfcOemExtension.java:948-965`, `NfcService.java:4812-4836`) keep NFC
+    (`NfcOemExtension.java`, `NfcService.java`) keep NFC
     polling and dispatch active in `SCREEN_STATE_ON_UNLOCKED` mode when the
     display is off or locked.  User restrictions are still honored.
     `setReaderModeOverwriteBlocked(boolean)` and
-    `isReaderModeOverwriteBlocked()` (`NfcOemExtension.java:981-995`,
-    `NfcService.java:4839-4872`) prevent third-party apps from re-enabling
+    `isReaderModeOverwriteBlocked()` (`NfcOemExtension.java`,
+    `NfcService.java`) prevent third-party apps from re-enabling
     polling via `enableReaderMode()` or `setDiscoveryTechnology()` while polling
     is disabled.
 
 - **Execution Environment (EE) selection callbacks (`nfcstack_26q4_updates`).**
     `NfcOemExtension.Callback` adds `onEeAidSelected(byte[] aid, String eeName)`,
     `onEeProtocolSelected(int protocol, String eeName)`, and
-    `onEeTechSelected(int tech, String eeName)` (`NfcOemExtension.java:483-516`).
+    `onEeTechSelected(int tech, String eeName)` (`NfcOemExtension.java`).
     `NativeNfcManager` forwards these events from JNI to `NfcService` handlers
-    (`NfcService.java:1006-1022, 6837-6887`).
+    (`NfcService.java`).
 
 ### 38.15.3 Public Tag.getTechExtras() and Technology Extras
 
 Previously, `Tag.getTechExtras(int)` was `@Hide` and apps relied on
 technology wrapper getters (`NfcA.getSak()`, `NfcF.getSystemCode()`, etc.).
 Under `nfcstack_26q4_updates`, Android 17 QPR2 adds public
-`Tag.getTechExtras(@NonNull String tech)` (`packages/modules/Nfc/framework/java/android/nfc/Tag.java:360-369`),
+`Tag.getTechExtras(@NonNull String tech)` (`packages/modules/Nfc/framework/java/android/nfc/Tag.java`),
 accepting a fully qualified technology class name from `Tag.getTechList()` and
 returning its `Bundle` (or `Bundle.EMPTY`).  The same flag also moves 16
 technology extra key constants to public API
-(`packages/modules/Nfc/framework/api/current.txt:355-523`).  Those constants
+(`packages/modules/Nfc/framework/api/current.txt`).  Those constants
 live on `IsoDep`, `MifareUltralight`, `Ndef`, `NfcA`, `NfcB`, `NfcBarcode`,
 `NfcF`, and `NfcV`.
 
@@ -3813,11 +3675,11 @@ live on `IsoDep`, `MifareUltralight`, `Ndef`, `NfcA`, `NfcB`, `NfcBarcode`,
 
 In Android 17 QPR2, `packages/modules/UprobeStats` removes its `nfc_transceive`
 flag and enables `NfcTransceive` eBPF instrumentation unconditionally
-(`packages/modules/UprobeStats/daemon/core/config_resolver.rs:678-711`),
+(`packages/modules/UprobeStats/daemon/core/config_resolver.rs`),
 including on `user` builds
-(`packages/modules/UprobeStats/daemon/core/config_resolver/guardrail.rs:6-40`).
+(`packages/modules/UprobeStats/daemon/core/config_resolver/guardrail.rs`).
 
-Two uprobes (`packages/modules/UprobeStats/bpf/progs/NfcTransceive.c:37-105`,
+Two uprobes (`packages/modules/UprobeStats/bpf/progs/NfcTransceive.c`,
 alongside the legacy `.o` program in `bpf_progs/NfcTransceive.c`) collaborate:
 
 1. `uprobe/binder_exec_transact_internal` filters `android.os.Binder.execTransactInternal()`
@@ -3829,12 +3691,12 @@ alongside the legacy `.o` program in `bpf_progs/NfcTransceive.c`) collaborate:
     `NfcTransceiveData` record into the `nfc_output_buf` ring buffer.
 
 In user space, `NfcTransceiveHandler`
-(`packages/modules/UprobeStats/daemon/core/bpf_handler/nfc_transceive.rs:26-96`)
+(`packages/modules/UprobeStats/daemon/core/bpf_handler/nfc_transceive.rs`)
 parses ISO 7816-4 `SELECT` by DF Name APDUs (`CLA=0x00, INS=0xA4, P1=0x04`) and
 emits the `NfcTransceiveSelectAidReported` statsd atom.  The `NfcTransceive.bpf`
 program is loaded either by the legacy loader or by the new Rust `libbpf-rs`
 loader (`uprobestatsbpfload`) when `RELEASE_UPROBESTATS_LIBBPF` is enabled
-(`packages/modules/UprobeStats/apex/Android.bp:44-79`).
+(`packages/modules/UprobeStats/apex/Android.bp`).
 
 ---
 
@@ -3843,7 +3705,6 @@ loader (`uprobestatsbpfload`) when `RELEASE_UPROBESTATS_LIBBPF` is enabled
 ### 38.16.1 Exercise 1: Read an NDEF Tag
 
 **Goal**: Build an activity that reads NDEF messages from tags.
-
 ```java
 public class ReadNdefActivity extends Activity {
 
@@ -3921,7 +3782,6 @@ public class ReadNdefActivity extends Activity {
 ```
 
 **Manifest registration**:
-
 ```xml
 <activity android:name=".ReadNdefActivity"
           android:exported="true"
@@ -3945,7 +3805,6 @@ tap your phone.  The activity should launch and display the tag content.
 ### 38.16.2 Exercise 2: Write an NDEF Tag
 
 **Goal**: Write NDEF content to a blank or rewritable tag.
-
 ```java
 public class WriteNdefActivity extends Activity {
     private NfcAdapter mNfcAdapter;
@@ -4045,7 +3904,6 @@ Exercise 1 or any NFC reader app.
 **Goal**: Build a minimal HCE service that responds to payment SELECT commands.
 
 **Service implementation**:
-
 ```java
 public class DemoPaymentService extends HostApduService {
     private static final String TAG = "DemoPaymentService";
@@ -4136,7 +3994,6 @@ public class DemoPaymentService extends HostApduService {
 ```
 
 **Service declaration** (`res/xml/payment_service.xml`):
-
 ```xml
 <host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/demo_payment_description"
@@ -4150,7 +4007,6 @@ public class DemoPaymentService extends HostApduService {
 ```
 
 **Manifest**:
-
 ```xml
 <service android:name=".DemoPaymentService"
          android:exported="true"
@@ -4172,7 +4028,6 @@ for the Visa AID.
 
 **Goal**: Use reader mode for reliable tag reading without card emulation
 interference.
-
 ```java
 public class ReaderModeActivity extends Activity
         implements NfcAdapter.ReaderCallback {
@@ -4278,7 +4133,6 @@ their technology details and content.
 ### 38.16.5 Exercise 5: Foreground Dispatch
 
 **Goal**: Use foreground dispatch to intercept tags destined for other apps.
-
 ```java
 public class ForegroundDispatchActivity extends Activity {
     private NfcAdapter mNfcAdapter;
@@ -4351,7 +4205,6 @@ public class ForegroundDispatchActivity extends Activity {
 ### 38.16.6 Exercise 6: Dump the NFC Routing Table
 
 **Goal**: Use `dumpsys` to inspect the NFC service state and routing table.
-
 ```bash
 # Dump the full NFC service state
 adb shell dumpsys nfc
@@ -4375,7 +4228,6 @@ adb shell dumpsys nfc
 ```
 
 To inspect the NFC HAL:
-
 ```bash
 # Check if NFC HAL is running
 adb shell service list | grep nfc
@@ -4388,7 +4240,6 @@ adb shell getprop | grep nfc
 ```
 
 To inspect NFC controller state:
-
 ```bash
 # Enable NFC debug logging
 adb shell setprop persist.nfc.debug_enabled true
@@ -4403,7 +4254,6 @@ adb shell setprop persist.nfc.snoop_log_mode full
 ### 38.16.7 Exercise 7: Inspect NFC HAL via AIDL
 
 **Goal**: Understand the HAL interface by examining the AIDL definitions.
-
 ```bash
 # Browse the AIDL HAL interface
 find $ANDROID_BUILD_TOP/hardware/interfaces/nfc/aidl \
@@ -4435,7 +4285,6 @@ atest VtsAidlHalNfcTargetTest
 **Goal**: Build a minimal NFC-F (FeliCa) card emulation service.
 
 **Service implementation**:
-
 ```java
 public class DemoFeliCaService extends HostNfcFService {
     private static final String TAG = "DemoFeliCaService";
@@ -4495,7 +4344,6 @@ public class DemoFeliCaService extends HostNfcFService {
 ```
 
 **Service declaration** (`res/xml/felica_service.xml`):
-
 ```xml
 <host-nfcf-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/demo_felica_description">
@@ -4505,7 +4353,6 @@ public class DemoFeliCaService extends HostNfcFService {
 ```
 
 **Manifest**:
-
 ```xml
 <service android:name=".DemoFeliCaService"
          android:exported="true"

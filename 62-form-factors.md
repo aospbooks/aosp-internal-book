@@ -26,7 +26,6 @@ Android Auto (a phone-projection protocol), AAOS runs as the primary head-unit o
 It controls HVAC, reads vehicle telemetry, manages multiple displays for driver and passengers,
 handles power states tied to ignition, and enforces driver-distraction restrictions. The core
 automotive code lives under:
-
 ```
 packages/services/Car/           -- CarService and all car-specific system services
 packages/apps/Car/               -- Car launcher, SystemUI, Settings, Cluster
@@ -37,7 +36,6 @@ hardware/interfaces/automotive/  -- Vehicle HAL, EVS, audio control, CAN
 
 CarService is a persistent Android service that bootstraps all car-specific subsystems. Its
 lifecycle begins in `CarServiceImpl`, which is the actual `Service` subclass:
-
 ```java
 // packages/services/Car/service/src/com/android/car/CarServiceImpl.java
 
@@ -74,7 +72,6 @@ The `car_service` name is published to ServiceManager, which makes it globally a
 
 `ICarImpl` is where every individual car subsystem is instantiated. The constructor uses a
 `CarServiceCreator` helper that manages dependency injection and tracing:
-
 ```java
 // packages/services/Car/service/src/com/android/car/ICarImpl.java
 
@@ -107,7 +104,6 @@ The initialization ordering is critical. The HAL must be up before property serv
 be up before driving-state services, which must be up before UX-restrictions. The
 `CarServiceCreator.createService()` method makes sure each service is added to a global list in
 construction order:
-
 ```java
 // packages/services/Car/service/src/com/android/car/ICarImpl.java
 
@@ -136,7 +132,6 @@ private ICarImpl(Builder builder) {
 ```
 
 The following diagram shows the overall CarService architecture:
-
 ```mermaid
 graph TB
     subgraph "CarService Process"
@@ -220,7 +215,6 @@ value type, and change mode.
 
 The AIDL interface is defined at:
 `hardware/interfaces/automotive/vehicle/aidl/android/hardware/automotive/vehicle/IVehicle.aidl`
-
 ```
 @VintfStability
 interface IVehicle {
@@ -261,7 +255,6 @@ Key design decisions in the Vehicle HAL:
 
 On the Java side, `VehicleHal` dispatches incoming property events to specialized
 `HalServiceBase` implementations:
-
 ```java
 // packages/services/Car/service/src/com/android/car/hal/VehicleHal.java
 
@@ -285,7 +278,6 @@ Each `HalServiceBase` subscribes to the VHAL properties it cares about. It conve
 
 The event dispatch mechanism uses specialized `DispatchList` classes that route events
 to the correct `HalServiceBase` on its dedicated executor:
-
 ```java
 // packages/services/Car/service/src/com/android/car/hal/VehicleHal.java
 
@@ -320,7 +312,6 @@ private final class PropertySetErrorDispatchList extends
 
 The subscription system tracks rates and variable update rate (VUR) settings per
 property-area pair:
-
 ```java
 // packages/services/Car/service/src/com/android/car/hal/VehicleHal.java
 
@@ -348,7 +339,6 @@ holds even if the polling rate would trigger more frequent deliveries. This redu
 for high-frequency properties like vehicle speed.
 
 The `VehicleStub` abstraction supports both AIDL and legacy HIDL interfaces:
-
 ```java
 // packages/services/Car/service/src/com/android/car/VehicleStub.java
 
@@ -369,7 +359,6 @@ The concrete implementations `AidlVehicleStub` and `HidlVehicleStub` handle prot
 details. A `FakeVehicleStub` (a `VehicleStubWrapper`) backs the fake-VHAL mode for testing
 without real hardware; a separate `SimulationVehicleStub` is created by `VehicleHal` for
 property simulation.
-
 ```mermaid
 graph LR
     subgraph "VehicleStub Hierarchy"
@@ -398,7 +387,6 @@ graph LR
 
 The car property system is the primary interface for applications to read and write vehicle data.
 `CarPropertyService` exposes properties to apps through `CarPropertyManager`:
-
 ```java
 // packages/services/Car/service/src/com/android/car/CarPropertyService.java
 // (Referenced via ICarImpl constructor)
@@ -412,7 +400,6 @@ mCarPropertyService = carServiceCreator.createService(
 ```
 
 The property flow from app to hardware:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -442,7 +429,6 @@ sequenceDiagram
 
 For subscription-based access (event-driven properties like speed or gear), apps register
 callbacks that fire when the HAL pushes new values:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -471,7 +457,6 @@ sequenceDiagram
 Multi-zone vehicles have separate displays and user sessions for different seating positions.
 `CarOccupantZoneService` manages the mapping between physical seat positions, displays, Android
 users, and input devices.
-
 ```java
 // packages/services/Car/service/src/com/android/car/CarOccupantZoneService.java
 
@@ -517,7 +502,6 @@ The occupant zone model has several key concepts:
 
 - **OccupantConfig**: The runtime state linking a zone to an Android user ID, a set of displays,
   and an audio zone.
-
 ```mermaid
 graph TB
     subgraph "Occupant Zone Model"
@@ -560,7 +544,6 @@ graph TB
 
 The service listens for display changes and user lifecycle events to dynamically reconfigure
 zones:
-
 ```java
 // packages/services/Car/service/src/com/android/car/CarOccupantZoneService.java
 
@@ -594,7 +577,6 @@ When a display is hotplugged (a rear-seat entertainment screen is connected, for
 service re-evaluates the zone-to-display mapping and notifies all registered callbacks.
 
 The `init()` method shows the full initialization sequence:
-
 ```java
 // packages/services/Car/service/src/com/android/car/CarOccupantZoneService.java
 
@@ -642,17 +624,17 @@ This requires both the `enableProfileUserAssignmentForMultiDisplay` config boole
 
 Android 17 QPR2 adds **Slim Profiles** for multi-user multi-display (MUMD) passenger zones.
 Two flags gate the feature: `android.car.feature.manage_slim_profile`
-(`packages/services/Car/aconfig/flags.aconfig:469`) and `addUserPropertyAcceptSharedTokens()`.
+(`packages/services/Car/aconfig/flags.aconfig`) and `addUserPropertyAcceptSharedTokens`.
 `CarUserService.createSlimProfile()`
-(`packages/services/Car/service/src/com/android/car/user/CarUserService.java:1423-1439`) creates
+(`packages/services/Car/service/src/com/android/car/user/CarUserService.java`) creates
 non-ephemeral `USER_TYPE_FULL_GUEST` users with the `accept_shared_tokens` property.
-`isSlimProfile()` (`CarUserService.java:1442-1481`) identifies those non-ephemeral guest profiles.
+`isSlimProfile()` (`CarUserService.java`) identifies those non-ephemeral guest profiles.
 
 When a slim profile maps to a passenger zone in `GLOBAL_SLIM_PROFILE_ZONE_MAPPING`,
-`CarUserService` provisions or starts it automatically at boot (`CarUserService.java:2960-3020`).
+`CarUserService` provisions or starts it automatically at boot (`CarUserService.java`).
 This auto-start bypasses the User Picker on mapped passenger displays.
 `CarPackageManagerService`
-(`packages/services/Car/service/src/com/android/car/pm/CarPackageManagerService.java:2720-2760`)
+(`packages/services/Car/service/src/com/android/car/pm/CarPackageManagerService.java`)
 also syncs driver-initiated app uninstallations to active slim profiles.
 
 ### 62.1.5 Instrument Cluster
@@ -660,7 +642,6 @@ also syncs driver-initiated app uninstallations to active slim profiles.
 The instrument cluster is the display behind the steering wheel. AAOS supports rendering
 navigation, phone-call, and media information on this display. The
 `InstrumentClusterService` binds to a vendor-provided rendering service:
-
 ```java
 // packages/services/Car/service/src/com/android/car/cluster/InstrumentClusterService.java
 
@@ -701,7 +682,6 @@ properties and performing Cluster OS role functions. It includes:
 - Sensor integration classes for vehicle telemetry visualization
 
 The cluster rendering flow:
-
 ```mermaid
 sequenceDiagram
     participant NavApp as Navigation App
@@ -731,7 +711,6 @@ foreground on a given display. It re-launches the activity if it crashes or is c
 
 The service uses multiple monitoring mechanisms to detect when the fixed activity is no longer
 visible and needs to be relaunched:
-
 ```java
 // packages/services/Car/service/src/com/android/car/am/FixedActivityService.java
 
@@ -770,7 +749,6 @@ resets.
 
 The monitoring infrastructure is comprehensive. `FixedActivityService` registers four
 different event sources to detect when intervention is needed:
-
 ```java
 // packages/services/Car/service/src/com/android/car/am/FixedActivityService.java
 
@@ -818,7 +796,6 @@ private final CarPowerManager.CarPowerStateListener mCarPowerStateListener =
 
 The `mRunningActivities` `SparseArray` maps display IDs to their `RunningActivityInfo`. The
 default capacity is 1, optimized for the common case of a single instrument cluster:
-
 ```java
 // key: displayId
 @GuardedBy("mLock")
@@ -830,7 +807,6 @@ When `launchIfNecessary()` fires, it checks each monitored display, compares the
 activity against the expected activity, and calls `startActivity()` if they differ. The
 `activityOptions` Bundle in `RunningActivityInfo` contains the display ID targeting
 information.
-
 ```mermaid
 stateDiagram-v2
     [*] --> Monitoring: startFixedActivityModeForDisplay
@@ -848,7 +824,6 @@ stateDiagram-v2
 `CarActivityService` manages activity placement across multiple displays, handles launch-on-
 display routing, and provides the `CarSystemUIProxy` interface that lets Car SystemUI control
 task organization:
-
 ```java
 // packages/services/Car/service/src/com/android/car/am/CarActivityService.java
 
@@ -866,7 +841,6 @@ The `CarActivityService` provides several critical capabilities:
 
 1. **Display-specific activity launching**: When an app targets a specific occupant zone,
    the service routes the activity to the correct display using `ActivityOptions`:
-
     ```java
     // Usage pattern for launching on a specific display:
     ActivityOptions options = ActivityOptions.makeBasic();
@@ -876,7 +850,6 @@ The `CarActivityService` provides several critical capabilities:
 
 2. **SystemUI proxy registration**: Car SystemUI registers itself as a proxy through
    `ICarSystemUIProxy`, allowing the service to control task presentation:
-
     ```java
     // packages/services/Car/service/src/com/android/car/am/CarActivityService.java
     // (field declarations showing the proxy mechanism)
@@ -886,7 +859,6 @@ The `CarActivityService` provides several critical capabilities:
 3. **Blocking activity management**: When a non-distraction-optimized activity attempts
    to display while driving, the service intercepts it. The service replaces it with a
    blocking activity that shows a safety message. The display ID is passed via:
-
     ```java
     // From the import:
     // import static android.car.content.pm.CarPackageManager.BLOCKING_INTENT_EXTRA_DISPLAY_ID;
@@ -896,17 +868,16 @@ The `CarActivityService` provides several critical capabilities:
    passenger's navigation session to the driver's display).
 
 In Android 17 QPR2, `CarActivityService` also enforces `MANAGE_ACTIVITY_TASKS` on `onRootTask*`
-Binder APIs (`packages/services/Car/service/src/com/android/car/am/CarActivityService.java:347,476-518`).
+Binder APIs (`packages/services/Car/service/src/com/android/car/am/CarActivityService.java`).
 Alongside it, `CarLaunchRulesManager`
-(`frameworks/opt/car/services/builtInServices/src/com/android/server/wm/CarLaunchRulesManager.java:26-39`)
+(`frameworks/opt/car/services/builtInServices/src/com/android/server/wm/CarLaunchRulesManager.java`)
 scaffolds car launch-rule registration in `ActivityTaskManagerService` (currently stubbed pending
 rule-evaluation wiring).
 Two `android.car.feature` flags ship enabled `READ_ONLY` in `cp4a`: `root_task_cluster`
-(`packages/services/Car/aconfig/flags.aconfig:460-465`) gates cluster root-task support in
-`CarActivityService.java:486,511,1114` and `ClusterHomeService.java:128,191`, while
-`move_task_to_display` (`flags.aconfig:476-484`) gates `CarActivityManager.moveTaskToDisplay()`
-(`CarActivityManager.java:579-586`, `CarActivityService.java:1047-1062`).
-
+(`packages/services/Car/aconfig/flags.aconfig`) gates cluster root-task support in
+`CarActivityService.java` and `ClusterHomeService.java`, while
+`move_task_to_display` (`flags.aconfig`) gates `CarActivityManager.moveTaskToDisplay()`
+(`CarActivityManager.java`, `CarActivityService.java`).
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -939,7 +910,6 @@ sequenceDiagram
 Automotive power management differs fundamentally from mobile. A car's power state is driven
 by the vehicle's ignition system, not a user pressing a power button. The
 `CarPowerManagementService` manages transitions between power states:
-
 ```java
 // packages/services/Car/service/src/com/android/car/power/CarPowerManagementService.java
 
@@ -961,7 +931,6 @@ public class CarPowerManagementService extends ICarPower.Stub implements
 ```
 
 The automotive power state machine:
-
 ```mermaid
 stateDiagram-v2
     [*] --> WaitForVhal: Boot
@@ -989,7 +958,6 @@ stateDiagram-v2
 The power policy system controls which hardware components are powered on in each state.
 For example, during deep sleep, displays and audio might be off, but the cellular modem
 stays on for remote access:
-
 ```java
 // packages/services/Car/service/src/com/android/car/power/CarPowerManagementService.java
 
@@ -1006,7 +974,6 @@ Power policy definitions interact with the native power policy daemon at:
 
 Garage Mode is the period after the driver turns off the ignition but before the vehicle
 fully shuts down. During this window, AAOS performs maintenance tasks:
-
 ```java
 // packages/services/Car/service/src/com/android/car/garagemode/GarageModeService.java
 
@@ -1022,7 +989,6 @@ public class GarageModeService implements CarServiceBase {
 
 The `GarageModeController` is the brain of garage mode, implementing `ICarPowerStateListener`
 to respond to power state transitions:
-
 ```java
 // packages/services/Car/service/src/com/android/car/garagemode/GarageModeController.java
 
@@ -1084,7 +1050,6 @@ Garage mode also handles edge cases:
 
 - The completion callback pattern makes sure the power state machine does not proceed until
   garage mode has properly cleaned up.
-
 ```mermaid
 sequenceDiagram
     participant Ignition as Vehicle Ignition
@@ -1113,7 +1078,6 @@ sequenceDiagram
 Automotive audio is fundamentally more complex than phone audio. A car may have separate
 speaker zones for driver, passenger, and rear seats, each playing different media. The
 `CarAudioService` manages this through audio zone abstraction:
-
 ```mermaid
 graph TB
     subgraph "Car Audio Architecture"
@@ -1158,8 +1122,8 @@ control and audio focus. Navigation audio in the driver zone can duck the driver
 without affecting the passenger's audio.
 
 In Android 17 QPR2, `android.car.feature.background_audio_while_driving_refactor`
-(`packages/services/Car/aconfig/flags.aconfig:25-30`) ships enabled `READ_ONLY` in `cp4a`.
-`CarMediaService.init()` (`packages/services/Car/service/src/com/android/car/CarMediaService.java:465-467`)
+(`packages/services/Car/aconfig/flags.aconfig`) ships enabled `READ_ONLY` in `cp4a`.
+`CarMediaService.init()` (`packages/services/Car/service/src/com/android/car/CarMediaService.java`)
 checks this flag alongside `car_media_service_background_audio_while_driving` to gate background
 audio and concurrent playback filtering while driving.
 
@@ -1169,7 +1133,6 @@ AAOS enforces safety by restricting UI complexity while driving. The
 `CarDrivingStateService` monitors vehicle speed and gear to determine whether the car is
 parked, idling, or moving. The `CarUxRestrictionsManagerService` translates driving state into
 concrete UX restrictions that apps must obey:
-
 ```mermaid
 graph LR
     CPS["CarPropertyService<br/>PERF_VEHICLE_SPEED<br/>GEAR_SELECTION"] --> CDSS["CarDrivingStateService<br/>PARKED / IDLING / MOVING"]
@@ -1183,11 +1146,11 @@ When the driving state is `MOVING`, activities that are not marked as distractio
 are blocked and replaced with a blocking activity that informs the user.
 
 Android 17 QPR2 adds per-root-task UX restrictions gated by
-`enable_car_uxre_per_root_task` (`packages/services/Car/aconfig/flags.aconfig:488`).
+`enable_car_uxre_per_root_task` (`packages/services/Car/aconfig/flags.aconfig`).
 When enabled, `CarUxRestrictionsManagerService.updateRootTaskUxRestrictionsConfigurations()`
-(`packages/services/Car/service/src/com/android/car/CarUxRestrictionsManagerService.java:404-416`)
+(`packages/services/Car/service/src/com/android/car/CarUxRestrictionsManagerService.java`)
 scopes restrictions to individual root tasks rather than whole displays.
-`CarPackageManagerService` (`CarPackageManagerService.java:1628`) then evaluates activity blocking
+`CarPackageManagerService` (`CarPackageManagerService.java`) then evaluates activity blocking
 against each root task's specific restrictions.
 
 ### 62.1.12 Car-Specific SystemUI
@@ -1197,7 +1160,6 @@ AAOS replaces the phone's SystemUI with a car-specific variant located at:
 
 This variant replaces the status bar with a car-specific system bar. It also adds HVAC controls,
 volume controls tailored for multi-zone audio, and a user picker for multi-user vehicles.
-
 ```java
 // packages/apps/Car/SystemUI/pods/systembar/base/controller/src/com/android/systemui/car/systembar/base/CarSystemBar.java
 
@@ -1218,7 +1180,6 @@ public class CarSystemBar implements CoreStartable {
 ```
 
 The Car SystemUI connects to CarService through `CarServiceProvider`:
-
 ```java
 // packages/apps/Car/SystemUI/src/com/android/systemui/car/CarServiceProvider.java
 
@@ -1257,7 +1218,6 @@ Key Car SystemUI components:
 | Status Icons | `car/statusicon/` | Vehicle status indicators |
 
 The HVAC module demonstrates how Car SystemUI integrates with vehicle properties:
-
 ```
 packages/apps/Car/SystemUI/pods/hvac/
   controller/src/com/android/systemui/car/hvac/
@@ -1276,37 +1236,36 @@ packages/apps/Car/SystemUI/pods/hvac/
 Android 17 QPR2 modularizes `packages/apps/Car/SystemUI/pods/` further across `keyguard`,
 `users`, `wm`, `decor`, `volume`, and `systemdialogs`. In `keyguard`,
 `CarBouncerSceneContainerStartable`
-(`packages/apps/Car/SystemUI/pods/keyguard/src/com/android/systemui/car/keyguard/bouncer/CarBouncerSceneContainerStartable.kt:48-75`)
+(`packages/apps/Car/SystemUI/pods/keyguard/src/com/android/systemui/car/keyguard/bouncer/CarBouncerSceneContainerStartable.kt`)
 wires the Flexiglass SceneContainer bouncer behind `SceneContainerFlag.isEnabled`
 (`com.android.systemui.scene_container`), skipping secondary MUMD passenger UIs. Separately,
 `automotive_scene_container_bouncer`
-(`packages/apps/Car/SystemUI/aconfig/carsystemui.aconfig:112-115`) gates `CarPasswordEditText` in
-`packages/apps/Car/SystemUI/pods/keyguard/res/layout/keyguard_password_view.xml:59,75`.
+(`packages/apps/Car/SystemUI/aconfig/carsystemui.aconfig`) gates `CarPasswordEditText` in
+`packages/apps/Car/SystemUI/pods/keyguard/res/layout/keyguard_password_view.xml`.
 
 Several `com.android.systemui.car` flags also ship enabled `READ_ONLY` in `cp4a`:
 
-- `activity_blocking_activity_compose` (`carsystemui.aconfig:76-81`) switches
-  `ActivityBlockingActivity.kt:171-175` to `ComposeUi` instead of `LegacyUi`.
-- `global_gestures` (`carsystemui.aconfig:104-109`) enables `CarGestureRouter.java:96` in
+- `activity_blocking_activity_compose` (`carsystemui.aconfig`) switches
+  `ActivityBlockingActivity.kt` to `ComposeUi` instead of `LegacyUi`.
+- `global_gestures` (`carsystemui.aconfig`) enables `CarGestureRouter.java` in
   `CarSystemUI-GlobalGestures-Base` to dispatch custom gesture handlers on the default display.
-- `promoted_notifications` (`carsystemui.aconfig:83-88`) enables promoted notification ranking and
+- `promoted_notifications` (`carsystemui.aconfig`) enables promoted notification ranking and
   chips across `PromotedNotificationsRepository.kt`, `PromotedNotificationChipViewController.kt`,
-  and `CarNotificationViewAdapter.java:450`.
+  and `CarNotificationViewAdapter.java`.
 
 In parallel, `CarNotification` adds proactive **Magic Cue** suggestions gated by
-`com.android.systemui.car.magic_cue` (`carsystemui.aconfig:98-102`).
+`com.android.systemui.car.magic_cue` (`carsystemui.aconfig`).
 `CarNotificationActionsView.bindMagicCueSuggestions()`
-(`packages/apps/Car/Notification/src/com/android/car/notification/template/CarNotificationActionsView.java:384-430`)
+(`packages/apps/Car/Notification/src/com/android/car/notification/template/CarNotificationActionsView.java`)
 reads `Ranking.getSmartActions()` and `Ranking.getSmartReplies()` from `AlertEntry.getRanking()`.
 `MagicCueParser` parses those payloads into `MagicCueData.SmartAction` and `MagicCueData.SmartReply`
-(`packages/apps/Car/Notification/src/com/android/car/notification/magiccue/MagicCueData.kt:24-58`)
+(`packages/apps/Car/Notification/src/com/android/car/notification/magiccue/MagicCueData.kt`)
 for prompt and detail pills.
 
 ### 62.1.13 Car Launcher
 
 The automotive launcher is significantly different from the phone launcher. It provides a
 home screen designed for large touchscreens with minimal distraction:
-
 ```
 packages/apps/Car/Launcher/
   libs/
@@ -1328,25 +1287,25 @@ The Car Launcher differs from phone Launcher3 in several fundamental ways:
    app access and static cards rather than customizable widget grids.
 
     In Android 17 QPR2, `WidgetPickerActivity`
-    (`packages/apps/Car/Launcher/app/src/com/android/car/carlauncher/widgets/picker/WidgetPickerActivity.java:52-90`)
+    (`packages/apps/Car/Launcher/app/src/com/android/car/carlauncher/widgets/picker/WidgetPickerActivity.java`)
     adds a widget picker gated behind `com.android.car.carlauncher.widgets`
-    (`packages/apps/Car/Launcher/app/car_launcher_flags.aconfig:19-23`). For RemoteCompose widgets,
+    (`packages/apps/Car/Launcher/app/car_launcher_flags.aconfig`). For RemoteCompose widgets,
     `CarRemoteComposePlayer`
-    (`packages/services/Car/car-builtin-lib/src/android/car/builtin/remotecompose/CarRemoteComposePlayer.java:46-90`)
+    (`packages/services/Car/car-builtin-lib/src/android/car/builtin/remotecompose/CarRemoteComposePlayer.java`)
     and `CarRemoteComposeApplier`
-    (`packages/services/Car/car-lib/src/android/car/widget/remotecompose/CarRemoteComposeApplier.java:41-66`,
+    (`packages/services/Car/car-lib/src/android/car/widget/remotecompose/CarRemoteComposeApplier.java`,
     gated by `replaceable_remote_compose_player`) bind VHAL properties and OEM tokens into widget
     documents.
 
 2. **Dock-based and flexible control bars**: The dock at the bottom provides persistent access to
    navigation, phone, media, and app grid.
 
-    Under `com.android.car.carlauncher.flexible_control_bar` (`car_launcher_flags.aconfig:33-37`,
+    Under `com.android.car.carlauncher.flexible_control_bar` (`car_launcher_flags.aconfig`,
     enabled `READ_ONLY` in `cp4a`), `HomeCardManager`
-    (`packages/apps/Car/Launcher/app/src/com/android/car/carlauncher/homescreen/HomeCardManager.java:46-112`)
+    (`packages/apps/Car/Launcher/app/src/com/android/car/carlauncher/homescreen/HomeCardManager.java`)
     skips legacy `HomeCardModule` fragment loading.
-    Instead, `HomeCardViewHolder` (`.../widgets/host/HomeCardViewHolder.java:50-62`) creates
-    `FlexibleControlBarController` (`.../flexiblecontrolbar/FlexibleControlBarController.kt:31-78`)
+    Instead, `HomeCardViewHolder` (`.../widgets/host/HomeCardViewHolder.java`) creates
+    `FlexibleControlBarController` (`.../flexiblecontrolbar/FlexibleControlBarController.kt`)
     to bind `AdaptiveControlBar` through `FlexibleControlBarBinder`.
 
 3. **Task stack awareness**: The `DockTaskStackChangeListener` monitors the task stack
@@ -1355,13 +1314,12 @@ The Car Launcher differs from phone Launcher3 in several fundamental ways:
 4. **Package filtering and Prism AppGrid**: `AppLauncherUtils` filters the app list to show only
    distraction-optimized applications when driving restrictions are active.
 
-    The `enable_prism_appgrid_features` flag (`car_launcher_flags.aconfig:26-30`) gates Prism
+    The `enable_prism_appgrid_features` flag (`car_launcher_flags.aconfig`) gates Prism
     AppGrid capabilities such as dynamic search, category filter pills, and app store marketplace
     links.
 
 5. **Multi-display awareness**: The launcher must account for activities launching on
    different displays (driver vs passenger) and adjust its behavior accordingly.
-
 ```mermaid
 graph TB
     subgraph "Car Launcher Components"
@@ -1407,7 +1365,6 @@ system to determine which display should show the camera feed.
 ### 62.1.15 Automotive HAL Directory Structure
 
 The full set of automotive HAL interfaces:
-
 ```
 hardware/interfaces/automotive/
   vehicle/       -- Vehicle property abstraction (AIDL + HIDL 2.0)
@@ -1422,28 +1379,27 @@ hardware/interfaces/automotive/
 Two additional HAL and native proxy trees support AAOS radio, display, power, and telemetry:
 
 - **Broadcast Radio AIDL HAL**: `hardware/interfaces/broadcastradio/` defines `IBroadcastRadio`
-  (`aidl/android/hardware/broadcastradio/IBroadcastRadio.aidl:37`, frozen across versions `1-3` in
-  `aidl/Android.bp:26-59` and `compatibility_matrix.202704.xml:183-189`).
+  (`aidl/android/hardware/broadcastradio/IBroadcastRadio.aidl`, frozen across versions `1-3` in
+  `aidl/Android.bp` and `compatibility_matrix.202704.xml`).
   It backs AAOS AM/FM and DAB radio tuning via `IRadioServiceAidlImpl`
-  (`frameworks/base/services/core/java/com/android/server/broadcastradio/IRadioServiceAidlImpl.java:21,52`)
-  and `BroadcastRadioServiceImpl` (`.../aidl/BroadcastRadioServiceImpl.java:178`).
+  (`frameworks/base/services/core/java/com/android/server/broadcastradio/IRadioServiceAidlImpl.java`)
+  and `BroadcastRadioServiceImpl` (`.../aidl/BroadcastRadioServiceImpl.java`).
 - **Native display proxy and framework-to-vendor AIDLs**: `AutomotiveDisplayProxyService`
-  (`frameworks/native/services/automotive/display/AutomotiveDisplayProxyService.cpp:36-128`)
+  (`frameworks/native/services/automotive/display/AutomotiveDisplayProxyService.cpp`)
   implements the HIDL 1.0 `IAutomotiveDisplayProxyService` for vendor camera surface access.
-  Its `COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_AAOS)` guard (`:22,102,109`) switches between
+  Its `COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_AAOS)` guard switches between
   `B2HGraphicBufferProducer` and `Surface2HGraphicBufferProducer` plus `getSurface()`.
   Under `frameworks/hardware/interfaces/automotive/`, framework-owned vendor contracts cover
-  `ICarDisplayProxy` (`display/aidl/android/frameworks/automotive/display/ICarDisplayProxy.aidl:46`,
+  `ICarDisplayProxy` (`display/aidl/android/frameworks/automotive/display/ICarDisplayProxy.aidl`,
   now deprecated in favor of `DisplayManager` and `WindowManager`), `ICarPowerPolicyServer`
-  (`power/aidl/android/frameworks/automotive/powerpolicy/ICarPowerPolicyServer.aidl:32`),
-  `IPackageManagerProxy` (`packagemanagerproxy/aidl/google/sdv/packagemanagerproxy/IPackageManagerProxy.aidl:27`),
-  and `ICarTelemetry` (`telemetry/aidl/android/frameworks/automotive/telemetry/ICarTelemetry.aidl:28`).
+  (`power/aidl/android/frameworks/automotive/powerpolicy/ICarPowerPolicyServer.aidl`),
+  `IPackageManagerProxy` (`packagemanagerproxy/aidl/google/sdv/packagemanagerproxy/IPackageManagerProxy.aidl`),
+  and `ICarTelemetry` (`telemetry/aidl/android/frameworks/automotive/telemetry/ICarTelemetry.aidl`).
 
 ### 62.1.16 Product Configuration
 
 Automotive product builds are configured through partition makefiles in:
 `packages/services/Car/car_product/build/`
-
 ```makefile
 # packages/services/Car/car_product/build/car_system_ext.mk
 
@@ -1466,9 +1422,9 @@ The `ro.hardware.type=automotive` property tells the framework this is an automo
 Feature flags, SEPolicy, and overlay configurations branch on this property throughout the system.
 
 In Android 17 QPR2, `CarSettings` moves out of `/system` to `/system_ext`
-(`packages/apps/Car/Settings/Android.bp:130`, `system_ext_specific: true`) via
-`car_system_ext.mk:31`, and `CarMapsPlaceholder` moves to `/product` (`car_product.mk:50`).
-`car_system.mk:286-289` conditionally inherits `device/google/sdv/sdv_ivi/sdv_ivi_system.mk` when
+(`packages/apps/Car/Settings/Android.bp`, `system_ext_specific: true`) via
+`car_system_ext.mk`, and `CarMapsPlaceholder` moves to `/product` (`car_product.mk`).
+`car_system.mk` conditionally inherits `device/google/sdv/sdv_ivi/sdv_ivi_system.mk` when
 `ENABLE_SDV_INTEGRATION=true` (guarded by `RELEASE_CAR_SDV_ENABLE_INTEGRATION`).
 `RotaryIME` and `RotaryPlayground` are deleted from AOSP, and `device/google/trout` is removed from
 the manifest as automotive virtualization shifts to Cuttlefish and SDV. (A proposed Soong-defined
@@ -1477,21 +1433,20 @@ system image conversion for AAOS targets was reverted prior to r2, leaving `car_
 
 Beyond `CarSettings`, AAOS ships several specialized apps under `packages/apps/Car/`.
 `DebuggingRestrictionController` (`packages/apps/Car/DebuggingRestrictionController/`,
-`TokenActivity.java:41-45`) is a privileged utility using Firebase authentication to toggle
+`TokenActivity.java`) is a privileged utility using Firebase authentication to toggle
 `UserManager.DISALLOW_DEBUGGING_FEATURES` on test vehicles.
 Four product overrides adapt standard platform apps for in-vehicle use:
 
-- `CarSettingsIntelligence` (`packages/apps/Car/SettingsIntelligence/`, `car_product.mk:31`)
+- `CarSettingsIntelligence` (`packages/apps/Car/SettingsIntelligence/`, `car_product.mk`)
   handles automotive settings search.
-- `SystemUpdater` (`packages/apps/Car/SystemUpdater/`, `car_system.mk:118`) installs local OTA
+- `SystemUpdater` (`packages/apps/Car/SystemUpdater/`, `car_system.mk`) installs local OTA
   packages.
-- `CarProvision` (`packages/apps/Car/Provision/`, `car_system_ext.mk:37`) provides first-boot
+- `CarProvision` (`packages/apps/Car/Provision/`, `car_system_ext.mk`) provides first-boot
   setup (`DefaultActivity`, `UserNoticeUiService`).
-- `CarLatinIME` (`packages/apps/Car/LatinIME/`, `car_system.mk:205`) supplies the in-car soft
+- `CarLatinIME` (`packages/apps/Car/LatinIME/`, `car_system.mk`) supplies the in-car soft
   keyboard.
 
 Runtime Resource Overlays (RROs) customize the look and feel:
-
 ```
 packages/services/Car/car_product/rro/
   CarCompanionDeviceManagerRRO/ -- Companion device UI adjustments
@@ -1511,36 +1466,36 @@ packages/services/Car/car_product/rro/
 ### 62.1.17 CarSettings AppFunctions V2, Computer Control, and Emulator Updates
 
 In Android 17 QPR2, `CarSettings` (`packages/apps/Car/Settings/`) adds a Jetpack AppFunctions V2
-library (`CarSettings-appfunctions` in `packages/apps/Car/Settings/Android.bp:40-64`) with KSP
+library (`CarSettings-appfunctions` in `packages/apps/Car/Settings/Android.bp`) with KSP
 metadata generation (`androidx.appfunctions_appfunctions-compiler-plugin`).
 `DeviceStateAppFunctions`
-(`packages/apps/Car/Settings/src/com/android/car/settings/appfunctions/devicestate/DeviceStateAppFunctions.kt:34-89`,
+(`packages/apps/Car/Settings/src/com/android/car/settings/appfunctions/devicestate/DeviceStateAppFunctions.kt`,
 service name `DeviceStateAppFunctionService`) exposes device-state queries such as
 `getSettingsInfo` and `getSettingValue` to assistant agents when `car_device_state` is enabled.
 
 `CarSettings` also adds Screen Automation special-access, agent, target, and consent-detail
 screens under `packages/apps/Car/Settings/src/com/android/car/settings/applications/specialaccess/computercontrol/`
-(`ComputerControlSpecialAccessFragment.java:25-30`, `ComputerControlAgentFragment`,
+(`ComputerControlSpecialAccessFragment.java`, `ComputerControlAgentFragment`,
 `ComputerControlTargetFragment`, and `ComputerControlConsentDetailsFragment`).
 These screens are gated by `com.android.car.settings.computer_control_permissions`
-(`packages/apps/Car/Settings/aconfig/carsettings.aconfig:54-57`) and let drivers manage which
+(`packages/apps/Car/Settings/aconfig/carsettings.aconfig`) and let drivers manage which
 agents may automate screen interactions.
 Alongside it, `CarSettingsPreferenceService`
-(`packages/apps/Car/Settings/src/com/android/car/settings/preferenceservice/CarSettingsPreferenceService.java:43`)
+(`packages/apps/Car/Settings/src/com/android/car/settings/preferenceservice/CarSettingsPreferenceService.java`)
 extends `SettingsPreferenceService`.
-It is exported in `packages/apps/Car/Settings/AndroidManifest.xml:1366-1374` behind
-`com.android.car.settings.catalyst_preference_service` (`carsettings.aconfig:46-51`) with
+It is exported in `packages/apps/Car/Settings/AndroidManifest.xml` behind
+`com.android.car.settings.catalyst_preference_service` (`carsettings.aconfig`) with
 `android.permission.READ_SYSTEM_PREFERENCES`, serving boolean, string, and integer preference
 metadata, reads, and writes.
 
 On reference targets, `device/generic/car` adds VSOCK transport to the Vehicle HAL emulator
-(`device/generic/car/emulator/Conn/VsockComm/VsockComm.cpp:33,142-155`, default host port `5000`).
-It also enables the emulated Camera2 HAL (`device/generic/car/emulator/car_emulator_vendor.mk:161-174`)
+(`device/generic/car/emulator/Conn/VsockComm/VsockComm.cpp`, default host port `5000`).
+It also enables the emulated Camera2 HAL (`device/generic/car/emulator/car_emulator_vendor.mk`)
 and includes `SampleRearViewServiceOverlayEmulator`
-(`device/generic/car/emulator/car_emulator_product.mk:26`) targeting `SampleRearViewService`
+(`device/generic/car/emulator/car_emulator_product.mk`) targeting `SampleRearViewService`
 (`packages/services/Car/tests/SampleRearViewService/`). `SampleRearViewService` replaces the legacy
 EVS-based `SampleRearViewCamera`. It aligns `emulator_car64` `BOARD_SUPER_PARTITION_SIZE` to 5.0 GB
-(`device/generic/car/emulator_car64_x86_64/BoardConfig.mk:28`).
+(`device/generic/car/emulator_car64_x86_64/BoardConfig.mk`).
 `device/google_car` (`tangorpro_car`) sets display density to 140, disables screen touch wake-up
 and AAudio MMAP, and bypasses the Bluetooth LE Audio allowlist for automotive.
 
@@ -1558,7 +1513,6 @@ system for D-pad navigation and picture-in-picture.
 The TV Input Framework is the cornerstone of Android TV. It abstracts TV input sources --
 built-in tuners, HDMI ports, IP streams, and third-party inputs -- into a uniform model.
 The key system service is `TvInputManagerService`:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/tv/TvInputManagerService.java
 
@@ -1570,7 +1524,6 @@ public final class TvInputManagerService extends SystemService {
 ```
 
 The TIF has four layers:
-
 ```mermaid
 graph TB
     subgraph "Application Layer"
@@ -1619,7 +1572,6 @@ graph TB
 `TvInputService` is the abstract base class that all TV input providers must extend. It follows
 a pattern similar to `InputMethodService` -- each provider runs as a bound service that creates
 sessions on demand:
-
 ```java
 // frameworks/base/media/java/android/media/tv/TvInputService.java
 
@@ -1640,7 +1592,6 @@ public abstract class TvInputService extends Service {
 
 Each `TvInputService` creates `Session` objects that handle individual tuning requests.
 The session lifecycle:
-
 ```mermaid
 sequenceDiagram
     participant User as User
@@ -1669,7 +1620,6 @@ sequenceDiagram
 ```
 
 A `TvInputService` declares itself in the manifest with the `BIND_TV_INPUT` permission:
-
 ```xml
 <service android:name=".MyTvInputService"
     android:permission="android.permission.BIND_TV_INPUT">
@@ -1685,7 +1635,6 @@ A `TvInputService` declares itself in the manifest with the `BIND_TV_INPUT` perm
 
 Looking deeper at `TvInputManagerService`, the service manages per-user state and handles
 DVB device discovery:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/tv/TvInputManagerService.java
 
@@ -1726,7 +1675,6 @@ public final class TvInputManagerService extends SystemService {
 ```
 
 The service constructor initializes the HDMI-CEC integration:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/tv/TvInputManagerService.java
 
@@ -1757,7 +1705,6 @@ prevents unnecessary CEC traffic.
 
 `TvInputHardwareManager` bridges the framework with physical TV input hardware. It manages
 HDMI port connections, routes audio/video, and tracks hardware-backed TV inputs:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/tv/TvInputHardwareManager.java
 
@@ -1788,7 +1735,6 @@ without manual configuration.
 
 The `TunerResourceManagerService` arbitrates access to limited hardware tuner resources
 (frontends, demuxes, LNBs, CAS sessions) among competing clients:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/tv/
 //   tunerresourcemanager/TunerResourceManagerService.java
@@ -1803,7 +1749,6 @@ public class TunerResourceManagerService extends SystemService
 The resource manager uses a priority system. Live TV viewing gets higher priority than
 background recording. When a higher-priority client needs a tuner that is already in use,
 the resource manager can reclaim it from the lower-priority client:
-
 ```mermaid
 graph TB
     subgraph "Tuner Resources"
@@ -1841,7 +1786,6 @@ graph TB
 ```
 
 Resource types managed by the service:
-
 ```
 frameworks/base/services/core/java/com/android/server/tv/tunerresourcemanager/
   FrontendResource.java    -- Tuner frontend (demodulator) resources
@@ -1860,7 +1804,6 @@ Consumer Electronics Control (CEC) allows HDMI-connected devices to control each
 When you turn on a TV, CEC can automatically turn on the connected soundbar and switch
 inputs. The CEC HAL is defined at:
 `hardware/interfaces/tv/cec/1.0/IHdmiCec.hal`
-
 ```
 interface IHdmiCec {
     addLogicalAddress(CecLogicalAddress addr) generates (Result result);
@@ -1879,7 +1822,6 @@ interface IHdmiCec {
 ```
 
 The Java-side CEC implementation lives in the HDMI control service:
-
 ```
 frameworks/base/services/core/java/com/android/server/hdmi/
   HdmiCecLocalDeviceTv.java      -- TV-type CEC device implementation
@@ -1896,7 +1838,6 @@ frameworks/base/services/core/java/com/android/server/hdmi/
 ```
 
 The `HdmiCecLocalDeviceTv` represents the TV endpoint in CEC communication:
-
 ```java
 // frameworks/base/services/core/java/com/android/server/hdmi/HdmiCecLocalDeviceTv.java
 
@@ -1912,7 +1853,6 @@ public class HdmiCecLocalDeviceTv extends HdmiCecLocalDevice {
 ```
 
 CEC message flow for "one-touch play" (user presses Play on a Blu-ray remote):
-
 ```mermaid
 sequenceDiagram
     participant BluRay as Blu-ray Player
@@ -1940,7 +1880,6 @@ sequenceDiagram
 ### 62.2.7 TV HAL Interfaces
 
 The complete TV HAL surface:
-
 ```
 hardware/interfaces/tv/
   input/          -- TV input hardware abstraction
@@ -1960,7 +1899,6 @@ hardware/interfaces/tv/
 ```
 
 The Tuner HAL (AIDL-based) provides a comprehensive digital TV stack:
-
 ```mermaid
 graph TB
     subgraph "Tuner HAL Components"
@@ -1984,7 +1922,6 @@ graph TB
 Android TV has its own PIP implementation tailored for the big-screen experience. Unlike
 the phone PIP (which shows a small floating window), TV PIP places the secondary content
 in a fixed position appropriate for the lean-back experience:
-
 ```java
 // frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/pip/tv/TvPipController.java
 
@@ -1997,7 +1934,6 @@ public class TvPipController implements PipTransitionController.PipTransitionCal
 ```
 
 The TV PIP implementation consists of:
-
 ```
 frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/pip/tv/
   TvPipController.java            -- Main PIP controller for TV
@@ -2018,7 +1954,6 @@ frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/pip/tv/
 ```
 
 The `TvPipController` maintains a clear state machine for PIP lifecycle:
-
 ```java
 // frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/pip/tv/TvPipController.java
 
@@ -2047,7 +1982,6 @@ static final String ACTION_TO_FULLSCREEN =
 ```
 
 The TV PIP state machine:
-
 ```mermaid
 stateDiagram-v2
     [*] --> STATE_NO_PIP
@@ -2074,7 +2008,6 @@ stateDiagram-v2
 
 The controller collaborates with an extensive set of components. The constructor takes
 20 dependencies, demonstrating the complexity of TV PIP management:
-
 ```java
 // frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/pip/tv/TvPipController.java
 
@@ -2113,7 +2046,6 @@ TV PIP key differences from phone PIP:
   the notification system to control PIP remotely
 
 The `TvPip1Module` provides Dagger dependency injection for this legacy implementation:
-
 ```java
 // frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/pip/TvPip1Module.java
 
@@ -2155,9 +2087,8 @@ how focus management works in the framework. The key infrastructure:
 4. **Sound feedback**: D-pad presses trigger audible click sounds for spatial feedback.
 
 5. **On-screen TV keyboard**: `LeanbackImeService`
-   (`packages/inputmethods/LeanbackIME/src/com/android/inputmethod/leanback/service/LeanbackImeService.java:43`)
+   (`packages/inputmethods/LeanbackIME/src/com/android/inputmethod/leanback/service/LeanbackImeService.java`)
    provides D-pad and trackpad-mode soft keyboard input for TV text fields.
-
 ```mermaid
 graph LR
     subgraph "D-pad Input Flow"
@@ -2200,38 +2131,37 @@ such as `TvUserManager`, `TvAudioManager`, `TvWifiManager`, and `TvPackageInstal
 Android 17 QPR2 expands both `TvSettings` and `device/google/atv` product configuration:
 
 - **Network and input controls in `TvSettings`**: Enterprise Wi-Fi setup adds EAP identity and
-  password entry (`EnterIdentityState.java:42`, `WifiSecurityHelper.java:132-142`). Ethernet
+  password entry (`EnterIdentityState.java`, `WifiSecurityHelper.java`). Ethernet
   toggle state persists across reboots via `SharedPreferences` and `EthernetManager`
-  (`NetworkFragment.java:538-545`), and physical keyboards gain per-language layout selection
-  (`PhysicalKeyboardImeListFragment.java:51`, `KeyboardLayoutSelectionFragment.java:53`).
+  (`NetworkFragment.java`), and physical keyboards gain per-language layout selection
+  (`PhysicalKeyboardImeListFragment.java`, `KeyboardLayoutSelectionFragment.java`).
 - **`TvWatchdogService` opt-out and monitor-only default**: `TvWatchdogService` adds a Global
   Master Opt-Out toggle (`TvWatchdogSettings.Global.KEY_TV_WATCHDOG_ENABLED` in
-  `frameworks/opt/tv/tvsystem/services/services/watchdogservice/src/com/android/server/tv/watchdogservice/TvWatchdogSettings.java:33-34`),
-  exposed in `TvWatchdogDisabledAppsFragment.java:52,135-148`. `IoOveruseHandler.java:148-150`
+  `frameworks/opt/tv/tvsystem/services/services/watchdogservice/src/com/android/server/tv/watchdogservice/TvWatchdogSettings.java`),
+  exposed in `TvWatchdogDisabledAppsFragment.java`. `IoOveruseHandler.java`
   defaults to V1 monitor-only mode: app disablement stays gated behind
   `persist.tv.watchdog.enforce` (`false` by default).
-- **`device/google/atv` product wiring**: `atv_lowram_common.mk:72-73` and
-  `atv_system.mk:80-97` wire `TARGET_LAZY_CAMERASERVER` behind `RELEASE_LAZY_CAMERASERVER`.
-  `device/google/atv/overlay/TvFrameworkOverlay/res/xml/config_user_types.xml:21-34` registers
-  `com.android.tv.profile` (migrating legacy managed profiles), while `atv_system.mk:26-29,138`
+- **`device/google/atv` product wiring**: `atv_lowram_common.mk` and
+  `atv_system.mk` wire `TARGET_LAZY_CAMERASERVER` behind `RELEASE_LAZY_CAMERASERVER`.
+  `device/google/atv/overlay/TvFrameworkOverlay/res/xml/config_user_types.xml` registers
+  `com.android.tv.profile` (migrating legacy managed profiles), while `atv_system.mk`
   switches to `external/gf-fonts` and 2D `COLRv1` emoji.
 - **`TvSystemUI` AppFunctions and TV system services**: `TvSystemUIAppFunctionService`
-  (`packages/apps/TvSystemUI/src/com/android/systemui/tv/appfunctions/TvSystemUIAppFunctionService.kt:37-44`,
+  (`packages/apps/TvSystemUI/src/com/android/systemui/tv/appfunctions/TvSystemUIAppFunctionService.kt`,
   registered via `TvSystemUIAppFunctionServiceGenerated` in
-  `packages/apps/TvSystemUI/AndroidManifest.xml:122-135`) implements `GetDeviceStateItems` and
+  `packages/apps/TvSystemUI/AndroidManifest.xml`) implements `GetDeviceStateItems` and
   `SetDeviceStateItem`. In `TvFeedbackConsent`, `enable_tfc_foreground_service`
-  (`packages/apps/TvFeedbackConsent/aconfig/flags.aconfig:5`, enabled `READ_ONLY` in `cp4a`) gates
-  `TvFeedbackConsentForegroundService.java:60,70` to keep diagnostic collection alive via
+  (`packages/apps/TvFeedbackConsent/aconfig/flags.aconfig`, enabled `READ_ONLY` in `cp4a`) gates
+  `TvFeedbackConsentForegroundService.java` to keep diagnostic collection alive via
   `startForeground()`. For app launch transitions, `com.android.window.flags.enable_tv_splash_screen`
-  (`frameworks/base/core/java/android/window/flags/tv_features.aconfig:5`) gates
-  `TvStartingWindowTypeAlgorithm.java:50` and `config_icon_mask` in
-  `frameworks/base/core/res/res/values-television/config.xml:82-83`.
+  (`frameworks/base/core/java/android/window/flags/tv_features.aconfig`) gates
+  `TvStartingWindowTypeAlgorithm.java` and `config_icon_mask` in
+  `frameworks/base/core/res/res/values-television/config.xml`.
 
 ### 62.2.11 TV Interactive App Framework
 
 The TV Interactive App framework extends TIF to support hybrid broadcast/broadband (HBB-TV),
 interactive advertisements, and two-screen experiences:
-
 ```
 frameworks/base/services/core/java/com/android/server/tv/interactive/
   TvInteractiveAppManagerService.java
@@ -2249,7 +2179,6 @@ processing features:
 - Dynamic backlight control
 - Content-adaptive processing
 - Ambient light backlight adjustment
-
 ```java
 // frameworks/base/media/java/android/media/quality/AmbientBacklightSettings.java
 // -- TV ambient backlight configuration
@@ -2257,46 +2186,46 @@ processing features:
 // -- Ambient backlight event notifications
 ```
 
-Android 17 QPR2 extends `IMediaQuality` (`IMediaQuality.aidl:372-392`) with hardware panel mute
+Android 17 QPR2 extends `IMediaQuality` (`IMediaQuality.aidl`) with hardware panel mute
 APIs (`setPanelMute()`, `isPanelMuted()`) and `isDisplayPipelineFeatureSupported()`. The
 `DisplayPipelineFeature` enum
-(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DisplayPipelineFeature.aidl:25-59`)
+(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DisplayPipelineFeature.aidl`)
 covers `PIXEL_SHIFT`, `DUAL_LINE_GATE`, `VIEWING_ANGLE_COMPENSATION`, `DIRECT_DRIVE_MODE`, and
 `SUPER_FRAME`. In the framework, `MediaQualityManager`
-(`frameworks/base/media/java/android/media/quality/MediaQualityManager.java:1671-1695`) surfaces
+(`frameworks/base/media/java/android/media/quality/MediaQualityManager.java`) surfaces
 panel mute controls behind `android.media.tv.flags.media_quality_fw_d`.
 For audio processing capability discovery, `IMediaQuality` adds
-`getDolbyAudioProcessingCapabilities()` (`IMediaQuality.aidl:301`) and
-`getDtsVirtualXCapabilities()` (`:321`).
+`getDolbyAudioProcessingCapabilities()` (`IMediaQuality.aidl`) and
+`getDtsVirtualXCapabilities()`.
 Those methods return `DolbyAudioProcessingCapabilities`
-(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.aidl:26`)
-and `DtsVirtualXCapabilities` (`.../DtsVirtualXCapabilities.aidl:24`), which `MediaQualityManager`
-forwards at `MediaQualityManager.java:509,571`.
+(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.aidl`)
+and `DtsVirtualXCapabilities` (`.../DtsVirtualXCapabilities.aidl`), which `MediaQualityManager`
+forwards at `MediaQualityManager.java`.
 
 ### 62.2.13 TvProvider and EPG Storage
 
 `packages/providers/TvProvider/` hosts the central SQLite store for TV channels and Electronic Program
 Guide (EPG) metadata.
-`TvProvider` (`packages/providers/TvProvider/src/com/android/providers/tv/TvProvider.java:105`,
+`TvProvider` (`packages/providers/TvProvider/src/com/android/providers/tv/TvProvider.java`,
 authority `android.media.tv`, database `tv.db`) backs the `TvContract`
 (`frameworks/base/media/java/android/media/tv/TvContract.java`) schema tables:
 
-- **`channels` and `programs`**: `Channels` (`TvContract.java:1690`) stores tuner and IP channel
-  entries, while `Programs` (`TvContract.java:2706`) holds time-indexed EPG schedule items.
-- **Recorded and discovery rows**: `RecordedPrograms` (`TvContract.java:3093`) tracks DVR
-  recordings, and `PreviewPrograms` (`TvContract.java:3244`) holds home-screen recommendation
+- **`channels` and `programs`**: `Channels` (`TvContract.java`) stores tuner and IP channel
+  entries, while `Programs` (`TvContract.java`) holds time-indexed EPG schedule items.
+- **Recorded and discovery rows**: `RecordedPrograms` (`TvContract.java`) tracks DVR
+  recordings, and `PreviewPrograms` (`TvContract.java`) holds home-screen recommendation
   cards.
-  `WatchNextPrograms` (`TvContract.java:3296`) populates the Watch Next row, while `WatchedPrograms`
-  (`TvContract.java:3409`) records playback history.
+  `WatchNextPrograms` (`TvContract.java`) populates the Watch Next row, while `WatchedPrograms`
+  (`TvContract.java`) records playback history.
 
 Two companion components in `packages/providers/TvProvider/` manage OEM extensions and retention.
-`TvExtensionProvider` (`TvExtensionProvider.java:36`, authority `android.media.tv.extension`) exposes
+`TvExtensionProvider` (`TvExtensionProvider.java`, authority `android.media.tv.extension`) exposes
 OEM tuner, DVB, closed-caption, and interactive configuration tables in `tv_extension.db`.
-`EpgDataCleanupService` (`EpgDataCleanupService.java:34`, `BIND_JOB_SERVICE`) runs on a background
-thread (`onStartJob()` at `:40-82`) to prune expired programs and overflowing watch-history entries.
+`EpgDataCleanupService` (`EpgDataCleanupService.java`, `BIND_JOB_SERVICE`) runs on a background
+thread (`onStartJob()` ) to prune expired programs and overflowing watch-history entries.
 
-`packages/providers/TvProvider/AndroidManifest.xml:23-56` defines four EPG permissions enforced by
-`TvProvider.java:656-659,2422-2447`:
+`packages/providers/TvProvider/AndroidManifest.xml` defines four EPG permissions enforced by
+`TvProvider.java`:
 
 - `android.permission.READ_TV_LISTINGS` (`dangerous`) grants read access to all TV listings.
 - `com.android.providers.tv.permission.READ_EPG_DATA` is marked deprecated and no longer enforced.
@@ -2324,7 +2253,6 @@ several mechanisms:
 The `WindowInsets` system reports whether the display is round via
 `WindowInsets.isRound()`. Apps use this to adjust padding so content is not clipped
 by the curved edges:
-
 ```mermaid
 graph TB
     subgraph "Round Display Handling"
@@ -2347,7 +2275,6 @@ this, content at the edges would be clipped or unreadable.
 
 The framework reports `Configuration.UI_MODE_TYPE_WATCH` for Wear devices. This allows
 apps and the system to branch behavior:
-
 ```java
 int uiMode = context.getResources().getConfiguration().uiMode;
 boolean isWatch = (uiMode & Configuration.UI_MODE_TYPE_MASK)
@@ -2371,7 +2298,6 @@ low-power state. This involves:
 
 The `AmbientModeSupport` class (from the Wear support library) provides the lifecycle
 callbacks:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Interactive: Wrist raise / tap
@@ -2411,7 +2337,6 @@ continuously. The framework implements burn-in protection through:
    fully on or fully off (no anti-aliasing), further reducing burn-in risk.
 
 The watch face framework exposes burn-in protection information via `WatchFaceService`:
-
 ```mermaid
 graph LR
     subgraph "Burn-in Protection Strategies"
@@ -2440,7 +2365,6 @@ Watch faces are the most distinctive Wear UI element. The framework defines a
 updating face rendering:
 
 The watch face lifecycle:
-
 ```mermaid
 sequenceDiagram
     participant WFS as WatchFaceService
@@ -2470,7 +2394,6 @@ sequenceDiagram
 
 Watch face complications (small data displays showing weather, steps, battery, etc.) are
 provided through the Complication API:
-
 ```mermaid
 graph TB
     subgraph "Watch Face Complications"
@@ -2505,7 +2428,6 @@ graph TB
 Wear OS Tiles provide glanceable information surfaces that users swipe between from the
 watch face. Unlike full activities, Tiles are declaratively defined using a layout DSL and
 updated by a `TileService`:
-
 ```mermaid
 graph LR
     subgraph "Tiles Architecture"
@@ -2549,7 +2471,6 @@ Wear OS significantly simplifies the windowing system compared to phone:
 
 4. **Reduced display areas**: No status bar in the traditional sense. Notifications appear
    as cards swiped in from the bottom.
-
 ```mermaid
 graph TB
     subgraph "Phone Windowing"
@@ -2595,7 +2516,6 @@ Wear OS employs aggressive battery optimization beyond standard Android:
 
 5. **Bedtime mode**: A special mode that disables always-on display, notifications, and
    tilt-to-wake during sleep hours.
-
 ```mermaid
 graph TB
     subgraph "Wear Battery Optimization Stack"
@@ -2640,7 +2560,6 @@ Wear devices use a comprehensive set of resource qualifiers for adapting layouts
 | `smallestScreenWidthDp` | ~180-220dp | Typical watch screen sizes |
 
 The framework reports several watch-specific configuration values:
-
 ```java
 // Configuration checks in framework code:
 boolean isWatch = (config.uiMode & Configuration.UI_MODE_TYPE_MASK)
@@ -2655,7 +2574,6 @@ boolean isRound = config.isScreenRound();
 ```
 
 Layout adaptations for round displays follow a specific pattern:
-
 ```mermaid
 graph TB
     subgraph "Round Display Layout Strategy"
@@ -2683,7 +2601,6 @@ this constraint automatically.
 ### 62.3.9 Wearable Sensing Framework
 
 AOSP includes a framework for wearable-specific sensing capabilities:
-
 ```
 frameworks/base/services/core/java/com/android/server/wearable/
   WearableSensingManagerService.java      -- System service
@@ -2692,7 +2609,6 @@ frameworks/base/services/core/java/com/android/server/wearable/
   WearableSensingSecureChannel.java       -- Secure data channel
   WearableSensingShellCommand.java        -- Debug shell commands
 ```
-
 ```java
 // frameworks/base/core/java/android/app/wearable/WearableSensingManager.java
 // -- Client API for wearable sensing
@@ -2708,7 +2624,6 @@ and activity data from wearable sensors. It supports:
 - Heart rate and SpO2 monitoring
 - Fall detection algorithms
 - Context-aware ambient computing
-
 ```mermaid
 graph TB
     subgraph "Wearable Sensing Architecture"
@@ -2739,7 +2654,6 @@ section catalogs the specific customization points.
 ### 62.4.1 SystemUI Variants
 
 SystemUI is the most visibly customized component. AOSP provides three variants:
-
 ```
 frameworks/base/packages/SystemUI/       -- Phone/tablet SystemUI (default)
 packages/apps/Car/SystemUI/              -- Automotive SystemUI
@@ -2751,7 +2665,6 @@ with automotive-specific UI components. TV SystemUI is much simpler, focusing on
 a minimal notification system and settings access.
 
 The selection is made at build time through product configuration:
-
 ```makefile
 # For automotive builds:
 PRODUCT_PACKAGES += CarSystemUI
@@ -2763,7 +2676,6 @@ PRODUCT_PACKAGES += CarSystemUI
 
 The Window Manager Shell provides Dagger module variants for different form factors. The
 base module is shared, with form-factor-specific modules layered on top:
-
 ```
 frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/
   WMShellBaseModule.java       -- Shared dependencies (all form factors)
@@ -2773,7 +2685,6 @@ frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/
 ```
 
 The `TvWMShellModule` substitutes TV-specific implementations:
-
 ```java
 // frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/
 //   TvWMShellModule.java
@@ -2806,7 +2717,6 @@ Key substitutions made by `TvWMShellModule`:
 | PIP | Pip1Module / Pip2Module | TvPipModule |
 | PIP Controller | PipController | TvPipController |
 | PIP Bounds | PipBoundsAlgorithm | TvPipBoundsAlgorithm |
-
 ```mermaid
 graph TB
     subgraph "WMShell Module Architecture"
@@ -2865,7 +2775,6 @@ packages/services/Car/car_product/distant_display/rro/
 
 RROs work by overlaying resource values at runtime without modifying the target APK. An
 overlay package declares which target package and resources it overrides:
-
 ```xml
 <!-- Example: CarSystemUIRRO/AndroidManifest.xml -->
 <manifest>
@@ -2885,7 +2794,6 @@ Product configuration is where form-factor selection begins. The build system re
 variables to determine which packages, overlays, and properties to include.
 
 **Automotive product configuration:**
-
 ```makefile
 # packages/services/Car/car_product/build/car_system_ext.mk
 # packages/services/Car/car_product/build/car_product.mk
@@ -2914,7 +2822,6 @@ The `car_product/build/` directory hierarchy:
 | `car_generic_system.mk` | Generic system image (`CarRotaryController`, test apps) |
 
 **TV product configuration** typically includes:
-
 ```makefile
 # (vendor-specific or device-specific makefile)
 PRODUCT_PACKAGES += \
@@ -2929,7 +2836,6 @@ by the PackageManager features `android.software.leanback` and
 `android.hardware.type.television`, not by a system property.
 
 **Wear product configuration** typically includes:
-
 ```makefile
 # (vendor-specific)
 # Watch-specific features
@@ -2947,7 +2853,6 @@ Beyond properties and overlays, form-factor behavior is controlled through:
 
 1. **PackageManager feature flags**: Each form factor declares features in `system/etc/
    permissions/`:
-
 ```xml
 <!-- Automotive -->
 <feature name="android.hardware.type.automotive" />
@@ -2962,7 +2867,6 @@ Beyond properties and overlays, form-factor behavior is controlled through:
 
 2. **Config resources**: `frameworks/base/core/res/res/values/config.xml` contains hundreds
    of configurable values. Form-factor overlays change these:
-
 ```xml
 <!-- Example: config_enableCarDockHomeLaunch -->
 <!-- When true, docking launches the car dock home activity -->
@@ -2973,7 +2877,6 @@ Beyond properties and overlays, form-factor behavior is controlled through:
    `android.software.picture_in_picture` feature.
 
 3. **SELinux policies**: Each form factor has specific SELinux policies:
-
 ```
 packages/services/Car/car_product/sepolicy/  -- Automotive SEPolicy
 ```
@@ -2981,7 +2884,6 @@ packages/services/Car/car_product/sepolicy/  -- Automotive SEPolicy
 ### 62.4.6 How OEMs Customize Per Form Factor
 
 The OEM customization stack for any form factor follows a layered pattern:
-
 ```mermaid
 graph TB
     subgraph "Customization Stack (Bottom to Top)"
@@ -3030,7 +2932,6 @@ Specific OEM customization patterns by form factor:
 ### 62.4.7 Multi-Display Architecture Across Form Factors
 
 Multi-display support varies dramatically across form factors:
-
 ```mermaid
 graph TB
     subgraph "Phone"
@@ -3064,7 +2965,6 @@ display. Wear has the simplest model with a single, small display.
 ### 62.4.8 Service Registration Differences
 
 Each form factor registers different system services during `SystemServer` startup:
-
 ```mermaid
 graph TB
     subgraph "Common Services (All Form Factors)"
@@ -3098,7 +2998,6 @@ graph TB
 ```
 
 The services are conditionally started based on device features:
-
 ```java
 // Automotive: started when ro.hardware.type == automotive
 // CarService is started as a persistent service
@@ -3124,7 +3023,6 @@ if (pm.hasSystemFeature(PackageManager.FEATURE_TUNER)) {
 ### 62.4.9 Input Model Differences
 
 Each form factor has a fundamentally different input model:
-
 ```mermaid
 graph TB
     subgraph "Phone Input"
@@ -3156,14 +3054,13 @@ graph TB
 ```
 
 For automotive, `CarRotaryController` (`packages/apps/Car/RotaryController/`, included by
-`car_generic_system.mk:21-22`) handles rotary knob input through `RotaryService`
+`car_generic_system.mk`) handles rotary knob input through `RotaryService`
 (`src/com/android/car/rotary/RotaryService.java`, registered as a `directBootAware`
-`AccessibilityService` in `AndroidManifest.xml:49-60`).
+`AccessibilityService` in `AndroidManifest.xml`).
 It uses `Navigator` and `FocusFinder` to translate rotary events into focus navigation similar to
 D-pad on TV.
 (The legacy `RotaryIME` and `RotaryPlayground` apps were removed in Android 17 QPR2.) The `CarInputService` in CarService manages input routing across
 occupant zones:
-
 ```java
 // Referenced in ICarImpl field declarations:
 private final CarInputService mCarInputService;
@@ -3199,7 +3096,6 @@ under `packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/auto
 
 The central abstraction is the `AutoTaskStack` -- a task stack that is *always* in multi-window
 mode -- and its concrete form, the `RootTaskStack`:
-
 ```kotlin
 // packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/
 //   AutoTaskStack.kt
@@ -3237,7 +3133,6 @@ field lets the system UI place and resize each container deterministically, whic
 fixed multi-pane car layouts possible.
 
 Clients drive the shell through the `AutoTaskStackController` interface:
-
 ```kotlin
 // packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/
 //   AutoTaskStackController.kt
@@ -3275,7 +3170,6 @@ fullscreen.
 Container lifecycle is reported through `RootTaskStackListener`, which adapts
 `ShellTaskOrganizer.TaskListener` so that callbacks split cleanly between the root container and
 its child tasks:
-
 ```kotlin
 // packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/
 //   RootTaskStackListener.kt
@@ -3291,7 +3185,6 @@ On the CarService side, `CarActivityService` grew its own lightweight `RootTaskL
 interface plus `registerRootTaskListener`/`unregisterRootTaskListener`. With these, automotive
 system services can observe root-task appear/vanish events without a direct dependency on the
 shell library:
-
 ```java
 // packages/services/Car/service/src/com/android/car/am/CarActivityService.java
 
@@ -3303,7 +3196,6 @@ public interface RootTaskListener {
 ```
 
 The library and shell architecture:
-
 ```mermaid
 graph TB
     subgraph SYS["System UI Process"]
@@ -3357,7 +3249,6 @@ In Android 17 QPR2, `VisibilityBarrierModule.java` splits barrier ownership acro
 `DisplayLevelBarrierController` runs unconditionally per display, while `RootTaskLevelBarrierController`
 creates per-root-task child barriers when `enableRootTaskVisibilityBarrier()` is true
 (`enable_auto_visibility_barrier` also ships enabled `READ_ONLY` in `cp3a`):
-
 ```kotlin
 // packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/
 //   visibilitybarrier/RootTaskLevelBarrierController.kt
@@ -3388,7 +3279,6 @@ class RootTaskLevelBarrierController @Inject constructor(
 
 Both controllers record barrier tokens in `AutoTaskRepository` and delete them when displays or
 root tasks vanish. The shell flags live in `car-wm-shell-lib`:
-
 ```
 # packages/services/Car/libs/car-wm-shell-lib/aconfig/flags.aconfig
 package: "com.android.wm.shell.automotive"
@@ -3421,30 +3311,30 @@ occupant SystemUI processes connect across Binder under
 `packages/services/Car/libs/car-wm-shell-lib/src/com/android/wm/shell/automotive/mumd/`:
 
 - **Driver host service**: `CarWmShellHostService`
-  (`host/CarWmShellHostService.java:32-57`, declared in
-  `packages/apps/Car/SystemUI/AndroidManifest.xml:149-157` with `BIND_CAR_WM_SHELL_HOST_SERVICE`)
+  (`host/CarWmShellHostService.java`, declared in
+  `packages/apps/Car/SystemUI/AndroidManifest.xml` with `BIND_CAR_WM_SHELL_HOST_SERVICE`)
   runs only on driver SystemUI and returns `CarWmShellHostInjector.getHost()` from `onBind()`.
-  `CarWmShellHost` (`host/CarWmShellHost.java:70`) implements `ICarWmShellHost.Stub`
-  (`ICarWmShellHost.aidl:32-46`). Its Binder API spans proxy registration (`updateDisplayIdsForUser`,
+  `CarWmShellHost` (`host/CarWmShellHost.java`) implements `ICarWmShellHost.Stub`
+  (`ICarWmShellHost.aidl`). Its Binder API spans proxy registration (`updateDisplayIdsForUser`,
   `addProxy`), decor surface packages (`onAutoDecorAdded`, `onAutoDecorRemoved`), transitions
   (`startTransition`, `addHandler`), task creation (`createTask`, `getRunningTasks`,
   `getRunningTasksForDisplay`), and display-area leashes.
 - **Task and transition callbacks**: `RemoteTaskListenerWrapper`
-  (`host/RemoteTaskListenerWrapper.java:37-94`) wraps `ITaskListener` (`ITaskListener.aidl:30-38`)
+  (`host/RemoteTaskListenerWrapper.java`) wraps `ITaskListener` (`ITaskListener.aidl`)
   so `ShellTaskOrganizer` dispatches `oneway` callbacks (`onTaskAppeared`, `onTaskInfoChanged`,
   `onTaskVanished`, `onBackOnTaskRoot`, `reparentChildSurfaceToTask`) to proxies.
-  `AutoTransitionHandlerMediator` (`host/AutoTransitionHandlerMediator.java:61-100`) routes
-  `ITransitionHandler` (`ITransitionHandler.aidl:29-33`, exposing `handleRequest`,
+  `AutoTransitionHandlerMediator` (`host/AutoTransitionHandlerMediator.java`) routes
+  `ITransitionHandler` (`ITransitionHandler.aidl`, exposing `handleRequest`,
   `startAnimation`, `mergeAnimation`, and `onTransitionConsumed`) by display ID.
 - **Passenger proxy controllers**: `CarWmShellProxyController`
-  (`remote/internal/CarWmShellProxyController.java:47-221`) binds to `CarWmShellHostService` as
+  (`remote/internal/CarWmShellProxyController.java`) binds to `CarWmShellHostService` as
   `UserHandle.SYSTEM` with exponential backoff and a `DeathRecipient`, registers `CarWmShellProxy`,
   and syncs display IDs. `ShellTaskOrganizerProxy`, `TransitionsProxy`, and
   `RootTaskDisplayAreaOrganizerProxy` forward shell operations to the host.
 - **Passenger automotive managers**: `RemoteAutoCaptionController`
-  (`remote/RemoteAutoCaptionController.java:34-48`), `RemoteAutoDecorManager`
-  (`remote/RemoteAutoDecorManager.java:39-97`), and `RemoteAutoLayoutManager`
-  (`remote/RemoteAutoLayoutManager.java:31-39`) subclass the local managers. `RemoteAutoDecorManager`
+  (`remote/RemoteAutoCaptionController.java`), `RemoteAutoDecorManager`
+  (`remote/RemoteAutoDecorManager.java`), and `RemoteAutoLayoutManager`
+  (`remote/RemoteAutoLayoutManager.java`) subclass the local managers. `RemoteAutoDecorManager`
   registers and unregisters `SurfacePackage` handles via `mProxy.onAutoDecorAdded()` and
   `mProxy.onAutoDecorRemoved()`.
 
@@ -3477,7 +3367,6 @@ size, position, Z-order) is heavyweight and goes through WindowManager via an
 `AutoTaskStackTransaction`. *Surface* properties (alpha, scale, translation, crop) are animated
 cheaply on SurfaceFlinger through `AutoSurfaceTransaction`. A pure surface change (for example,
 fading a panel) never round-trips through WindowManager.
-
 ```mermaid
 sequenceDiagram
     participant Src as App launch / button event
@@ -3506,23 +3395,23 @@ initializer with `setScalableUIWMInitializer(...)` and `setScalableUIEventDispat
 `packages/services/Car/car_product/dewd/` product carries its own Scalable UI sample RROs.
 
 In Android 17 QPR2, `car-scalable-ui-lib` adds a reactive `PanelPoolRepository`
-(`packages/apps/Car/systemlibs/car-scalable-ui-lib/src/com/android/car/scalableui/api/PanelPoolRepository.kt:52-80`)
-and `PanelUpdateConsumer` (`.../panel/PanelUpdateConsumer.kt:28`). Behind
+(`packages/apps/Car/systemlibs/car-scalable-ui-lib/src/com/android/car/scalableui/api/PanelPoolRepository.kt`)
+and `PanelUpdateConsumer` (`.../panel/PanelUpdateConsumer.kt`). Behind
 `com.android.systemui.car.scalable_ui_data_pipeline`
-(`packages/apps/Car/SystemUI/aconfig/carsystemui.aconfig:91-94`), this pipeline decouples SystemUI
+(`packages/apps/Car/SystemUI/aconfig/carsystemui.aconfig`), this pipeline decouples SystemUI
 view logic and threading from `WMShell`. Meanwhile, `CarSystemUIPassengerRRO`
-(`packages/services/Car/car_product/rro/CarSystemUIPassengerRRO/res/values/config.xml:21-22`) gates
+(`packages/services/Car/car_product/rro/CarSystemUIPassengerRRO/res/values/config.xml`) gates
 passenger `config_enableScalableUI` on `enable_mumd_car_wm_shell`.
 
 On the Car SystemUI controller side, `BaseTaskPanelController`
-(`packages/apps/Car/SystemUI/pods/wm/base/src/com/android/systemui/car/wm/scalableui/panel/controller/BaseTaskPanelController.java:72-120`)
+(`packages/apps/Car/SystemUI/pods/wm/base/src/com/android/systemui/car/wm/scalableui/panel/controller/BaseTaskPanelController.java`)
 manages default components, persistent activities, and user-switch or package-update refreshes for
 `TaskPanel`s. `PanelOverlayController`
-(`packages/apps/Car/SystemUI/pods/panel-overlay/src/com/android/systemui/car/wm/scalableui/view/overlay/PanelOverlayController.kt:44-151`)
+(`packages/apps/Car/SystemUI/pods/panel-overlay/src/com/android/systemui/car/wm/scalableui/view/overlay/PanelOverlayController.kt`)
 observes `StateManager.PanelStateObserver` to render blurred overlays and app icons above target
 panels. Three `com.android.car.scalableui` flags also ship enabled `READ_ONLY` in `cp4a`:
 `enable_decor`, `scalable_ui_handle_configuration_change`, and `scalable_ui_main_display_config`
-(`packages/apps/Car/systemlibs/car-scalable-ui-lib/aconfig/scalableui.aconfig:20-25`).
+(`packages/apps/Car/systemlibs/car-scalable-ui-lib/aconfig/scalableui.aconfig`).
 
 ### 62.5.4 Cross-Reference: Software Defined Vehicle
 
@@ -3568,7 +3457,6 @@ what AOSP 17 QPR2 actually contains and where the vendor boundary remains.
 
 Most of the in-tree Java XR surface is hidden behind a single aconfig flag. The flag is declared
 in `frameworks/base/core/java/android/content/pm/xr.aconfig`:
-
 ```
 flag {
     namespace: "xr"
@@ -3625,7 +3513,6 @@ The runtime itself remains on the vendor side.
 The Khronos OpenXR SDK headers are vendored at `external/openxr-sdk/`. Its `METADATA` pins the
 version to `release-1.1.50`, and `external/openxr-sdk/include/openxr/openxr.h` defines the matching
 API version:
-
 ```c
 #define XR_MAKE_VERSION(major, minor, patch) \
     ((((major) & 0xffffULL) << 48) | (((minor) & 0xffffULL) << 32) | ((patch) & 0xffffffffULL))
@@ -3634,9 +3521,8 @@ API version:
 ```
 
 In Android 17 QPR2, `external/openxr-sdk/Android.bp` exports both `openxr_headers`
-(`sdk_version: "current"`) and `ndk_openxr_headers` (lines 15-28). Alongside those headers,
+(`sdk_version: "current"`) and `ndk_openxr_headers`. Alongside those headers,
 `frameworks/native/libs/openxr/` adds an Android fork of the Khronos OpenXR loader:
-
 ```
 // frameworks/native/libs/openxr/Android.bp
 cc_library_shared {
@@ -3654,25 +3540,25 @@ ndk_library {
 ```
 
 Both `libopenxr` and `openxr_active_runtime.json` (installed to `/system/etc/openxr/1/active_runtime.json`)
-are included in `build/make/target/product/base_system.mk:201-202`. The loader module also declares
-`android.openxr.flags.openxr_loader_flag` (`frameworks/native/libs/openxr/openxr_flags.aconfig:4-9`,
+are included in `build/make/target/product/base_system.mk`. The loader module also declares
+`android.openxr.flags.openxr_loader_flag` (`frameworks/native/libs/openxr/openxr_flags.aconfig`,
 enabled in `trunk_staging`).
 
 At runtime, `GetXrRuntimeEnvironment()`
-(`frameworks/native/libs/openxr/src/loader/xr_environment.cpp:52-267`) resolves the active vendor
+(`frameworks/native/libs/openxr/src/loader/xr_environment.cpp`) resolves the active vendor
 runtime through `Settings.Global` (`"openxr_runtime_package"`). It opens
 `openxr/<major>/active_runtime.json` from that package's `AssetManager`, reads
 `runtime.library_path`, and creates an isolated `"openxr"` linker namespace
 (`ANDROID_NAMESPACE_TYPE_SHARED_ISOLATED`). Meanwhile, `active_runtime.json`
 (`frameworks/native/libs/openxr/active_runtime.json`) points legacy loaders to `/system/lib64/libopenxr.so`
-so `xrNegotiateLoaderRuntimeInterface()` (`loader_core.cpp:955-960`) can trampoline into the active
+so `xrNegotiateLoaderRuntimeInterface()` (`loader_core.cpp`) can trampoline into the active
 runtime. Android 17 QPR2 therefore moves OpenXR ABI discovery into the platform while keeping the
 runtime implementation off-tree.
 
 On the Java framework side, `PackageManagerService`
-(`frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java:4868-4881`) registers a
+(`frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java`) registers a
 `ContentObserver` on `Settings.Global.OPENXR_RUNTIME_PACKAGE`
-(`frameworks/base/core/java/android/provider/Settings.java:18085`) behind `openxr_loader_flag`. When the setting
+(`frameworks/base/core/java/android/provider/Settings.java`) behind `openxr_loader_flag`. When the setting
 updates, `PackageManagerService` calls `mAppsFilter.addDynamicForceQueryablePackage()` so client apps can
 resolve the active runtime package dynamically.
 
@@ -3717,27 +3603,27 @@ play-area boundary type) and `PROPERTY_XR_USES_CUSTOM_FULL_SPACE_MANAGED_ANIMATI
 its own enter/exit animation in managed full-space mode). Separately,
 `DisplayManager.DISPLAY_CATEGORY_XR_PROJECTED`
 (`"android.hardware.display.category.XR_PROJECTED"`,
-`frameworks/base/core/java/android/hardware/display/DisplayManager.java:160`) lets a caller enumerate
+`frameworks/base/core/java/android/hardware/display/DisplayManager.java`) lets a caller enumerate
 projected XR displays.
 
 Android 17 QPR2 also adds widget draw-instruction getters under
 `android.appwidget.flags.xr_widgets_support`
-(`frameworks/base/core/java/android/appwidget/flags.aconfig:127-133`, enabled read-only in `cp4a`).
-`RemoteViews.getDrawInstructions()` (`RemoteViews.java:8575-8593`) and
-`RemoteViews.DrawInstructions.getBytes()` (`RemoteViews.java:10655-10663`) return copied RemoteCompose
+(`frameworks/base/core/java/android/appwidget/flags.aconfig`, enabled read-only in `cp4a`).
+`RemoteViews.getDrawInstructions()` (`RemoteViews.java`) and
+`RemoteViews.DrawInstructions.getBytes()` (`RemoteViews.java`) return copied RemoteCompose
 byte payloads. XR hosts and custom RemoteCompose players can render app widgets from those bytes
 without standard `RemoteViews` view inflation.
 
 Android 17 QPR2 adds more projected-mode and multi-resume framework surfaces. `Intent.CATEGORY_XR_PROJECTED_LAUNCHER`
-(`"android.intent.category.XR_PROJECTED_LAUNCHER"`, `frameworks/base/core/java/android/content/Intent.java:5703`)
+(`"android.intent.category.XR_PROJECTED_LAUNCHER"`, `frameworks/base/core/java/android/content/Intent.java`)
 identifies projected XR launchers behind `xr_manifest_entries`. Unflagged `Notification.ProjectedExtender`
-(`frameworks/base/core/java/android/app/Notification.java:18010`) carries projected notification options after
+(`frameworks/base/core/java/android/app/Notification.java`) carries projected notification options after
 removing `android.app.api_projected_extender` gating. In windowing
-(`frameworks/base/core/java/android/window/flags/lse_desktop_experience.aconfig:1645-1662`),
+(`frameworks/base/core/java/android/window/flags/lse_desktop_experience.aconfig`),
 `projected_mode_app_display_move_bugfix` ships enabled read-only in `cp3a` and `cp4a`. Meanwhile,
 `projected_mode_launch_keep_source_display_bugfix` remains in `trunk_staging`
-(`DesktopModeLaunchParamsModifier.java:113`). On SystemUI's biometric side, `AuthController`
-(`frameworks/base/packages/SystemUI/src/com/android/systemui/biometrics/AuthController.java:206,268`) adds
+(`DesktopModeLaunchParamsModifier.java`). On SystemUI's biometric side, `AuthController`
+(`frameworks/base/packages/SystemUI/src/com/android/systemui/biometrics/AuthController.java`) adds
 `onTaskFocusChanged()` and queries `ActivityTaskManager#getFocusedRootTaskInfo()` to evict biometric prompts when
 spatial multi-window focus shifts.
 
@@ -3746,7 +3632,6 @@ scene SDK in AOSP to *act* on those declarations. The off-tree vendor stack read
 and composites the scene, while the off-tree Jetpack XR SDK provides the high-level scene API.
 
 #### Flag-Gated Android XR Contract and Platform Loader
-
 ```mermaid
 graph TB
     subgraph App["XR Application (manifest)"]
@@ -3834,7 +3719,6 @@ privacy contract is deliberately in place before any device can sense it.
 
 The following diagram shows the body- and environment-tracking permission-to-AppOp model and where
 the (off-tree) runtime sits relative to it.
-
 ```mermaid
 graph LR
     subgraph Sensing["What a headset senses"]
@@ -3908,7 +3792,6 @@ flag `xr_manifest_entries`. Android 17 carves out a second, lighter form factor 
 
 The split starts in the flag itself. The glasses flag is declared in a file of its own,
 `frameworks/base/core/java/android/content/pm/glasses.aconfig`:
-
 ```
 package: "com.android.microxr"
 container: "system"
@@ -3935,8 +3818,7 @@ the platform and `com.android.permission`. So the glasses flag is reachable from
 module, not just the framework.
 
 The one public API the glasses flag gates is a *device-class* feature string in
-`frameworks/base/core/java/android/content/pm/PackageManager.java` (lines 4459-4461):
-
+`frameworks/base/core/java/android/content/pm/PackageManager.java`:
 ```java
 /**
  * Feature for {@link #getSystemAvailableFeatures} and
@@ -3970,27 +3852,27 @@ class. Each treats glasses as a constrained device alongside WATCH, TV, and AUTO
 
 - **Wi-Fi.** `WifiGlobals` caches the feature at construction:
   `mIsXrPeripheral = mContext.getPackageManager().hasSystemFeature(PackageManager.FEATURE_XR_PERIPHERAL)`
-  (`packages/modules/Wifi/service/java/com/android/server/wifi/WifiGlobals.java:103-104`). Under
+  (`packages/modules/Wifi/service/java/com/android/server/wifi/WifiGlobals.java`). Under
   `com.android.wifi.flags.allow_d2d_without_sta_on_xr`
-  (`packages/modules/Wifi/flags/wifi_flags.aconfig:466-471`, enabled `READ_ONLY` in `cp3a` and `cp4a`),
-  `WifiGlobals.isD2dSupportedWhenInfraStaDisabled()` (lines 642-658) allows standalone device-to-device Wi-Fi on
+  (`packages/modules/Wifi/flags/wifi_flags.aconfig`, enabled `READ_ONLY` in `cp3a` and `cp4a`),
+  `WifiGlobals.isD2dSupportedWhenInfraStaDisabled()` allows standalone device-to-device Wi-Fi on
   XR peripherals without an active infrastructure STA link.
 - **Bluetooth.** `Util.isXrDevice()`
-  (`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/Util.kt:266`) is defined right
+  (`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/Util.kt`) is defined right
   next to `isTv()` and `isWatch()` and resolves to `hasSystemFeature(FEATURE_XR_PERIPHERAL)`. Its
-  consumer, `media_audio/sink/MediaAudioServer.kt:605`, lumps XR devices with IoT and TV devices
+  consumer, `media_audio/sink/MediaAudioServer.kt`, lumps XR devices with IoT and TV devices
   (`if (context.isIotDevice() || context.isTv() || context.isXrDevice())`) when deciding media-audio
   sink behavior.
 - **MediaProvider.** `ProcessingUtils`
-  (`packages/providers/MediaProvider/src/com/android/providers/media/localsearch/ProcessingUtils.java:112`)
+  (`packages/providers/MediaProvider/src/com/android/providers/media/localsearch/ProcessingUtils.java`)
   disables on-device media processing on XR peripherals. It lists `FEATURE_XR_PERIPHERAL` alongside `FEATURE_WATCH`, `FEATURE_AUTOMOTIVE`, `FEATURE_TELEVISION`, and `FEATURE_EMBEDDED`. These are device types that "can possibly support UI for search services" only on phones, tablets, and PCs.
 - **Cross-device authentication policy.** `CrossDeviceAuthenticationSourceDeviceInfo`
-  (`frameworks/base/core/java/android/security/authenticationpolicy/CrossDeviceAuthenticationSourceDeviceInfo.java:220,472`)
+  (`frameworks/base/core/java/android/security/authenticationpolicy/CrossDeviceAuthenticationSourceDeviceInfo.java`)
   exposes test APIs `isDeviceXrPeripheral()` and `Builder.setDeviceXrPeripheral()`.
-  `CrossDeviceAuthenticatedMessageParser.java:307,549` and `CrossDeviceAuthenticationCache.java:126` carry that
+  `CrossDeviceAuthenticatedMessageParser.java` and `CrossDeviceAuthenticationCache.java` carry that
   device flag through cross-device agent authentication flows.
 - **CTS feature helper.** `FeatureUtil`
-  (`cts/common/device-side/util-axt/src/com/android/compatibility/common/util/FeatureUtil.java:45,123-124`)
+  (`cts/common/device-side/util-axt/src/com/android/compatibility/common/util/FeatureUtil.java`)
   defines `XR_PERIPHERAL_FEATURE` and `isXrPeripheral()` for compatibility tests.
 
 That is the whole of it: five touchpoints that treat glasses as a stripped-down or companion peripheral
@@ -4075,9 +3957,9 @@ will lean on. It is not a piece of the XR groundwork that 17 newly added.
 
 Android 17 QPR2 adds targeted spatial-audio updates relevant to XR headsets and LE Audio glasses.
 `android.media.audio.leaudio_member_spatial_enable`
-(`frameworks/av/media/audio/aconfig/audio_framework.aconfig:267-271`, enabled `READ_ONLY` in `cp4a`) tracks LE
-Audio CSIP member earbuds in `SpatializerHelper.java:419,786` and `BtHelper.java:780-795`. On the native side,
-`AidlConversionSpatializer.cpp:249` and `Spatializer.cpp:421` map
+(`frameworks/av/media/audio/aconfig/audio_framework.aconfig`, enabled `READ_ONLY` in `cp4a`) tracks LE
+Audio CSIP member earbuds in `SpatializerHelper.java` and `BtHelper.java`. On the native side,
+`AidlConversionSpatializer.cpp` and `Spatializer.cpp` map
 `SPATIALIZER_PARAM_SPATIALIZED_CHANNEL_MASKS` to the AIDL HAL.
 
 ### 62.6.9 What's Next: Predicting Android XR's Path into AOSP
@@ -4152,9 +4034,9 @@ Each instance gets a distinct `androidboot.sdv.instance_name` via bootconfig, an
 
 SDV is deliberately spread across four locations in the tree, each with a distinct role:
 
-- `system/software_defined_vehicle/` — the platform itself: 16 subrepos holding the agents, the middleware comm stack, the VSIDL toolchain, and shared libraries. In Android 17 QPR2, `sdv_base_system.mk`, `sdv_ivi_system.mk`, and `sdv.agents.rc` install and run core and IVI agents in `/system`. However, modules such as `libsdvgatewayclient` and `libsdvgatewayclient_sdk` (`system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient/Android.bp:39,81`) retain `system_ext_specific: true`.
+- `system/software_defined_vehicle/` — the platform itself: 16 subrepos holding the agents, the middleware comm stack, the VSIDL toolchain, and shared libraries. In Android 17 QPR2, `sdv_base_system.mk`, `sdv_ivi_system.mk`, and `sdv.agents.rc` install and run core and IVI agents in `/system`. However, modules such as `libsdvgatewayclient` and `libsdvgatewayclient_sdk` (`system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient/Android.bp`) retain `system_ext_specific: true`.
 - `device/google/sdv` — the reference device. It composes the platform code into lunch targets (`aosp_cf_*_sdv_core`, `aosp_cf_*_sdv_media`, `sdv_ivi_cf`, and `sdv_ivi_arm64`) and decides which agents and APEXes land in which VM.
-- `hardware/sdv/interfaces` — the AIDL contract package. Core cross-process boundaries (`sdv_gateway`, `service_bundles_registry`, `lifecycle_management`, `vehicle_power_manager`, `middleware`) keep frozen `@VintfStability` AIDLs under `aidl_api/`, while telemetry AIDLs (`google.sdv.telemetry*`) drop `stability: "vintf"` and `vintf_fragment_modules` in QPR2. With VINTF stability dropped on telemetry and core and IVI agents placed in `/system`, `packages/services/Car/car_product/build/car_system.mk:286-289` can conditionally include `device/google/sdv/sdv_ivi/sdv_ivi_system.mk` when `ENABLE_SDV_INTEGRATION=true` (guarded by `RELEASE_CAR_SDV_ENABLE_INTEGRATION`).
+- `hardware/sdv/interfaces` — the AIDL contract package. Core cross-process boundaries (`sdv_gateway`, `service_bundles_registry`, `lifecycle_management`, `vehicle_power_manager`, `middleware`) keep frozen `@VintfStability` AIDLs under `aidl_api/`, while telemetry AIDLs (`google.sdv.telemetry*`) drop `stability: "vintf"` and `vintf_fragment_modules` in QPR2. With VINTF stability dropped on telemetry and core and IVI agents placed in `/system`, `packages/services/Car/car_product/build/car_system.mk` can conditionally include `device/google/sdv/sdv_ivi/sdv_ivi_system.mk` when `ENABLE_SDV_INTEGRATION=true` (guarded by `RELEASE_CAR_SDV_ENABLE_INTEGRATION`).
 - `packages/services/display_safety` — the automotive Driver-UI runtime ("HARry") and its safety monitor, which runs on the Media/display-safety side.
 
 This section treats `system/software_defined_vehicle/` and the device/HAL composition; Section 62.8 treats the middleware and SOME/IP subrepos in depth.
@@ -4164,7 +4046,6 @@ This section treats `system/software_defined_vehicle/` and the device/HAL compos
 The high-level picture is a vehicle-service fabric beneath and beside AAOS. Bundles run in the Core VM, and the comm stack carries their traffic. SOME/IP bridges across VMs and ECUs. An AAOS IVI VM reaches the fabric through the SDV Gateway.
 
 The SDV platform stack and the seam to AAOS
-
 ```mermaid
 graph TB
     subgraph SDV_ARCH["SDV Platform & AAOS Seam"]
@@ -4229,7 +4110,7 @@ The metadata contract is the `SdvServiceBundleManifest` proto (`system/software_
 
 Service interfaces are not written in AIDL. They are described in `.vsidl` service-bundle definitions plus `.proto` message schemas. The `vsidlc` compiler (`system/software_defined_vehicle/vsidl/vsidlc` and `generator/`) walks the catalog, emits Rust middleware bindings, and generates runtime configuration `.binpb` files. The companion `someip_translation_generator` emits the SOME/IP-to-proto translation code.
 
-In Android 17 QPR2, `vsidlc` folds the standalone `vsidl_rc_generator` into its `GenerateDiagnosticsConfig`, `GenerateSomeipConfig`, and `GenerateVsidlConfig` steps (`system/software_defined_vehicle/vsidl/generator/src/generator.rs:64-82`). `vsidl_rc_generator` remains as a deprecated wrapper (`vsidl_rc_generator/src/main.rs:22`). `device/google/sdv/sdv_base/sdv_base_system.mk:40-47` and `sdv_core_base/sdv_packages_core.mk:67-68` install these host tools, and `sdv_vsidl_provider_agent` (`com.android.sdv.vsidl_provider`) serves bundle schemas on-device. Section 62.8 covers the full grammar and transport mapping.
+In Android 17 QPR2, `vsidlc` folds the standalone `vsidl_rc_generator` into its `GenerateDiagnosticsConfig`, `GenerateSomeipConfig`, and `GenerateVsidlConfig` steps (`system/software_defined_vehicle/vsidl/generator/src/generator.rs`). `vsidl_rc_generator` remains as a deprecated wrapper (`vsidl_rc_generator/src/main.rs`). `device/google/sdv/sdv_base/sdv_base_system.mk` and `sdv_core_base/sdv_packages_core.mk` install these host tools, and `sdv_vsidl_provider_agent` (`com.android.sdv.vsidl_provider`) serves bundle schemas on-device. Section 62.8 covers the full grammar and transport mapping.
 
 A concrete `.vsidl` makes the shape clear. The vehicle power manager's bundle definition (`system/software_defined_vehicle/vpm/stable/vsidl/vpm.vsidl`) declares a `service_bundle` named `VpmSystemServiceBundle` with three interface slots. These are a `server` that exports the RPC service `com.android.sdv.vpm.VpmSystemService`, a `client` of `com.android.sdv.vpm.client.PowerNotificationService`, and a Data Tunnel `publisher` of `com.android.sdv.vpm.vehicle.VehicleStateChange`. A bundle therefore declares, in one place, what it serves over RPC, what it consumes, and what it publishes on the pub/sub fabric.
 
@@ -4240,7 +4121,6 @@ Bundles can run in multiple instances, so SDV identifies a running unit by a **F
 The FQIN is the key the control-plane agents use everywhere. The lifecycle manager keys its process table by it. The orchestrator keys its desired-state map by it. The health monitor keys heartbeat tracking by it.
 
 The service-bundle model, from APEX to running instance
-
 ```mermaid
 flowchart TD
     subgraph Author["Authoring (host)"]
@@ -4308,10 +4188,9 @@ The runner dynamically loads the bundle `.so` from its APEX and starts a binder 
 
 Isolation is therefore per instance: one process, one UID, one SELinux context per running bundle. The agent binary `sdv_lifecycle_agent` and the `lifecycle_service_bundle_runner` are both system binaries installed by the Core target.
 
-In Android 17 QPR2, `lifecycle_management` replaces `IIdentityVerifier` with `IIdentityRegistry.aidl` (`system/software_defined_vehicle/lifecycle_management/aidl/google/sdv/lifecycle/internal/IIdentityRegistry.aidl:20-27`) for `(UID, PID)`-to-`LocalServiceFqin` lookups. It also expands `SchedulingPreset` (`system/software_defined_vehicle/lifecycle_management/proto/sdv_service_bundles_scheduling.proto:38-79`) with privileged presets: setting `is_privileged: true` assigns the `priority_service_bundle` SELinux domain (`agent.rs:80`, granting `CAP_SYS_NICE`). Presets can also enforce `rlimit_nice`, `rlimit_rtprio`, `rlimit_rttime`, and `rlimit_nproc`, alongside `SCHED_FLAG_RESET_ON_FORK` so child forks reset to `SCHED_OTHER`.
+In Android 17 QPR2, `lifecycle_management` replaces `IIdentityVerifier` with `IIdentityRegistry.aidl` (`system/software_defined_vehicle/lifecycle_management/aidl/google/sdv/lifecycle/internal/IIdentityRegistry.aidl`) for `(UID, PID)`-to-`LocalServiceFqin` lookups. It also expands `SchedulingPreset` (`system/software_defined_vehicle/lifecycle_management/proto/sdv_service_bundles_scheduling.proto`) with privileged presets: setting `is_privileged: true` assigns the `priority_service_bundle` SELinux domain (`agent.rs`, granting `CAP_SYS_NICE`). Presets can also enforce `rlimit_nice`, `rlimit_rtprio`, `rlimit_rttime`, and `rlimit_nproc`, alongside `SCHED_FLAG_RESET_ON_FORK` so child forks reset to `SCHED_OTHER`.
 
 The service-bundle lifecycle state machine
-
 ```mermaid
 stateDiagram-v2
     [*] --> Destroyed
@@ -4352,7 +4231,6 @@ The orchestrator publishes instance state outward through `IOrchestrationAgent.a
 The lifecycle manager can itself crash. So the orchestrator holds its connection through a `PersistentBinderConnection` (`orchestration/persistent_binder/lib.rs`) that relinks death notifications and reconnects transparently. After a lifecycle-manager crash the engine processes a `Recovery` event (`orchestration/common/src/mode.rs`) to re-enforce every instance.
 
 How the orchestrator reconciles desired state on a mode change
-
 ```mermaid
 sequenceDiagram
     participant VPM as Vehicle Power Manager
@@ -4466,26 +4344,25 @@ The whole runtime ships as APEXes built only for SDV/display-safety products. `c
 
 The AAOS IVI VM is a full Android Automotive image. In Android 17 r1, non-SDV-aware native and Java clients talked to an `sdv_gateway` daemon (`SdvGatewayService` and `libsdvgateway`) over `ISdvGateway`/`ISdvGatewaySession` to reach the SDV fabric.
 
-In Android 17 QPR2, the `sdv_gateway` daemon and `libsdvgateway` (`CommStackForGateway`, `SdvGatewayContextImpl`, `SdvGatewaySessionImpl`) are **removed**. Instead, IVI apps and services talk directly to the SDV comms agents through `libsdvgatewayclient` (`system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient/Android.bp:25-44`), with an SDK-backed successor `libsdvgatewayclient_sdk` (`:51-86`) staged alongside it.
+In Android 17 QPR2, the `sdv_gateway` daemon and `libsdvgateway` (`CommStackForGateway`, `SdvGatewayContextImpl`, `SdvGatewaySessionImpl`) are **removed**. Instead, IVI apps and services talk directly to the SDV comms agents through `libsdvgatewayclient` (`system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient/Android.bp`), with an SDK-backed successor `libsdvgatewayclient_sdk` staged alongside it.
 
-Meanwhile, `sdv_ivi_rt_service` splits into two focused Rust binaries (`system/software_defined_vehicle/sdv_gateway/sdv_ivi_rt_service/Android.bp:54-99`): `sdv_ivi_rt.identity_verifier` and `sdv_ivi_rt.privileged_gateway_networking` (`power_state_dispatcher.rs:76-80` forwards `CarPowerState` updates to `IPrivilegedGatewayNetworking`). `hardware/sdv/interfaces/sdv_gateway/` still holds the frozen AIDL contracts (`ISdvGateway`, `ISdvGatewaySession`, and privileged interfaces).
+Meanwhile, `sdv_ivi_rt_service` splits into two focused Rust binaries (`system/software_defined_vehicle/sdv_gateway/sdv_ivi_rt_service/Android.bp`): `sdv_ivi_rt.identity_verifier` and `sdv_ivi_rt.privileged_gateway_networking` (`power_state_dispatcher.rs` forwards `CarPowerState` updates to `IPrivilegedGatewayNetworking`). `hardware/sdv/interfaces/sdv_gateway/` still holds the frozen AIDL contracts (`ISdvGateway`, `ISdvGatewaySession`, and privileged interfaces).
 
 #### Gating: the Gateway Config
 
 Access for native clients is still allowlisted via `/vendor/etc/sdv_gateway_config.json`.
 It maps each process UID to the SDV package names (second FQIN element) it may claim
-(`system/software_defined_vehicle/sdv_gateway/README.md:49-93`). A UID of `-1` grants a package name to all UIDs, while an empty config blocks native clients. The reference config (`device/google/sdv/sdv_ivi/sdv_gateway_config.json`) keeps `propagate_rpc_network_changes_to_data_tunnel` and `propagate_rpc_network_changes_to_service_discovery` set to `false` so RPC, Service Discovery, and Data Tunnel keep separate VLANs.
+(`system/software_defined_vehicle/sdv_gateway/README.md`). A UID of `-1` grants a package name to all UIDs, while an empty config blocks native clients. The reference config (`device/google/sdv/sdv_ivi/sdv_gateway_config.json`) keeps `propagate_rpc_network_changes_to_data_tunnel` and `propagate_rpc_network_changes_to_service_discovery` set to `false` so RPC, Service Discovery, and Data Tunnel keep separate VLANs.
 
 #### VHAL Proxy: Vehicle Properties Across VMs
 
-The concrete CarService integration is the Vehicle HAL. On the IVI VM, `device/google/sdv/sdv_ivi_cf/sdv_ivi_cf.mk:49` sets `LOCAL_VHAL_PRODUCT_PACKAGE := android.hardware.automotive.vehicle@V1-sdv-emulator-service`. That VHAL links the `vhal_proxy` library (`system/software_defined_vehicle/sdv_gateway/vhal_proxy/libvhal_proxy/include/vhal_proxy.h:19`), which now uses `libsdvgatewayclient` directly instead of an `sdv_gateway` daemon.
+The concrete CarService integration is the Vehicle HAL. On the IVI VM, `device/google/sdv/sdv_ivi_cf/sdv_ivi_cf.mk` sets `LOCAL_VHAL_PRODUCT_PACKAGE := android.hardware.automotive.vehicle@V1-sdv-emulator-service`. That VHAL links the `vhal_proxy` library (`system/software_defined_vehicle/sdv_gateway/vhal_proxy/libvhal_proxy/include/vhal_proxy.h`), which now uses `libsdvgatewayclient` directly instead of an `sdv_gateway` daemon.
 
 The `VhalProxy` class reads and writes Android `VehiclePropValue`s, translates them to and from SDV proto messages, and routes them over Data Tunnel topics. `ReadMessages`/`WriteMessages` move properties, and `Subscribe`/`Unsubscribe` register for incoming updates from a JSON config of property-to-topic mappings.
 
-CarService sits above the VHAL exactly as on a normal automotive build, unaware that vehicle properties originate in a Core VM bundle. On the IVI side, `device/google/sdv/sdv_ivi/sdv_ivi_system.mk:51-56` installs `sdv_sd_agent_ivi`, `dt_agent_ivi`, `sdv_empty_vsidl_provider_agent_for_ivi`, `sdv_ivi_rt.identity_verifier`, and `sdv_ivi_rt.privileged_gateway_networking` in `/system`. `device/google/sdv/sdv_ivi/sdv.agents.rc:58-71` starts them (along with `rpcagent` from `sdv_base_system.mk`) once `ro.sdv.ethernet.ready=true`. Section 62.8 covers the underlying RPC, Data Tunnel, and SOME/IP wire transport.
+CarService sits above the VHAL exactly as on a normal automotive build, unaware that vehicle properties originate in a Core VM bundle. On the IVI side, `device/google/sdv/sdv_ivi/sdv_ivi_system.mk` installs `sdv_sd_agent_ivi`, `dt_agent_ivi`, `sdv_empty_vsidl_provider_agent_for_ivi`, `sdv_ivi_rt.identity_verifier`, and `sdv_ivi_rt.privileged_gateway_networking` in `/system`. `device/google/sdv/sdv_ivi/sdv.agents.rc` starts them (along with `rpcagent` from `sdv_base_system.mk`) once `ro.sdv.ethernet.ready=true`. Section 62.8 covers the underlying RPC, Data Tunnel, and SOME/IP wire transport.
 
 How a CarService VHAL read reaches a Core VM service bundle
-
 ```mermaid
 flowchart LR
     CAR["CarService<br/>(packages/services/Car)"] --> VHAL["sdv-emulator-service<br/>(Vehicle HAL)"]
@@ -4552,9 +4429,8 @@ Inside any one VM, a Service Bundle reaches the fabric through three agents, eac
 - **RPC** (`rpc/`) carries request/response calls over sockets.
 
 A bundle does not connect to those agents one by one. The Lifecycle Manager (§62.7.4) hands each bundle a single use-once `ContextInitializationToken` (`hardware/sdv/interfaces/middleware/ctx/aidl/google/sdv/comms/ContextInitializationToken.aidl`) that bundles all four Binder connections it needs:
-
 ```java
-// Source: hardware/sdv/interfaces/middleware/ctx/aidl/google/sdv/comms/ContextInitializationToken.aidl:31
+// Source: hardware/sdv/interfaces/middleware/ctx/aidl/google/sdv/comms/ContextInitializationToken.aidl
 parcelable ContextInitializationToken {
     ServiceIdentity identity;
     IServiceRegistrationAgent sr_agent;
@@ -4569,7 +4445,6 @@ The comment on the token states its lifecycle plainly. The comment calls it "the
 The overall layering, from the bundle down to the wire, looks like this.
 
 How a Service Bundle reaches the fabric, and how the fabric reaches other VMs and ECUs
-
 ```mermaid
 graph TB
     subgraph App["Service Bundle (Rust, VSIDL generated_rs)"]
@@ -4616,9 +4491,8 @@ SDV does not hand-write the marshalling code that moves messages between bundles
 A *catalog* is a directory holding two kinds of files: `.proto` files that define message types, and `.vsidl` files that define service bundles. The compiler README spells out the split: "From `.proto` files it reads message names, rpc interfaces, and type definitions. From `.vsidl` files it reads service bundle definitions" (`system/software_defined_vehicle/vsidl/vsidlc/README.md`).
 
 A `.vsidl` file is itself textproto, conforming to the grammar in `system/software_defined_vehicle/vsidl/language/src/protos/sdv/vsidl/v1/syntax.proto`. A bundle declares the topics it publishes and subscribes to and the RPC services it serves or calls:
-
 ```protobuf
-// Source: system/software_defined_vehicle/samples/vsidl/complex/catalog/complex_message_publisher.vsidl:18
+// Source: system/software_defined_vehicle/samples/vsidl/complex/catalog/complex_message_publisher.vsidl
 package: "com.android.sdv.sample.complex"
 
 service_bundle {
@@ -4644,21 +4518,21 @@ A subscriber/client bundle is the mirror image: a `subscriber` block naming the 
 The compiler `vsidlc` (`system/software_defined_vehicle/vsidl/vsidlc/` and
 `system/software_defined_vehicle/vsidl/generator/`) walks the catalog recursively and emits Rust
 middleware bindings. Internally, `generate_middleware()`
-(`system/software_defined_vehicle/vsidl/generator/src/generator.rs:55-89`) runs generation steps
+(`system/software_defined_vehicle/vsidl/generator/src/generator.rs`) runs generation steps
 under `system/software_defined_vehicle/vsidl/generator/src/steps/` for service bundles, RPC,
 diagnostics, APEX metadata, and `Android.bp` files.
 
 In Android 17 QPR2, `vsidlc` folds the standalone `vsidl_rc_generator` into unified
-`GenerateDiagnosticsConfig`, `GenerateSomeipConfig`, and `GenerateVsidlConfig` steps (`generator.rs:76-78`)
+`GenerateDiagnosticsConfig`, `GenerateSomeipConfig`, and `GenerateVsidlConfig` steps (`generator.rs`)
 that emit `diagnostics-config.binpb`, `someip-config.binpb`, and `vsidl-config.binpb`.
-`vsidl_rc_generator` (`system/software_defined_vehicle/vsidl/vsidl_rc_generator/src/main.rs:22-23`)
+`vsidl_rc_generator` (`system/software_defined_vehicle/vsidl/vsidl_rc_generator/src/main.rs`)
 now logs a deprecation warning pointing to `vsidlc`, then calls `vsidl_rc_generator::execute(...)`
-(`vsidl_rc_generator/src/lib.rs:143-204`) to run its own `generate_runtime_config` or
+(`vsidl_rc_generator/src/lib.rs`) to run its own `generate_runtime_config` or
 `generate_runtime_config_prebuilts` pass.
 
-VSIDL's schema (`system/software_defined_vehicle/vsidl/language/src/protos/sdv/vsidl/v1/syntax.proto:214-532`)
-also adds `Host` and `Apex` System Graph declarations (`syntax.proto:255,321`) alongside SOME/IP v2
-ID-mapping imports (`syntax.proto:26`, `sdv/someip/v2/id_mapping.proto`). These System Graph
+VSIDL's schema (`system/software_defined_vehicle/vsidl/language/src/protos/sdv/vsidl/v1/syntax.proto`)
+also adds `Host` and `Apex` System Graph declarations (`syntax.proto`) alongside SOME/IP v2
+ID-mapping imports (`syntax.proto`, `sdv/someip/v2/id_mapping.proto`). These System Graph
 entries describe multi-APEX service bundles, VM orchestration states, and QoS thresholds across
 hosts.
 
@@ -4679,7 +4553,6 @@ With VSIDL covering the contract, the runtime fabric is the three agents plus th
 #### Service Discovery
 
 `IServiceRegistrationAgent` registers a service unit and returns a one-use `RegistrationToken`; `IServiceDiscoveryAgent` finds and watches units. The registration call carries the unit name, its `UnitType`, an ACL, and application metadata (`.../service_discovery/discovery/IServiceRegistrationAgent.aidl`). Discovery offers both type-based and name-based lookups plus topic enumeration:
-
 ```java
 // Source: hardware/sdv/interfaces/middleware/service_discovery/google/sdv/service_discovery/discovery/IServiceDiscoveryAgent.aidl
 ServiceUnitDefinition getServiceUnit(in ServiceFqin fqin, in String unitName);
@@ -4702,9 +4575,8 @@ Using FMQ means same-VM pub/sub is effectively zero-copy through shared memory; 
 #### RPC
 
 RPC is socket-based request/response. `IRpcAgent` (`hardware/sdv/interfaces/middleware/rpc/google/sdv/rpc/IRpcAgent.aidl`) is small and pointed. A server redeems a `RegistrationToken` to get a socket to listen on. A client asks for a connection to a named server:
-
 ```java
-// Source: hardware/sdv/interfaces/middleware/rpc/google/sdv/rpc/IRpcAgent.aidl:26
+// Source: hardware/sdv/interfaces/middleware/rpc/google/sdv/rpc/IRpcAgent.aidl
 interface IRpcAgent {
     ParcelFileDescriptor registerServer(in RegistrationToken token);
     void registerServerPort(in RegistrationToken token, int port);
@@ -4723,10 +4595,10 @@ The agents above are only safe because of a security layer that runs beneath the
 - **Identity and SPIFFE resolution**: `IIdentityAgent.aidl` mints and verifies `ServiceIdentity`
   records (`createIdentity(EcPublicKey, ServiceFqin, ...)`, `verifyIdentity(...)`, and lookups by
   SID, FQIN, or OS process identifier). In QPR2, `lifecycle_management` replaces `IIdentityVerifier`
-  with `IIdentityRegistry.aidl` (`IIdentityRegistry.aidl:20-27`) for `(UID, PID)` lookups. Under
+  with `IIdentityRegistry.aidl` (`IIdentityRegistry.aidl`) for `(UID, PID)` lookups. Under
   `com.android.sdv.middleware.flags.spiffe`
-  (`system/software_defined_vehicle/middleware/aconfig/flags.aconfig:34-39`), `middleware` also adds
-  `sdv_spiffe_id_resolver` (`spiffe_id_resolver/src/main.rs:53`, `ISpiffeIdResolver.aidl`) to map
+  (`system/software_defined_vehicle/middleware/aconfig/flags.aconfig`), `middleware` also adds
+  `sdv_spiffe_id_resolver` (`spiffe_id_resolver/src/main.rs`, `ISpiffeIdResolver.aidl`) to map
   workloads to `spiffe://<vm>/<provider>/...` URIs.
 - **Certificate Authority** (`ca/ICertificateAuthority.aidl`) issues X.509 certificates for FQINs.
   `requestCertification(String request)` takes a PEM PKCS#10 request whose subject-alternative DNS
@@ -4736,8 +4608,8 @@ The agents above are only safe because of a security layer that runs beneath the
 - **Permissions-only Authorization (`service_authz`)**: `IAuthzService.aidl` answers
   `isAuthorized(subject_fqin, object_fqin, object_service_unit_name)`. In Android 17 QPR2,
   `service_authz` makes `AuthzStrategy::PermissionsOnly` the default enforcement mode
-  (`system/software_defined_vehicle/middleware/service_authz/authz/src/authz_service.rs:211`,
-  configured via `device/google/sdv/sdv_base/init_authz_property.rc:20`), replacing legacy ACLs.
+  (`system/software_defined_vehicle/middleware/service_authz/authz/src/authz_service.rs`,
+  configured via `device/google/sdv/sdv_base/init_authz_property.rc`), replacing legacy ACLs.
 
 The certificate material is EC (P-256). The helper that builds the self-signed per-VM root encodes the BASE32 FQIN into the certificate subject and subject-alternative name (`system/software_defined_vehicle/middleware/crypto_rpc/src/cert.rs`). The `crypto_rpc` library README states the coupling directly. The README says the library "enables TLS for RPC." It also says "Service Discovery and SDV RPC library depend on each other in terms of X509 certificate signing and usage."
 
@@ -4746,7 +4618,6 @@ The result is the **secure mesh**. Each SDV VM runs its own CA. The set of CAs i
 `IMeshStatus` (`.../mesh/IMeshStatus.aidl`) reports whether this VM is connected to every other VM declared in the vehicle's `vvmconfig` (`isComplete()`) and the per-peer `PeerConnectionStatus`. Mesh provisioning writes a truststore file `/vvmtruststore/uds_pubs` via `IUdsPubsProvisioner` (`.../mesh/provisioning/IUdsPubsProvisioner.aidl`). That step is only available in the UNLOCKED boot mode. The device is provisioned, then locked.
 
 The security and identity layer beneath the three agents
-
 ```mermaid
 graph LR
     BUNDLE["Service Bundle"] -->|register| SR["IServiceRegistrationAgent"]
@@ -4767,7 +4638,6 @@ Same-VM traffic stays in Binder and FMQ. The moment a topic or RPC has to reach 
 `sdv_someip_stack_agent` is C++. It wraps the open-source `vsomeip` library: `StackImpl` constructs `vsomeip::runtime::get()` and creates a vsomeip application (`system/software_defined_vehicle/some_ip/vsomeip_stack/src/stack.cpp`), then exposes a Binder interface, `ISomeIpStack`. The wire configuration lives in `system/software_defined_vehicle/some_ip/vsomeip_stack/vsomeip_config.json`, the standard vsomeip configuration format. It defines which SOME/IP service IDs and instance IDs this node offers, their TCP/UDP ports, and the service-discovery multicast group.
 
 `ISomeIpStack` (`hardware/sdv/interfaces/some_ip/stack_agent/aidl/google/sdv/someip/ISomeIpStack.aidl`) is the boundary between SDV's world and the SOME/IP wire, and it speaks in raw `byte[]` payloads on both sides:
-
 ```java
 // Source: hardware/sdv/interfaces/some_ip/stack_agent/aidl/google/sdv/someip/ISomeIpStack.aidl
 byte[] rpc_transact(in SomeIpService service, char method_id, in byte[] payload);   // sync RPC
@@ -4781,7 +4651,7 @@ A `SomeIpService` is the SOME/IP triple: a 16-bit `service_id`, a 16-bit `instan
 
 #### The broker
 
-The stack agent only knows SOME/IP. Mapping SDV's topics, RPC channels, and protobuf messages onto SOME/IP services, events, and method IDs is the job of `sdv_someip_broker_agent_comms`, which is Rust. Its module header states its purpose: "This agent is responsible for enabling communication between SOME/IP communication and SDV" (`system/software_defined_vehicle/some_ip/broker_agent_comms/src/main.rs`). The broker has sub-modules for service discovery, pub/sub, and RPC, plus a `translator`. In Android 17 QPR2, `mapping_parser` adds `V2SomeIpToSdvParser` and `V2SdvToSomeIpParser` (`mapping_parser/mod.rs:19-20`, `parser.rs:152-160`) to load SOME/IP v2 mapping configs dynamically at startup (`main.rs:135-160`).
+The stack agent only knows SOME/IP. Mapping SDV's topics, RPC channels, and protobuf messages onto SOME/IP services, events, and method IDs is the job of `sdv_someip_broker_agent_comms`, which is Rust. Its module header states its purpose: "This agent is responsible for enabling communication between SOME/IP communication and SDV" (`system/software_defined_vehicle/some_ip/broker_agent_comms/src/main.rs`). The broker has sub-modules for service discovery, pub/sub, and RPC, plus a `translator`. In Android 17 QPR2, `mapping_parser` adds `V2SomeIpToSdvParser` and `V2SdvToSomeIpParser` (`mapping_parser/mod.rs`, `parser.rs`) to load SOME/IP v2 mapping configs dynamically at startup (`main.rs`).
 
 The broker connects to the stack agent over Binder (`google.sdv.someip.ISomeIpStack/default`). It also registers callbacks, so SOME/IP events, availability changes, and inbound RPC requests are routed back into the SDV agents.
 
@@ -4796,7 +4666,6 @@ The broker connects to the stack agent over Binder (`google.sdv.someip.ISomeIpSt
 A separate, tiny interface, `ISomeIpLoadIndicators` (`hardware/sdv/interfaces/some_ip/load_indicators/aidl/.../ISomeIpLoadIndicators.aidl`), reports a single `int pendingSomeIpEventCounter`. Zero means idle. A positive value is the depth of the unprocessed SOME/IP event queue. A negative value signals an error. The counter is a cheap real-time backpressure signal that the stack agent samples periodically.
 
 The round trip for an outbound RPC and an inbound event
-
 ```mermaid
 sequenceDiagram
     participant B as Service Bundle
@@ -4824,7 +4693,7 @@ sequenceDiagram
 
 #### The SDV-RPC VLAN
 
-SDV-RPC traffic rides a dedicated VLAN so it can be isolated and policed separately from ordinary networking. The interface name is set either as a bootconfig variable, `androidboot.sdv.rpc.interface=sdv_rpc`, or via the `SDV_RPC_INTERFACE` build variable. The reference Cuttlefish targets (`aosp_cf_x86_64_sdv_core`, `sdv_ivi_cf`) default it to `sdv_rpc` (`system/software_defined_vehicle/sdv_gateway/README.md`). At runtime `rpcagent` reads it from `ro.boot.sdv.rpc.interface` (`system/software_defined_vehicle/middleware/rpc_agent/cpp/RpcAgentServer.cpp:52`).
+SDV-RPC traffic rides a dedicated VLAN so it can be isolated and policed separately from ordinary networking. The interface name is set either as a bootconfig variable, `androidboot.sdv.rpc.interface=sdv_rpc`, or via the `SDV_RPC_INTERFACE` build variable. The reference Cuttlefish targets (`aosp_cf_x86_64_sdv_core`, `sdv_ivi_cf`) default it to `sdv_rpc` (`system/software_defined_vehicle/sdv_gateway/README.md`). At runtime `rpcagent` reads it from `ro.boot.sdv.rpc.interface` (`system/software_defined_vehicle/middleware/rpc_agent/cpp/RpcAgentServer.cpp`).
 
 ### 62.8.5 Direct IVI Client Comms and `sdv_ivi_rt_service`
 
@@ -4832,23 +4701,22 @@ The middleware assumes SDV-aware Rust bundles built from VSIDL, while an AAOS IV
 
 #### Client libraries (`libsdvgatewayclient` and `libsdvgatewayclient_sdk`)
 
-`system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient/Android.bp:25-86,212` builds `libsdvgatewayclient`, `libsdvgatewayclient_sdk` (an incremental replacement backed by `libsdv_comms_cpp`), and `libsdvgatewayclient_jni`. `system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient_java/Android.bp:39,145` builds the Java libraries `libsdvgatewayclient-java` and `libsdvgatewayclient-java-sdk`. Non-SDV-aware native and Java clients (such as `libvhal_proxy` and `SdvCarMonitorTestApp`) obtain Service Discovery, Data Tunnel, and RPC handles directly without an extra gateway daemon hop.
+`system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient/Android.bp` builds `libsdvgatewayclient`, `libsdvgatewayclient_sdk` (an incremental replacement backed by `libsdv_comms_cpp`), and `libsdvgatewayclient_jni`. `system/software_defined_vehicle/sdv_gateway/libsdvgatewayclient_java/Android.bp` builds the Java libraries `libsdvgatewayclient-java` and `libsdvgatewayclient-java-sdk`. Non-SDV-aware native and Java clients (such as `libvhal_proxy` and `SdvCarMonitorTestApp`) obtain Service Discovery, Data Tunnel, and RPC handles directly without an extra gateway daemon hop.
 
 #### Split runtime services and frozen AIDL contracts
 
-`hardware/sdv/interfaces/sdv_gateway/` still holds the frozen `@VintfStability` AIDL contracts (`ISdvGateway`, `ISdvGatewaySession`, and `google/sdv/privileged/`). Behind those contracts, `sdv_ivi_rt_service` splits into two Rust binaries (`system/software_defined_vehicle/sdv_gateway/sdv_ivi_rt_service/Android.bp:54-99`):
+`hardware/sdv/interfaces/sdv_gateway/` still holds the frozen `@VintfStability` AIDL contracts (`ISdvGateway`, `ISdvGatewaySession`, and `google/sdv/privileged/`). Behind those contracts, `sdv_ivi_rt_service` splits into two Rust binaries (`system/software_defined_vehicle/sdv_gateway/sdv_ivi_rt_service/Android.bp`):
 
-- `sdv_ivi_rt.identity_verifier` — verifies calling process UIDs against package names fetched via `IPackageManagerProxy` (`identity_verifier.rs:46-80`).
-- `sdv_ivi_rt.privileged_gateway_networking` — serves `IPrivilegedGatewayNetworking` (`system/software_defined_vehicle/sdv_gateway/sdv_ivi_rt_service/srcs/privileged_gateway_networking/privileged_gateway_networking.rs:76-138`) to dispatch `CarPowerState` listener notifications to `sdv_sd_agent` and `dt_agent`. The legacy `getRpcNetworkInterfaceName()`, `setRpcNetworkHandle()`, and `onCarPowerStateChanged()` methods return `unimplemented_error()`.
+- `sdv_ivi_rt.identity_verifier` — verifies calling process UIDs against package names fetched via `IPackageManagerProxy` (`identity_verifier.rs`).
+- `sdv_ivi_rt.privileged_gateway_networking` — serves `IPrivilegedGatewayNetworking` (`system/software_defined_vehicle/sdv_gateway/sdv_ivi_rt_service/srcs/privileged_gateway_networking/privileged_gateway_networking.rs`) to dispatch `CarPowerState` listener notifications to `sdv_sd_agent` and `dt_agent`. The legacy `getRpcNetworkInterfaceName()`, `setRpcNetworkHandle()`, and `onCarPowerStateChanged()` methods return `unimplemented_error()`.
 
 #### The VHAL proxy
 
-The flagship client is the **VHAL proxy** (`system/software_defined_vehicle/sdv_gateway/vhal_proxy/libvhal_proxy/`). It links `libsdvgatewayclient` (`vhal_proxy/libvhal_proxy/include/vhal_proxy.h:19`), reads a JSON mapping of protobuf descriptors to VHAL property/area pairs, and exposes `ReadMessages`, `WriteMessages`, `Subscribe`, and `Unsubscribe`. A sample config lives at `system/software_defined_vehicle/samples/vhal_proxy/sdv_emulated_vhal/VhalProxySampleConfig.json`. Through it, CarService reads vehicle properties from Core VM bundles without knowing they crossed VMs.
+The flagship client is the **VHAL proxy** (`system/software_defined_vehicle/sdv_gateway/vhal_proxy/libvhal_proxy/`). It links `libsdvgatewayclient` (`vhal_proxy/libvhal_proxy/include/vhal_proxy.h`), reads a JSON mapping of protobuf descriptors to VHAL property/area pairs, and exposes `ReadMessages`, `WriteMessages`, `Subscribe`, and `Unsubscribe`. A sample config lives at `system/software_defined_vehicle/samples/vhal_proxy/sdv_emulated_vhal/VhalProxySampleConfig.json`. Through it, CarService reads vehicle properties from Core VM bundles without knowing they crossed VMs.
 
 #### The UID allowlist
 
-Because native IVI clients claim an SDV package name (the second FQIN element), `/vendor/etc/sdv_gateway_config.json` still allowlists package names per UID (`system/software_defined_vehicle/sdv_gateway/README.md:51-93`):
-
+Because native IVI clients claim an SDV package name (the second FQIN element), `/vendor/etc/sdv_gateway_config.json` still allowlists package names per UID (`system/software_defined_vehicle/sdv_gateway/README.md`):
 ```json
 // Source: system/software_defined_vehicle/sdv_gateway/README.md (config example)
 {
@@ -4900,8 +4768,8 @@ SDV ships an unusually large body of runnable examples and host tooling, because
 - **qos_scheduling** (`samples/qos_scheduling/`) shows scheduling profiles affecting CPU-bound bundles.
 - **tracing** instruments both C++ (Perfetto SDK) and Rust (the `tracing` crate plus `libatrace_rust`) bundles and shows AIDL calls auto-emitting ATrace events.
 - **sdv_gateway** (`samples/sdv_gateway/`) is an IVI sample (`NativeSdvGatewayTestApp`, `SdvCarMonitorTestApp`) exercising `libsdvgatewayclient` and `libsdvgatewayclient-java-sdk` against Service Discovery, Data Tunnel, and RPC with TLS.
-- **cloud_agent** (`samples/cloud_agent/`) runs `/system/bin/sdv_cloud_agent` (`samples/cloud_agent/Android.bp:20-38`), a Rust bridge backed by `libasync_nats` that forwards SDV telemetry and messages to a NATS server.
-- **telemetry publishers** (`system/software_defined_vehicle/telemetry/publishers/`) add `NetworkPublisherService` (`publishers/network/.../NetworkPublisherService.kt:30-49`, querying `NetworkStatsManager`) and a Rust `stats` publisher (`publishers/stats/src/main.rs`) built against non-VINTF telemetry AIDLs.
+- **cloud_agent** (`samples/cloud_agent/`) runs `/system/bin/sdv_cloud_agent` (`samples/cloud_agent/Android.bp`), a Rust bridge backed by `libasync_nats` that forwards SDV telemetry and messages to a NATS server.
+- **telemetry publishers** (`system/software_defined_vehicle/telemetry/publishers/`) add `NetworkPublisherService` (`publishers/network/.../NetworkPublisherService.kt`, querying `NetworkStatsManager`) and a Rust `stats` publisher (`publishers/stats/src/main.rs`) built against non-VINTF telemetry AIDLs.
 - **oem_partition_update_client** demonstrates the OEM A/B partition update flow (prepare, activate, commit, rollback) via an `OemUpdater` crate.
 - **cujs** (`samples/cujs/`) is a large set of Critical User Journeys: pub/sub, RPC, pub/sub-with-power-suspend, multi-publisher, and robustness scenarios. They double as integration tests across VMs.
 
@@ -4990,7 +4858,6 @@ allowed to contribute. DriverUI streams its content across to HAR over gRPC and
 must keep proving it is alive. The division is deliberate. The component with the regulatory obligation is small, native, and independent. The component with the rich feature set is ordinary Android. It is treated as untrusted for availability purposes.
 
 #### The two-VM split
-
 ```mermaid
 graph TB
     subgraph MEDIA["SDV Media VM (fast boot)"]
@@ -5021,7 +4888,6 @@ graph TB
 The arrow worth noticing is the one that is missing: nothing draws to the cluster
 display except HAR. Android's contribution reaches the glass only by passing
 through HAR, which is what makes the availability guarantee enforceable.
-
 
 ### 62.9.2 The Workspace
 
@@ -5065,10 +4931,9 @@ desktop window and for the device.
 
 Two prebuilt graphics engines back the tree. `prebuilts/` carries Impeller as prebuilt libraries
 per OS and architecture (`prebuilts/impeller/android`, `prebuilts/impeller/linux`) with
-`impeller-rs-bindgen`. In Android 17 QPR2, `external/impress-prebuilts/Android.bp:38-71` adds
+`impeller-rs-bindgen`. In Android 17 QPR2, `external/impress-prebuilts/Android.bp` adds
 `libimpress` (visibility restricted to `//packages/services/display_safety:__subpackages__`), wrapped
 by `impress-rs-bindgen` and `framework/graphics/impress/src/lib.rs` for 3D ADAS scenes.
-
 
 ### 62.9.3 The Platform Abstraction Layer
 
@@ -5086,20 +4951,20 @@ The load-bearing traits:
 
 | Trait | Defined at | Responsibility |
 |---|---|---|
-| `GlContextFactory` | `framework/api/har-platform-api/src/graphics.rs:179` | Create the GL context HAR renders through |
-| `Renderer` | `framework/api/har-platform-api/src/graphics.rs:227` | Draw a frame |
-| `TakeScreenshot` | `framework/api/har-platform-api/src/graphics.rs:315` | Read the framebuffer back |
-| `AudioApiFactory` | `framework/api/har-platform-api/src/audio/v2/audio_api_factory.rs:39` | Open the platform's audio output |
-| `AudioApi` | `framework/api/har-platform-api/src/audio/v2/audio_api.rs:79` | Play and mix chimes |
-| `ICameraManager` | `framework/api/har-platform-api/src/camera/api.rs:34` | Enumerate and open cameras |
-| `PlatformVehicleData` | `framework/api/har-platform-api/src/vehicle_data/api.rs:281` | Stream vehicle state in |
-| `VehicleDataListener` | `framework/api/har-platform-api/src/vehicle_data/api.rs:262` | Receive vehicle-state updates |
-| `LayoutHelper` | `framework/api/har-platform-api/src/looper/api.rs:105` | Text metrics, wrapping and shaping |
-| `RenderObserver` | `framework/api/har-platform-api/src/looper/observer.rs:27` | Observe frames as they complete |
-| `PlatformTracing` | `framework/api/har-platform-api/src/tracing.rs:20` | Route spans to the platform tracer |
-| `PlatformTestSupport` | `framework/api/har-platform-api/src/test_support/api.rs:47` | Test setup, synthetic events, artifacts |
+| `GlContextFactory` | `framework/api/har-platform-api/src/graphics.rs` | Create the GL context HAR renders through |
+| `Renderer` | `framework/api/har-platform-api/src/graphics.rs` | Draw a frame |
+| `TakeScreenshot` | `framework/api/har-platform-api/src/graphics.rs` | Read the framebuffer back |
+| `AudioApiFactory` | `framework/api/har-platform-api/src/audio/v2/audio_api_factory.rs` | Open the platform's audio output |
+| `AudioApi` | `framework/api/har-platform-api/src/audio/v2/audio_api.rs` | Play and mix chimes |
+| `ICameraManager` | `framework/api/har-platform-api/src/camera/api.rs` | Enumerate and open cameras |
+| `PlatformVehicleData` | `framework/api/har-platform-api/src/vehicle_data/api.rs` | Stream vehicle state in |
+| `VehicleDataListener` | `framework/api/har-platform-api/src/vehicle_data/api.rs` | Receive vehicle-state updates |
+| `LayoutHelper` | `framework/api/har-platform-api/src/looper/api.rs` | Text metrics, wrapping and shaping |
+| `RenderObserver` | `framework/api/har-platform-api/src/looper/observer.rs` | Observe frames as they complete |
+| `PlatformTracing` | `framework/api/har-platform-api/src/tracing.rs` | Route spans to the platform tracer |
+| `PlatformTestSupport` | `framework/api/har-platform-api/src/test_support/api.rs` | Test setup, synthetic events, artifacts |
 
-`ResourceManager` (`framework/api/har-platform-api/src/resource_manager.rs:204`)
+`ResourceManager` (`framework/api/har-platform-api/src/resource_manager.rs`)
 is a struct rather than a trait. It is an in-memory cache of startup resources (images and design documents), so that first frame does not wait on storage.
 
 The framework cannot be built alone. The platform documentation is explicit that
@@ -5126,10 +4991,9 @@ in `framework/api/har-platform-api/src/user_input/`.
 #### One error type
 
 Every platform call returns a `Result` whose error is the framework's own enum,
-defined in `framework/api/har-platform-api/src/error.rs:34`. A platform
+defined in `framework/api/har-platform-api/src/error.rs`. A platform
 implementation cannot leak its own error type into application code. This is an important property when the application is supposed to behave identically on
 three operating systems.
-
 
 ### 62.9.4 From Figma to Display List
 
@@ -5146,7 +5010,6 @@ What the Rust code supplies is not a widget tree but a set of overrides onto
 named nodes in that document. An application declares a struct whose fields are
 annotated with the node each one drives, and the `derive_customizations`
 procedural macro in `framework/customizations/` generates the plumbing:
-
 ```rust
 #[derive(DesignDocument, Debug)]
 #[DesignDocument(root)]
@@ -5178,21 +5041,21 @@ update policy says something actually changed.
 #### Layout
 
 `framework/har-layout/` wraps **Taffy**, a Rust flexbox/grid layout engine.
-Text is not something a layout engine can resolve alone. For this reason, the PAL supplies `LayoutHelper` (`looper/api.rs:105`) for metrics, wrapping and shaping. It also supplies `LayoutHelperManager` (`looper/api.rs:94`) to hand them out. Layout results
+Text is not something a layout engine can resolve alone. For this reason, the PAL supplies `LayoutHelper` (`looper/api.rs`) for metrics, wrapping and shaping. It also supplies `LayoutHelperManager` (`looper/api.rs`) to hand them out. Layout results
 are positions and sizes for the nodes the display list will then describe.
 
 #### Display-list generation
 
 The output of the pre-render phase is a `Vec<DisplayListEntry>`. The entry type
-is defined at `framework/display_list/src/display_list.rs:256`. What an entry looks like is `DisplayListAppearance`
-(`framework/display_list/src/display_list.rs:106`). Its variants are the complete drawing vocabulary. They are `Rect`, `RoundedRect` (with per-corner radii and a
+is defined at `framework/display_list/src/display_list.rs`. What an entry looks like is `DisplayListAppearance`
+(`framework/display_list/src/display_list.rs`). Its variants are the complete drawing vocabulary. They are `Rect`, `RoundedRect` (with per-corner radii and a
 corner-smoothing factor), `Text`, and `StyledText` (runs with individual styles). They also include `Path` (separate fill and stroke vector paths), `VectorRect`, `Arc`, and the
 state-stack operations including `PushClipRegion`.
 
 Generation itself lives in the `harry` crate rather than in `display_list`. `generate_dl` is defined at
-`framework/harry/src/pre_renderer/generation.rs:68`. It recurses through the view tree via `generate_dl_recursive`
-(`framework/harry/src/pre_renderer/generation.rs:85`), driven from
-`framework/harry/src/pre_renderer/mod.rs:261`. The split is deliberate:
+`framework/harry/src/pre_renderer/generation.rs`. It recurses through the view tree via `generate_dl_recursive`
+(`framework/harry/src/pre_renderer/generation.rs`), driven from
+`framework/harry/src/pre_renderer/mod.rs`. The split is deliberate:
 `display_list` is a vocabulary that knows nothing about views, and the
 pre-renderer is the thing that speaks it.
 
@@ -5201,7 +5064,6 @@ is an arc whose angle is a function of vehicle data. The meter values computed
 during pre-render adjust arc sweep, rotation and scaling directly. As a result, a needle moves without any per-frame re-layout of the design.
 
 #### The four phases of a frame
-
 ```mermaid
 graph TB
     subgraph REDUCER["Reducer thread"]
@@ -5230,7 +5092,6 @@ graph TB
 The channel in the middle is the architectural seam. Everything to its left is
 "decide what the frame contains" and can take as long as it takes. Everything to its right is "put it on the glass" and must not block.
 
-
 ### 62.9.5 Rendering with Impeller
 
 #### Why Impeller and not Skia
@@ -5257,17 +5118,15 @@ Drawing a frame walks the display list. It translates each `DisplayListEntry` in
 In Android 17 QPR2, `display_safety` adds 3D ADAS visualization beside Impeller's 2D cluster
 compositing. `framework/graphics/impress/src/lib.rs` and `impress-rs-bindgen` provide safe Rust
 wrappers over `libimpress` from `external/impress-prebuilts`. `reference/har-adas-viz/` uses those
-bindings to render `CameraController` viewports (`camera.rs:27`), `DynamicSplineMesh` road lanes,
+bindings to render `CameraController` viewports (`camera.rs`), `DynamicSplineMesh` road lanes,
 blindspot ribbons, guidance paths, and parking proximity arcs (`overlays/*.rs`).
-
 
 ### 62.9.6 Owning the Display
 
 #### Early-boot direct rendering
 
-In `service/product/harry_apex/init.display_safety.har.rc:62-64`, the bootstrap path launches
+In `service/product/harry_apex/init.display_safety.har.rc`, the bootstrap path launches
 `harry` on `post-early-init` before Android's main UI stack starts:
-
 ```bash
 on post-early-init && property:ro.boot.sdv.har.start_harry=true && property:ro.boot.sdv.har.enable_harry_rw_data=
     # start the HAR application
@@ -5277,8 +5136,8 @@ on post-early-init && property:ro.boot.sdv.har.start_harry=true && property:ro.b
 On a Media VM there is no Android compositor. HAR performs its own mode setting
 and talks to DRM/KMS directly, which is what "direct rendering" means throughout
 this code. `framework/graphics/har-gl-context/` implements it. `DrmCard::open_as_gbm_device` opens the DRM device as a GBM device
-(`framework/graphics/har-gl-context/src/har_gl_context_factory.rs:61`), and devices are cached per path in a `RwLock<HashMap<String, Arc<Mutex<GbmDevice>>>>`. `HarDirectRenderingContext::init_boxed` builds the context on top of it
-(`.../har_gl_context_factory.rs:79`). Mode setting proper lives in
+(`framework/graphics/har-gl-context/src/har_gl_context_factory.rs`), and devices are cached per path in a `RwLock<HashMap<String, Arc<Mutex<GbmDevice>>>>`. `HarDirectRenderingContext::init_boxed` builds the context on top of it
+(`.../har_gl_context_factory.rs`). Mode setting proper lives in
 `framework/graphics/har-gl-context/src/direct_rendering/kms.rs`.
 
 #### The swap chain and its fences
@@ -5293,7 +5152,7 @@ producer and one display.
 
 The wait on that fence is bounded, which is the point most worth noticing. The
 swap path waits at most 500 ms
-(`framework/graphics/har-gl-context/src/direct_rendering/har_direct_rendering_context.rs:319`). On expiry it logs that the display hardware may be hung. It also increments a `fence_timeouts` counter alongside the buffer-swap and FPS statistics the context
+(`framework/graphics/har-gl-context/src/direct_rendering/har_direct_rendering_context.rs`). On expiry it logs that the display hardware may be hung. It also increments a `fence_timeouts` counter alongside the buffer-swap and FPS statistics the context
 keeps, destroys the sync object and returns. It does not block the render thread forever on wedged hardware.
 
 The same defensive shape appears throughout the render path. Drawing a frame with no surface is a no-op rather than a panic. An external image that has not arrived yet is skipped with a warning instead
@@ -5307,7 +5166,6 @@ content arrive as buffers. `framework/graphics/external-image/` binds them as
 dedicated offscreen context serves external renderers. They draw into pooled
 surfaces and pass a shared handle back over a channel for the main renderer to
 bind.
-
 
 ### 62.9.7 Availability: the Heartbeat Contract
 
@@ -5326,8 +5184,7 @@ proof of life and treats silence as failure.
 #### The DriverUIService protocol
 
 The contract is a gRPC service defined in
-`service/har-grpc-services/src/proto/driverui.proto:177`:
-
+`service/har-grpc-services/src/proto/driverui.proto`:
 ```proto
 service DriverUIService {
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse) {}
@@ -5341,8 +5198,7 @@ service DriverUIService {
 ```
 
 A heartbeat carries the sender's uptime and, importantly, *which* sender it is
-(`driverui.proto:24`):
-
+(`driverui.proto`):
 ```proto
 message HeartbeatRequest {
   // system uptime in millis
@@ -5358,23 +5214,21 @@ message HeartbeatRequest {
 ```
 
 Three real sources are tracked independently, mirrored on the Rust side as
-`HeartbeatSource` at `reference/harry-control-api/src/driver_ui.rs:27`. The camera service has its own heartbeat. This matters for the rear-visibility path in
+`HeartbeatSource` at `reference/harry-control-api/src/driver_ui.rs`. The camera service has its own heartbeat. This matters for the rear-visibility path in
 Section 62.9.10, where a frozen camera feed is a safety problem in its own right.
 
 #### The watchdog
 
 `reference/harry-app-core/src/heartbeat_watchdog.rs` is small and does one
 thing well. `HeartbeatWatchdog` decorates the callback that receives DriverUI RPCs. It spawns a single worker thread that tracks every source:
-
 ```rust
 const TIMEOUT_MS: u64 = 2000;
 ```
 
-That constant, at `heartbeat_watchdog.rs:34`, is the whole availability policy:
+That constant, at `heartbeat_watchdog.rs`, is the whole availability policy:
 two seconds of silence from a source and it is considered disconnected. The
 worker keeps `last_seen: HashMap<HeartbeatSource, Instant>` and sleeps only until
 the nearest deadline, so a timeout is detected promptly without polling:
-
 ```rust
 let loop_timeout =
     last_seen.values().map(|timestamp| *timestamp + timeout_duration).min().map(
@@ -5383,8 +5237,7 @@ let loop_timeout =
 ```
 
 When a deadline passes, the source is dropped from the map and a disconnection is
-delivered (`heartbeat_watchdog.rs:92`):
-
+delivered (`heartbeat_watchdog.rs`):
 ```rust
 last_seen.retain(|source, timestamp| {
     if timestamp.elapsed() > timeout_duration {
@@ -5398,10 +5251,9 @@ A heartbeat is correspondingly cheap to receive. The RPC handler forwards the so
 
 #### What a disconnection does
 
-`send_guest_disconnected` (`reference/harry-app-core/src/data_channel.rs:63`)
+`send_guest_disconnected` (`reference/harry-app-core/src/data_channel.rs`)
 turns the timeout into an ordinary action on the same channel the rest of the
 application state travels on:
-
 ```rust
 self.channel.send(Actions::CustomAction(CustomActions::GuestStateUpdateAction(
     CommunicationData {
@@ -5423,7 +5275,6 @@ failure renderer, no attempt to restart Android from the cluster. Loss of the
 guest is modeled as a state change like any other. This means the same code that runs constantly exercises it, rather than a rarely-taken branch that might have rotted.
 
 #### Guest availability as seen by HAR
-
 ```mermaid
 stateDiagram-v2
     [*] --> Disconnected
@@ -5437,7 +5288,6 @@ source's deadline. While it is `Disconnected`, the region is opaque and carries 
 placeholder. Each source (Android, instrument cluster, camera service) moves through this machine independently. As a result, a wedged camera service does not blank the
 navigation region and vice versa.
 
-
 ### 62.9.8 The Safety Design Toolchain
 
 Knowing that HAR *drew* a telltale is not the same as knowing the telltale is
@@ -5448,7 +5298,6 @@ before the vehicle ever runs.
 
 `har_design_compiler` takes the serialized Figma document plus a configuration
 file and produces the artifacts the runtime monitor will use:
-
 ```bash
 safety-design-compiler -c path/to/<input-file>.json -o path/to/output_directory
 ```
@@ -5479,7 +5328,6 @@ produces is comparable.
 Compiled artifacts are reviewed by a person, and the review is itself tooled.
 `reference/safety-toolchain/reports/` renders the artifacts into an HTML report
 showing each node in its active state; a companion binary records an approval:
-
 ```bash
 cargo run --bin approve-hrr -- -f /path/to/compiler_inspection_output.html \
     -n "Name" -e email@domain.com -o output/path
@@ -5491,27 +5339,24 @@ report, binding the approval to the exact artifacts reviewed.
 The documentation credits the separation of design compilation from code generation for letting the code generator reach an ISO 26262 Tool Confidence Level of TCL-3. This is a claim about the toolchain's qualification, not
 about any particular vehicle's certification.
 
-
 ### 62.9.9 The Safety Monitor
 
 #### The loop
 
 `har_safety_monitor` is a separate process, built from
 `reference/safety-monitor/`. It is started with the compiler's output:
-
 ```bash
 har_safety_monitor --data-json-path /path/to/data.json \
     --artifact-base-path /path/to/artifacts
 ```
 
 Those arguments are parsed into `Args`
-(`reference/safety-monitor/src/main.rs:47`), and `load_data_json`
-(`reference/safety-monitor/src/telltale_monitoring.rs:90`) deserializes the manifest into `DataJson`, `StaticUiElement`, `Screen` and `Build`
-(`telltale_monitoring.rs:83`, `:48`, `:61`, `:73`).
+(`reference/safety-monitor/src/main.rs`), and `load_data_json`
+(`reference/safety-monitor/src/telltale_monitoring.rs`) deserializes the manifest into `DataJson`, `StaticUiElement`, `Screen` and `Build`
+(`telltale_monitoring.rs`).
 
 `start_telltale_monitoring_thread` then spawns the comparison loop. Its own
-comment states the job plainly (`telltale_monitoring.rs:130`):
-
+comment states the job plainly (`telltale_monitoring.rs`):
 ```rust
 // Spawn a thread that will continuously compare the telltale golden image
 // With the contents of the screen buffer.
@@ -5524,38 +5369,37 @@ Regions of interest can be overridden with
 out as `TelltaleState` over a channel.
 
 The loop runs on a 100 ms cadence (`MONITOR_LOOP_SLEEP_MS`,
-`reference/safety-monitor/src/shared.rs:25`) with the per-telltale checks spread
+`reference/safety-monitor/src/shared.rs`) with the per-telltale checks spread
 across cores by `rayon`. A 200 ms hold time (`MONITOR_HOLD_TIME_MS`,
-`shared.rs:28`) debounces the result, so a single frame caught mid-transition
+`shared.rs`) debounces the result, so a single frame caught mid-transition
 does not register as a mismatch.
 
 #### The algorithms
 
 Checks are pluggable behind one trait, `TelltaleAlgorithm`
-(`reference/safety-monitor/algorithms/interface/src/lib.rs:22`), whose whole
+(`reference/safety-monitor/algorithms/interface/src/lib.rs`), whose whole
 contract is `fn check(&mut self, buffer: &DisplayBuffer) -> bool`. Four implementations ship, in `reference/safety-monitor/algorithms/`. The monitor picks one **per telltale** rather than applying one globally
-(`telltale_monitoring.rs:216-331`).
+(`telltale_monitoring.rs`).
 
 The choice follows this order. It is a computer-vision task if `data.json` specifies one. Otherwise it is a TFLite model, if one exists for that element. Otherwise it is a correlation filter, when a search margin is configured. Otherwise it is a plain pixel check.
 
 In `cp4a`, three `com.android.car.displaysafety` flags ship enabled `READ_ONLY`
 (`build/release/aconfig/cp4a/com.android.car.displaysafety/`): `adas_variant_enabled`,
 `har_startup_optimizations`, and `sm_dynamic_roi_enabled`
-(`packages/services/display_safety/aconfig/display_safety.aconfig:5-10`). When `sm_dynamic_roi_enabled`
-is active, `telltale_monitoring.rs:207-225` adds a 30-pixel search margin around CV-backed ROIs.
+(`packages/services/display_safety/aconfig/display_safety.aconfig`). When `sm_dynamic_roi_enabled`
+is active, `telltale_monitoring.rs` adds a 30-pixel search margin around CV-backed ROIs.
 
 The simplest is `static_pixel_check`: slide the golden image over the region and
 compare opaque pixels. It allows a budget of 20 mismatched pixels
-(`PIXEL_TOLERANCE`, `algorithms/static_pixel_check/src/lib.rs:22`).
+(`PIXEL_TOLERANCE`, `algorithms/static_pixel_check/src/lib.rs`).
 `correlation_filter` does Zero-mean Normalized Cross-Correlation. It uses integral images, so each candidate window's mean and variance are O(1).
 `tflite_inference` runs a per-telltale TFLite model with a selectable
 CPU/GPU/NNAPI delegate and treats a score above 0.5 as present. `har-cv` is a
 small but real vision library — average-color checks, Sobel edge detection and
 Harris corner detection, with unit tests against synthetic shapes.
 
-The computer-vision implementation (`telltale_monitoring.rs:111`) wraps a
+The computer-vision implementation (`telltale_monitoring.rs`) wraps a
 processor from that `har_cv` library:
-
 ```rust
 #[cfg(cv)]
 struct CvAlgorithm {
@@ -5566,7 +5410,6 @@ struct CvAlgorithm {
 
 whose check reduces to matching the watcher for this telltale against the
 processed buffer:
-
 ```rust
 fn check(&mut self, buffer: &har_screencap::DisplayBuffer) -> bool {
     if let Ok(results) = self.processor.process(buffer) {
@@ -5582,7 +5425,7 @@ fn check(&mut self, buffer: &har_screencap::DisplayBuffer) -> bool {
 
 A TFLite path exists behind the `tflite` feature, with a `TfliteDelegate` passed
 through to the monitoring thread and a wrapper crate at `utils/tflite_wrapper/`. The non-TFLite build compiles the same entry point with the delegate typed away
-as `()` (`telltale_monitoring.rs:171-176`). Note that the `false` returned when
+as `()` (`telltale_monitoring.rs`). Note that the `false` returned when
 the processor errors is a *not matched* answer, not a silent pass. An unreadable screen is treated as a telltale that is not visible.
 
 #### What a verdict actually does
@@ -5591,9 +5434,9 @@ Here it is worth being exact, because the obvious assumption is wrong. The
 monitor compares what vehicle data says a telltale should be doing against what
 the pixels say. It classifies each element as `Match`, `FalsePositive`
 (lit when it should not be), `Missing` (dark when it should be lit), or `Normal`
-(`reference/safety-monitor/src/main.rs:248-256`). A persistent mismatch produces
+(`reference/safety-monitor/src/main.rs`). A persistent mismatch produces
 two things: an error in the log, and a `SetDebugOutlinesRequest` sent over gRPC
-to the renderer (`main.rs:286`). The renderer draws a colored box around the offending region: green for match, yellow for false positive, red for missing
+to the renderer (`main.rs`). The renderer draws a colored box around the offending region: green for match, yellow for false positive, red for missing
 (`reference/harry-vehicle-data-grpc/proto/debug.proto`).
 
 That is all it does. The monitor does not blank the display, tear down the
@@ -5614,7 +5457,6 @@ one, the monitor on port `50052`. The two sides therefore receive the data indep
 It filters the stream down to the telltale signals. These are ABS, airbag, brake, fog lights, high and low beam, low tire pressure, park lights, traction, and the two seatbelt signals. It ORs the two seatbelt signals into a single no-seatbelt state. It ignores speed, gear and RPM entirely.
 
 #### Independent delivery, compared at the glass
-
 ```mermaid
 graph TB
     BUS["Vehicle bus / VHAL"]
@@ -5632,7 +5474,6 @@ graph TB
     V -->|"No"| ERR["Mismatch logged"]
 ```
 
-
 ### 62.9.10 Camera, Audio, and Vehicle Data
 
 #### The camera view runs against a regulatory clock
@@ -5644,7 +5485,7 @@ The image must be displayed within 2.0 seconds of selecting reverse
 system latency must stay under 200 ms (UNECE R46 6.2.2.3.4 and its subsections).
 
 The abstraction is deliberately EVS-like. `ICameraManager`
-(`framework/api/har-platform-api/src/camera/api.rs:34`) enumerates and opens
+(`framework/api/har-platform-api/src/camera/api.rs`) enumerates and opens
 devices; `ICameraDevice` starts and stops streams and returns consumed buffers;
 `ICameraStreamListener` receives events. The descriptor and configuration types —
 `CameraDescriptor`, `CameraStreamConfiguration`, `CameraParameterDescriptor`,
@@ -5655,10 +5496,10 @@ Two details matter for safety. The camera input block owns the frame buffers, an
 with `SOURCE_CAMERA_SERVICE` in the heartbeat enum: a stalled camera is detected
 both at the stream and at the availability layer.
 
-At the vendor HAL boundary, `packages/services/display_safety/service/aidl/camera/Android.bp:19-48`
+At the vendor HAL boundary, `packages/services/display_safety/service/aidl/camera/Android.bp`
 freezes `com.google.displaysafety.camera` at v1 (`stability: "vintf"`, `frozen: true`, Rust backend).
-`IHarCameraVendor.aidl:29-50` (`@VintfStability`) handles `getCameraList()`, `openCamera()`, and
-`closeCamera()`, while `IHarCameraDevice.aidl:30-71` (`@VintfStability`) exposes `getCameraInfo()`,
+`IHarCameraVendor.aidl` (`@VintfStability`) handles `getCameraList()`, `openCamera()`, and
+`closeCamera()`, while `IHarCameraDevice.aidl` (`@VintfStability`) exposes `getCameraInfo()`,
 `startStream()`, `stopStream()`, `doneWithFrame()`, `setParameter()`, and `getParameter()`.
 
 #### Chimes
@@ -5666,27 +5507,26 @@ freezes `com.google.displaysafety.camera` at v1 (`stability: "vintf"`, `frozen: 
 Cluster audio is warning chimes, not media, and `framework/audio/har-audio/`
 implements it against the PAL's `AudioApiFactory` and `AudioApi`.
 The manager plays a chime on a specified device with given behaviors
-(`framework/audio/har-audio/src/audio_manager.rs:264`). WAV assets load lazily on
-first play (`src/assets/impls/wav/wav_asset.rs:44`). A stream controller can block
-until a chime completes (`src/stream/stream_controller.rs:146`). Streams carry a state machine with an interruption path that fades a chime out and does not cut it (`src/stream/stream.rs:273`). The PAL exposes the vocabulary the
+(`framework/audio/har-audio/src/audio_manager.rs`). WAV assets load lazily on
+first play (`src/assets/impls/wav/wav_asset.rs`). A stream controller can block
+until a chime completes (`src/stream/stream_controller.rs`). Streams carry a state machine with an interruption path that fades a chime out and does not cut it (`src/stream/stream.rs`). The PAL exposes the vocabulary the
 automotive context needs: `AudioBus`, `VolumeMillibel`, `PlaybackMode`,
 `Spatialization`.
 
-In Android 17 QPR2, `service/impl/audio/Android.bp:20-66` adds a Rust TinyALSA-based Audio HAL
+In Android 17 QPR2, `service/impl/audio/Android.bp` adds a Rust TinyALSA-based Audio HAL
 daemon (`com.google.displaysafety.audio.service`) built on `libtinyalsa_rs` and
 `com.google.displaysafety.audio-V1-rust`. Installed under `/vendor/bin/hw/`, it serves chime and
-safety audio directly over TinyALSA PCM and mixer handles (`src/device.rs:20-52`).
-Its Vendor PAL contract (`packages/services/display_safety/service/aidl/audio/Android.bp:19-59`)
+safety audio directly over TinyALSA PCM and mixer handles (`src/device.rs`).
+Its Vendor PAL contract (`packages/services/display_safety/service/aidl/audio/Android.bp`)
 freezes `com.google.displaysafety.audio` at v1 (`stability: "vintf"`, `frozen: true`).
-`IHarAudioVendor.aidl:34-97` (`@VintfStability`) exposes `getPlaybackMode()`, `openDevice()`,
+`IHarAudioVendor.aidl` (`@VintfStability`) exposes `getPlaybackMode()`, `openDevice()`,
 `closeDevice()`, `getBufferSizeBytes()`, `getPlaybackRate()`, `getPcmFormat()`, and
 `queuePlayBytes()` (capped at 65,536-byte PCM chunks per Binder transaction).
 
 #### Vehicle data plumbing
 
 Vehicle state reaches HAR as a stream. The service is defined at
-`service/har-grpc-services/src/proto/vehicledata.proto:18`:
-
+`service/har-grpc-services/src/proto/vehicledata.proto`:
 ```proto
 service VehicleDataService {
   rpc ReceiveVehicleData(stream VehicleData) returns (stream VehicleDataStreamResponse) {}
@@ -5696,42 +5536,40 @@ service VehicleDataService {
 Bidirectional streaming rather than polling, which suits a signal source that
 updates continuously. On the framework side the PAL models this as
 `PlatformVehicleData` and `VehicleDataListener`
-(`framework/api/har-platform-api/src/vehicle_data/api.rs:281` and `:262`) over a
+(`framework/api/har-platform-api/src/vehicle_data/api.rs`) over a
 generic `VehicleData<T>` with a `VehicleDataType` discriminant
-(`vehicle_data/api.rs:23`, `:46`). The renderer therefore consumes vehicle state. It does not need to know whether the state came from VHAL, a CAN bus, or a test script from `reference/vehicle-data-scripts/`.
-
+(`vehicle_data/api.rs`). The renderer therefore consumes vehicle state. It does not need to know whether the state came from VHAL, a CAN bus, or a test script from `reference/vehicle-data-scripts/`.
 
 ### 62.9.11 Packaging and Startup
 
 #### The APEX and `har_apex` deployment modes
 
 HAR ships as `com.google.sdv.display_safety.har`, defined in
-`service/product/harry_apex/Android.bp:90-140` (with an update module
-`com.google.sdv.display_safety.har.update` at line 142). A second Soong APEX module,
+`service/product/harry_apex/Android.bp` (with an update module
+`com.google.sdv.display_safety.har.update`). A second Soong APEX module,
 `com.google.sdv.display_safety.services_bundle.apex` (APEX manifest name
 `com.google.sdv.display_safety`), carries the SDV service-bundle `.so`s and their
 orchestration and authorization configs.
 
 In Android 17 QPR2, a `har_apex` Soong config module (`HARRY_APP:HAR_DEPLOYMENT_TYPE`,
-`harry_apex/Android.bp:39-58`) selects between three deployment modes:
+`harry_apex/Android.bp`) selects between three deployment modes:
 
 - **`apex_bootstrap`**: Builds `apex_bootstrap_manifest.json` (`updatable: false`) so `harry`
   launches early on `post-early-init`. The companion standalone target `harry_app_standalone`
-  (`reference/harry-app/Android.bp:105-127`) sets `bootstrap: true`, ThinLTO, and
+  (`reference/harry-app/Android.bp`) sets `bootstrap: true`, ThinLTO, and
   `-Wl,-rpath,/product/lib64`.
 - **`apex_updatable`**: Builds `apex_updatable_manifest.json` (`updatable: true`) for `/data`-backed
   updatable operation (`harry_rw_data`).
 - **`standalone`**: Disables the APEX (`enabled: false`) in favor of `harry_app_standalone`.
 
 To keep `post-early-init` startup free of heavy gRPC static linkage, `harry-grpcio-server`
-(`reference/harry-grpcio-server/src/shim.rs:28-95`) exposes a lightweight `HarGrpcioServer` shim
+(`reference/harry-grpcio-server/src/shim.rs`) exposes a lightweight `HarGrpcioServer` shim
 that lazily `dlopen`s `libharry_grpcio_server_plugin.so` at runtime.
 
 #### The init sequence
 
-`service/product/harry_apex/init.display_safety.har.rc:15-88` declares both bootstrap and
+`service/product/harry_apex/init.display_safety.har.rc` declares both bootstrap and
 updatable (`_rw_data`) service pairs:
-
 ```bash
 service harry /apex/com.google.sdv.display_safety.har/bin/harry --config ...
     class core
@@ -5766,14 +5604,12 @@ An emulated camera loop also runs on `apex.all.ready=true` when `ro.boot.sdv.har
 The Cuttlefish media-HAR target is `aosp_cf_x86_64_sdv_media` (and `aosp_cf_arm64_sdv_media`) in
 `device/google/sdv/AndroidProducts.mk`. (`device/google/sdv_display_safety/sdv_media_har_cf.mk` is
 now deprecated in favor of `aosp_cf_x86_64_sdv_media`.)
-
 ```bash
 lunch aosp_cf_x86_64_sdv_media-trunk_staging-userdebug
 m -j
 ```
 
 and for the IVI VM carrying DriverUI:
-
 ```bash
 lunch sdv_ivi_cf-trunk_staging-userdebug
 m -j
@@ -5784,14 +5620,12 @@ parameters give each VM its instance name and virtio address. Alternatively,
 both can be launched at once through `ds_toolkit launch`. This command deploys
 both VMs with the display overlay configured.
 
-
 ### 62.9.12 Tracing and Performance
 
 HAR instruments itself with the Rust `tracing` crate, bridged to Android's
 ATrace through `tracing_android_trace` and enabled by the
 `harry-app-platform-specific/tracing-android` Cargo feature. Spans appear as
 ordinary trace sections:
-
 ```rust
 let custom_trace = tracing::info_span!("custom_trace_span").entered()
     // code here will be traced
@@ -5888,7 +5722,6 @@ around, and Chapter 24 the display stack it takes over.
 ### Exercise 62.1: Explore CarService Services
 
 List all services registered by `ICarImpl`:
-
 ```bash
 # On an automotive emulator or device:
 adb shell dumpsys car_service --services
@@ -5901,7 +5734,6 @@ adb shell dumpsys car_service --services CarOccupantZoneService
 ```
 
 Examine the CarService initialization timing:
-
 ```bash
 # CarService boot timing is recorded in a system property:
 adb shell getprop boot.car_service_created
@@ -5913,7 +5745,6 @@ adb shell dumpsys car_service -a
 ### Exercise 62.2: Inspect Vehicle HAL Properties
 
 Query vehicle properties using the car service shell:
-
 ```bash
 # Get vehicle speed:
 adb shell cmd car_service get-property-value PERF_VEHICLE_SPEED
@@ -5932,7 +5763,6 @@ adb shell cmd car_service set-property-value HVAC_TEMPERATURE_SET 49 22.5
 ### Exercise 62.3: Trace a VHAL Property Event
 
 Use `atrace` to follow a property change through the stack:
-
 ```bash
 # Start tracing; CarService spans are emitted under existing atrace
 # categories (there is no dedicated car_service tag):
@@ -5953,7 +5783,6 @@ adb shell atrace --async_stop > car_trace.html
 ### Exercise 62.4: Examine TV Input Framework
 
 On a TV emulator or device:
-
 ```bash
 # List registered TV inputs:
 adb shell dumpsys tv_input
@@ -5971,7 +5800,6 @@ adb shell cmd hdmi_control cec_setting set hdmi_cec_enabled 1
 ### Exercise 62.5: Investigate TV PIP Behavior
 
 On a TV emulator:
-
 ```bash
 # Check PIP state:
 adb shell dumpsys activity service SystemUIService | grep -A 20 "PipController"
@@ -5987,7 +5815,6 @@ adb shell input keyevent KEYCODE_DPAD_RIGHT
 ### Exercise 62.6: Check Device Form Factor
 
 Determine the form factor programmatically:
-
 ```bash
 # Check hardware type (set only on automotive builds):
 adb shell getprop ro.hardware.type
@@ -6006,7 +5833,6 @@ adb shell pm list features | grep -E "automotive|leanback|watch"
 ### Exercise 62.7: Inspect Automotive Power States
 
 On an automotive emulator:
-
 ```bash
 # Check current power state:
 adb shell dumpsys car_service --services CarPowerManagementService
@@ -6025,7 +5851,6 @@ adb shell cmd car_service power-off --skip-garagemode
 ```
 
 ### Exercise 62.8: Explore Car SystemUI Components
-
 ```bash
 # List Car SystemUI services:
 adb shell dumpsys activity services com.android.systemui | grep car
@@ -6039,7 +5864,6 @@ adb shell cmd car_service get-property-value HVAC_FAN_SPEED
 ```
 
 ### Exercise 62.9: Examine Occupant Zones
-
 ```bash
 # Dump occupant zone configuration:
 adb shell dumpsys car_service --services CarOccupantZoneService
@@ -6053,7 +5877,6 @@ adb shell dumpsys car_service --services CarOccupantZoneService
 ```
 
 ### Exercise 62.10: Build Automotive Emulator Image
-
 ```bash
 # Set up the build environment:
 source build/envsetup.sh
@@ -6069,7 +5892,6 @@ emulator -no-snapshot
 ```
 
 ### Exercise 62.11: Trace CEC Message Handling
-
 ```bash
 # Enable CEC debug logging:
 adb shell setprop log.tag.HdmiCecLocalDeviceTv DEBUG
@@ -6085,7 +5907,6 @@ adb shell cmd hdmi_control onetouchplay
 ### Exercise 62.12: Investigate WMShell Module Selection
 
 Examine which WMShell module is active:
-
 ```bash
 # On phone:
 adb shell dumpsys activity service SystemUIService | grep "WMShell"
@@ -6098,7 +5919,6 @@ adb shell dumpsys activity service SystemUIService | grep -A 5 "Pip"
 ```
 
 Compare the `TvWMShellModule` dependencies with the default `WMShellModule` by examining:
-
 ```
 frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/WMShellModule.java
 frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/TvWMShellModule.java
@@ -6107,7 +5927,6 @@ frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/TvWMShe
 ### Exercise 62.13: Measure Wear Battery Impact of AOD
 
 On a Wear emulator or device:
-
 ```bash
 # Check display state:
 adb shell dumpsys display | grep -A 5 "mScreenState"
@@ -6126,7 +5945,6 @@ adb shell dumpsys batterystats --checkin
 ### Exercise 62.14: Compare RRO Layering
 
 Examine how RROs stack across an automotive product:
-
 ```bash
 # List all overlays:
 adb shell cmd overlay list

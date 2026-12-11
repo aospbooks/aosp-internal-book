@@ -17,7 +17,6 @@ rendering possible on billions of devices.
 Every frame that appears on an Android screen follows a deterministic path through
 multiple subsystems. Understanding this path is essential for performance analysis,
 driver debugging, and framework development.
-
 ```mermaid
 graph TD
     A["Application<br/>View.draw()"] --> B["HWUI<br/>RecordingCanvas"]
@@ -47,7 +46,6 @@ graph TD
 
 Android's rendering architecture is fundamentally multi-threaded. Each application window
 has at least two threads involved in rendering:
-
 ```mermaid
 sequenceDiagram
     participant UI as UI Thread
@@ -96,17 +94,15 @@ The graphics stack spans multiple top-level directories in AOSP:
 
 HWUI selects its rendering backend at boot time. The `RenderPipelineType` enum in
 `Properties.h` enumerates the possibilities:
-
 ```cpp
 // frameworks/base/libs/hwui/Properties.h, line 267
 enum class RenderPipelineType { SkiaGL, SkiaVulkan, SkiaCpu, NotInitialized = 128 };
 ```
 
-`SkiaGL` and `SkiaVulkan` are the two GPU-backed pipelines. Historically they were chosen via `ro.hwui.use_vulkan` and `debug.hwui.renderer` (`"skiagl"` or `"skiavk"`). When `com.android.graphics.hwui.flags.vulkan_default_and_fallback` is enabled (`Properties.cpp:218-245`), HWUI defaults to `SkiaVulkan` and falls back to `SkiaGL` if Vulkan initialization fails, unless `SkiaVulkan` was explicitly requested. `SkiaCpu` is a software pipeline used for headless and test contexts where no GPU surface is available. Its `SkiaCpuPipeline` (`frameworks/base/libs/hwui/pipeline/skia/SkiaCpuPipeline.h`) disables image pinning and renders entirely on the CPU.
+`SkiaGL` and `SkiaVulkan` are the two GPU-backed pipelines. Historically they were chosen via `ro.hwui.use_vulkan` and `debug.hwui.renderer` (`"skiagl"` or `"skiavk"`). When `com.android.graphics.hwui.flags.vulkan_default_and_fallback` is enabled (`Properties.cpp`), HWUI defaults to `SkiaVulkan` and falls back to `SkiaGL` if Vulkan initialization fails, unless `SkiaVulkan` was explicitly requested. `SkiaCpu` is a software pipeline used for headless and test contexts where no GPU surface is available. Its `SkiaCpuPipeline` (`frameworks/base/libs/hwui/pipeline/skia/SkiaCpuPipeline.h`) disables image pinning and renders entirely on the CPU.
 
 The `pipelineToString()` helper in `RenderThread.cpp` reports the active pipeline in
 `dumpsys gfxinfo`:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/RenderThread.cpp, line 309
 static const char* pipelineToString() {
@@ -126,9 +122,8 @@ Note there is deliberately no `SkiaCpu` case here. On a device build the CPU
 pipeline is never the reported renderer. An unexpected type hits the fatal
 default.
 
-The `CanvasContext::create()` factory in `CanvasContext.cpp` (line 90) instantiates the
+The `CanvasContext::create()` factory in `CanvasContext.cpp` instantiates the
 correct pipeline:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/CanvasContext.cpp, line 90
 CanvasContext* CanvasContext::create(RenderThread& thread, bool translucent,
@@ -184,7 +179,6 @@ Android's OpenGL ES implementation is a loader-layer architecture. Applications 
 link directly against GPU vendor drivers. Instead, they link against `libEGL.so` and
 `libGLESv2.so`, which are thin dispatch libraries maintained in
 `frameworks/native/opengl/`.
-
 ```mermaid
 graph LR
     A["Application"] --> B["libEGL.so<br/>(EGL Wrapper)"]
@@ -206,7 +200,6 @@ graph LR
 
 The central data structure is `egl_connection_t`, declared in `egldefs.h`. It holds
 function pointers for both EGL and GLES calls:
-
 ```cpp
 // frameworks/native/opengl/libs/EGL/egldefs.h
 struct egl_connection_t {
@@ -224,8 +217,7 @@ struct egl_connection_t {
 };
 ```
 
-The global singleton `gEGLImpl` is declared in `egl.cpp` (line 33):
-
+The global singleton `gEGLImpl` is declared in `egl.cpp`:
 ```cpp
 // frameworks/native/opengl/libs/EGL/egl.cpp, line 33
 egl_connection_t gEGLImpl;
@@ -236,8 +228,7 @@ gl_hooks_t gHooksNoContext;
 ### 13.2.3 Driver Initialization
 
 Driver loading is triggered lazily on the first EGL call. The function
-`egl_init_drivers()` in `egl.cpp` (line 155) is the entry point:
-
+`egl_init_drivers()` in `egl.cpp` is the entry point:
 ```cpp
 // frameworks/native/opengl/libs/EGL/egl.cpp, line 125
 static EGLBoolean egl_init_drivers_locked() {
@@ -273,7 +264,6 @@ vendor driver. It tries driver sources in this order:
 Every public EGL function in `eglApi.cpp` follows an identical pattern: clear the
 thread-local error, obtain the global connection, and dispatch through the `platform`
 function table:
-
 ```cpp
 // frameworks/native/opengl/libs/EGL/eglApi.cpp, line 40
 EGLDisplay eglGetDisplay(EGLNativeDisplayType display) {
@@ -296,7 +286,6 @@ validation, or ANGLE interposition).
 OpenGL ES functions use a different dispatch mechanism -- Thread-Local Storage (TLS).
 When `eglMakeCurrent()` binds a context, it sets the TLS hooks to point at the
 correct driver:
-
 ```cpp
 // frameworks/native/opengl/libs/EGL/egl.cpp, line 186
 void setGlThreadSpecific(gl_hooks_t const* value) {
@@ -312,9 +301,8 @@ macro expansion over the checked-in `gl2_api.in` / `gl2ext_api.in` entry lists
 separate `entries.in` / `entries_gles1.in` files instead declare the `gl_hooks_t`
 function-pointer table (`hooks.h`) and the GL name tables in `egl.cpp`.
 
-When no context is current, the hooks point at `gl_no_context()` (line 42), which
+When no context is current, the hooks point at `gl_no_context()`, which
 logs an error:
-
 ```cpp
 // frameworks/native/opengl/libs/EGL/egl.cpp, line 42
 static int gl_no_context() {
@@ -342,9 +330,7 @@ interception pattern.
 ### 13.2.7 Built-in Extensions
 
 The EGL wrapper exposes a set of built-in extensions that are implemented in the
-wrapper itself, independent of the vendor driver. From `egl_platform_entries.cpp`
-(line 86):
-
+wrapper itself, independent of the vendor driver. From `egl_platform_entries.cpp`:
 ```cpp
 // frameworks/native/opengl/libs/EGL/egl_platform_entries.cpp, line 86
 const char* const gBuiltinExtensionString =
@@ -375,7 +361,6 @@ This cache:
 - Validates entries using CRC checksums
 
 The key data structures from `MultifileBlobCache.h`:
-
 ```cpp
 // frameworks/native/opengl/libs/EGL/MultifileBlobCache.h, line 44
 struct MultifileHeader {
@@ -388,7 +373,6 @@ struct MultifileHeader {
 
 The cache also maintains a "hot cache" -- a memory-mapped subset of recently-used
 entries for fast access without disk I/O:
-
 ```cpp
 // frameworks/native/opengl/libs/EGL/MultifileBlobCache.h, line 64
 struct MultifileHotCache {
@@ -406,7 +390,6 @@ entry-point descriptions under `tools/glgen/specs/` (e.g. `GLES30.spec`) and
 produces both the Java classes and JNI stub C++ files. The
 generated stubs call through to the native GLES functions, which in turn dispatch
 via the TLS hooks.
-
 ```mermaid
 graph TD
     A["Java: GLES30.glDrawArrays()"] --> B["JNI: android_opengl_GLES30.cpp"]
@@ -422,7 +405,6 @@ graph TD
 
 The EGL wrapper maintains reference-counted wrappers around driver EGL objects.
 This prevents use-after-free bugs when applications misbehave:
-
 ```mermaid
 graph TD
     A["App calls<br/>eglCreateContext()"] --> B["egl_context_t created<br/>(ref count = 1)"]
@@ -450,7 +432,6 @@ reference counting.
 ### 13.2.11 Thread-Local Error Handling
 
 Each thread maintains its own EGL error state via `egl_tls_t`:
-
 ```cpp
 // frameworks/native/opengl/libs/EGL/egl_tls.cpp
 // Thread-local storage for:
@@ -466,7 +447,6 @@ EGL specification requirement that `eglGetError()` returns the most recent error
 ### 13.2.12 EGL Initialization Sequence
 
 The complete EGL initialization flow on Android:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -545,7 +525,6 @@ monolithic path.
 The `egl_cache` registers callbacks with the driver via
 `EGL_ANDROID_blob_cache` extension, allowing the driver to store and retrieve
 compiled shaders through the AOSP cache infrastructure.
-
 ```mermaid
 graph TD
     A["GPU Driver"] -->|"set(key, value)"| B["egl_cache"]
@@ -570,7 +549,6 @@ Android's Vulkan loader lives in `frameworks/native/vulkan/libvulkan/`. Unlike E
 Vulkan was designed from the ground up with a loader-layer-ICD architecture. The
 Android loader is relatively thin because Vulkan's explicit API design reduces the
 loader's responsibilities.
-
 ```mermaid
 graph TD
     A["Application"] --> B["libvulkan.so<br/>(AOSP Loader)"]
@@ -597,7 +575,6 @@ graph TD
 
 The Vulkan HAL is loaded by the `Hal` class in `driver.cpp`. The loading sequence
 tries multiple sources in priority order:
-
 ```cpp
 // frameworks/native/vulkan/libvulkan/driver.cpp, line 241
 bool Hal::Open() {
@@ -623,16 +600,15 @@ bool Hal::Open() {
 }
 ```
 
-Android 17 collapses the loader to two sources. `LoadUpdatedDriver()` (line 224) tries
+Android 17 collapses the loader to two sources. `LoadUpdatedDriver()` tries
 the Game/updatable driver namespace from `GraphicsEnv`. If that is absent
-(`-ENOENT`), `LoadBuiltinDriver()` (line 202) loads the vendor driver. That
+(`-ENOENT`), `LoadBuiltinDriver` loads the vendor driver. That
 function now also handles the APEX case directly. When the `ro.vulkan.apex` property is
 set, it resolves the named APEX namespace and loads `vulkan.<name>.so` from there.
 Earlier releases routed APEX loading through a separate `LoadDriverFromApex()` step in
 `Hal::Open`; that step has been folded into `LoadBuiltinDriver`.
 
 The `LoadDriver()` function searches for the vendor HAL using system properties:
-
 ```cpp
 // frameworks/native/vulkan/libvulkan/driver.cpp, line 141
 const std::array<const char*, 2> HAL_SUBNAME_KEY_PROPERTIES = {{
@@ -648,10 +624,9 @@ the vendor partition.
 
 Android supports loading Vulkan drivers from APEX modules, enabling driver updates
 outside of full OTA updates. In Android 17 this is handled inside
-`LoadBuiltinDriver()` (line 202). When the `ro.vulkan.apex` property names an APEX, the
+`LoadBuiltinDriver()`. When the `ro.vulkan.apex` property names an APEX, the
 builtin path resolves the linker namespace of that APEX. It then loads `vulkan.<name>.so`
 from it instead of from the vendor partition:
-
 ```cpp
 // frameworks/native/vulkan/libvulkan/driver.cpp, line 202
 int LoadBuiltinDriver(const hwvulkan_module_t** module) {
@@ -679,9 +654,8 @@ code path.
 ### 13.3.4 Instance and Device Creation (`api.cpp`)
 
 The API layer in `api.cpp` handles instance/device creation, layer discovery, and
-function dispatch. The `OverrideLayerNames` class (line 63) manages implicit Vulkan
+function dispatch. The `OverrideLayerNames` class manages implicit Vulkan
 layer injection:
-
 ```cpp
 // frameworks/native/vulkan/libvulkan/api.cpp, line 63
 class OverrideLayerNames {
@@ -707,14 +681,13 @@ Android 17 QPR2 also introduces a refactored loader path under `frameworks/nativ
 
 ### 13.3.5 The `CreateInfoWrapper` Class
 
-The `CreateInfoWrapper` in `driver.cpp` (line 78) is a critical piece of infrastructure
+The `CreateInfoWrapper` in `driver.cpp` is a critical piece of infrastructure
 that sanitizes `VkInstanceCreateInfo` and `VkDeviceCreateInfo` structures. It performs:
 
 - API version validation between the app request and the ICD capability
 - Extension filtering (removing extensions the ICD doesn't support)
 - pNext chain sanitization (removing unrecognized structures)
 - Layer name resolution
-
 ```cpp
 // frameworks/native/vulkan/libvulkan/driver.cpp, line 78
 class CreateInfoWrapper {
@@ -746,7 +719,6 @@ Key operations:
 
 **Surface transform translation** -- Android's native window transforms and Vulkan's
 surface transforms are isomorphic but encoded differently:
-
 ```cpp
 // frameworks/native/vulkan/libvulkan/swapchain.cpp, line 141
 VkSurfaceTransformFlagBitsKHR TranslateNativeToVulkanTransform(
@@ -765,7 +737,6 @@ VkSurfaceTransformFlagBitsKHR TranslateNativeToVulkanTransform(
 
 **Color space support** -- The swapchain maps Vulkan color spaces to Android data
 spaces:
-
 ```cpp
 // frameworks/native/vulkan/libvulkan/swapchain.cpp, line 221
 const static VkColorSpaceKHR
@@ -781,9 +752,8 @@ const static VkColorSpaceKHR
 };
 ```
 
-**Presentation timing** -- The `TimingInfo` class (line 240) tracks per-frame timing
+**Presentation timing** -- The `TimingInfo` class tracks per-frame timing
 data for `VK_GOOGLE_display_timing` and the newer `VK_EXT_present_timing`:
-
 ```cpp
 // frameworks/native/vulkan/libvulkan/swapchain.cpp, line 240
 class TimingInfo {
@@ -799,7 +769,6 @@ public:
     void calculate(int64_t rdur) { /* compute actual timings */ }
 };
 ```
-
 ```mermaid
 graph LR
     A["VkSwapchainKHR"] --> B["ANativeWindow"]
@@ -844,7 +813,6 @@ Much of the Vulkan loader is generated from the Vulkan specification XML. The fi
 ### 13.3.10 The Dispatch Table Architecture
 
 Vulkan uses a two-level dispatch table system:
-
 ```mermaid
 graph TD
     A["vkCreateBuffer()"] --> B["Device Dispatch<br/>(api_gen.cpp)"]
@@ -876,7 +844,6 @@ These "proc hooks" are defined for extensions like:
 | `VK_EXT_debug_report` | All debug callbacks | Routes to logcat |
 
 ### 13.3.12 Vulkan Instance Creation Flow
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -909,7 +876,6 @@ sequenceDiagram
 
 On the client side, HWUI's `VulkanManager` selects the physical device (the loader
 merely forwards `vkEnumeratePhysicalDevices` to the HAL):
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/VulkanManager.cpp, line 244
 // (in VulkanManager::setupDevice)
@@ -927,14 +893,13 @@ Android typically has a single physical device (the mobile GPU). Multi-GPU
 configurations are not common on mobile devices, so VulkanManager simply selects
 the first available device. When `vulkan_default_and_fallback` is enabled and the
 device exposes fewer than two graphics queues, `VulkanManager` creates a separate
-upload `VkDevice` instead of failing initialization (`VulkanManager.cpp:300-306, 479-487`).
+upload `VkDevice` instead of failing initialization (`VulkanManager.cpp`).
 
 ### 13.3.14 Queue Family Selection
 
 VulkanManager selects queue families that support graphics operations. The queue
 selection also considers the `VK_EXT_global_priority` extension for requesting
 elevated GPU scheduling priority:
-
 ```cpp
 // VulkanManager.cpp (sEnableExtensions)
 VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME,
@@ -954,7 +919,6 @@ compute workloads.
 ANGLE (Almost Native Graphics Layer Engine) is Google's implementation of OpenGL ES
 on top of Vulkan. In AOSP, it lives at `external/angle/` and serves as an alternative
 GLES driver that translates OpenGL ES calls into Vulkan commands.
-
 ```mermaid
 graph TD
     A["App GLES Calls"] --> B["libEGL_angle.so"]
@@ -972,7 +936,7 @@ graph TD
 ### 13.4.2 When ANGLE Is Used
 
 ANGLE is selected through the EGL loader integration. The `egl_platform_entries.cpp`
-file includes `EGL/eglext_angle.h` (line 44), indicating ANGLE-specific extension
+file includes `EGL/eglext_angle.h`, indicating ANGLE-specific extension
 support. The selection happens based on:
 
 1. Per-app opt-in via the ANGLE preference UI in developer settings
@@ -1011,7 +975,6 @@ in Android. It provides:
 - Image decoding and sampling
 - GPU-accelerated rendering via its "Ganesh" backend
 - Color management (wide gamut, HDR)
-
 ```mermaid
 graph TD
     subgraph "Skia Architecture"
@@ -1062,7 +1025,6 @@ Ganesh is Skia's current production GPU backend. It translates `SkCanvas` draw c
 into GPU commands using either OpenGL or Vulkan. Key concepts:
 
 **GrDirectContext**: The GPU context that owns all GPU resources.
-
 ```cpp
 // Used by RenderThread to create the Skia GPU context
 // frameworks/base/libs/hwui/renderthread/RenderThread.cpp, line 252
@@ -1071,8 +1033,7 @@ sk_sp<GrDirectContext> grContext(
 ```
 
 **GrContextOptions**: Configuration for the GPU context, set by HWUI in
-`RenderThread.cpp` (line 278):
-
+`RenderThread.cpp`:
 ```cpp
 // frameworks/base/libs/hwui/renderthread/RenderThread.cpp, line 278
 void RenderThread::initGrContextOptions(GrContextOptions& options) {
@@ -1151,7 +1112,6 @@ Skia uses SIMD instructions extensively for CPU-side operations:
 
 Skia supports both immediate-mode rendering (draw directly to GPU) and recording
 mode (record to `SkPicture` for later playback). HWUI uses the recording model:
-
 ```mermaid
 graph TD
     A["SkPictureRecorder"] --> B["beginRecording()"]
@@ -1176,7 +1136,6 @@ The recording approach enables:
 ### 13.5.10 GPU Resource Management in Ganesh
 
 Ganesh manages GPU resources through a resource cache:
-
 ```mermaid
 graph TD
     A["SkImage (CPU data)"] -->|"makeTextureImage()"| B["GrTexture<br/>(GPU texture)"]
@@ -1191,7 +1150,6 @@ graph TD
 ```
 
 The resource cache budget is set by HWUI's CacheManager:
-
 ```cpp
 // CacheManager.cpp, line 87
 mGrContext->setResourceCacheLimit(mMaxResourceBytes);
@@ -1206,7 +1164,6 @@ Resources are classified as:
 
 Path rendering is one of Skia's most complex subsystems. For GPU rendering, paths
 are tessellated into triangles:
-
 ```mermaid
 graph LR
     A["SkPath<br/>(moveTo, lineTo,<br/>cubicTo, close)"] --> B["Tessellator"]
@@ -1264,7 +1221,6 @@ node->setLayerSurface(SkSurfaces::RenderTarget(
 
 Skia maintains GPU texture atlases for cached glyph images. The atlas configuration
 in HWUI:
-
 ```cpp
 // CacheManager.cpp
 contextOptions->fGlyphCacheTextureMaximumBytes =
@@ -1297,7 +1253,6 @@ HWUI (Hardware UI) is the native rendering library that bridges Android's Java V
 system with the GPU. It lives in `frameworks/base/libs/hwui/` and contains over 500
 files spanning canvas recording, display list management, render node properties,
 animation, and GPU pipeline integration.
-
 ```mermaid
 graph TD
     subgraph "HWUI Architecture"
@@ -1332,14 +1287,12 @@ The abstract `Canvas` class in `hwui/Canvas.h` defines the full drawing API that
 Java `android.graphics.Canvas` maps to. It includes:
 
 **Recording API** (used by the View system):
-
 ```cpp
 // frameworks/base/libs/hwui/hwui/Canvas.h, line 96
 static WARN_UNUSED_RESULT Canvas* create_recording_canvas(
     int width, int height,
     uirenderer::RenderNode* renderNode = nullptr);
 ```
-
 ```cpp
 // frameworks/base/libs/hwui/hwui/Canvas.h, line 129
 virtual void resetRecording(int width, int height,
@@ -1349,7 +1302,6 @@ virtual void finishRecording(
 ```
 
 **Drawing primitives** -- over 30 virtual drawing methods covering:
-
 ```cpp
 // frameworks/base/libs/hwui/hwui/Canvas.h (selection)
 virtual void drawColor(int color, SkBlendMode mode) = 0;
@@ -1367,7 +1319,6 @@ virtual void drawRenderNode(
 ```
 
 **View system operations** (not exposed in public API):
-
 ```cpp
 virtual void enableZ(bool enableZ) = 0;
 virtual void drawLayer(
@@ -1383,7 +1334,6 @@ virtual void punchHole(const SkRRect& rect, float alpha) = 0;
 HWUI also carries an experimental typed op-buffer display-list format. This is the
 `CanvasOpBuffer` path described in 13.6.8, not the active recording pipeline.
 `CanvasOpTypes.h` enumerates its operation set:
-
 ```cpp
 // frameworks/base/libs/hwui/canvas/CanvasOpTypes.h, line 23
 enum class CanvasOpType : int8_t {
@@ -1414,7 +1364,6 @@ Each `View` in the UI hierarchy has a corresponding `RenderNode` that stores:
 1. **RenderProperties** -- visual properties (position, transform, alpha, clip, etc.)
 2. **DisplayList** -- recorded drawing commands
 3. **AnimatorManager** -- active property animations
-
 ```cpp
 // frameworks/base/libs/hwui/RenderNode.h, line 79
 class RenderNode : public VirtualLightRefBase {
@@ -1448,7 +1397,6 @@ unnecessary work during the sync phase.
 RenderNode uses a double-buffering scheme for thread safety. Properties are set by
 the UI thread on the "staging" copy, then synced to the "render" copy on the
 RenderThread:
-
 ```cpp
 // frameworks/base/libs/hwui/RenderNode.h, line 144
 const RenderProperties& properties() const { return mProperties; }
@@ -1464,7 +1412,6 @@ on the property data.
 
 `RenderProperties.h` contains the complete set of visual properties for
 a RenderNode:
-
 ```cpp
 // frameworks/base/libs/hwui/RenderProperties.h, line 574
 struct PrimitiveFields {
@@ -1501,7 +1448,6 @@ when:
 - An `SkImageFilter` is applied (blur, color matrix, etc.)
 - A stretch effect is active
 - WebView functors require a layer for clipping
-
 ```cpp
 // frameworks/base/libs/hwui/RenderProperties.h, line 552
 bool promotedToLayer() const {
@@ -1520,7 +1466,6 @@ bool promotedToLayer() const {
 
 `DisplayList.h` defines the container for recorded canvas operations. AOSP currently
 uses `SkiaDisplayListWrapper` as the active implementation:
-
 ```cpp
 // frameworks/base/libs/hwui/DisplayList.h, line 337
 using DisplayList = SkiaDisplayListWrapper;
@@ -1534,12 +1479,11 @@ The `SkiaDisplayListWrapper` wraps a `skiapipeline::SkiaDisplayList`, which stor
 - WebView functor handles
 - Vector drawable references
 
-There is also a `MultiDisplayList` variant (line 173) that supports both the Skia
+There is also a `MultiDisplayList` variant that supports both the Skia
 recording and a new `CanvasOpBuffer` format. This shows that the display list
 system is being modernized.
 
 ### 13.6.9 The Skia Display List Pipeline
-
 ```mermaid
 graph TD
     A["View.draw(Canvas)"] --> B["SkiaRecordingCanvas"]
@@ -1568,7 +1512,6 @@ graph TD
 The RenderThread is a singleton thread that handles all GPU rendering for an
 application. It is created once per process and manages the GPU context (GL or Vulkan),
 frame timing, and all rendering operations.
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/RenderThread.cpp, line 177
 RenderThread& RenderThread::getInstance() {
@@ -1585,8 +1528,7 @@ RenderThread& RenderThread::getInstance() {
 ### 13.7.2 Initialization
 
 When the RenderThread starts, it initializes several subsystems in
-`initThreadLocals()` (line 224):
-
+`initThreadLocals()`:
 ```cpp
 // frameworks/base/libs/hwui/renderthread/RenderThread.cpp, line 224
 void RenderThread::initThreadLocals() {
@@ -1604,8 +1546,7 @@ with the Choreographer for VSYNC timing.
 
 ### 13.7.3 The Thread Loop
 
-The main loop in `threadLoop()` (line 420) follows a classic work-queue pattern:
-
+The main loop in `threadLoop()` follows a classic work-queue pattern:
 ```cpp
 // frameworks/base/libs/hwui/renderthread/RenderThread.cpp, line 420
 bool RenderThread::threadLoop() {
@@ -1638,7 +1579,6 @@ bool RenderThread::threadLoop() {
 ### 13.7.4 VSYNC Integration
 
 The RenderThread listens for VSYNC signals via `AChoreographer`:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/RenderThread.cpp, line 123
 class ChoreographerSource : public VsyncSource {
@@ -1654,7 +1594,6 @@ public:
 
 The VSYNC callback delivers timing data including the vsync ID, frame deadline,
 and frame interval:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/RenderThread.cpp, line 61
 void RenderThread::extendedFrameCallback(
@@ -1679,8 +1618,7 @@ void RenderThread::extendedFrameCallback(
 `EglManager.cpp` manages the EGL context for the SkiaGL pipeline. Key
 operations:
 
-**Initialization** (line 109):
-
+**Initialization**:
 ```cpp
 // frameworks/base/libs/hwui/renderthread/EglManager.cpp, line 109
 void EglManager::initialize() {
@@ -1709,9 +1647,8 @@ lazily on the first `ColorMode::A8` surface inside `createSurface()`:
 | `mEglConfig1010102` | RGB10_A2 | 10-bit color |
 | `mEglConfigA8` | R8 | Alpha-only (masks) |
 
-**Color space handling** -- `createSurface()` (line 396) maps Android `ColorMode` to
+**Color space handling** -- `createSurface()` maps Android `ColorMode` to
 EGL color space attributes:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/EglManager.cpp, line 466
 switch (colorMode) {
@@ -1727,9 +1664,8 @@ switch (colorMode) {
 }
 ```
 
-**Fence synchronization** -- `fenceWait()` (line 689) implements GPU-side fence waits
+**Fence synchronization** -- `fenceWait()` implements GPU-side fence waits
 using `EGL_KHR_wait_sync`:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/EglManager.cpp, line 689
 status_t EglManager::fenceWait(int fence) {
@@ -1759,7 +1695,6 @@ indefinitely with `sync_wait(fence, -1)`.
 
 `VulkanManager.cpp` is the Vulkan counterpart to EglManager. It is a singleton
 shared across threads (the RenderThread and the HardwareBitmapUploader thread):
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/VulkanManager.cpp, line 87
 sp<VulkanManager> VulkanManager::getInstance() {
@@ -1773,9 +1708,8 @@ sp<VulkanManager> VulkanManager::getInstance() {
 }
 ```
 
-The VulkanManager opts in to 16 Vulkan extensions (line 51). The array is declared
+The VulkanManager opts in to 16 Vulkan extensions. The array is declared
 with spare capacity of 26. Skia itself adds the extensions that it needs implicitly:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/VulkanManager.cpp, line 51
 static std::array<std::string_view, 26> sEnableExtensions{
@@ -1798,9 +1732,8 @@ static std::array<std::string_view, 26> sEnableExtensions{
 };
 ```
 
-**Device setup** (line 127) follows the standard Vulkan initialization pattern: enumerate
+**Device setup** follows the standard Vulkan initialization pattern: enumerate
 physical devices, select extensions, create a logical device:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/VulkanManager.cpp, line 127
 void VulkanManager::setupDevice() {
@@ -1822,7 +1755,6 @@ void VulkanManager::setupDevice() {
 
 `CacheManager.cpp` manages GPU memory budgets for the Skia GrDirectContext.
 It implements memory pressure responses at multiple levels:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/CacheManager.cpp, line 122
 void CacheManager::trimMemory(TrimLevel mode) {
@@ -1845,7 +1777,6 @@ void CacheManager::trimMemory(TrimLevel mode) {
 ```
 
 **Cache sizing**: The cache limits are derived from the screen resolution:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/CacheManager.cpp, line 45
 CacheManager::CacheManager(RenderThread& thread)
@@ -1856,7 +1787,6 @@ CacheManager::CacheManager(RenderThread& thread)
     setupCacheLimits();
 }
 ```
-
 ```cpp
 // line 62
 void CacheManager::setupCacheLimits() {
@@ -1873,7 +1803,6 @@ void CacheManager::setupCacheLimits() {
 
 **Deferred cleanup**: On every idle tick, the CacheManager performs incremental resource
 cleanup:
-
 ```cpp
 // CacheManager.cpp, line 299
 void CacheManager::onThreadIdle() {
@@ -1890,7 +1819,6 @@ void CacheManager::onThreadIdle() {
 ```
 
 ### 13.7.8 GPU Context Lifecycle
-
 ```mermaid
 stateDiagram-v2
     [*] --> NoContext
@@ -1913,7 +1841,6 @@ stateDiagram-v2
 ```
 
 The RenderThread lazily creates the GPU context on first use:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/RenderThread.cpp, line 235
 void RenderThread::requireGlContext() {
@@ -1949,7 +1876,6 @@ void RenderThread::requireVkContext() {
 
 This section traces a single frame from `View.invalidate()` to photons leaving the
 display, referencing exact source files and line numbers.
-
 ```mermaid
 sequenceDiagram
     participant App as App (UI Thread)
@@ -2020,7 +1946,6 @@ View and its ancestors dirty. `ViewRootImpl` schedules a traversal callback with
 This triggers measure, layout, and draw passes.
 
 **Step 3: Recording.** During the draw pass:
-
 ```java
 // View.java (simplified)
 void updateDisplayListIfDirty() {
@@ -2033,7 +1958,7 @@ void updateDisplayListIfDirty() {
 }
 ```
 
-The `Canvas::create_recording_canvas()` factory (in `Canvas.h`, line 94) creates a
+The `Canvas::create_recording_canvas()` factory (in `Canvas.h`) creates a
 `SkiaRecordingCanvas`, which records into HWUI's own `RecordingCanvas` (an
 `SkNoDrawCanvas` subclass) backed by a `SkiaDisplayList`. Every `canvas.drawRect()`,
 `canvas.drawText()`, etc. call is appended to that display list, not executed
@@ -2043,7 +1968,6 @@ immediately.
 
 **Step 4: Post and Wait.** `RenderProxy` posts a `DrawFrameTask` to the RenderThread
 and blocks:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/DrawFrameTask.cpp, line 82
 void DrawFrameTask::postAndWait() {
@@ -2054,8 +1978,7 @@ void DrawFrameTask::postAndWait() {
 }
 ```
 
-**Step 5: Frame State Sync.** The RenderThread calls `syncFrameState()` (line 169):
-
+**Step 5: Frame State Sync.** The RenderThread calls `syncFrameState()`:
 ```cpp
 // frameworks/base/libs/hwui/renderthread/DrawFrameTask.cpp, line 169
 bool DrawFrameTask::syncFrameState(TreeInfo& info) {
@@ -2080,7 +2003,6 @@ bool DrawFrameTask::syncFrameState(TreeInfo& info) {
 `prepareTree()` walks the entire RenderNode tree, syncing staging properties and
 display lists to their render counterparts. After sync completes, the UI thread
 is unblocked:
-
 ```cpp
 // DrawFrameTask.cpp, line 125
 if (canUnblockUiThread) {
@@ -2091,7 +2013,6 @@ if (canUnblockUiThread) {
 ### 13.8.4 Phase 3: Rendering (RenderThread)
 
 **Step 6: Draw.** `CanvasContext::draw()` orchestrates the actual rendering:
-
 ```cpp
 // CanvasContext.cpp (simplified)
 void CanvasContext::draw(bool solelyTextureViewUpdates) {
@@ -2108,8 +2029,7 @@ void CanvasContext::draw(bool solelyTextureViewUpdates) {
 }
 ```
 
-**For the SkiaGL pipeline** (`SkiaOpenGLPipeline.cpp`, line 116):
-
+**For the SkiaGL pipeline** (`SkiaOpenGLPipeline.cpp`):
 ```cpp
 // frameworks/base/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp, line 116
 IRenderPipeline::DrawResult SkiaOpenGLPipeline::draw(...) {
@@ -2135,8 +2055,7 @@ IRenderPipeline::DrawResult SkiaOpenGLPipeline::draw(...) {
 }
 ```
 
-**For the SkiaVulkan pipeline** (`SkiaVulkanPipeline.cpp`, line 74):
-
+**For the SkiaVulkan pipeline** (`SkiaVulkanPipeline.cpp`):
 ```cpp
 // frameworks/base/libs/hwui/pipeline/skia/SkiaVulkanPipeline.cpp, line 74
 IRenderPipeline::DrawResult SkiaVulkanPipeline::draw(...) {
@@ -2209,21 +2128,18 @@ Modern AOSP uses a Skia-based RenderEngine, replacing the legacy OpenGL-based
 implementation. This lives in `frameworks/native/libs/renderengine/skia/`. In Android 17
 the engine spans two axes: the *graphics API* (GL or Vulkan) and the *Skia backend*
 (Ganesh or Graphite). These are captured by two enums in
-`frameworks/native/libs/renderengine/include/renderengine/RenderEngine.h` (lines 152
-and 159):
-
+`frameworks/native/libs/renderengine/include/renderengine/RenderEngine.h`:
 ```cpp
 // frameworks/native/libs/renderengine/include/renderengine/RenderEngine.h, line 152
 enum class GraphicsApi { GL, Vk, ftl_last = Vk };
 enum class SkiaBackend { Ganesh, Graphite, ftl_last = Graphite };
 ```
 
-`RenderEngine::create()` in `RenderEngine.cpp` (line 36) maps these to a concrete
+`RenderEngine::create()` in `RenderEngine.cpp` maps these to a concrete
 implementation: `GraphiteVkRenderEngine` when the backend is Graphite, otherwise
 `GaneshVkRenderEngine` (Vulkan) or `SkiaGLRenderEngine` (GL). The Graphite path
 (`frameworks/native/libs/renderengine/skia/GraphiteVkRenderEngine.cpp`) is new in
 Android 17 and Vulkan-only. Section 13.43 covers its rollout in detail.
-
 ```mermaid
 graph TD
     A["SurfaceFlinger"] --> B["RenderEngine::create()"]
@@ -2255,7 +2171,6 @@ RenderEngine handles:
 - **Screenshot capture**: Compositing visible layers for screenshots
 
 ### 13.9.4 Composition Flow
-
 ```mermaid
 sequenceDiagram
     participant SF as SurfaceFlinger
@@ -2280,7 +2195,6 @@ sequenceDiagram
 ### 13.9.5 HWC Layer Composition Types
 
 The Hardware Composer classifies each layer into a composition type:
-
 ```mermaid
 graph TD
     A["All Visible Layers"] --> B["HWC validate()"]
@@ -2319,7 +2233,6 @@ exceeded. Common triggers:
 ### 13.9.6 RenderEngine Shader Pipeline
 
 The Skia-based RenderEngine uses a custom shader pipeline for composition:
-
 ```mermaid
 graph LR
     A["Layer Buffer<br/>(Texture)"] --> B["Vertex Shader<br/>(Position + UV)"]
@@ -2337,7 +2250,6 @@ graph LR
 
 The BufferQueue between the application and SurfaceFlinger typically maintains
 three buffers:
-
 ```mermaid
 graph TD
     subgraph "Buffer States"
@@ -2375,7 +2287,7 @@ many frames. That is the job of the **CompositionEngine Planner** and its **Flat
 The whole feature is "layer caching," gated on at runtime by `debug.sf.enable_layer_caching 1`
 (or `adb shell service call SurfaceFlinger 1040 i32 1`).
 
-**The Planner.** `Planner` (`Planner.h:38-41`) is the top-level orchestrator. Each frame it is handed
+**The Planner.** `Planner` (`Planner.h`) is the top-level orchestrator. Each frame it is handed
 the current layer stack. It "heuristically determin[es] the composition strategy of the current
 layer stack." It also flattens inactive layers into an override buffer as a more efficient
 representation of parts of the layer stack.
@@ -2419,7 +2331,6 @@ sitting within it. With `mEnableHolePunch` (default on), the Flattener instead p
 transparent hole in the flattened buffer where that layer is. The underlying buffer-backed
 layer can then still be scanned out directly by HWC (DEVICE). Everything around it is served
 from the single cached buffer.
-
 ```mermaid
 graph TD
     LS["Layer stack (per frame)"] --> PL["Planner.plan()"]
@@ -2451,7 +2362,6 @@ a CachedSet. This is on top of the occlusion and HWC-offload reductions of 13.9.
 
 The GPU driver interface is defined in `hardware/interfaces/graphics/`. The key HAL
 modules are:
-
 ```mermaid
 graph TD
     subgraph "Graphics HAL Stack"
@@ -2483,7 +2393,6 @@ graph TD
 
 Buffer allocation is handled by the Gralloc HAL, defined via AIDL in
 `hardware/interfaces/graphics/allocator/aidl/`:
-
 ```
 // hardware/interfaces/graphics/allocator/aidl/android/hardware/graphics/allocator/IAllocator.aidl
 interface IAllocator {
@@ -2518,7 +2427,6 @@ platform name.
 
 As detailed in Section 13.3.2, the Vulkan driver is loaded via the `hwvulkan` HAL
 module. The driver library is named `vulkan.<name>.so` where `<name>` comes from:
-
 ```cpp
 // frameworks/native/vulkan/libvulkan/driver.cpp, line 141
 const std::array<const char*, 2> HAL_SUBNAME_KEY_PROPERTIES = {{
@@ -2530,7 +2438,6 @@ const std::array<const char*, 2> HAL_SUBNAME_KEY_PROPERTIES = {{
 ### 13.10.5 Updated/Game Driver Mechanism
 
 Android supports updatable GPU drivers through the `GraphicsEnv` system:
-
 ```mermaid
 graph TD
     A["App Launch"] --> B["GraphicsEnv"]
@@ -2545,7 +2452,7 @@ graph TD
     style G fill:#2196F3,color:#fff
 ```
 
-For Vulkan (`driver.cpp`, line 224):
+For Vulkan (`driver.cpp`):
 ```cpp
 int LoadUpdatedDriver(const hwvulkan_module_t** module) {
     auto ns = android::GraphicsEnv::getInstance().getDriverNamespace();
@@ -2564,7 +2471,6 @@ int LoadUpdatedDriver(const hwvulkan_module_t** module) {
 
 The HWC HAL is the interface between SurfaceFlinger and the display hardware. It
 has evolved through several versions:
-
 ```mermaid
 graph TD
     A["HWC 1.x<br/>(Legacy C API)"] --> B["HWC 2.x<br/>(HIDL)"]
@@ -2590,20 +2496,19 @@ command-stream operations:
 | `LayerCommand.transform` | Set rotation/flip transform |
 | `DisplayCommand.validateDisplay` | Classify layers for composition |
 | `DisplayCommand.presentDisplay` | Submit the final frame to display |
-| `DisplayCommand.vsyncId` | SurfaceFlinger FrameTimeline vsync ID (Composer3 V6, `DisplayCommand.aidl:222`) |
+| `DisplayCommand.vsyncId` | SurfaceFlinger FrameTimeline vsync ID (Composer3 V6, `DisplayCommand.aidl`) |
 | `ReleaseFences` (in `CommandResultPayload`) | Fences for released buffers, returned by `executeCommands()` |
 
 In Android 17 QPR2, `android.hardware.graphics.composer3` updates to version `4-6` in
-`hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml:265-266`.
+`hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml`.
 `AidlComposer::validateDisplay()` and `presentOrValidateDisplay()`
-(`frameworks/native/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp:880-925`)
+(`frameworks/native/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp`)
 forward `vsyncId` into the command stream so the HAL can join FrameTimeline traces end to end.
 
 ### 13.10.7 Gralloc Buffer Allocation
 
 All graphics buffers in Android are allocated through the Gralloc HAL. The
 allocation flow:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2658,7 +2563,6 @@ The common graphics types are defined in
 HWUI uses offscreen rendering layers for Views that need to be composited separately.
 This includes Views with non-1.0 alpha, image filters (blur, color matrix), or stretch
 effects. The `SkiaGpuPipeline` manages these layers in `SkiaGpuPipeline.cpp`.
-
 ```mermaid
 graph TD
     A["RenderNode<br/>(LayerType::RenderLayer)"] --> B["SkSurface<br/>(GPU texture)"]
@@ -2675,7 +2579,6 @@ graph TD
 ### 13.11.2 Layer Creation and Sizing
 
 Layers are created with dimensions rounded up to the nearest `LAYER_SIZE` boundary:
-
 ```cpp
 // frameworks/base/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp, line 72
 bool SkiaGpuPipeline::createOrUpdateLayer(RenderNode* node,
@@ -2706,7 +2609,6 @@ bool SkiaGpuPipeline::createOrUpdateLayer(RenderNode* node,
 ### 13.11.3 Layer Rendering Sequence
 
 The layer rendering pipeline processes all dirty layers before drawing the main frame:
-
 ```cpp
 // frameworks/base/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp, line 36
 void SkiaGpuPipeline::renderLayersImpl(
@@ -2749,7 +2651,6 @@ thread cannot change what this frame draws. Hardware bitmaps are already
 GPU-backed and do not go through this path. `unpinImages()` runs at the start of
 the *next* frame's `syncFrameState()`, so pinned images stay resident for the
 whole frame.
-
 ```cpp
 // frameworks/base/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp, line 115
 bool SkiaGpuPipeline::pinImages(
@@ -2771,7 +2672,6 @@ bool SkiaGpuPipeline::pinImages(
 Both pipelines support rendering to `AHardwareBuffer` for off-screen rendering
 targets -- this is the path behind the public `android.graphics.HardwareBufferRenderer`
 API, typically paired with an `ImageReader`-allocated buffer:
-
 ```cpp
 // frameworks/base/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp, line 153
 sk_sp<SkSurface> SkiaGpuPipeline::getBufferSkSurface(
@@ -2804,7 +2704,6 @@ and handles:
 - Projection of child nodes onto ancestor surfaces
 - Outline clipping (for rounded corners)
 - Layer composition with blend modes and filters
-
 ```cpp
 // frameworks/base/libs/hwui/pipeline/skia/RenderNodeDrawable.cpp, line 41
 RenderNodeDrawable::RenderNodeDrawable(
@@ -2821,7 +2720,6 @@ RenderNodeDrawable::RenderNodeDrawable(
 Android's View system supports "projection" -- a child View can project its rendering
 onto an ancestor's surface. This is used for ripple effects that extend beyond the
 View's bounds:
-
 ```cpp
 // RenderNodeDrawable.cpp, line 54
 void RenderNodeDrawable::drawBackwardsProjectedNodes(
@@ -2846,7 +2744,6 @@ void RenderNodeDrawable::drawBackwardsProjectedNodes(
 
 RenderNode outline clipping supports rectangles, rounded rectangles, and arbitrary
 paths:
-
 ```cpp
 // RenderNodeDrawable.cpp, line 89
 static void clipOutline(const Outline& outline,
@@ -2883,7 +2780,6 @@ The `onDraw` method draws in place only when the node is outside a reordering
 section, or when it is inside one but has zero Z. A node inside a reordering
 section with non-zero Z is skipped here. The reorder barriers draw it later,
 out of recording order:
-
 ```cpp
 // RenderNodeDrawable.cpp, line 125
 void RenderNodeDrawable::onDraw(SkCanvas* canvas) {
@@ -2907,7 +2803,6 @@ its shadow. This creates Android's Material Design elevation system.
 `VulkanSurface.cpp` manages the integration between Vulkan and Android's native
 window system. When creating a surface, it connects to the native window and
 configures buffer management:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/VulkanSurface.cpp, line 80
 static bool ConnectAndSetWindowDefaults(ANativeWindow* window) {
@@ -2929,7 +2824,6 @@ static bool ConnectAndSetWindowDefaults(ANativeWindow* window) {
 
 Display rotation requires special handling in Vulkan. The VulkanSurface computes a
 pre-transform matrix that accounts for the display's current orientation:
-
 ```cpp
 // VulkanSurface.cpp, line 49
 static SkMatrix GetPreTransformMatrix(
@@ -2956,7 +2850,6 @@ static SkMatrix GetPreTransformMatrix(
 
 VulkanSurface also includes a "pixel snap" matrix that adds a small offset to prevent
 pixel-aligned geometry from falling on sub-pixel boundaries:
-
 ```cpp
 // VulkanSurface.cpp, line 68
 SkM44 VulkanSurface::GetPixelSnapMatrix(
@@ -2983,7 +2876,6 @@ axis-aligned rectangles can produce hairline gaps due to floating-point precisio
 
 `SkiaCanvas` (`SkiaCanvas.h`) is the concrete implementation of the `Canvas` abstract
 class. It wraps an `SkCanvas` and adds Android-specific features:
-
 ```cpp
 // frameworks/base/libs/hwui/SkiaCanvas.h, line 41
 class SkiaCanvas : public Canvas {
@@ -3008,7 +2900,6 @@ public:
 ### 13.14.2 The Paint Looper Pattern
 
 SkiaCanvas implements a "looper" pattern for applying shadow/blur effects:
-
 ```cpp
 // SkiaCanvas.h, line 189
 template <typename Proc>
@@ -3041,7 +2932,6 @@ foreground layer. It is used for text shadows and drop shadow effects.
 
 SkiaCanvas maintains a save stack that tracks partial saves (saves that only preserve
 matrix or clip, not both):
-
 ```cpp
 // SkiaCanvas.h, line 210
 struct SaveRec {
@@ -3061,7 +2951,6 @@ std::vector<Clip> mClipStack;
 
 `RenderProxy` (`renderthread/RenderProxy.cpp`) is the UI thread's handle to the
 RenderThread. It provides a type-safe interface for posting work:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/RenderProxy.cpp, line 49
 RenderProxy::RenderProxy(bool translucent,
@@ -3120,7 +3009,6 @@ void RenderProxy::setSwapBehavior(SwapBehavior swapBehavior) {
 
 The most critical communication is `DrawFrameTask.drawFrame()`, which uses a
 mutex+condition variable for precise handoff:
-
 ```mermaid
 sequenceDiagram
     participant UI as UI Thread
@@ -3163,7 +3051,6 @@ current frame's GPU rendering.
 
 Android's graphics stack supports wide color gamut and HDR rendering throughout the
 pipeline:
-
 ```mermaid
 graph LR
     A["App Content<br/>(sRGB / P3 / BT2020)"] --> B["HWUI<br/>Color Mode"]
@@ -3218,7 +3105,6 @@ The VulkanSurface also supports wide color gamut. Unlike a typical Vulkan
 application, HWUI does not create a `VkSwapchainKHR`. `VulkanSurface` manages
 the `ANativeWindow` buffers directly. As a result, the color space travels as an Android
 dataspace on the window rather than as a swapchain `imageColorSpace`:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/VulkanSurface.cpp (InitializeWindowInfoStruct)
 if (colorMode == ColorMode::Hdr || colorMode == ColorMode::Hdr10) {
@@ -3234,7 +3120,6 @@ err = native_window_set_buffers_data_space(window, windowInfo.dataspace);
 
 The EglManager contains a notable workaround for HDR. There is no standard EGL
 color space for extended-range P3, so it overrides the dataspace after surface creation:
-
 ```cpp
 // EglManager.cpp, line 517
 if (overrideWindowDataSpaceForHdr) {
@@ -3257,7 +3142,6 @@ minimize GPU work. Only the damaged region needs to be re-rendered.
 ### 13.17.2 Buffer Age
 
 The EglManager implements buffer age tracking for partial updates:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/EglManager.cpp, line 578
 EGLint EglManager::queryBufferAge(EGLSurface surface) {
@@ -3286,7 +3170,6 @@ Buffer age tells the renderer how old the buffer's contents are:
 ### 13.17.3 Damage and Swap
 
 The damage region is communicated to the driver via `EGL_KHR_partial_update`:
-
 ```cpp
 // EglManager.cpp, line 604
 void EglManager::damageFrame(const Frame& frame,
@@ -3302,7 +3185,6 @@ void EglManager::damageFrame(const Frame& frame,
 ```
 
 And the swap is also performed with damage information:
-
 ```cpp
 // EglManager.cpp, line 621
 bool EglManager::swapBuffers(const Frame& frame,
@@ -3323,7 +3205,6 @@ bool EglManager::swapBuffers(const Frame& frame,
 HWUI integrates with Android's animation framework through the `AnimatorManager`
 class. Each `RenderNode` has an `AnimatorManager` that handles property animations
 that run on the RenderThread:
-
 ```cpp
 // RenderNode.h, line 157
 void addAnimator(const sp<BaseRenderNodeAnimator>& animator);
@@ -3336,7 +3217,6 @@ AnimatorManager& animators() { return mAnimatorManager; }
 The RenderThread supports frame callbacks. A `CanvasContext` (the only
 `IFrameCallback` implementer) can use them to schedule its own frames. This is how
 RenderThread-driven animations keep running without the UI thread:
-
 ```cpp
 // RenderThread.cpp, line 385
 void RenderThread::dispatchFrameCallbacks() {
@@ -3358,7 +3238,6 @@ void RenderThread::dispatchFrameCallbacks() {
 
 The RenderThread uses a sophisticated scheduling algorithm that accounts for the
 frame deadline:
-
 ```cpp
 // RenderThread.cpp, line 76
 void RenderThread::frameCallback(
@@ -3398,7 +3277,6 @@ callback duration.)
 HWUI maintains a persistent shader cache via `pipeline/skia/ShaderCache.h`. This
 cache stores compiled GPU shader binaries so they do not need to be recompiled on
 subsequent app launches:
-
 ```mermaid
 graph TD
     A["Skia requests<br/>shader compilation"] --> P1["PersistentGraphicsCache::store()"]
@@ -3423,7 +3301,6 @@ flag is enabled).
 
 The `PersistentGraphicsCache` is an additional caching layer that Skia uses through
 its `GrContextOptions::fPersistentCache` interface:
-
 ```cpp
 // CacheManager.cpp, line 104
 void CacheManager::configureContext(
@@ -3451,7 +3328,6 @@ changes.
 
 HWUI uses a `CommonPoolExecutor` for offloading Skia's background work (shader
 compilation, texture uploads) to a thread pool:
-
 ```cpp
 // CacheManager.cpp, line 97
 class CommonPoolExecutor : public SkExecutor {
@@ -3471,7 +3347,6 @@ public:
 HWUI integrates with Android's Dynamic Performance Framework (ADPF) through the
 `HintSessionWrapper`. This allows the framework to communicate rendering workload
 predictions to the CPU/GPU governors:
-
 ```cpp
 // CanvasContext.cpp (constructor member initializer)
 , mHintSessionWrapper(std::make_shared<HintSessionWrapper>(
@@ -3491,19 +3366,19 @@ This enables the platform to:
 - Migrate threads to appropriate CPU cores
 
 Android 17 QPR2 adds ADPF Timeline API telemetry in HWUI behind
-`com.android.graphics.hwui.flags.adpf_hwui_timeline` (`hwui_flags.aconfig:328-332`).
-`CanvasContext` (`CanvasContext.cpp:256, 296`) passes its `ANativeWindow` and
+`com.android.graphics.hwui.flags.adpf_hwui_timeline` (`hwui_flags.aconfig`).
+`CanvasContext` (`CanvasContext.cpp`) passes its `ANativeWindow` and
 `ASurfaceControl` handles to `HintSessionWrapper::setSurfaces()`
-(`HintSessionWrapper.cpp:302-315`). That method calls `APerformanceHint_setNativeSurfaces`
-(`HintSessionWrapper.cpp:62, 298`) so `HintManagerService` and SurfaceFlinger's
+(`HintSessionWrapper.cpp`). That method calls `APerformanceHint_setNativeSurfaces`
+(`HintSessionWrapper.cpp`) so `HintManagerService` and SurfaceFlinger's
 `ISessionManager` can correlate app frames with compositor timing.
 
 When the device reports support for `APERF_HINT_GRAPHICS_PIPELINE`,
 `APERF_HINT_AUTO_CPU`, and `APERF_HINT_AUTO_GPU`, `HintSessionWrapper::init()` creates an
-auto-timing session via `ASessionCreationConfig` (`HintSessionWrapper.cpp:165-186`).
+auto-timing session via `ASessionCreationConfig` (`HintSessionWrapper.cpp`).
 Because `mUsesAutoTiming` handles CPU and GPU timing automatically,
 `reportActualWorkDuration()` returns early without manual duration reports
-(`HintSessionWrapper.cpp:211-213`).
+(`HintSessionWrapper.cpp`).
 
 ---
 
@@ -3541,7 +3416,6 @@ Because `mUsesAutoTiming` handles CPU and GPU timing automatically,
 | VSync misses | Long UI thread work | Move work off the UI thread |
 
 ### 13.21.3 Pipeline Comparison
-
 ```mermaid
 graph LR
     subgraph "SkiaGL Pipeline"
@@ -3580,7 +3454,6 @@ graph LR
 
 The `CanvasContext` is the central coordinator for a window's rendering. Its lifecycle
 is tied to the window surface:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Created : CanvasContext create
@@ -3606,7 +3479,6 @@ with the next `DrawFrameTask` (hence the unlabeled return edge).
 
 When a new surface is provided, the CanvasContext configures the pipeline and
 the native window:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/CanvasContext.cpp, line 216
 void CanvasContext::setSurface(ANativeWindow* window,
@@ -3630,7 +3502,6 @@ The `ReliableSurface` wrapper adds robustness to the native window by handling
 transient errors in `dequeueBuffer` and `queueBuffer`.
 
 ### 13.22.3 Pipeline Surface Configuration
-
 ```cpp
 // CanvasContext.cpp, line 332
 void CanvasContext::setupPipelineSurface() {
@@ -3665,7 +3536,6 @@ void CanvasContext::setupPipelineSurface() {
 ### 13.22.4 Buffer Count Management
 
 The buffer count is calculated based on the window's minimum undequeued buffers:
-
 ```cpp
 // CanvasContext.cpp, line 186
 static void setBufferCount(ANativeWindow* window) {
@@ -3692,7 +3562,6 @@ display lists:
 The `TreeInfo` (`MODE_FULL`) is constructed by `DrawFrameTask::run()` before
 `CanvasContext::prepareTree()` is entered. For each node, `prepareTreeImpl()`
 then performs, in order:
-
 ```mermaid
 graph TD
     A["DrawFrameTask::run()<br/>TreeInfo setup, MODE_FULL"] --> B["CanvasContext::prepareTree()"]
@@ -3715,7 +3584,6 @@ graph TD
 ### 13.22.6 Frame Skipping Logic
 
 The CanvasContext can decide to skip rendering a frame under several conditions:
-
 ```cpp
 // DrawFrameTask.cpp, line 107
 canDrawThisFrame = !info.out.skippedFrameReason.has_value();
@@ -3732,7 +3600,6 @@ skipped:
 - `AlreadyDrawn` -- the last swap already covered the latest vsync (no forced redraw)
 
 When a frame is skipped, any pending texture uploads are still flushed:
-
 ```cpp
 // DrawFrameTask.cpp, line 143
 if (CC_LIKELY(canDrawThisFrame)) {
@@ -3756,7 +3623,6 @@ if (CC_LIKELY(canDrawThisFrame)) {
 WebView uses a special rendering path because it has its own GL/Vulkan context.
 HWUI supports this through "functors" -- callbacks that WebView registers to draw
 its content:
-
 ```cpp
 // Canvas.h, line 150
 virtual void drawWebViewFunctor(int /*functor*/) {
@@ -3768,7 +3634,6 @@ virtual void drawWebViewFunctor(int /*functor*/) {
 
 When running on the Vulkan pipeline, WebView's GL content must be interoperated with
 Vulkan. The `VkInteropFunctorDrawable` class handles this translation:
-
 ```mermaid
 graph TD
     A["HWUI Vulkan Pipeline"] --> B["VkInteropFunctorDrawable"]
@@ -3785,7 +3650,6 @@ graph TD
 
 When a WebView functor is present in the tree, HWUI may need to force layer creation
 for correct clipping behavior:
-
 ```cpp
 // RenderProperties.h, line 167
 bool prepareForFunctorPresence(
@@ -3816,7 +3680,6 @@ bool prepareForFunctorPresence(
 
 Android's Material Design elevation system creates ambient and spot shadows for
 Views with positive Z values:
-
 ```cpp
 // RenderProperties.h, line 528
 bool hasShadow() const {
@@ -3829,7 +3692,6 @@ bool hasShadow() const {
 ### 13.24.2 Shadow Colors
 
 Each RenderNode has independent shadow colors:
-
 ```cpp
 // RenderProperties.h, line 533
 SkColor getSpotShadowColor() const {
@@ -3844,7 +3706,6 @@ SkColor getAmbientShadowColor() const {
 
 The `LightingInfo` module maintains a global light source position used for
 spot shadow calculations. The light geometry is updated before each frame:
-
 ```cpp
 // SkiaOpenGLPipeline.cpp, line 163
 SkPoint lightCenter = preTransform.mapPoint(
@@ -3863,7 +3724,6 @@ Skia renders shadows using `SkShadowUtils`. The shadow computation considers:
 - Light source position and radius
 - Ambient light intensity
 - Outline shape (rectangle, rounded rectangle, or path)
-
 ```mermaid
 graph TD
     A["RenderNode with Z > 0"] --> B["Compute shadow params"]
@@ -3898,7 +3758,6 @@ which is needed for:
 ### 13.25.3 Damage Propagation
 
 When a RenderNode property changes, the damage is propagated up through the tree:
-
 ```cpp
 // RenderNode.h, line 248
 void damageSelf(TreeInfo& info);
@@ -3919,7 +3778,6 @@ rather than the node bounds.
 
 The `CacheManager` uses a `MemoryPolicy` structure that defines memory behavior
 based on the device characteristics:
-
 ```mermaid
 graph TD
     A["Process start"] --> B["loadMemoryPolicy()"]
@@ -3943,7 +3801,6 @@ keeps the default size limits but retains idle resources for a much shorter time
 ### 13.26.2 Resource Budget Calculation
 
 The GPU memory budget is derived from the screen area:
-
 ```
 maxResourceBytes = screenWidth * screenHeight *
                    surfaceSizeMultiplier
@@ -3961,7 +3818,6 @@ maxResourceBytes = 1080 * 2400 * 48 = 124,416,000 bytes (~124 MB)
 
 When the app goes to the background, GPU resources are reduced to a fraction of the
 foreground budget:
-
 ```
 backgroundResourceBytes = maxResourceBytes *
                           backgroundRetentionPercent
@@ -3973,7 +3829,6 @@ Typically 50%, so the ~124 MB foreground budget becomes ~62 MB in the background
 
 When all CanvasContexts are stopped (all windows hidden), the CacheManager schedules
 the GPU context for destruction after a timeout:
-
 ```cpp
 // CacheManager.cpp, line 316
 void CacheManager::scheduleDestroyContext() {
@@ -3999,7 +3854,6 @@ This releases all GPU memory for fully backgrounded apps.
 
 Fences are the primary synchronization mechanism in Android's graphics stack. They
 allow GPU work to be tracked without CPU blocking.
-
 ```mermaid
 graph TD
     subgraph "Fence Types"
@@ -4027,7 +3881,6 @@ graph TD
 ### 13.27.2 Native Fence Sync in EGL
 
 The EglManager creates native fence file descriptors for cross-process synchronization:
-
 ```cpp
 // EglManager.cpp, line 732
 status_t EglManager::createReleaseFence(
@@ -4059,7 +3912,6 @@ status_t EglManager::createReleaseFence(
 
 The critical `fenceWait` method allows the GPU to wait on a fence without blocking
 the CPU:
-
 ```cpp
 // EglManager.cpp, line 689
 status_t EglManager::fenceWait(int fence) {
@@ -4096,7 +3948,6 @@ Android 12 introduced a stretch/overscroll effect that deforms the content when 
 user scrolls past the edge. This is implemented through the `StretchEffect` class,
 accessed via members of `LayerProperties` (reached as
 `mLayerProperties.getStretchEffect()`):
-
 ```cpp
 // RenderProperties.h, line 103 (in class LayerProperties)
 const StretchEffect& getStretchEffect() const {
@@ -4111,7 +3962,6 @@ StretchEffect& mutableStretchEffect() {
 
 The stretch effect requires a layer to apply the deformation as a post-processing
 step:
-
 ```cpp
 // RenderProperties.h, line 555
 bool promotedToLayer() const {
@@ -4127,7 +3977,6 @@ bool promotedToLayer() const {
 
 The `StretchMask` on each RenderNode defines the region to which the stretch
 effect applies:
-
 ```cpp
 // RenderNode.h, line 130
 StretchMask& getStretchMask() { return mStretchMask; }
@@ -4141,7 +3990,6 @@ StretchMask& getStretchMask() { return mStretchMask; }
 
 HWUI includes a "force dark" mode that automatically inverts colors for apps that
 do not natively support dark theme:
-
 ```cpp
 // RenderNode.h (private methods)
 void handleForceDark(TreeInfo* info);
@@ -4152,7 +4000,6 @@ bool isForceInvertDark(TreeInfo& info);
 ### 13.29.2 Per-Node Opt-Out
 
 Individual Views can opt out of force dark transformation:
-
 ```cpp
 // RenderProperties.h, line 564
 bool setAllowForceDark(bool allow) {
@@ -4167,7 +4014,6 @@ bool getAllowForceDark() const {
 
 When force dark is active, the display list undergoes a color transform that
 inverts luminance while preserving hue:
-
 ```cpp
 // DisplayList.h, line 151
 void applyColorTransform(ColorTransform transform) {
@@ -4186,14 +4032,12 @@ void applyColorTransform(ColorTransform transform) {
 Hole punching is a technique where HWUI creates a transparent "hole" in its rendered
 content. A hardware overlay (e.g., a video surface or camera preview) can then
 show through:
-
 ```cpp
 // Canvas.h, line 154
 virtual void punchHole(const SkRRect& rect, float alpha) = 0;
 ```
 
 ### 13.30.2 Usage in the Pipeline
-
 ```mermaid
 graph TD
     A["App Window<br/>(HWUI rendered)"] --> B["Hole Punch<br/>(transparent region)"]
@@ -4210,7 +4054,6 @@ graph TD
 ```
 
 Hole punching is tracked per-RenderNode:
-
 ```cpp
 // RenderNode.h, line 295
 bool mHasHolePunches;
@@ -4272,12 +4115,10 @@ The Compatibility Test Suite includes extensive graphics tests:
 ### 13.32.3 Perfetto Integration for Testing
 
 HWUI's ATRACE integration enables automated performance testing:
-
 ```cpp
 // DrawFrameTask.cpp, line 91
 ATRACE_FORMAT("DrawFrames %" PRId64, vsyncId);
 ```
-
 ```cpp
 // RenderThread.cpp, line 109
 ATRACE_FORMAT_INSTANT("queue mFrameCallbackTask to run after %.2fms",
@@ -4292,7 +4133,6 @@ performance regressions.
 ## 13.33 Evolution and Future Directions
 
 ### 13.33.1 Historical Pipeline Evolution
-
 ```mermaid
 timeline
     title Android Graphics Pipeline Evolution
@@ -4356,7 +4196,7 @@ compatibility through ANGLE.
 ### 13.33.4 GPU Driver Updatability
 
 The APEX-based driver loading mechanism (folded into `LoadBuiltinDriver` in
-`driver.cpp`, line 202, as described in 13.3.3) enables:
+`driver.cpp`, as described in 13.3.3) enables:
 
 - Monthly GPU driver updates without OTA
 - Faster bug fixes for GPU-related issues
@@ -4372,7 +4212,6 @@ The APEX-based driver loading mechanism (folded into `LoadBuiltinDriver` in
 The `IRenderPipeline` interface defines the contract that both `SkiaOpenGLPipeline`
 and `SkiaVulkanPipeline` implement. This interface is the abstraction boundary
 between the rendering logic and the GPU API:
-
 ```mermaid
 classDiagram
     class IRenderPipeline {
@@ -4436,7 +4275,6 @@ classDiagram
 ### 13.34.2 The DrawResult Structure
 
 The draw result communicates timing information back to the caller:
-
 ```cpp
 // nested inside IRenderPipeline (IRenderPipeline.h)
 struct DrawResult {
@@ -4449,7 +4287,6 @@ struct DrawResult {
 ```
 
 ### 13.34.3 Pipeline Selection Decision Tree
-
 ```mermaid
 graph TD
     A["Properties::peekRenderPipelineType()"] --> F{"vulkan_default_and_fallback<br/>enabled?"}
@@ -4472,9 +4309,9 @@ graph TD
     style FATAL fill:#E53935,color:#fff
 ```
 
-`Properties::peekRenderPipelineType()` (`frameworks/base/libs/hwui/Properties.cpp:218-254`)
+`Properties::peekRenderPipelineType()` (`frameworks/base/libs/hwui/Properties.cpp`)
 branches on `com.android.graphics.hwui.flags.vulkan_default_and_fallback`
-(`hwui_flags.aconfig:288-293`). That flag has no `ENABLED` release override in
+(`hwui_flags.aconfig`). That flag has no `ENABLED` release override in
 `build/release/aconfig/cp4a/` or `trunk_staging/`, so it remains off by default in
 `android17-qpr2-release`. When the flag is off, HWUI performs no runtime Vulkan probe.
 `ro.hwui.use_vulkan` defaults to `false`, and `debug.hwui.renderer` overrides it,
@@ -4501,7 +4338,6 @@ The `RenderState` tracks global rendering state on the RenderThread, including:
 ### 13.35.2 Context Callbacks
 
 Both `SkiaOpenGLPipeline` and `SkiaVulkanPipeline` register as context callbacks:
-
 ```cpp
 // SkiaOpenGLPipeline.cpp, line 49
 SkiaOpenGLPipeline::SkiaOpenGLPipeline(RenderThread& thread)
@@ -4516,7 +4352,6 @@ callbacks are notified so they can release their GPU resources.
 ### 13.35.3 Layer Tracking
 
 The RenderState maintains a set of active layers for memory reporting:
-
 ```cpp
 // CacheManager.cpp, line 244
 for (std::set<Layer*>::iterator it =
@@ -4538,7 +4373,6 @@ for (std::set<Layer*>::iterator it =
 
 HWUI includes a built-in jank detector (`JankTracker.h`) that monitors frame timing
 and classifies frame drops:
-
 ```mermaid
 graph TD
     A["Frame Completed"] --> B["JankTracker::finishFrame()"]
@@ -4598,7 +4432,6 @@ Each frame's timing is recorded in a `FrameInfo` array indexed by the 25-entry
 ### 13.36.3 GPU Profiling Visualization
 
 The `FrameInfoVisualizer` draws colored bars on-screen showing per-frame timing:
-
 ```cpp
 // SkiaOpenGLPipeline.cpp, line 172
 if (CC_UNLIKELY(Properties::showDirtyRegions ||
@@ -4621,7 +4454,6 @@ providing real-time performance visualization.
 ### 13.37.1 Background Work Distribution
 
 HWUI uses a `CommonPool` thread pool for non-time-critical work:
-
 ```cpp
 // CacheManager.cpp, line 97
 class CommonPoolExecutor : public SkExecutor {
@@ -4645,7 +4477,6 @@ The actual CommonPool users in HWUI are:
 ### 13.37.2 Integration with Skia
 
 Skia uses the executor for parallelizing internal work:
-
 ```cpp
 // CacheManager.cpp, line 108
 contextOptions->fExecutor = &sDefaultExecutor;
@@ -4662,7 +4493,6 @@ GPU command recording itself.
 ### 13.38.1 Hardware Bitmaps
 
 Android supports "hardware bitmaps" that are stored directly in GPU memory:
-
 ```mermaid
 graph TD
     A["Bitmap.createBitmap()"] --> B{"Hardware<br/>Bitmap?"}
@@ -4683,7 +4513,6 @@ graph TD
 
 `SkiaGpuPipeline::prepareToDraw()` pre-uploads a bitmap to GPU memory before
 the frame rendering phase:
-
 ```cpp
 // SkiaGpuPipeline.cpp, line 137
 void SkiaGpuPipeline::prepareToDraw(
@@ -4709,7 +4538,6 @@ reference. The texture remains in the GPU resource cache for later use.
 
 The `HardwareBitmapUploader` class handles converting software bitmaps to
 hardware bitmaps. It can use either the GL or Vulkan context:
-
 ```mermaid
 graph TD
     A["Software Bitmap"] --> B["HardwareBitmapUploader"]
@@ -4800,7 +4628,6 @@ graph TD
 
 This diagram summarizes the complete data flow from a View property change to a pixel
 on the display:
-
 ```mermaid
 graph TD
     subgraph "Java Layer"
@@ -4940,10 +4767,9 @@ graph TD
 SurfaceFlinger has long supported running its RenderEngine on a dedicated worker thread
 inside the SurfaceFlinger process. The wrapper that implements this is
 `RenderEngineThreaded`, declared in
-`frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.h` (line 38). It owns a
+`frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.h`. It owns a
 single worker thread and a queue of work items. Every call into the `RenderEngine` API is
 turned into a lambda and enqueued for that thread:
-
 ```cpp
 // frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.h, line 100
 const char* const mThreadName = "RenderEngine";
@@ -4954,7 +4780,6 @@ mutable std::queue<Work> mFunctionCalls GUARDED_BY(mThreadMutex);
 ```
 
 The constructor spins up the thread, which runs `threadMain()` and drains the work queue:
-
 ```cpp
 // frameworks/native/libs/renderengine/threaded/RenderEngineThreaded.cpp, line 50
 mThread = std::thread(&RenderEngineThreaded::threadMain, this, factory);
@@ -4966,12 +4791,12 @@ the SurfaceFlinger main thread. The main thread can then keep latching buffers a
 handle transactions.
 
 In Android 17 the non-threaded path is gone. `RenderEngine::create()`
-in `frameworks/native/libs/renderengine/RenderEngine.cpp` (lines 66-71) *always*
+in `frameworks/native/libs/renderengine/RenderEngine.cpp` *always*
 returns `RenderEngineThreaded::create(...)`. If a caller requested
 `Threaded::No`, it logs an error ("Non-threaded RenderEngine not supported") and
 proceeds with the threaded engine anyway. The `Threaded::Yes/No` builder option,
 `chooseRenderEngineType()` in
-`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp` (line 979), and the
+`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`, and the
 `mRenderEngine->isThreaded()` query all still exist. They feed feature gates such as
 the offload-composition flag below. But the underlying engine object is the
 threaded wrapper either way.
@@ -4986,7 +4811,6 @@ OOPR render-command channel that Android 17 also ships is covered in 13.41.3.
 Android 17 uses the threaded RenderEngine to offload *virtual display* client
 composition entirely off the main thread. This is gated by the `offload_gpu_composition`
 flag:
-
 ```
 # frameworks/native/services/surfaceflinger/surfaceflinger_flags_new.aconfig
 flag {
@@ -4999,7 +4823,6 @@ flag {
 
 The decision is made in `SurfaceFlinger.cpp`, which combines the flag with the threaded
 capability of the engine:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp, line 3556
 const bool canOffloadGpuComposition =
@@ -5013,7 +4836,6 @@ SurfaceFlinger hands the virtual display's whole composition pass to a
 (which shares the one threaded RenderEngine -- that is why `isThreaded()` gates the
 feature). SurfaceFlinger gets a `std::future<void>` that signals when the offloaded
 composition completes. It does not block the main thread.
-
 ```mermaid
 graph TD
     A["SurfaceFlinger main thread"] --> B{"offload_gpu_composition<br/>and isThreaded()?"}
@@ -5047,45 +4869,44 @@ The channel is built from a shared-memory region and a pair of producer/consumer
 endpoints:
 
 - `RenderCommandBufferProducer` (`frameworks/native/libs/gui/OoprQueue.cpp`)
-  lives in the client. Its constructor (line 75) allocates an `IpcRenderRegion` in a
-  sealed `memfd` region (`memfd_create("oopr_queue", ...)`, line 47). It exposes `startRecording()`
-  (line 94) and `endRecording()` (line 112), so the client records a frame's
+  lives in the client. Its constructor allocates an `IpcRenderRegion` in a
+  sealed `memfd` region (`memfd_create("oopr_queue", ...)`). It exposes `startRecording()` and `endRecording()`, so the client records a frame's
   worth of draw ops.
   The producer is serialized into a transaction. This passes the fd to SurfaceFlinger
   (`writeToParcel` dups the memfd) via
   `SurfaceComposerClient::Transaction::setRenderCommandBuffer()`
-  (`SurfaceComposerClient.cpp`, line 2733) and a paired
-  `setRenderCommandBufferFrameId()` (line 2747).
-- `RenderCommandBufferConsumer` (`frameworks/native/libs/gui/OoprQueue.cpp`, line 168)
+  (`SurfaceComposerClient.cpp`) and a paired
+  `setRenderCommandBufferFrameId()`.
+- `RenderCommandBufferConsumer` (`frameworks/native/libs/gui/OoprQueue.cpp`)
   is the SurfaceFlinger end. It adopts the fd, maps the same `IpcRenderRegion`, and
   works with `drainRenderCommandBuffer()` and `renderCommandBufferToCanvas()`
   (`frameworks/native/libs/ipcrenderbuffer/src/RenderBufferOps.cpp`) to drain side
   effects and replay draw ops.
-- `IpcRenderRegion` (`frameworks/native/libs/gui/include/gui/OoprQueue.h`, line 289) holds a
+- `IpcRenderRegion` (`frameworks/native/libs/gui/include/gui/OoprQueue.h`) holds a
   `RenderCommandBuffer` (`OoprQueue<OoprFrame>`, four frame slots with 256 MiB virtual
   reservation per slot). It uses cache-line-aligned atomic counters (`mHi`, `mLo`, and
   `mLastDrainedFrameId`) so producer and consumer synchronize without cross-process locks.
 - `OoprServer` (`frameworks/native/libs/ipcrenderbuffer/src/OoprServer.cpp`, held as
-  `mOoprServer` in `SurfaceFlinger.h`, line 1753) tracks the shared `GraphicBuffer`s,
+  `mOoprServer` in `SurfaceFlinger.h`) tracks the shared `GraphicBuffer`s,
   `OoprNode`s, and `OoprBitmap`s that each client registers. SurfaceFlinger constructs
-  `mOoprServer` when `out_of_process_rendering` is enabled (`SurfaceFlinger.cpp:649-651`),
+  `mOoprServer` when `out_of_process_rendering` is enabled (`SurfaceFlinger.cpp`),
   keys per-client `OoprServerCache` instances by `renderResourceToken`, and reaps them
   via `binderDied()` when a client process exits.
 
 On the compositor side, a layer carries a `renderCommandBufferFrameId` through its
-`LayerFECompositionState`. `SurfaceFlinger::setTransactionState()` (`SurfaceFlinger.cpp:6101-6108`)
+`LayerFECompositionState`. `SurfaceFlinger::setTransactionState()` (`SurfaceFlinger.cpp`)
 maps `android.permission.ACCESS_OUT_OF_PROCESS_RENDERING`
-(`frameworks/native/libs/gui/LayerStatePermissions.cpp:38-39`) and calls
-`transactionState.sanitize(permissions)` (`frameworks/native/libs/gui/TransactionState.cpp:317-319`).
+(`frameworks/native/libs/gui/LayerStatePermissions.cpp`) and calls
+`transactionState.sanitize(permissions)` (`frameworks/native/libs/gui/TransactionState.cpp`).
 That enforcement strips unauthorized OOPR payloads before `mOoprServer->handleOoprTransaction()`
 runs. `SurfaceFlinger::transactionReadyBufferCheck()`
-(`SurfaceFlinger.cpp:5858-5873`) also enforces frame-number backpressure on non-buffer OOPR
-updates, while `FrontEnd/RequestedLayerState.cpp` (lines 196-201) latches the consumer
+(`SurfaceFlinger.cpp`) also enforces frame-number backpressure on non-buffer OOPR
+updates, while `FrontEnd/RequestedLayerState.cpp` latches the consumer
 and frame id.
 
 There is also a `--render-command-buffer` dumpsys hook
-(`dumpRenderCommandBuffers`, `SurfaceFlinger.cpp:7681`) for `/data/renderbuffers/`. Its
-`dumpToFile` call (`SurfaceFlinger.cpp:7692-7693`) is temporarily commented out under
+(`dumpRenderCommandBuffers`, `SurfaceFlinger.cpp`) for `/data/renderbuffers/`. Its
+`dumpToFile` call (`SurfaceFlinger.cpp`) is temporarily commented out under
 `TODO(b/498329511)` while cache dumping is reimplemented. So unlike RenderEngineThreaded,
 this is genuinely out-of-process. The draw commands originate in another process. They
 cross into SurfaceFlinger through shared memory, not as a finished framebuffer.
@@ -5097,15 +4918,14 @@ the normal HWUI pipeline is replaced by one that records draw commands. It does 
 execute them. Whether a process uses OOPR is decided at process bind time rather than
 per window.
 
-In Android 17 QPR2, `ActivityManagerService` (`ActivityManagerService.java:5837-5856`)
+In Android 17 QPR2, `ActivityManagerService` (`ActivityManagerService.java`)
 checks `Flags.outOfProcessRendering() && SurfaceControl.isGraphiteEnabled()` before
 enabling OOPR for SystemUI and the default Home or Home process. `SurfaceControl.isGraphiteEnabled()`
-calls `ISurfaceComposer::isGraphiteEnabled()` (`ISurfaceComposer.aidl:373`,
-`SurfaceFlinger.cpp:2380`) so non-Graphite devices skip OOPR. `ActivityThread`
-(`ActivityThread.java:8335-8354`) honors `data.enableOopr` or the
+calls `ISurfaceComposer::isGraphiteEnabled()` (`ISurfaceComposer.aidl`,
+`SurfaceFlinger.cpp`) so non-Graphite devices skip OOPR. `ActivityThread`
+(`ActivityThread.java`) honors `data.enableOopr` or the
 `viewroot.ipc_rendering_packages` property fallback and calls `HardwareRenderer.enableOopr()`
-(`HardwareRenderer.java:181-183`).
-
+(`HardwareRenderer.java`).
 ```java
 // frameworks/base/core/java/android/app/ActivityThread.java, line 8335
 if (com.android.graphics.libgui.flags.Flags.outOfProcessRendering()) {
@@ -5121,10 +4941,9 @@ if (com.android.graphics.libgui.flags.Flags.outOfProcessRendering()) {
 ```
 
 That flag threads down to pipeline selection via `ThreadedRenderer.create()`
-(`ThreadedRenderer.java:231`) -> `HardwareRenderer(boolean useIpcCanvas)` -> JNI
+(`ThreadedRenderer.java`) -> `HardwareRenderer(boolean useIpcCanvas)` -> JNI
 `nCreateProxy(..., useIpcCanvas)` -> `RenderProxy` -> `CanvasContext::create(...)`.
 The final branch chooses the pipeline object:
-
 ```cpp
 // frameworks/base/libs/hwui/renderthread/CanvasContext.cpp, line 90
 CanvasContext* CanvasContext::create(RenderThread& thread, bool translucent,
@@ -5142,7 +4961,6 @@ CanvasContext* CanvasContext::create(RenderThread& thread, bool translucent,
 ```
 
 #### Pipeline selection: SkiaIpcPipeline vs the GPU pipelines
-
 ```mermaid
 graph TD
     VP["ActivityManagerService / ActivityThread<br/>outOfProcessRendering + isGraphiteEnabled<br/>or viewroot.ipc_rendering_packages?"]
@@ -5163,7 +4981,6 @@ is a degenerate `IRenderPipeline`: it never touches the GPU.
 `createTextureLayer()` are all stubs that return empty/false/null. `isContextReady()` is
 hard-coded `true`, because there is no local GPU context to wait on. Instead, the
 constructor grabs the `OoprClient` singleton and wires up a recorder:
-
 ```cpp
 // frameworks/base/libs/hwui/pipeline/skia/SkiaIpcPipeline.cpp, line 44
 SkiaIpcPipeline::SkiaIpcPipeline(renderthread::RenderThread& thread)
@@ -5178,7 +4995,7 @@ the recording. It subclasses `SkCanvasVirtualEnforcer<SkNoDrawCanvas>` -- a Skia
 that draws nothing. It overrides every `onDraw*`, `onClip*`, `willSave`, `willRestore`,
 and matrix hook to serialize the call into the command buffer instead of rasterizing it.
 The full op vocabulary is the `OoprOpType` enum (`OOPR_OP_TYPES` in
-`RenderBufferOps.h:98-148`), spanning 44 ops from `SaveOp` through `DestroyBitmapOp`.
+`RenderBufferOps.h`), spanning 44 ops from `SaveOp` through `DestroyBitmapOp`.
 Each `OoprFrame` separates resource updates (`mSceneOps`), offscreen RenderNode passes
 (`mOffscreenPasses` of `OoprOffscreenPass`), main-target draws (`mDrawingOps`), and
 cleanup (`mCleanupOps`). A frame becomes a serialized op list, not a pile of pixels.
@@ -5187,11 +5004,11 @@ cleanup (`mCleanupOps`). A frame becomes a serialized op list, not a pile of pix
 
 OOPR does not add a thread to the app process, and it does not move recording off the
 RenderThread. `SkiaIpcPipeline` is an ordinary `IRenderPipeline`, exactly like the GPU
-pipelines: `class SkiaIpcPipeline : public SkiaPipeline` (`SkiaIpcPipeline.h:45`) and
-`class SkiaPipeline : public renderthread::IRenderPipeline` (`SkiaPipeline.h:42`). The
-selection branch in `CanvasContext::create` (shown above, `CanvasContext.cpp:90`) hands it
+pipelines: `class SkiaIpcPipeline : public SkiaPipeline` (`SkiaIpcPipeline.h`) and
+`class SkiaPipeline : public renderthread::IRenderPipeline` (`SkiaPipeline.h`). The
+selection branch in `CanvasContext::create` (shown above, `CanvasContext.cpp`) hands it
 the *same* `RenderThread&` that it would hand to a `SkiaOpenGLPipeline` or
-`SkiaVulkanPipeline`. The base constructor stashes it (`SkiaPipeline.cpp:61` --
+`SkiaVulkanPipeline`. The base constructor stashes it (`SkiaPipeline.cpp` --
 `SkiaPipeline(RenderThread& thread) : mRenderThread(thread)`). Frame production therefore
 stays on the one RenderThread that the process already owns. OOPR swaps the *pipeline*,
 not the *threading model*.
@@ -5199,15 +5016,15 @@ not the *threading model*.
 What changes is what that thread does on each frame. With a GPU pipeline, the RenderThread
 calls `makeCurrent()` on an EGL/Vulkan context. It replays the RenderNode display lists
 into that context and submits GPU work. With OOPR, the same `CanvasContext::draw()` ->
-`SkiaIpcPipeline::draw()` call (`SkiaIpcPipeline.cpp:157`) instead records the frame into
+`SkiaIpcPipeline::draw()` call (`SkiaIpcPipeline.cpp`) instead records the frame into
 the `IPCRecordingCanvas`. Then it serializes the frame into the RenderCommandBuffer.
 
 The GPU half is simply absent on the client. `makeCurrent()` returns
-`MakeCurrentResult::AlreadyCurrent` (`SkiaIpcPipeline.cpp:148`). `isContextReady()` is
-hard-coded `true` (`SkiaIpcPipeline.h:86`), because there is no EGL surface or Vulkan
+`MakeCurrentResult::AlreadyCurrent` (`SkiaIpcPipeline.cpp`). `isContextReady()` is
+hard-coded `true` (`SkiaIpcPipeline.h`), because there is no EGL surface or Vulkan
 device to make current. The only context-ish call that survives is
 `mRenderThread.getGrContext()`, when a layer's backing is allocated
-(`SkiaIpcPipeline.cpp:138`). This call borrows the RenderThread's shared context for
+(`SkiaIpcPipeline.cpp`). This call borrows the RenderThread's shared context for
 bookkeeping, not to draw the window.
 
 | | SkiaGL / SkiaVulkan pipeline | SkiaIpcPipeline (OOPR) |
@@ -5228,26 +5045,25 @@ RenderThread entirely (Section 13.41.9).
 
 A recorded op list is self-contained only for primitives. Bitmaps, hardware images, and
 layer render targets cannot be inlined directly as draw ops. Instead, OOPR tracks them via
-`OoprClient` (`frameworks/native/libs/ipcrenderbuffer/include/android/ipcrenderbuffer/OoprClient.h:29`,
-subclassing `OoprClientCache`) and `OoprServer` (`OoprServer.h:28`):
+`OoprClient` (`frameworks/native/libs/ipcrenderbuffer/include/android/ipcrenderbuffer/OoprClient.h`,
+subclassing `OoprClientCache`) and `OoprServer` (`OoprServer.h`):
 
-- **Hardware `GraphicBuffer` bitmaps**: `OoprClient::registerHardwareBitmap()` (`OoprClient.cpp:72-77`)
+- **Hardware `GraphicBuffer` bitmaps**: `OoprClient::registerHardwareBitmap()` (`OoprClient.cpp`)
   binds an `OoprBitmapHandle` to a `GraphicBuffer` in `OoprClientCache`. During
   `SkiaIpcPipeline::draw()`, `mOoprClient->flushToCanvasAndBuildTransaction(canvas, mOoprTransaction)`
-  (`SkiaIpcPipeline.cpp:178, 183, 187`) packs pending bindings into a `gui::OoprTransaction`
-  (`OoprTransaction.h:27`) tagged with the client's `renderResourceToken` (`BBinder`).
-  `SkiaIpcPipeline::swapBuffers()` (`SkiaIpcPipeline.cpp:262-265`) attaches that `OoprTransaction`
+  (`SkiaIpcPipeline.cpp`) packs pending bindings into a `gui::OoprTransaction`
+  (`OoprTransaction.h`) tagged with the client's `renderResourceToken` (`BBinder`).
+  `SkiaIpcPipeline::swapBuffers()` (`SkiaIpcPipeline.cpp`) attaches that `OoprTransaction`
   to the SurfaceFlinger `Transaction`.
-- **Heap bitmaps**: `OoprClient::registerHeapBitmap()` (`OoprClient.cpp:79-85`) queues heap
+- **Heap bitmaps**: `OoprClient::registerHeapBitmap()` (`OoprClient.cpp`) queues heap
   pixels through `OoprClientCache`, which emits `SetBitmapHeapBitmapOp` inline into the
   command stream and `DestroyBitmapOp` when dropped.
-- **Offscreen RenderNode layers**: `SkiaIpcPipeline::createOrUpdateLayer()` (`SkiaIpcPipeline.cpp:134-153`)
+- **Offscreen RenderNode layers**: `SkiaIpcPipeline::createOrUpdateLayer()` (`SkiaIpcPipeline.cpp`)
   requests an `SkSurface` for `node->getOoprNodeHandle()` quantized to `LAYER_SIZE`
-  multiples. During `renderLayersImpl()` (`SkiaIpcPipeline.cpp:113-126`), `layerCanvas->beginRenderTarget()`
-  redirects layer draw commands into an `OoprOffscreenPass` (`RenderBufferOps.cpp:2212`).
+  multiples. During `renderLayersImpl()` (`SkiaIpcPipeline.cpp`), `layerCanvas->beginRenderTarget()`
+  redirects layer draw commands into an `OoprOffscreenPass` (`RenderBufferOps.cpp`).
 
 #### End-to-end OOPR data flow
-
 ```mermaid
 graph LR
     subgraph APP["App process (RenderThread)"]
@@ -5274,22 +5090,21 @@ graph LR
 
 `SkiaIpcPipeline::setSurfaceControl()` is where the two halves attach to the layer. It
 calls `Transaction.setRenderResourceToken()`, `setRenderCommandBuffer()`, and enables
-backpressure with `layer_state_t::eEnableBackpressure` (`SkiaIpcPipeline.cpp:82-93`). Each
-frame commits `setRenderCommandBufferFrameId(mSurfaceControl, mCurrentFrameId)` (line 296 or
-303). On the server, `OoprServer` (`mOoprServer` in `SurfaceFlinger.h:1753`) holds the
-matching `OoprServerCache` keyed by that token (`OoprServer.cpp:52-74`). It reaps a
+backpressure with `layer_state_t::eEnableBackpressure` (`SkiaIpcPipeline.cpp`). Each
+frame commits `setRenderCommandBufferFrameId(mSurfaceControl, mCurrentFrameId)` ( or
+303). On the server, `OoprServer` (`mOoprServer` in `SurfaceFlinger.h`) holds the
+matching `OoprServerCache` keyed by that token (`OoprServer.cpp`). It reaps a
 client's resources via `DeathRecipient::binderDied()` when the client dies.
 
 ### 13.41.6 Replaying the Command Buffer in RenderEngine
 
 The recorded ops are finally turned into pixels inside SurfaceFlinger's RenderEngine.
-First, `SkiaRenderEngine::drainOOPRBuffers()` (`SkiaRenderEngine.cpp:2472-2478`) calls
-`drainOoprLayers(layers, mOoprFuncs)` (`OoprServer.cpp:81-90`). That step runs
-`drainRenderCommandBuffer()` (`RenderBufferOps.cpp:1865-1918`) to execute `mSceneOps`,
+First, `SkiaRenderEngine::drainOOPRBuffers()` (`SkiaRenderEngine.cpp`) calls
+`drainOoprLayers(layers, mOoprFuncs)` (`OoprServer.cpp`). That step runs
+`drainRenderCommandBuffer()` (`RenderBufferOps.cpp`) to execute `mSceneOps`,
 replay any `OoprOffscreenPass` lists (`executeOffscreenPass`), run `mCleanupOps`, and
 pop older frames up to `targetFrameId`. On the RenderEngine thread (`RenderEngineThreaded`),
 `SkiaRenderEngine::drawLayersInternal()` then replays the target frame onto the composition canvas:
-
 ```cpp
 // frameworks/native/libs/renderengine/skia/SkiaRenderEngine.cpp, line 2062
 if (layer.renderCommandBufferFrameId && layer.ooprCache &&
@@ -5304,32 +5119,31 @@ if (layer.renderCommandBufferFrameId && layer.ooprCache &&
 }
 ```
 
-`SkiaRenderEngine::ensureContextsCreated()` (`SkiaRenderEngine.cpp:563-586`) wires
+`SkiaRenderEngine::ensureContextsCreated()` (`SkiaRenderEngine.cpp`) wires
 `mOoprFuncs` (`createHardwareSurface`, `getOrCreateBackendTexture`, `unmapExternalTexture`)
 so `OoprNode` and `OoprBitmap` caches work uniformly on both Ganesh and Graphite GPU
-contexts. `libskia_renderengine` (`external/skia/Android.bp:7-28, 263-278`) also links
+contexts. `libskia_renderengine` (`external/skia/Android.bp`) also links
 `libft2` and `libskia_fontations_rust_ffi` unconditionally for OOPR text, dropping the
 earlier split `libskia_renderengine_oopr` build targets. When an `OoprFrame` sets
 `mRequiresIsolation` (for clear or destructive blend modes) or has `alpha != 1.0f`,
-`renderCommandBufferToCanvas()` (`RenderBufferOps.cpp:1819-1827`) isolates the draw. It
+`renderCommandBufferToCanvas()` (`RenderBufferOps.cpp`) isolates the draw. It
 wraps the replay in `canvas->saveLayer()` or `saveLayerAlphaf()` rather than rewriting
 SurfaceView hole punches.
 
 Because the replay draws directly onto the composition target, there is never a separate
 per-app framebuffer for these layers. The compositor's single GPU context executes the
 app's draw recipe at composition time. `renderCommandBufferToCanvas()` itself lives in
-`frameworks/native/libs/ipcrenderbuffer/src/RenderBufferOps.cpp:1785`. It walks `mDrawingOps`
+`frameworks/native/libs/ipcrenderbuffer/src/RenderBufferOps.cpp`. It walks `mDrawingOps`
 and dispatches each `IPCRenderBufferOp` back onto a real `SkCanvas`.
 
 A standalone debug tool, `replay_render_buffer` (`replay_render_buffer.cpp`), targets
 offline PNG replay. It checks `enable_rust_png()` and calls `SkPngRustEncoder::Encode` or
-`SkPngEncoder::Encode` (`replay_render_buffer.cpp:123-129`) directly rather than HWUI's
+`SkPngEncoder::Encode` (`replay_render_buffer.cpp`) directly rather than HWUI's
 `EncodePng`. In Android 17 QPR2, `loadFromFile` and `renderCommandBufferToCanvas`
-(`replay_render_buffer.cpp:84-91, 112`) are commented out under `TODO(b/498329511)`
+(`replay_render_buffer.cpp`) are commented out under `TODO(b/498329511)`
 alongside `dumpToFile` in `dumpRenderCommandBuffers` (13.41.3).
 
 #### One OOPR frame, end to end
-
 ```mermaid
 sequenceDiagram
     participant UI as UI thread
@@ -5358,10 +5172,10 @@ compositor can skip the drawing of fully occluded layers. An app process needs n
 driver mapping of its own.
 
 In `android17-qpr2-release`, `com.android.graphics.libgui.flags.out_of_process_rendering`
-(`frameworks/native/libs/gui/libgui_flags.aconfig:113-118`) has no `ENABLED` release
+(`frameworks/native/libs/gui/libgui_flags.aconfig`) has no `ENABLED` release
 override in `build/release/aconfig/cp4a/` or `trunk_staging/`. It remains disabled by
 default. When the flag is enabled, `ActivityManagerService`
-(`ActivityManagerService.java:5837-5856`) auto-enables OOPR for SystemUI and Home on
+(`ActivityManagerService.java`) auto-enables OOPR for SystemUI and Home on
 Graphite devices, with `viewroot.ipc_rendering_packages` as a fallback. Most apps still
 run the in-process SkiaGL/SkiaVulkan pipelines of 13.6.
 
@@ -5377,9 +5191,9 @@ around them. Two boundaries matter, and they are deliberately *different*.
 `ViewRootImpl` with its own `HardwareRenderer`, so each gets its own `SkiaIpcPipeline`,
 its own `IPCRecordingCanvas`, and therefore its own `RenderCommandBuffer`. A multi-window
 app records each window's frame into a separate sealed `memfd` channel
-(`OoprQueue.cpp:47`) and attaches it to that window's `SurfaceControl`. On the server,
+(`OoprQueue.cpp`) and attaches it to that window's `SurfaceControl`. On the server,
 every layer carries `renderCommandBufferConsumer` and `renderCommandBufferFrameId` in
-`LayerSnapshot` (`LayerSnapshot.h:173`, `LayerSnapshot.cpp:692-693`). The compositor
+`LayerSnapshot` (`LayerSnapshot.h`, `LayerSnapshot.cpp`). The compositor
 therefore picks up each window's frames independently.
 
 **Per process: one shared resource token and cache.** `OoprClient::getInstance()` is a
@@ -5390,7 +5204,6 @@ with that same token (`SkiaIpcPipeline::setSurfaceControl` calls
 bitmap an app uploads once is registered once and reused by *all* of that app's windows,
 not re-sent per window. On the server, `LayerSnapshotBuilder` resolves each layer's cache
 by token, so layers sharing a token share one `OoprServerCache`:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp, line 1504
 if (forceUpdate || snapshot.clientChanges & layer_state_t::eRenderResourceTokenChanged) {
@@ -5404,12 +5217,11 @@ if (forceUpdate || snapshot.clientChanges & layer_state_t::eRenderResourceTokenC
 ```
 
 Two windows of the same app resolve to the *same* server cache. Two different apps get two
-different caches. The server-side `mCaches` map (`OoprServer.h:41`)
+different caches. The server-side `mCaches` map (`OoprServer.h`)
 therefore holds one `OoprServerCache` per client process. When that process dies,
 the `DeathRecipient` reaps all of its resources in one `mCaches.erase(binder)`.
 
 #### Multiple OOPR clients composited in one GPU context
-
 ```mermaid
 flowchart LR
     subgraph PA["App A process (multi-window)"]
@@ -5466,11 +5278,10 @@ framed around multi-window and multi-client layouts, not a single foreground app
 
 ### 13.41.8 Frame Lifecycle and Cross-Process Sync
 
-A frame's home is the `IpcRenderRegion` in shared memory (`OoprQueue.h:289`). It holds an
+A frame's home is the `IpcRenderRegion` in shared memory (`OoprQueue.h`). It holds an
 `OoprQueue<OoprFrame>` (`kQueueSize = 4` frame slots, each with a `256 MiB` virtual memory
 reservation backed lazily by `memfd`). The queue is the cross-process sync primitive. It
 carries three cache-line-aligned (`kCacheLineSize = 128`) atomic counters:
-
 ```cpp
 // frameworks/native/libs/gui/include/gui/OoprQueue.h, line 126
 alignas(kCacheLineSize) std::atomic<uint64_t> mHi;                 // next write slot
@@ -5491,9 +5302,9 @@ moves through five stages:
    display lists into `mSceneOps`, `mOffscreenPasses`, `mDrawingOps`, and `mCleanupOps`,
    while `flushToCanvasAndBuildTransaction()` fills `mOoprTransaction` with any pending
    `GraphicBuffer` bindings. Then `endRecording()` trims unused tail pages with
-   `fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE)` (`OoprQueue.cpp:135-146`) and
+   `fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE)` (`OoprQueue.cpp`) and
    commits `mHi + 1` with a release store. The frame number is `mHi` (`getProducerFrameId()`).
-2. **Post and sync** (`SkiaIpcPipeline::swapBuffers`, line 242). It marks the swap, attaches
+2. **Post and sync** (`SkiaIpcPipeline::swapBuffers`). It marks the swap, attaches
    `mOoprTransaction` via `addOoprTransaction()`, and calls
    `setRenderCommandBufferFrameId(mSurfaceControl, mCurrentFrameId)`. This is the
    handshake: it tells SurfaceFlinger "for this layer, latch recorded frame N." It then
@@ -5502,8 +5313,7 @@ moves through five stages:
    layer's geometry change and its render-command frame id ride the *same* atomic
    transaction.
 3. **Drain and acquire** (SurfaceFlinger, `drainRenderCommandBuffer` in
-   `RenderBufferOps.cpp:1865`). It walks queued frames up to `targetFrameId`:
-
+   `RenderBufferOps.cpp`). It walks queued frames up to `targetFrameId`:
    ```cpp
    // frameworks/native/libs/ipcrenderbuffer/src/RenderBufferOps.cpp, line 1884
    if (currentFrameId > ipcRegion->mCmds.getLastDrainedFrameId()) {
@@ -5525,14 +5335,13 @@ moves through five stages:
    for superseded frames.
 4. **Replay** (RenderEngine, `renderCommandBufferToCanvas`, 13.41.6) draws `mDrawingOps`
    for the target frame into the composited output.
-5. **Retire** (`SkiaIpcPipeline::transactionCallback`, line 214). When the transaction
+5. **Retire** (`SkiaIpcPipeline::transactionCallback`). When the transaction
    completes, SurfaceFlinger reports `SurfaceControlStats`. The client matches them to the
    pending `SurfaceControl`. It fills a per-frame `FrameEvents` slot (a ten-deep ring)
    with the latch time, the GPU-composition-done fence, and the display present fence.
    `getFrameTimestamps()` reads those back by frame number.
 
 #### One OOPR frame through the lock-free queue
-
 ```mermaid
 sequenceDiagram
     participant RT as RenderThread<br/>producer
@@ -5582,13 +5391,12 @@ or release-fence to wait on.
 `dequeueBuffer`/`queueBuffer` and waits on buffer-release fences. This is the source of
 dequeue stalls and triple-buffering latency. OOPR replaces the per-window BufferQueue with
 the four-deep lock-free command queue. `endRecording()` trims unused tail pages with
-`fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, ...)` (`OoprQueue.cpp:135-148`)
-before `commit()` publishes `mHi + 1` (`OoprQueue.h:192-197`), avoiding per-op copies and
+`fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, ...)` (`OoprQueue.cpp`)
+before `commit()` publishes `mHi + 1` (`OoprQueue.h`), avoiding per-op copies and
 blocking buffer waits. Large pixels are shared once as GraphicBuffers referenced by id,
 and not re-copied each frame.
 
 #### Per-frame path: classic BufferQueue vs OOPR command channel
-
 ```mermaid
 graph TB
     subgraph CL["Classic in-process pipeline (per app, per window)"]
@@ -5615,11 +5423,11 @@ graph TB
 single-producer/single-consumer ring, so neither side ever takes a cross-process lock.
 `drainRenderCommandBuffer` bounds latency: it drains scene updates and skips drawing stale
 frames up to `targetFrameId`. `SurfaceFlinger::transactionReadyBufferCheck()`
-(`SurfaceFlinger.cpp:5858-5873`) also enforces frame-number backpressure on non-buffer
+(`SurfaceFlinger.cpp`) also enforces frame-number backpressure on non-buffer
 OOPR updates when a pending frame is still waiting to present.
 
 The four-slot ring caps how far ahead a fast app can record. Once `mRenderRegion->mCmds.isFull()`
-becomes true, `startRecording()` returns false (`OoprQueue.cpp:96-99`) and the frame is
+becomes true, `startRecording()` returns false (`OoprQueue.cpp`) and the frame is
 dropped rather than queued or waited on.
 
 **System-wide wins compound (13.41.7).** The design collapses every visible window onto
@@ -5635,7 +5443,7 @@ to cross one binder transaction. Both are bounded: the display list rides shared
 lock-free transport, and resources are registered once, not per frame.
 
 In `android17-qpr2-release`, `com.android.graphics.libgui.flags.out_of_process_rendering`
-(`frameworks/native/libs/gui/libgui_flags.aconfig:113-118`) has no `ENABLED` release
+(`frameworks/native/libs/gui/libgui_flags.aconfig`) has no `ENABLED` release
 override in `build/release/aconfig/cp4a/` or `trunk_staging/`, so OOPR remains disabled
 by default. When enabled, it targets SystemUI and Home on Graphite devices (with
 `viewroot.ipc_rendering_packages` as a fallback). A few paths are explicitly unfinished
@@ -5654,18 +5462,18 @@ and the code is instrumented so that a trace can join them. On the client and se
 `OOPR_drainRenderCommandBuffer`, `OOPR_sceneOps`, `OOPR_offscreenPasses`,
 `OOPR_renderCommandBufferToCanvas`, and `OOPR_register_bitmap_binding`. The recording
 itself is an `ATRACE_CALL()` slice in `SkiaIpcPipeline::draw`. On the server, the replay
-is wrapped in `SFTRACE_NAME("RenderCommandBuffer")` (`SkiaRenderEngine.cpp:2064`).
+is wrapped in `SFTRACE_NAME("RenderCommandBuffer")` (`SkiaRenderEngine.cpp`).
 
 The cross-process correlation key is the frame number.
 `SkiaIpcPipeline::getFrameTimestamps` emits an `ATRACE_FORMAT_INSTANT` that carries
 `frameNumber`, `presentTime`, and `acquireFence` (gated by the `debug_gpu_present_times`
-flag, line 442). So a Perfetto trace can line up the app's record slice, SurfaceFlinger's
+flag). So a Perfetto trace can line up the app's record slice, SurfaceFlinger's
 replay slice, and the present / GPU-composition fences on one timeline. For offline work,
 `SurfaceFlinger::dumpRenderCommandBuffers()` (`--render-command-buffer`) and the
 standalone `replay_render_buffer` tool exist in the tree. However, `dumpToFile`,
 `loadFromFile`, and `renderCommandBufferToCanvas` are temporarily commented out under
-`TODO(b/498329511)` (`SurfaceFlinger.cpp:7692-7693`, `replay_render_buffer.cpp:84-91, 112`).
-`RenderBufferOps.cpp:1924-1946` provides `opToString` and `opTypeToString` for formatting
+`TODO(b/498329511)` (`SurfaceFlinger.cpp`, `replay_render_buffer.cpp`).
+`RenderBufferOps.cpp` provides `opToString` and `opTypeToString` for formatting
 recorded ops.
 
 **Capture and readback tooling.** An OOPR app holds no rendered pixels of its own, so the
@@ -5686,10 +5494,10 @@ frameNumber-keyed Perfetto slices.
 Skia RenderEngine context does all of the drawing. Shared bitmap pixel resources cross as
 `AHardwareBuffer`-backed `GraphicBuffer`s allocated with `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`.
 SurfaceFlinger imports them into its `SkiaGpuContext` (Graphite under OOPR) as
-`SkiaBackendTexture` objects (`SkiaRenderEngine.cpp:612-616, 665-675`).
+`SkiaBackendTexture` objects (`SkiaRenderEngine.cpp`).
 
-RenderEngine wraps each imported buffer in `AutoBackendTexture::LocalRef` (`AutoBackendTexture.h:41`)
-via `getOrCreateBackendTexture()`, then calls `makeImage()` for sampling (`SkiaRenderEngine.cpp:575-580`).
+RenderEngine wraps each imported buffer in `AutoBackendTexture::LocalRef` (`AutoBackendTexture.h`)
+via `getOrCreateBackendTexture()`, then calls `makeImage()` for sampling (`SkiaRenderEngine.cpp`).
 So the textures are sampled by handle and never re-uploaded. One consequence follows: because the
 app issues no GPU commands at all, its `debug.hwui.renderer` choice (skiagl versus skiavk,
 13.5) is moot under OOPR. The only GPU backend that matters is the one SurfaceFlinger's
@@ -5720,7 +5528,6 @@ the `eRenderCommandBuffer*` layer-state bits. This is a binder interface inside 
 platform, not a vendor HAL, so it needs no SoC or vendor changes to enable.
 
 #### What OOPR adds versus what it rides
-
 ```mermaid
 graph TB
     subgraph ADD["New OOPR machinery: framework + SurfaceFlinger + libgui (no vendor/HAL change)"]
@@ -5758,9 +5565,9 @@ BufferQueue/BLAST exactly as always.
 
 OOPR therefore simply does not apply. There is nothing to record. An arbitrary 3D
 frame (custom shaders, depth, compute) is not expressible in the `OoprOpType`
-(`RenderBufferOps.h:144`) 2D-canvas vocabulary (13.41.4). OOPR is enabled at process bind
-time for HWUI rendering (`ActivityManagerService.java:5837-5856`,
-`ActivityThread.java:8335-8354`), and a game's GPU surface bypasses HWUI. So a
+(`RenderBufferOps.h`) 2D-canvas vocabulary (13.41.4). OOPR is enabled at process bind
+time for HWUI rendering (`ActivityManagerService.java`,
+`ActivityThread.java`), and a game's GPU surface bypasses HWUI. So a
 `SurfaceView`-based game composites as a normal buffer-backed layer whether or not OOPR is
 enabled for the process.
 
@@ -5795,7 +5602,6 @@ combination and the reduction:
   occluded HWUI window costs nothing to render.
 
 A mixed game + HWUI-overlay scene under OOPR:
-
 ```mermaid
 graph TD
     subgraph GAME["Game window (Unity / Unreal / Godot)"]
@@ -5843,13 +5649,12 @@ and skips drawing superseded frames. So one client's slowness cannot stall the
 compositor or any other client.
 
 A *fast* client that runs ahead is bounded too. Once the four-slot ring is full,
-`startRecording()` returns false (`OoprQueue.cpp:96-99`) and the frame is dropped rather than
+`startRecording()` returns false (`OoprQueue.cpp`) and the frame is dropped rather than
 queued. SurfaceFlinger skips to the newest frame, so no backlog accumulates. OOPR preserves
 the per-client frame-drop isolation of the classic buffer model rather than coupling
 clients together.
 
 A slow client does not stall its neighbors:
-
 ```mermaid
 graph TD
     A1["Client A: posts frame N+1<br/>(frame id advances)"] --> SF["SurfaceFlinger composites<br/>on its own vsync"]
@@ -5888,7 +5693,7 @@ Several properties bound that:
    pipeline from seizing the context with a synchronous shader or pipeline compile.
 
 To be honest about the limit: none of this is hard GPU *preemption*. A valid-but-expensive
-op list within a `256 MiB` virtual `OoprQueue` slot (`OoprQueue.h:119`) still costs real GPU
+op list within a `256 MiB` virtual `OoprQueue` slot (`OoprQueue.h`) still costs real GPU
 time in SurfaceFlinger's context. The physical GPU was always a single shared, serialized
 resource. It is time-sliced across every app context plus the compositor.
 
@@ -5923,7 +5728,6 @@ Across displays (multi-display modeset, 13.44) each display has its own rate. A 
 per-`SurfaceControl` command buffer follows whichever display it is on. The recording
 cadence itself is still driven by the app's `Choreographer`/vsync. The app records when it
 *would* have drawn, so nothing about the frame-rate contract changes.
-
 ```mermaid
 graph TD
     W1["UI window: votes 60 Hz"] --> SCH["SF Scheduler / RefreshRateSelector:<br/>aggregate per-layer votes +<br/>FrameTimelineInfo (useForRefreshRateSelection)"]
@@ -5968,7 +5772,6 @@ The HAL contract lives under
 | `DisplayLuts.aidl` | Per-display aggregation; lets the HWC hand candidate LUTs back to SurfaceFlinger |
 
 `LutProperties.aidl` defines the two enums that describe a LUT:
-
 ```aidl
 // hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/LutProperties.aidl
 @VintfStability enum Dimension { ONE_D = 1, THREE_D = 3 }
@@ -5982,7 +5785,6 @@ per-channel `RGB`, the channel maximum `MAX_RGB`, or luminance `CIE_Y`.
 ### 13.42.2 Plumbing Through SurfaceFlinger
 
 A layer carries its LUTs in `LayerState`:
-
 ```cpp
 // frameworks/native/libs/gui/include/gui/LayerState.h, line 591
 std::shared_ptr<gui::DisplayLuts> luts;
@@ -6002,8 +5804,7 @@ is `generatedLuts`, computed from the buffer's Adaptive Global Tone Map (AGTM) m
 
 The file-local `createLutsFromAgtm()` helper does the generation.
 `OutputLayer::updateLuts()` calls it
-(`frameworks/native/services/surfaceflinger/CompositionEngine/src/OutputLayer.cpp`, line
-76). The helper parses SMPTE 2094-50 AGTM data and derives a target HDR/SDR ratio from the
+(`frameworks/native/services/surfaceflinger/CompositionEngine/src/OutputLayer.cpp`). The helper parses SMPTE 2094-50 AGTM data and derives a target HDR/SDR ratio from the
 display's brightness and SDR white point. Then it bakes a tone-mapping LUT into an ashmem
 region.
 
@@ -6017,12 +5818,11 @@ trilinear interpolation for 3D tables. The 3D cube is flattened as
 `index = z + N * (y + N * x)`.
 
 The entry point is `LutShader::lutShader()`, declared in
-`frameworks/native/libs/renderengine/skia/filters/LutShader.h` (line 35). It maps and
+`frameworks/native/libs/renderengine/skia/filters/LutShader.h`. It maps and
 mmaps the LUT file descriptor and builds one runtime shader per `LutProperties` entry.
 `renderengine::LayerSettings`
 (`frameworks/native/libs/renderengine/include/renderengine/LayerSettings.h`) carries the
 `std::shared_ptr<gui::DisplayLuts> luts` down into the draw call.
-
 ```mermaid
 graph TD
     A["HDR buffer<br/>(AGTM / SMPTE 2094-50)"] --> B["createLutsFromAgtm()<br/>(via OutputLayer::updateLuts)"]
@@ -6054,7 +5854,6 @@ SurfaceFlinger's RenderEngine. The implementation is
 `GraphiteVkRenderEngine`
 (`frameworks/native/libs/renderengine/skia/GraphiteVkRenderEngine.cpp`), a Vulkan-only
 engine that reports `SkiaBackend::Graphite`:
-
 ```cpp
 // frameworks/native/libs/renderengine/skia/GraphiteVkRenderEngine.h, line 59
 SkiaBackend backend() const override { return SkiaBackend::Graphite; }
@@ -6062,7 +5861,6 @@ SkiaBackend backend() const override { return SkiaBackend::Graphite; }
 
 `RenderEngine::create()` dispatches to it when the requested backend is Graphite,
 otherwise to the Ganesh engines:
-
 ```cpp
 // frameworks/native/libs/renderengine/RenderEngine.cpp, line 46
 if (args.skiaBackend == SkiaBackend::Graphite) {
@@ -6097,7 +5895,7 @@ path.
 
 Graphite selection in `frameworks/native/services/surfaceflinger/` combines a read-only
 sysprop (`ro.surface_flinger.renderengine_graphite_vulkan` in
-`sysprop/SurfaceFlingerProperties.sysprop:577-582`) with three R/W rollout flags:
+`sysprop/SurfaceFlingerProperties.sysprop`) with three R/W rollout flags:
 
 | Flag / Sysprop | Meaning |
 |----------------|---------|
@@ -6108,7 +5906,6 @@ sysprop (`ro.surface_flinger.renderengine_graphite_vulkan` in
 
 SurfaceFlinger combines them in `isDeviceConfiguredForGraphite()` (replacing the older
 `graphite_renderengine` and `force_compile_graphite_renderengine` flags):
-
 ```cpp
 // frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp, line 967
 bool isDeviceConfiguredForGraphite() {
@@ -6122,14 +5919,13 @@ bool isDeviceConfiguredForGraphite() {
 }
 ```
 
-`chooseRenderEngineType()` (`SurfaceFlinger.cpp:979`) sets `SkiaBackend::Graphite` and
+`chooseRenderEngineType()` (`SurfaceFlinger.cpp`) sets `SkiaBackend::Graphite` and
 `GraphicsApi::Vk` when `isDeviceConfiguredForGraphite()` (or `debug.renderengine.graphite` on
 debuggable builds) holds. When initializing Vulkan, `SkiaVkRenderEngine::setupVulkanInstanceAndDevices()`
-(`SkiaVkRenderEngine.cpp:89-143`) retries transient failures up to `kMaxInitRetries` (10)
+(`SkiaVkRenderEngine.cpp`) retries transient failures up to `kMaxInitRetries` (10)
 with a `25ms` fixed delay instead of silently falling back to GaneshGL.
 
 #### Graphite backend selection in SurfaceFlinger
-
 ```mermaid
 graph TD
     A["chooseRenderEngineType()"] --> B{"isDeviceConfiguredForGraphite()<br/>or debuggable opt-in?"}
@@ -6170,8 +5966,8 @@ persist serialized pipeline keys across reboots using `SerializedPipelineKeyCach
 `SharedSkiaDiskCache` (`SharedSkiaDiskCache.{h,cpp}`). Those classes write a protobuf
 cache file (`/data/misc/surfaceflinger/skia_graphite_serialized_keys`) keyed by
 `ro.build.id`, `ro.soc.manufacturer`, `ro.soc.model`, and `driverVersion`
-(`SerializedKeyProtoUtils.cpp:60-115`), and `GraphiteVkRenderEngine::primeCache()`
-(`GraphiteVkRenderEngine.cpp:94-119`) precompiles those saved keys on startup.
+(`SerializedKeyProtoUtils.cpp`), and `GraphiteVkRenderEngine::primeCache`
+(`GraphiteVkRenderEngine.cpp`) precompiles those saved keys on startup.
 `PipelineCallbackHandler::report()` feeds dumpsys, so precompile coverage -- how many
 runtime compiles the warmup avoided -- is measurable.
 
@@ -6200,7 +5996,7 @@ adaptive global tone-mapping path. It complements the display-LUT HDR work in 13
 
 Second, the background-blur pipeline picked up refinements. The pipeline includes the Kawase
 dual-filter, the Gaussian filter, and `RuntimeEffectManager` under `skia/filters/`. The
-`small_blur_region_improvements` flag (`surfaceflinger_flags_new.aconfig:602-609`) gates
+`small_blur_region_improvements` flag (`surfaceflinger_flags_new.aconfig`) gates
 quality and cost improvements for small blur regions, while the earlier `restore_blur_step`
 flag graduated and was removed from the tree.
 
@@ -6214,11 +6010,10 @@ Android grows beyond phones to connected and desktop displays. As a result, swit
 display modes (resolution and refresh rate) must be coordinated across several displays at
 once. It must also avoid the data races that a naive "set it on the next frame" approach
 invites. Android 17 reworks this around an explicit state machine in
-`frameworks/native/services/surfaceflinger/Display/DisplayModeController.h` (line 46).
+`frameworks/native/services/surfaceflinger/Display/DisplayModeController.h`.
 
 Each physical display's mode request flows through three states -- *desired*, *pending*,
 and *active*:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/Display/DisplayModeController.h
 enum class DesiredModeAction {
@@ -6230,13 +6025,12 @@ enum class DesiredModeAction {
 enum class ModeChangeResult { Changed, Rejected, Aborted };
 ```
 
-`setDesiredMode()` (line 85) records the request. Multiple requests within a frame are
+`setDesiredMode()` records the request. Multiple requests within a frame are
 merged into one desired request. On the next frame, the desired request is relayed to the
 HWC and becomes *pending* (tracked by `pendingModeOpt` and `isModeSetPending()`). It
 becomes *active* only when the HWC signals the present fence that confirms the mode set.
-`initiateModeChange()` (line 125) has single- and multi-display overloads. It ultimately
+`initiateModeChange()` has single- and multi-display overloads. It ultimately
 calls into the HWC:
-
 ```cpp
 // frameworks/native/services/surfaceflinger/DisplayHardware/HWComposer.cpp, line 776
 status_t HWComposer::setActiveModeWithConstraints(
@@ -6272,7 +6066,6 @@ The new path can also batch a mode set into the same atomic HWC command stream a
 rest of a frame. The composer3 `DisplayCommand.aidl` gained an `ActiveConfigCommand`
 field. `ActiveConfigCommand.aidl` carries the target config plus a seamless
 requirement:
-
 ```aidl
 // hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/ActiveConfigCommand.aidl
 parcelable ActiveConfigCommand {
@@ -6285,7 +6078,6 @@ If `seamlessRequired` is set and a seamless transition is not possible, the comm
 fails. If the transition is not seamless, the display mode must be updated even when no
 present or validate command accompanies it. When the mode set is in the display command,
 several displays can change mode in lockstep.
-
 ```mermaid
 graph TD
     A["DisplayManager policy"] --> B["DMC::setDesiredMode()<br/>(desired)"]
@@ -6330,38 +6122,38 @@ the modern pipeline described above depends on them.
 ### 13.46.1 `com.android.graphics` Mainline APEX and Vulkan Layer Refactor
 
 Android 17 QPR2 introduces `packages/modules/Graphics` (`com.android.graphics` APEX) and
-`prebuilts/module_sdk/Graphics` (`packages/modules/Graphics/apex/Android.bp:30-53`,
-`manifest.json:1-7`). The module builds multilib (`compile_multilib: "both"`), exports a
-visible linker namespace (`linker.config.json:1-3`), and packages the Khronos Vulkan
+`prebuilts/module_sdk/Graphics` (`packages/modules/Graphics/apex/Android.bp`,
+`manifest.json`). The module builds multilib (`compile_multilib: "both"`), exports a
+visible linker namespace (`linker.config.json`), and packages the Khronos Vulkan
 Validation Layers (`libVkLayer_khronos_validation`). The module remains off by default via
-`RELEASE_GRAPHICS_MODULE` (`build/release/flag_declarations/RELEASE_GRAPHICS_MODULE.textproto:1-11`,
+`RELEASE_GRAPHICS_MODULE` (`build/release/flag_declarations/RELEASE_GRAPHICS_MODULE.textproto`,
 `bool_value: false`).
 
-Both the legacy layer loader (`frameworks/native/vulkan/libvulkan/layers_extensions.cpp:93, 165-193`)
+Both the legacy layer loader (`frameworks/native/vulkan/libvulkan/layers_extensions.cpp`)
 and a refactored layer loader under `frameworks/native/vulkan/libvulkan/layers/` scan
-`/apex/com.android.graphics/lib{,64}` (`DiscoveredLayerLibraries.cpp:50-51`). They load
+`/apex/com.android.graphics/lib{,64}` (`DiscoveredLayerLibraries.cpp`). They load
 libraries from that path inside the `"com_android_graphics"` exported linker namespace
-(`DiscoveredLayerLibrary.cpp:33-45`). The refactored loader is gated by
-`com.android.graphics.libvulkan.flags.next_gen_vulkan_layers` (`libvulkan_flags.aconfig:68-73`,
-checked in `api.cpp:1785-1792, 1832`).
+(`DiscoveredLayerLibrary.cpp`). The refactored loader is gated by
+`com.android.graphics.libvulkan.flags.next_gen_vulkan_layers` (`libvulkan_flags.aconfig`,
+checked in `api.cpp`).
 
 Five new `external/*` repositories support this Graphics module and GPU profiling:
 
 | Repository | Artifacts | Role |
 |------------|-----------|------|
-| `external/vulkan-utility-libraries` | `libvulkan_utility_libraries` | Shared layer utilities (`apex_available` for `com.android.graphics`, `Android.bp:70-73`) |
-| `external/glslang` | `libglslang` | GLSL-to-SPIR-V shader compilation (`Android.bp:49-50`) |
-| `external/vulkan-profiles` | `libvulkan_profiles` | Generated Android baseline Vulkan profile headers (`Android.bp:70-74`) |
-| `external/vulkan-shader-profiler` | `libVkLayer_shader_profiler`, `vulkan-shader-profiler-runner` | Perfetto-instrumented Vulkan shader profiling (`Android.bp:27-55`) |
-| `external/opencl-kernel-profiler` | `opencl-kernel-profiler.so`, `opencl-kernel-profiler.lay` | Vendor OpenCL profiling layer under `Khronos/OpenCL/layers/` (`Android.bp:27-49`) |
+| `external/vulkan-utility-libraries` | `libvulkan_utility_libraries` | Shared layer utilities (`apex_available` for `com.android.graphics`, `Android.bp`) |
+| `external/glslang` | `libglslang` | GLSL-to-SPIR-V shader compilation (`Android.bp`) |
+| `external/vulkan-profiles` | `libvulkan_profiles` | Generated Android baseline Vulkan profile headers (`Android.bp`) |
+| `external/vulkan-shader-profiler` | `libVkLayer_shader_profiler`, `vulkan-shader-profiler-runner` | Perfetto-instrumented Vulkan shader profiling (`Android.bp`) |
+| `external/opencl-kernel-profiler` | `opencl-kernel-profiler.so`, `opencl-kernel-profiler.lay` | Vendor OpenCL profiling layer under `Khronos/OpenCL/layers/` (`Android.bp`) |
 
 `external/vulkan-validation-layers` links `libvulkan_utility_libraries` statically into
-`libvulkan_layer_utils` (`external/vulkan-validation-layers/Android.bp:64-66`) with
+`libvulkan_layer_utils` (`external/vulkan-validation-layers/Android.bp`) with
 `apex_available: ["com.android.graphics"]`.
 
-Separately, `frameworks/native/vulkan/layers/device_memory_report/Android.bp:19-55` builds
+Separately, `frameworks/native/vulkan/layers/device_memory_report/Android.bp` builds
 `libVkLayer_DevMemReport` (`VK_LAYER_ANDROID_device_memory_report`) and packages it in the
-`VkLayerDevMemReport` app. `devmemreport_layer.cpp` (`devmemreport_layer.cpp:53-64, 91-143`)
+`VkLayerDevMemReport` app. `devmemreport_layer.cpp` (`devmemreport_layer.cpp`)
 links `libperfetto_client_experimental`, hooks `VK_EXT_device_memory_report`, and emits
 Perfetto `"vulkan"` counter tracks (`"Vulkan Mem: <ObjectType>"`) for `Allocate`, `Free`,
 `Import`, and `Unimport` events.
@@ -6369,16 +6161,15 @@ Perfetto `"vulkan"` counter tracks (`"Vulkan Mem: <ObjectType>"`) for `Allocate`
 ### 13.46.2 Remote `BLASTBufferQueue`, `WindowInfosUpdate`, and `reparentOnBinderDeath()`
 
 Behind `com.android.graphics.libgui.flags.use_remote_blast_buffer_queue`
-(`frameworks/native/libs/gui/libgui_flags.aconfig:179-183`) and `use_blast_buffer_queue_aidl`,
-`libgui` adds `IBLASTBufferQueue` (`frameworks/native/libs/gui/aidl/android/gui/IBLASTBufferQueue.aidl:35-75`).
+(`frameworks/native/libs/gui/libgui_flags.aconfig`) and `use_blast_buffer_queue_aidl`,
+`libgui` adds `IBLASTBufferQueue` (`frameworks/native/libs/gui/aidl/android/gui/IBLASTBufferQueue.aidl`).
 The interface exposes `setRemote()`, `clearRemote()`, and `getSurfaceForPixelCopy()`.
 Suppose a cross-process `SurfaceView` producer (such as `cameraserver`) creates a `Surface`.
-`Surface::create()` (`Surface.cpp:218-243`) allocates `localBBQ` (`mLocalBLASTBufferQueue`)
-and stores `mHostBLASTBufferQueue`. Later, `Surface::connect()` (`Surface.cpp:2558-2559`)
-calls `setAsRemoteFor()` (`BLASTBufferQueue.cpp:328-376`) against the app host's binder.
+`Surface::create()` (`Surface.cpp`) allocates `localBBQ` (`mLocalBLASTBufferQueue`)
+and stores `mHostBLASTBufferQueue`. Later, `Surface::connect()` (`Surface.cpp`)
+calls `setAsRemoteFor()` (`BLASTBufferQueue.cpp`) against the app host's binder.
 
 #### Remote BLASTBufferQueue handoff for SurfaceView producers
-
 ```mermaid
 flowchart LR
     PROD["Producer (e.g., cameraserver)"] -->|"direct buffer transactions"| SF["SurfaceFlinger"]
@@ -6387,40 +6178,40 @@ flowchart LR
     PROD -.->|"clearRemote(state) restores host path"| IPC
 ```
 
-During handoff, the host `BLASTBufferQueue::setRemote()` (`BLASTBufferQueue.cpp:278-295`)
+During handoff, the host `BLASTBufferQueue::setRemote()` (`BLASTBufferQueue.cpp`)
 drains pending buffer-release callbacks and returns its `BLASTBufferQueueState` so the
 producer synchronizes `producerId` and buffer state. Subsequent `syncNextTransaction()`,
 `mergeWithNextTransaction()`, `update()`, and `getSurfaceForPixelCopy()` calls on the host
-forward to the remote queue until `clearRemote()` (`BLASTBufferQueue.cpp:297-310`) restores
+forward to the remote queue until `clearRemote()` (`BLASTBufferQueue.cpp`) restores
 host ownership.
 
 Two additional `libgui` updates land in QPR2:
 
 - **`ITransactionReadyCallback` AIDL**:
-  `frameworks/native/libs/gui/aidl/android/gui/ITransactionReadyCallback.aidl:34-37` defines a
+  `frameworks/native/libs/gui/aidl/android/gui/ITransactionReadyCallback.aidl` defines a
   `@RequiresNoPermission` interface with `onTransactionReady(in Transaction transaction)`.
   `BLASTBufferQueue::syncNextTransaction()` and `syncNextTransactionLocked()`
-  (`BLASTBufferQueue.cpp:1172-1194`) store `mState.transactionReadyCallback`.
-  `stopContinuousSyncTransaction()` (`BLASTBufferQueue.cpp:1196-1230`) drops `mMutex` before
+  (`BLASTBufferQueue.cpp`) store `mState.transactionReadyCallback`.
+  `stopContinuousSyncTransaction()` (`BLASTBufferQueue.cpp`) drops `mMutex` before
   invoking `callTransactionReadyCallback()`.
 - **Structured `WindowInfosUpdate`**: `WindowInfosUpdate` moves from manual C++ parceling
-  to structured AIDL (`frameworks/native/libs/gui/android/gui/WindowInfosUpdate.aidl:23-28`),
+  to structured AIDL (`frameworks/native/libs/gui/android/gui/WindowInfosUpdate.aidl`),
   carrying `windowInfos`, `displayInfos`, `vsyncId`, and `timestamp`.
 - **`reparentOnBinderDeath()`**: `SurfaceComposerClient::Transaction::reparentOnBinderDeath()`
-  (`SurfaceComposerClient.h:653`, `SurfaceComposerClient.cpp:1730-1741`) sets
-  `layer_state_t::eParentTokenChanged` and `parentToken` (`LayerState.h:320, 463`).
+  (`SurfaceComposerClient.h`, `SurfaceComposerClient.cpp`) sets
+  `layer_state_t::eParentTokenChanged` and `parentToken` (`LayerState.h`).
 
 The Warren Buffers (`wb_*`) and extended allocation flags (`READ_ONLY`, `ENABLED`) migrate
 consumers off legacy `IGraphicBufferProducer` (`IGBP`) paths:
 
 | Flag | Config | Scope | Key Site |
 |------|--------|-------|----------|
-| `wb_ring_buffer` | `cp3a` | Removes slot dependency in Ring Buffer Consumer | `libgui_flags.aconfig:36-41` |
-| `wb_framebuffersurface2` | `cp3a` | Selects `FramebufferSurface` over legacy | `SurfaceFlinger.cpp:4976-4991` |
-| `bq_extendedallocate` | `cp4a` | Passes `AHardwareBufferLongOptions` via `setAdditionalOptions()` | `Surface.cpp:2460-2476`, `BufferQueueProducer.cpp:2072-2094` |
-| `wb_aaos` | `cp4a` | Switches AAOS proxy to `Surface2HGraphicBufferProducer` | `AutomotiveDisplayProxyService.cpp:22` |
-| `wb_media_migration` | `cp4a` | Migrates media JNI and `ImageReader` off `IGBP` | `libgui_flags.aconfig:60-65` |
-| `wb_surfacetexture` | `cp4a` | Makes untracked `releaseBuffer()` a no-op | `BufferItemConsumer.cpp:318-321` |
+| `wb_ring_buffer` | `cp3a` | Removes slot dependency in Ring Buffer Consumer | `libgui_flags.aconfig` |
+| `wb_framebuffersurface2` | `cp3a` | Selects `FramebufferSurface` over legacy | `SurfaceFlinger.cpp` |
+| `bq_extendedallocate` | `cp4a` | Passes `AHardwareBufferLongOptions` via `setAdditionalOptions()` | `Surface.cpp`, `BufferQueueProducer.cpp` |
+| `wb_aaos` | `cp4a` | Switches AAOS proxy to `Surface2HGraphicBufferProducer` | `AutomotiveDisplayProxyService.cpp` |
+| `wb_media_migration` | `cp4a` | Migrates media JNI and `ImageReader` off `IGBP` | `libgui_flags.aconfig` |
+| `wb_surfacetexture` | `cp4a` | Makes untracked `releaseBuffer()` a no-op | `BufferItemConsumer.cpp` |
 
 ### 13.46.3 HWUI Updates: Backdrop Effects, Rust PNG, Paint, and Pipeline Flags
 
@@ -6429,65 +6220,65 @@ Several HWUI, graphics, and `View` updates land across `frameworks/base/libs/hwu
 `frameworks/base/core/java/android/view/`:
 
 - **Public backdrop `RenderEffect`**: `View.setBackdropRenderEffect(@Nullable RenderEffect)`
-  (`View.java:24389-24395`) and `RenderNode.setBackdropRenderEffect()`
-  (`RenderNode.java:1022-1026`) become public APIs gated by
+  (`View.java`) and `RenderNode.setBackdropRenderEffect`
+  (`RenderNode.java`) become public APIs gated by
   `com.android.graphics.hwui.flags.set_backdrop_render_effect_api`
-  (`hwui_flags.aconfig:263-269`). A companion `progressive_blur_api` flag
-  (`hwui_flags.aconfig:334-339`) declares the progressive blur rollout gate.
-- **Rust PNG codec**: `EnsureDecodersRegistered()` (`frameworks/base/libs/hwui/hwui/CodecRegistration.cpp:27-34`)
-  registers `SkPngRustDecoder::Decoder()`, and `EncodePng()` (`utils/PngEncoder.h:48-61`)
+  (`hwui_flags.aconfig`). A companion `progressive_blur_api` flag
+  (`hwui_flags.aconfig`) declares the progressive blur rollout gate.
+- **Rust PNG codec**: `EnsureDecodersRegistered()` (`frameworks/base/libs/hwui/hwui/CodecRegistration.cpp`)
+  registers `SkPngRustDecoder::Decoder()`, and `EncodePng()` (`utils/PngEncoder.h`)
   dispatches to `SkPngRustEncoder::Encode()`. Both paths are gated by
-  `com.android.graphics.hwui.flags.enable_rust_png` (`hwui_flags.aconfig:241-246`).
-- **`android::Paint` encapsulation**: `android::Paint` (`hwui/Paint.h:44-74`) drops public
+  `com.android.graphics.hwui.flags.enable_rust_png` (`hwui_flags.aconfig`).
+- **`android::Paint` encapsulation**: `android::Paint` (`hwui/Paint.h`) drops public
   `SkPaint` inheritance, wraps `mSkPaint` as a private member, and exposes `toSkPaint()` for
-  rendering backends alongside `native_paint_auxiliary_effects` (`hwui_flags.aconfig:319-325`).
+  rendering backends alongside `native_paint_auxiliary_effects` (`hwui_flags.aconfig`).
 - **Vulkan default and fallback, wide gamut, and render-ahead**: When enabled,
-  `vulkan_default_and_fallback` (`frameworks/base/libs/hwui/aconfig/hwui_flags.aconfig:288-293`,
-  `Properties.cpp:218-245`) defaults HWUI to Vulkan with GL fallback on init failure.
+  `vulkan_default_and_fallback` (`frameworks/base/libs/hwui/aconfig/hwui_flags.aconfig`,
+  `Properties.cpp`) defaults HWUI to Vulkan with GL fallback on init failure.
   In `android17-qpr2-release`, this flag stays off by default. When fewer than two graphics queues
-  exist, `VulkanManager` creates a separate upload device (`VulkanManager.cpp:300-306, 479-487`).
-  `wide_color_gamut_by_default` (`hwui_flags.aconfig:312-317`, `ViewRootImpl.java:2527, 2578, 7377`)
+  exist, `VulkanManager` creates a separate upload device (`VulkanManager.cpp`).
+  `wide_color_gamut_by_default` (`hwui_flags.aconfig`, `ViewRootImpl.java`)
   lets `ViewRootImpl` select `COLOR_MODE_WIDE_COLOR_GAMUT` by default on capable displays
   and apply client-side color-mode updates without a full relayout IPC. The `render_ahead`
-  flag (`view_flags.aconfig:4-9`) and `ro.hwui.render_ahead` (`HWUIProperties.sysprop:11-16`)
+  flag (`view_flags.aconfig`) and `ro.hwui.render_ahead` (`HWUIProperties.sysprop`)
   declare configuration for proactive frame rendering during input idleness. No callers
   exist in `frameworks/base` or `frameworks/native` yet.
 - **`ImageDecoder` allocation limit and gainmap failure**: `ImageDecoder.setAllocationLimit()`
-  (`ImageDecoder.java:1813-1827`) caps per-decode memory (default 536,900,000 bytes, about
-  0.5 GiB, at `ImageDecoder.java:1269`) behind `image_decoder_allocation_limit`
-  (`hwui_flags.aconfig:187-192`). `ImageDecoder.onPartialImage()`
-  (`ImageDecoder.java:3064-3076`) throws `DecodeException.GAINMAP_EXTRACTION_FAILED` for
-  target SDK above 37 when `image_decoder_gainmap_fail` (`hwui_flags.aconfig:169-175`) is
+  (`ImageDecoder.java`) caps per-decode memory (default 536,900,000 bytes, about
+  0.5 GiB, at `ImageDecoder.java`) behind `image_decoder_allocation_limit`
+  (`hwui_flags.aconfig`). `ImageDecoder.onPartialImage`
+  (`ImageDecoder.java`) throws `DecodeException.GAINMAP_EXTRACTION_FAILED` for
+  target SDK above 37 when `image_decoder_gainmap_fail` (`hwui_flags.aconfig`) is
   set. Both flags are enabled `READ_ONLY` in `cp4a`.
 
 ### 13.46.4 `ImageDecoderSandboxService` (Sandboxed Image Decoding)
 
 Android 17 QPR2 introduces an isolated native service for untrusted image decoding behind
 `com.android.graphics.hwui.flags.image_decoder_sandbox`
-(`frameworks/base/libs/hwui/aconfig/hwui_flags.aconfig:249-254`). The flag remains off by
+(`frameworks/base/libs/hwui/aconfig/hwui_flags.aconfig`). The flag remains off by
 default in `cp4a` and `trunk_staging`, while apps can opt in via
-`ImageDecoder.setSandboxEnabled(true)` (`ImageDecoder.java:2807-2814`).
+`ImageDecoder.setSandboxEnabled(true)` (`ImageDecoder.java`).
 
-`ImageDecoder.enableSandboxing()` (`ImageDecoder.java:2816-2871`) binds
+`ImageDecoder.enableSandboxing()` (`ImageDecoder.java`) binds
 `android.graphics.ImageDecoderSandboxService`
-(`frameworks/base/core/res/AndroidManifest.xml:11753-11763`) with `BIND_AUTO_CREATE |
+(`frameworks/base/core/res/AndroidManifest.xml`) with `BIND_AUTO_CREATE |
 BIND_IMPORTANT | BIND_EXTERNAL_SERVICE`. The manifest marks the service with
 `android:isolatedProcess="true"` and `android:process=":image_decoder_sandbox"`, loading
-`libimagedecoder_sandbox.so` (`frameworks/base/services/imagedecoder/Android.bp:21-79`).
+`libimagedecoder_sandbox.so` (`frameworks/base/services/imagedecoder/Android.bp`).
 
-`Source.setTrusted()` (`ImageDecoder.java:283-293`) lets callers mark verified inputs as
-trusted so `shouldSandbox()` (`ImageDecoder.java:2920-2937`) bypasses IPC. Bundled
-resource and asset sources default to trusted (`ImageDecoder.java:687, 777, 878`), while
+`Source.setTrusted()` (`ImageDecoder.java`) lets callers mark verified inputs as
+trusted so `shouldSandbox()` (`ImageDecoder.java`) bypasses IPC. Bundled
+resource and asset sources default to trusted (`ImageDecoder.java`), while
 files, URIs, buffers, and file descriptors default to untrusted. When enabled, system apps
-automatically route untrusted decodes through the sandbox (`ImageDecoder.java:2931-2934`).
+automatically route untrusted decodes through the sandbox (`ImageDecoder.java`).
 
 The binder boundary splits factory creation from per-image decoding:
 
-- `IImageDecoderService` (`frameworks/base/graphics/aidl/android/graphics/IImageDecoderService.aidl:28-51`)
+- `IImageDecoderService` (`frameworks/base/graphics/aidl/android/graphics/IImageDecoderService.aidl`)
   exposes `ping()`, `crash()`, and `createDecoder(pfd, offset, length, preferAnimation)`.
 - `createDecoder()` returns `ImageDecoderInfo` holding an `IImageDecoder` handle
-  (`IImageDecoder.aidl:29-41`) for `getSampledSize()` and `decodeBitmap()`.
-- `ImageDecoderService.cpp` (`frameworks/base/services/imagedecoder/ImageDecoderService.cpp:17-65, 102-261, 263-439`)
+  (`IImageDecoder.aidl`) for `getSampledSize` and `decodeBitmap`.
+- `ImageDecoderService.cpp` (`frameworks/base/services/imagedecoder/ImageDecoderService.cpp`)
   registers codecs in `native_service_createService()`. It duplicates the input descriptor
   into `SkFILEStream` and falls back to `MediaCodec` (`kHeifAvifImageFormat`) for HEIF/AVIF.
   It then decodes into ashmem bitmaps (`Bitmap::allocateAshmemBitmap()`) and returns
@@ -6499,35 +6290,35 @@ Several EGL, ANGLE, `SkiaRenderEngine`, and SurfaceFlinger flags land in `cp3a` 
 (`READ_ONLY`, `ENABLED`):
 
 - **Early EGL initialization (`cp4a`)**: `android.os.Flags.early_init_egl_driver`
-  (`frameworks/base/core/java/android/os/flags.aconfig:229-233`) lets `GraphicsEnvironment`
-  (`GraphicsEnvironment.java:188-191, 774-788`) set `mForceEGLEarlyLoad` for explicit
+  (`frameworks/base/core/java/android/os/flags.aconfig`) lets `GraphicsEnvironment`
+  (`GraphicsEnvironment.java`) set `mForceEGLEarlyLoad` for explicit
   `ANGLE` or `NATIVE` choices and call `nativeEarlyInitEgl()`
-  (`android_os_GraphicsEnvironment.cpp:121-123`) to invoke `eglGetDisplay(EGL_DEFAULT_DISPLAY)`.
-- **EGL loader flags (`cp3a`)**: `egl_clean_up_angle_name_space` (`egl_flags.aconfig:12-17`,
-  `Loader.cpp:197-203`) simplifies ANGLE namespace unloading checks.
-  `egl_loader_cache_loaded_driver_suffix` (`egl_flags.aconfig:20-24`,
-  `Loader.cpp:214-230, 766-785`) caches `cnx->driverLoadedSuffix` so `Loader` detects
+  (`android_os_GraphicsEnvironment.cpp`) to invoke `eglGetDisplay(EGL_DEFAULT_DISPLAY)`.
+- **EGL loader flags (`cp3a`)**: `egl_clean_up_angle_name_space` (`egl_flags.aconfig`,
+  `Loader.cpp`) simplifies ANGLE namespace unloading checks.
+  `egl_loader_cache_loaded_driver_suffix` (`egl_flags.aconfig`,
+  `Loader.cpp`) caches `cnx->driverLoadedSuffix` so `Loader` detects
   vendor-ANGLE vs. system-ANGLE mismatches.
 - **Vendor ANGLE overrides (`cp4a`)**: `vendor_angle_feature_overrides` lets
   `FeatureOverrideParser::parseFeatureOverrides()`
-  (`frameworks/native/services/gpuservice/feature_override/FeatureOverrideParser.cpp:221-224`)
-  merge `/vendor/etc/angle/feature_config_vk.binarypb` (`GpuService.cpp:61, 68`) onto system
+  (`frameworks/native/services/gpuservice/feature_override/FeatureOverrideParser.cpp`)
+  merge `/vendor/etc/angle/feature_config_vk.binarypb` (`GpuService.cpp`) onto system
   feature overrides.
 - **`SkiaRenderEngine` blur throttling (`cp4a`)**: `lower_blur_fps`
-  (`surfaceflinger_flags_new.aconfig:421-426`) adds `mPersistentBlurCache` in
-  `SkiaRenderEngine` (`SkiaRenderEngine.cpp:707-713, 1505-1600`). Layers setting
+  (`surfaceflinger_flags_new.aconfig`) adds `mPersistentBlurCache` in
+  `SkiaRenderEngine` (`SkiaRenderEngine.cpp`). Layers setting
   `blurThrottlingTargetFps` reuse cached `SkImage` snapshots across frames, and
   `cleanupPostRender()` evicts expired entries.
 - **VRR VSYNC prediction (`cp4a`)**: `recompute_vsync_before_dispatch`
-  (`surfaceflinger_flags_new.aconfig:665-670`, `VsyncSchedule.cpp:64-66`) adjusts VRR target
+  (`surfaceflinger_flags_new.aconfig`, `VsyncSchedule.cpp`) adjusts VRR target
   frame times right before dispatch. `use_last_vsync_predict_v2`
-  (`surfaceflinger_flags_new.aconfig:645-649`, `VsyncSchedule.cpp:124-129`) uses a
+  (`surfaceflinger_flags_new.aconfig`, `VsyncSchedule.cpp`) uses a
   two-sample baseline (`historySize = 2`, `minSamples = 2`) for VRR displays with present
   fences to handle idle drift.
 - **Cropped mirror layers (`cp3a`)**: `mirror_with_crop`
-  (`surfaceflinger_flags_new.aconfig:450-454`) lets `SurfaceComposerClient::mirrorSurface()`
-  (`SurfaceComposerClient.cpp:2897-2900`) accept a `cropBy` layer. `LayerSnapshotBuilder`
-  (`LayerSnapshotBuilder.cpp:836-849, 1575-1589`) runs `updateMirrorLayerCrops()`,
+  (`surfaceflinger_flags_new.aconfig`) lets `SurfaceComposerClient::mirrorSurface`
+  (`SurfaceComposerClient.cpp`) accept a `cropBy` layer. `LayerSnapshotBuilder`
+  (`LayerSnapshotBuilder.cpp`) runs `updateMirrorLayerCrops`,
   retraverses changed snapshots, and offsets `localTransform` by the crop origin.
 
 ---
@@ -6541,7 +6332,6 @@ pipeline in action. The ATRACE calls scattered throughout the code (`ATRACE_CALL
 `ATRACE_NAME()`, `ATRACE_FORMAT()`) produce trace events that Perfetto captures.
 
 **Step 1: Capture a trace with GPU and graphics categories.**
-
 ```bash
 # On a rooted device or emulator:
 adb shell perfetto \
@@ -6571,7 +6361,6 @@ EOF
 **Step 2: Interact with the app during the 10-second capture window.**
 
 **Step 3: Pull and analyze the trace.**
-
 ```bash
 adb pull /data/misc/perfetto-traces/trace.perfetto-trace .
 # Open at https://ui.perfetto.dev
@@ -6580,7 +6369,6 @@ adb pull /data/misc/perfetto-traces/trace.perfetto-trace .
 ### 13.47.2 What to Look For in the Trace
 
 In the Perfetto UI, you will see these key tracks:
-
 ```mermaid
 graph LR
     subgraph "Perfetto Trace Tracks"
@@ -6603,15 +6391,14 @@ graph LR
 |-------------|------------|---------|
 | `Choreographer#doFrame` | `Choreographer.java` | VSYNC-triggered frame start |
 | `Record View#draw()` | `ThreadedRenderer.java` | Canvas recording phase |
-| `DrawFrames <vsyncId>` | `DrawFrameTask.cpp:91` | RenderThread frame start |
-| `syncFrameState` | `DrawFrameTask.cpp:170` | Property/DL sync |
-| `flush commands` | `SkiaOpenGLPipeline.cpp:181` | GPU command submission |
-| `eglSwapBuffers` | `eglApi.cpp:260` | Buffer presentation |
+| `DrawFrames <vsyncId>` | `DrawFrameTask.cpp` | RenderThread frame start |
+| `syncFrameState` | `DrawFrameTask.cpp` | Property/DL sync |
+| `flush commands` | `SkiaOpenGLPipeline.cpp` | GPU command submission |
+| `eglSwapBuffers` | `eglApi.cpp` | Buffer presentation |
 | `dequeueBuffer` | `BufferQueueProducer.cpp` | Buffer acquisition |
 | `queueBuffer` | `BufferQueueProducer.cpp` | Buffer completion |
 
 ### 13.47.4 Measuring Frame Timing with `dumpsys gfxinfo`
-
 ```bash
 # Enable frame stats collection
 adb shell setprop debug.hwui.profile true
@@ -6633,7 +6420,6 @@ The four columns correspond to:
 - **Execute**: GPU execution and swap time
 
 ### 13.47.5 GPU Memory Debugging
-
 ```bash
 # Dump HWUI memory usage
 adb shell dumpsys gfxinfo com.example.myapp meminfo
@@ -6655,7 +6441,6 @@ adb shell dumpsys gfxinfo com.example.myapp meminfo
 ### 13.47.6 Vulkan Validation Layers
 
 Enable Vulkan validation for debugging:
-
 ```bash
 # Enable validation layers
 adb shell setprop debug.vulkan.layers VK_LAYER_KHRONOS_validation
@@ -6668,7 +6453,6 @@ adb shell setprop debug.vulkan.layers VK_LAYER_KHRONOS_validation
 ### 13.47.7 GPU Rendering Profile Bars
 
 The on-device GPU rendering profiler visualizes frame timing as color-coded bars:
-
 ```bash
 # Enable via developer options or:
 adb shell setprop debug.hwui.profile visual_bars
@@ -6687,7 +6471,6 @@ The bars show (`FrameInfoVisualizer.cpp`):
 ### 13.47.8 ANGLE Debugging
 
 To force a specific app to use ANGLE:
-
 ```bash
 # Enable ANGLE for a specific package
 adb shell settings put global angle_gl_driver_selection_pkgs \
@@ -6697,7 +6480,6 @@ adb shell settings put global angle_gl_driver_selection_values \
 ```
 
 ### 13.47.9 Inspecting the Render Pipeline
-
 ```bash
 # Check which pipeline is active
 adb shell getprop debug.hwui.renderer
@@ -6712,7 +6494,6 @@ adb shell start
 ### 13.47.10 Building and Testing Graphics Changes
 
 When modifying HWUI:
-
 ```bash
 # Build HWUI
 cd frameworks/base/libs/hwui
@@ -6728,7 +6509,6 @@ adb shell am instrument -w \
 ```
 
 When modifying the Vulkan loader:
-
 ```bash
 # Build the Vulkan loader
 cd frameworks/native/vulkan
@@ -6743,7 +6523,6 @@ adb shell /data/nativetest64/libvulkan_test/libvulkan_test
 
 HWUI supports capturing Skia Picture (SKP) files that record all drawing commands
 for offline analysis:
-
 ```bash
 # Enable SKP capture
 adb shell setprop debug.hwui.capture_skp_enabled true
@@ -6776,7 +6555,6 @@ exact sequence of draw calls in Skia's debugger tool.
 ### 13.47.12 Overdraw Debugging
 
 HWUI can visualize overdraw (regions drawn multiple times per frame):
-
 ```bash
 # Enable overdraw visualization
 adb shell setprop debug.hwui.overdraw show
@@ -6788,7 +6566,6 @@ adb shell setprop debug.hwui.overdraw show
 # Pink        = drawn four times
 # Red         = drawn five or more times (problematic)
 ```
-
 ```mermaid
 graph TD
     A["No Overdraw<br/>(1x draw)"] -->|"Normal"| B["Optimal Performance"]
@@ -6805,7 +6582,6 @@ graph TD
 ### 13.47.13 GPU Completion Timeline
 
 For detailed GPU timing analysis:
-
 ```bash
 # Enable GPU completion fence timestamps
 adb shell setprop debug.hwui.profile true
@@ -6820,7 +6596,6 @@ adb shell setprop debug.hwui.profile true
 ```
 
 ### 13.47.14 Inspecting BufferQueue State
-
 ```bash
 # Dump BufferQueue state for all surfaces
 adb shell dumpsys SurfaceFlinger --list
@@ -6838,7 +6613,6 @@ adb shell dumpsys SurfaceFlinger
 ```
 
 ### 13.47.15 Hardware Composer Debugging
-
 ```bash
 # Per-layer HWC composition decisions
 adb shell dumpsys SurfaceFlinger --hwclayers
@@ -6854,7 +6628,6 @@ adb shell dumpsys SurfaceFlinger --displays
 ```
 
 ### 13.47.16 Tracing GPU Memory
-
 ```bash
 # Trace GPU memory allocations
 adb shell setprop debug.hwui.trace_gpu_resources true
@@ -6877,7 +6650,6 @@ EOF
 ```
 
 ### 13.47.17 Forcing Specific Render Behavior
-
 ```bash
 # Force all rendering through GPU composition (no HWC overlays)
 adb shell service call SurfaceFlinger 1008 i32 1
@@ -6894,7 +6666,6 @@ adb shell service call SurfaceFlinger 1002
 ### 13.47.18 Interactive GPU Debugging with RenderDoc
 
 For advanced GPU debugging, RenderDoc can be used on Android:
-
 ```bash
 # Install RenderDoc server on device
 adb install renderdoc-server.apk
@@ -6910,7 +6681,6 @@ adb install renderdoc-server.apk
 ```
 
 ### 13.47.19 Monitoring Frame Drops
-
 ```bash
 # Watch for jank in real-time
 adb shell dumpsys gfxinfo com.example.myapp framestats

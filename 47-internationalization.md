@@ -33,7 +33,6 @@ into words, or format a Japanese date.
 Android 17 ships **ICU 78.3**, which implements **Unicode 17.0** and the
 **CLDR 48.2** locale dataset. The version constants are defined in
 `external/icu/icu4c/source/common/unicode/uvernum.h`:
-
 ```c
 // external/icu/icu4c/source/common/unicode/uvernum.h
 #define U_ICU_VERSION_MAJOR_NUM 78
@@ -45,7 +44,6 @@ Android 17 ships **ICU 78.3**, which implements **Unicode 17.0** and the
 
 and the Unicode version is pinned in
 `external/icu/icu4c/source/common/unicode/uchar.h`:
-
 ```c
 // external/icu/icu4c/source/common/unicode/uchar.h
 #define U_UNICODE_VERSION "17.0"
@@ -60,7 +58,6 @@ devices through a Mainline update rather than a full platform OTA.
 ### 47.1.1 Source Layout
 
 ICU exists in AOSP at `external/icu/`. The directory is substantial:
-
 ```
 external/icu/
     icu4c/           # C/C++ implementation (libicuuc, libicui18n)
@@ -111,7 +108,6 @@ Unicode character properties and bidirectional analysis.
 ICU's runtime behavior is driven by a compiled data file that contains locale
 rules, character property tables, break iterator rules, collation tailorings,
 and transliteration transforms. In AOSP, this data lives at:
-
 ```
 external/icu/icu4c/source/data/
 ```
@@ -124,7 +120,6 @@ which builds it as `"/apex/com.android.i18n/etc/icu/icudt" +
 VersionInfo.ICU_VERSION.getMajor() + "l.dat"`. Since Android 10, ICU is
 delivered as part of the **i18n APEX module** (`com.android.i18n`). This lets
 ICU data and code be updated independently of full platform OTA updates.
-
 ```mermaid
 graph TD
     subgraph "i18n APEX Module"
@@ -165,7 +160,6 @@ code point, ICU can tell you these properties, and dozens of others:
 
 The C API is defined in `external/icu/icu4c/source/common/unicode/uchar.h`.
 Key functions include:
-
 ```c
 // Get the general category of a code point
 int8_t u_charType(UChar32 c);
@@ -181,7 +175,6 @@ UScriptCode uscript_getScript(UChar32 c, UErrorCode *pErrorCode);
 ```
 
 The Java equivalent is `android.icu.lang.UCharacter`:
-
 ```java
 // Get the general category
 int type = UCharacter.getType(codePoint);
@@ -215,7 +208,6 @@ ICU provides four normalization forms:
 | NFKD | Compatibility Decomposition | Full decomposition including compatibility |
 
 The C API is in `external/icu/icu4c/source/common/unicode/unorm2.h`:
-
 ```c
 const UNormalizer2 *nfc = unorm2_getNFCInstance(&status);
 int32_t len = unorm2_normalize(nfc, src, srcLen, dst, dstCap, &status);
@@ -227,7 +219,6 @@ When a character is not found in the preferred font, Minikin may decompose it
 (using NFD). Then it tries to find the base character and the combining marks
 separately.
 This is visible in the include for the FontCollection implementation:
-
 ```cpp
 // frameworks/minikin/libs/minikin/FontCollection.cpp
 #include <unicode/unorm2.h>
@@ -241,7 +232,6 @@ sorts "a" as equivalent to "ae" in phonebook ordering. Swedish sorts "o" after
 
 ICU's collation engine, exposed at `external/icu/icu4c/source/i18n/`, supports
 all of these rules through locale-specific tailorings. The Java API is:
-
 ```java
 import android.icu.text.Collator;
 
@@ -257,7 +247,6 @@ languages like English. It is essential for scripts that do not use spaces
 between words, such as Thai, Lao, Khmer, Chinese, and Japanese.
 
 ICU provides five types of break iterators:
-
 ```java
 import android.icu.text.BreakIterator;
 
@@ -286,7 +275,6 @@ during paragraph layout to determine where lines can be broken.
 ### 47.1.8 Date, Time, and Number Formatting
 
 ICU provides locale-aware formatting for dates, times, numbers, and currencies:
-
 ```java
 import android.icu.text.DateFormat;
 import android.icu.text.NumberFormat;
@@ -324,7 +312,6 @@ is documented in `external/icu/icu_version_upgrade.md` and involves:
 Because ICU ships as an APEX, updates can reach devices without a full platform
 OTA. This is critical for Unicode version upgrades that add new emoji, scripts,
 or corrected collation rules.
-
 ```mermaid
 flowchart LR
     A["Upstream ICU Release<br/>(unicode.org)"] --> B["Import to<br/>external/icu/"]
@@ -354,7 +341,6 @@ system falls back to English before trying German.
 The `LocaleList` class is defined at:
 
 **Source path**: `frameworks/base/core/java/android/os/LocaleList.java`
-
 ```java
 // frameworks/base/core/java/android/os/LocaleList.java
 public final class LocaleList implements Parcelable {
@@ -383,7 +369,6 @@ tags (e.g., `"fr-FR,en-US,de-DE"`).
 ### 47.2.2 System vs. Application Locales
 
 Android distinguishes between two locale scopes:
-
 ```mermaid
 graph TD
     subgraph "System Level"
@@ -416,7 +401,6 @@ graph TD
 ### 47.2.3 LocaleManager and LocaleManagerService
 
 The `LocaleManager` API allows apps to query and set per-app locales:
-
 ```java
 // Setting per-app locales (API 33+)
 LocaleManager localeManager = getSystemService(LocaleManager.class);
@@ -436,7 +420,6 @@ declared statically in `frameworks/base/core/java/android/app/LocaleConfig.java`
 The server-side implementation lives at:
 
 **Source path**: `frameworks/base/services/core/java/com/android/server/locales/LocaleManagerService.java`
-
 ```java
 // frameworks/base/services/core/java/com/android/server/locales/LocaleManagerService.java
 package com.android.server.locales;
@@ -477,7 +460,6 @@ Supporting files in the same package
 
 When the system needs to select the best locale for a resource or service, it
 runs a negotiation algorithm:
-
 ```mermaid
 flowchart TD
     A["User's LocaleList<br/>(e.g., fr-FR, en-US, de-DE)"] --> B["Candidate Locales<br/>(from app/resource)"]
@@ -506,7 +488,6 @@ The resolution considers:
 
 When the system locale changes (or a per-app locale is set), the change
 propagates through the system:
-
 ```mermaid
 sequenceDiagram
     participant User as User/Settings
@@ -534,7 +515,6 @@ destroyed and recreated with the new locale.
 
 Android uses BCP-47 (IETF Best Current Practice 47) language tags throughout.
 These tags have a structured format:
-
 ```
 language[-script][-region][-variant][-extension]
 
@@ -548,7 +528,6 @@ Examples:
 ```
 
 The `Locale` class in Java parses and generates these tags:
-
 ```java
 Locale locale = Locale.forLanguageTag("zh-Hant-TW");
 String language = locale.getLanguage();  // "zh"
@@ -563,7 +542,6 @@ calendar, collation, number system, and other preferences.
 ### 47.2.7 Locale Change Broadcast
 
 When the system locale changes, the platform sends a broadcast:
-
 ```java
 // System broadcast for locale changes
 Intent.ACTION_LOCALE_CHANGED  // "android.intent.action.LOCALE_CHANGED"
@@ -586,7 +564,6 @@ compile-time/runtime resolution system.
 
 Locale-specific resources are placed in directories with language and region
 qualifiers:
-
 ```
 res/
   values/                   # Default (fallback) resources
@@ -648,7 +625,6 @@ The resource selection algorithm is implemented in the native `AssetManager`
 and the Java `ResourcesImpl` class.
 
 **Source path**: `frameworks/base/core/java/android/content/res/ResourcesImpl.java`
-
 ```mermaid
 flowchart TD
     A["Request: R.string.hello"] --> B["Get current Configuration<br/>(locale, density, orientation, ...)"]
@@ -666,7 +642,6 @@ flowchart TD
 
 Consider a device with locale `fr-CA`, screen density `xhdpi`, and orientation
 `port`. For `R.string.app_name`, the system might have:
-
 ```
 values/strings.xml            (default)
 values-fr/strings.xml         (French)
@@ -686,7 +661,6 @@ The algorithm:
 
 String resources are the most common locale-specific resource. Android supports
 several types:
-
 ```xml
 <!-- Simple string -->
 <string name="hello">Hello</string>
@@ -718,7 +692,6 @@ uses `one`, `few`, `many`, and `other`. Arabic uses all six categories.
 
 ICU's `PluralRules` class determines the correct category for a given number
 and locale:
-
 ```java
 import android.icu.text.PluralRules;
 
@@ -731,7 +704,6 @@ String keyword2 = rules.select(100); // "other"
 
 AOSP uses the XLIFF (XML Localization Interchange File Format) standard for
 translations. The workflow:
-
 ```mermaid
 flowchart LR
     A["Developer writes<br/>values/strings.xml"] --> B["Export to XLIFF"]
@@ -776,7 +748,6 @@ layouts flip horizontally, and many elements that seem directionally neutral
 ### 47.4.1 Layout Direction
 
 Since Android 4.2 (API 17), the view system supports two layout directions:
-
 ```java
 // View.java
 public static final int LAYOUT_DIRECTION_LTR = 0;
@@ -786,7 +757,6 @@ public static final int LAYOUT_DIRECTION_LOCALE = 3;   // Follow locale
 ```
 
 The direction is set in XML:
-
 ```xml
 <!-- In the manifest to enable RTL support globally -->
 <application android:supportsRtl="true">
@@ -819,7 +789,6 @@ based on the resolved layout direction at measure/layout time.
 ### 47.4.3 View Layout Direction Resolution
 
 The layout direction resolution follows the view hierarchy:
-
 ```mermaid
 flowchart TD
     A["View.getLayoutDirection()"] --> B{"layoutDirection<br/>== INHERIT?"}
@@ -841,7 +810,6 @@ The `TextUtils.getLayoutDirectionFromLocale()` method asks ICU whether the
 locale is inherently RTL. In Android 17 it delegates to
 `ULocale.forLocale(locale).isRightToLeft()` rather than poking at the script's
 first code point directly. It also honors the developer "force RTL" toggle:
-
 ```java
 // frameworks/base/core/java/android/text/TextUtils.java
 public static int getLayoutDirectionFromLocale(Locale locale) {
@@ -878,12 +846,10 @@ characters for display. The algorithm:
 
 ICU implements UBA in `external/icu/icu4c/source/common/ubidi.cpp`. Minikin uses
 this through its `BidiUtils` wrapper:
-
 ```cpp
 // frameworks/minikin/libs/minikin/BidiUtils.cpp
 // Uses ICU's ubidi.h for bidirectional analysis
 ```
-
 ```mermaid
 graph LR
     subgraph "Logical Order (memory)"
@@ -906,7 +872,6 @@ graph LR
 Many Unicode characters have mirrored counterparts for RTL context. For
 example, parentheses `(` and `)` are swapped in RTL text so that visual nesting
 remains correct. ICU provides the mirroring information:
-
 ```c
 // Get the Bidi mirroring glyph
 UChar32 mirrored = u_charMirror(0x0028); // '(' -> ')' in RTL context
@@ -914,7 +879,6 @@ UChar32 mirrored = u_charMirror(0x0028); // '(' -> ')' in RTL context
 
 Beyond character-level mirroring, Android's drawable system supports
 auto-mirroring for icons:
-
 ```xml
 <!-- Drawable that auto-mirrors in RTL -->
 <vector
@@ -931,7 +895,6 @@ other directional elements should use `autoMirrored="true"`.
 
 The standard layout containers handle RTL automatically when `start`/`end`
 attributes are used:
-
 ```java
 // LinearLayout resolves gravity
 // In RTL mode, Gravity.START resolves to Gravity.RIGHT
@@ -949,7 +912,6 @@ int resolvedGravity = Gravity.getAbsoluteGravity(gravity, layoutDirection);
 
 In addition to layout direction, Android provides separate control over text
 direction and text alignment:
-
 ```xml
 <!-- Text direction options -->
 android:textDirection="firstStrong"   <!-- Default: first strong character determines direction -->
@@ -985,7 +947,6 @@ layout), and FreeType/Skia (rasterization). Each character that appears on
 screen has passed through this entire pipeline.
 
 ### 47.5.1 Pipeline Overview
-
 ```mermaid
 flowchart TD
     A["Java: TextView.setText('Hello مرحبا')"] --> B["Framework: StaticLayout / BoringLayout"]
@@ -1016,7 +977,6 @@ flowchart TD
 The first step of layout is bidirectional analysis. The input text is analyzed
 using the Unicode Bidirectional Algorithm (via ICU's `ubidi.h`) to determine
 the embedding level of each character.
-
 ```cpp
 // frameworks/minikin/libs/minikin/Layout.cpp
 #include <unicode/ubidi.h>
@@ -1051,7 +1011,6 @@ one of Minikin's primary responsibilities.
 **Source path**: `frameworks/minikin/libs/minikin/FontCollection.cpp`
 
 The font selection algorithm:
-
 ```mermaid
 flowchart TD
     A["Input: code point +<br/>locale + style"] --> B["Check all font families<br/>in the collection"]
@@ -1070,7 +1029,6 @@ preferences can override this. For example, the CJK character U+8FD4 has
 different preferred glyphs in Japanese (ja), Chinese Simplified (zh-Hans), and
 Chinese Traditional (zh-Hant). Minikin checks the locale to select the correct
 variant.
-
 ```cpp
 // frameworks/minikin/include/minikin/FontCollection.h
 class FontCollection {
@@ -1110,7 +1068,6 @@ HarfBuzz is the industry-standard open-source text shaping engine. It lives at
 **Source path**: `external/harfbuzz_ng/src/`
 
 The core shaping call:
-
 ```c
 // HarfBuzz shaping API (external/harfbuzz_ng/src/hb-buffer.h, hb-shape.h)
 hb_buffer_t *buf = hb_buffer_create();
@@ -1149,7 +1106,6 @@ forms depending on its position in the word:
 Additionally, Arabic has mandatory ligatures. The most famous is the Lam-Alef
 ligature: ل + ا = لا. HarfBuzz reads the font's OpenType tables (GSUB for
 glyph substitution, GPOS for glyph positioning) to apply all of these rules.
-
 ```mermaid
 flowchart LR
     subgraph "Input (logical order)"
@@ -1169,7 +1125,6 @@ flowchart LR
 
 After shaping, Minikin accumulates the glyph positions to produce the final
 layout. The `Layout` class stores the result:
-
 ```cpp
 // frameworks/minikin/include/minikin/Layout.h
 struct LayoutGlyph {
@@ -1188,7 +1143,6 @@ The layout also handles:
 
 - **Letter spacing**: Adjusting space between characters. The implementation
   handles edge cases to avoid adding space at the start/end of a line:
-
 ```cpp
 // frameworks/minikin/libs/minikin/Layout.cpp
 void adjustGlyphLetterSpacingEdge(const U16StringPiece& textBuf,
@@ -1208,7 +1162,6 @@ void adjustGlyphLetterSpacingEdge(const U16StringPiece& textBuf,
 ### 47.5.8 Line Breaking
 
 Minikin includes a sophisticated line breaker that supports three strategies:
-
 ```cpp
 // frameworks/minikin/include/minikin/LineBreaker.h
 enum class BreakStrategy : uint8_t {
@@ -1225,7 +1178,6 @@ enum class HyphenationFrequency : uint8_t {
 ```
 
 The line breaker implementation:
-
 ```cpp
 // frameworks/minikin/libs/minikin/LineBreaker.cpp
 LineBreakResult breakIntoLines(const U16StringPiece& textBuffer,
@@ -1258,7 +1210,6 @@ Orthogonal to the break *strategy*, Minikin also carries CLDR-derived line-break
 *style* and *word-style* settings, exposed to apps through
 `android.graphics.text.LineBreakConfig` and defined natively in
 `frameworks/minikin/include/minikin/LineBreakStyle.h`:
-
 ```cpp
 // frameworks/minikin/include/minikin/LineBreakStyle.h
 enum class LineBreakStyle : uint8_t {
@@ -1275,7 +1226,6 @@ kana and certain punctuation. `LineBreakWordStyle::Phrase` enables
 phrase-based breaking. This keeps short Japanese and Korean phrases intact
 rather than breaking mid-phrase. `Auto` lets Minikin choose per locale and line
 count.
-
 ```mermaid
 flowchart TD
     subgraph "Line Breaking Pipeline"
@@ -1293,7 +1243,6 @@ flowchart TD
 Minikin includes a hyphenation engine that uses pattern files derived from the
 TeX hyphenation patterns. The `Hyphenator` class loads language-specific
 patterns:
-
 ```cpp
 // frameworks/minikin/include/minikin/Hyphenator.h
 class Hyphenator {
@@ -1322,7 +1271,6 @@ FreeType's role:
 2. Load glyph outlines from the `glyf` or `CFF` tables
 3. Apply hinting instructions (if present)
 4. Rasterize outlines to bitmaps (or provide outlines for GPU rendering)
-
 ```mermaid
 flowchart LR
     A["Glyph ID"] --> B["FreeType: Load Outline<br/>from font file"]
@@ -1349,7 +1297,6 @@ Noto Color Emoji font, which contains color bitmap glyphs (CBDT/CBLC format)
 or vector color glyphs (COLRv1).
 
 Minikin's `FontCollection` gives special treatment to emoji:
-
 ```cpp
 // frameworks/minikin/libs/minikin/FontCollection.cpp
 const uint32_t EMOJI_STYLE_VS = 0xFE0F;  // Variation Selector 16 (emoji style)
@@ -1364,7 +1311,6 @@ point.
 Emoji sequences (skin tone modifiers, ZWJ sequences for family/profession
 emojis, flag sequences from regional indicator pairs) are all handled through
 the shaping pipeline:
-
 ```mermaid
 flowchart LR
     A["👩 + ZWJ + 🚀"] --> B["HarfBuzz shapes<br/>the sequence"]
@@ -1393,11 +1339,10 @@ into XML at build time. Historically, a hand-edited `fonts.xml` file served as
 the primary configuration. In Android 17 QPR2, `fonts.xml` is no longer checked
 into the source tree.
 
-Instead, `frameworks/base/data/fonts/Android.bp:56-64` defines two `prebuilt_etc`
+Instead, `frameworks/base/data/fonts/Android.bp` defines two `prebuilt_etc`
 modules (`fonts.xml` and `font_fallback.xml`) backed by genrules. Both outputs
 come from `frameworks/base/data/fonts/script/` (`:generate_fonts_xml`), which
 reads checked-in JSON inputs and font-family `filegroup` targets:
-
 ```
 frameworks/base/data/fonts/
     Android.bp             # Genrules generate_font_fallback and generate_fonts_xml_output
@@ -1409,24 +1354,23 @@ frameworks/base/data/fonts/
     script/                # Python generator for XML emission and validation
 ```
 
-The `generate_font_fallback` genrule (`Android.bp:102-135`) emits
+The `generate_font_fallback` genrule (`Android.bp`) emits
 `font_fallback.xml`, which is the modern vendor-facing configuration format. The
-`generate_fonts_xml_output` genrule (`Android.bp:137-168`) passes
+`generate_fonts_xml_output` genrule (`Android.bp`) passes
 `--output-legacy-xml` to produce `fonts.xml` for compatibility. On desktop
 builds where `RELEASE_ENABLE_SUPPLEMENTAL_FONT_FOR_DESKTOP` and `has_desktop` are
 both enabled, both genrules also include `alias_desktop.json` and pull
 supplemental fonts from `external/gf-fonts`.
 
 On the build host, `write_fonts_xml()`
-(`frameworks/base/data/fonts/script/xml_builder.py:285-365`) runs inside the
-`generate_fonts_xml_output` `:generate_fonts_xml` genrule (`Android.bp:137-168`).
+(`frameworks/base/data/fonts/script/xml_builder.py`) runs inside the
+`generate_fonts_xml_output` `:generate_fonts_xml` genrule (`Android.bp`).
 It generates the output installed to `/system/etc/fonts.xml` on the device, with
 `<familyset version="23">` and expanded `<axis>` tags. By contrast,
-`write_xml()` (`xml_builder.py:235-282`) runs inside the `generate_font_fallback`
-`:generate_fonts_xml` genrule (`Android.bp:102-135`). That function generates the
+`write_xml()` (`xml_builder.py`) runs inside the `generate_font_fallback`
+`:generate_fonts_xml` genrule (`Android.bp`). That function generates the
 output installed to `/system/etc/font_fallback.xml` with `<familyset>` (no
 `version` attribute) and keeps `supportedAxes` unexpanded on `<font>`:
-
 ```xml
 <!-- Generated /system/etc/fonts.xml (excerpt) -->
 <familyset version="23">
@@ -1457,7 +1401,6 @@ output installed to `/system/etc/font_fallback.xml` with `<familyset>` (no
 Android organizes fonts into **families**. A family contains multiple font files
 that vary in weight and style (normal/italic). The system selects the best
 match within a family based on the requested style.
-
 ```mermaid
 graph TD
     subgraph "Font Family: sans-serif (Roboto)"
@@ -1491,7 +1434,6 @@ graph TD
 When the primary font family does not contain a glyph for a character, the
 system walks a **fallback chain** to find a font that does. The fallback chain
 is ordered so that script-specific fonts are tried before generic ones:
-
 ```mermaid
 flowchart TD
     A["Character: 日 (U+65E5)"] --> B{"sans-serif<br/>(Roboto)"}
@@ -1527,7 +1469,6 @@ can be interpolated along one or more **axes**:
 
 In the generated font XML (`fonts.xml` / `font_fallback.xml`), variable font axes
 are specified per entry:
-
 ```xml
 <font weight="400" style="normal">Roboto-Regular.ttf
   <axis tag="ital" stylevalue="0" />
@@ -1538,7 +1479,6 @@ are specified per entry:
 
 Minikin processes variable font axes through the `FontVariation` and
 `FVarTable` classes:
-
 ```cpp
 // frameworks/minikin/include/minikin/FontVariation.h
 // Represents a font variation axis setting (tag + value)
@@ -1560,7 +1500,6 @@ The advantage of variable fonts is significant:
 The Java-side entry point for fonts is the `Typeface` class:
 
 **Source path**: `frameworks/base/graphics/java/android/graphics/Typeface.java`
-
 ```java
 // frameworks/base/graphics/java/android/graphics/Typeface.java
 package android.graphics;
@@ -1594,7 +1533,6 @@ Typeface variable = new Typeface.Builder(assetManager, "fonts/Variable.ttf")
 Android 8.0 (API 26) introduced **downloadable fonts** through `FontsContract`
 and font providers. This allows apps to request fonts from a provider (such as
 Google Fonts) at runtime:
-
 ```xml
 <!-- In res/font/lobster.xml -->
 <font-family xmlns:android="http://schemas.android.com/apk/res/android"
@@ -1606,7 +1544,6 @@ Google Fonts) at runtime:
 ```
 
 The font provider architecture:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1633,7 +1570,6 @@ across applications.
 
 Apps can enumerate all installed system fonts using the `SystemFonts` API
 (API 29+):
-
 ```java
 import android.graphics.fonts.SystemFonts;
 
@@ -1648,7 +1584,6 @@ for (Font font : fonts) {
 
 On the native side, Minikin's `SystemFonts` class provides the same
 functionality:
-
 ```cpp
 // frameworks/minikin/include/minikin/SystemFonts.h
 class SystemFonts {
@@ -1680,7 +1615,6 @@ preferred glyph forms in different CJK locales:
 
 Minikin handles this through locale-aware font selection. The font configuration
 defines CJK fallback entries with locale restrictions:
-
 ```xml
 <!-- Noto Sans CJK JP (Japanese variant) -->
 <family lang="ja">
@@ -1714,7 +1648,6 @@ Android supports several font file formats:
 | Variable Font | `.ttf` (with `fvar`) | Single file, multiple styles |
 
 Minikin's `FontFileParser` class parses font file headers to extract metadata:
-
 ```cpp
 // frameworks/minikin/include/minikin/FontFileParser.h
 class FontFileParser {
@@ -1724,7 +1657,6 @@ class FontFileParser {
 
 The `CmapCoverage` class builds a compact representation of which Unicode code
 points a font covers:
-
 ```cpp
 // frameworks/minikin/include/minikin/CmapCoverage.h
 // Parses the 'cmap' table to build a SparseBitSet of covered code points
@@ -1749,7 +1681,6 @@ integrates the **CLDR 48.2** locale dataset. The bundled
 `external/icu/icu4c/source/data/misc/icuver.txt` records both stamps
 (`CLDRVersion{"48"}`, `DataVersion{"78.3.0.0"}`). The integration is visible
 in the 16-to-17 changeset as a run of cherry-picks against ICU `maint-78`:
-
 ```text
 ICU-23316 ICU 78.3 BRS Update version number to 78.3
 ICU-23316 Integrate CLDR 48.2 (final) to ICU maint-78
@@ -1768,10 +1699,10 @@ The practical effects ripple through every section above:
 
 In Android 17 QPR2, `external/icu` also optimizes Zygote memory sharing and
 concurrent bundle lookups. `ICUResourceBundleReader.ResourceCache`
-(`external/icu/android_icu4j/src/main/java/android/icu/impl/ICUResourceBundleReader.java:1143-1286`)
+(`external/icu/android_icu4j/src/main/java/android/icu/impl/ICUResourceBundleReader.java`)
 replaces its synchronized trie with `ConcurrentHashMap`. Before Zygote forks,
 `ZygoteHooks.onEndPreload()`
-(`external/icu/android_icu4j/libcore_bridge/src/java/com/android/i18n/system/ZygoteHooks.java:99`)
+(`external/icu/android_icu4j/libcore_bridge/src/java/com/android/i18n/system/ZygoteHooks.java`)
 calls `ICUResourceBundleReader.deduplicateTableArrays()`. That pass deduplicates
 cached table arrays and freezes strongly referenced entries into
 `frozenStrongResources`.
@@ -1789,7 +1720,7 @@ IANA **2026c** release at distro format version `010.001`
 `2026b` and `2026b rev 2` to `2026c`.
 
 Android 17 QPR2 also fixes permanent-DST handling in `ZoneInfoData`
-(`external/icu/android_icu4j/libcore_bridge/src/java/com/android/i18n/timezone/ZoneInfoData.java:695-698`).
+(`external/icu/android_icu4j/libcore_bridge/src/java/com/android/i18n/timezone/ZoneInfoData.java`).
 When a zone's final transition enters DST (`lastDstTransitionIndex ==
 mTransitions.length - 1`), `ZoneInfoData` keeps daylight-saving status active
 rather than treating the transition as expired. Like ICU, tzdata is
@@ -1807,17 +1738,17 @@ their Android visibility tags from `@hide` Javadoc comments to
   dates, and text). It is a redesign of the classic `MessageFormat` that handles
   grammatical agreement, gendered selection, and nested formatters in a single
   declarative message string. On Android it remains hidden and marked a
-  *technology preview*. `MessageFormatter` (`MessageFormatter.java:140`) carries
-  `@android.annotation.Hide`, while `MFParser` (`MFParser.java:19,39`) and
-  `getDataModel()` (`MessageFormatter.java:247`) carry `@Deprecated` with
+  *technology preview*. `MessageFormatter` (`MessageFormatter.java`) carries
+  `@android.annotation.Hide`, while `MFParser` (`MFParser.java`) and
+  `getDataModel()` (`MessageFormatter.java`) carry `@Deprecated` with
   "This API is for technology preview only.". By contrast, `FormattedMessage`
-  (`FormattedMessage.java:20,29,42`) carries `@Deprecated` with "This API is for
+  (`FormattedMessage.java`) carries `@Deprecated` with "This API is for
   ICU internal use only.".
 - A **modern segmentation API** lives in
   `external/icu/android_icu4j/src/main/java/android/icu/segmenter/` (`Segmenter`,
   `Segments`, `LocalizedSegmenter`, `RuleBasedSegmenter`). It is a Streams-style
   alternative to `BreakIterator`, but on Android `Segmenter` carries
-  `@android.annotation.Hide` (`Segmenter.java:29`). Apps continue to use
+  `@android.annotation.Hide` (`Segmenter.java`). Apps continue to use
   `BreakIterator` (47.1.7) for word, line, and sentence boundaries.
 
 The takeaway: prefer the established `BreakIterator`, `NumberFormatter`, and
@@ -1830,7 +1761,6 @@ Android introduced the `grammatical-gender` configuration dimension and the
 `GrammaticalInflectionManager` API in an earlier release so that apps could
 select masculine, feminine, or neutral phrasing. The grammatical-gender values
 are defined on `Configuration`:
-
 ```java
 // frameworks/base/core/java/android/content/res/Configuration.java
 public static final int GRAMMATICAL_GENDER_NOT_SPECIFIED = 0;
@@ -1844,7 +1774,6 @@ What is newer is the **system-wide "terms of address"** path. Behind the
 (`frameworks/base/core/java/android/app/grammatical_inflection_manager.aconfig`),
 `GrammaticalInflectionManager` adds a system-level grammatical gender that the
 user sets once and that apps read rather than each prompting individually:
-
 ```java
 // frameworks/base/core/java/android/app/GrammaticalInflectionManager.java
 @FlaggedApi(Flags.FLAG_SYSTEM_TERMS_OF_ADDRESS_ENABLED)
@@ -1863,10 +1792,10 @@ helpers that mirror the `LocaleManagerService` layout in 47.2.3). A per-app
 gender still flows through `setRequestedApplicationGrammaticalGender()`; the
 system value is the fallback when an app has not set its own. In QPR2,
 `SystemGrammaticalGenderBackupHelper`
-(`frameworks/base/services/core/java/com/android/server/backup/SystemGrammaticalGenderBackupHelper.java:47-50`)
+(`frameworks/base/services/core/java/com/android/server/backup/SystemGrammaticalGenderBackupHelper.java`)
 enables device-to-device backup and restore (`FLAG_DEVICE_TO_DEVICE_TRANSFER`)
 for system grammatical gender. `GrammaticalInflectionBackupHelper`
-(`frameworks/base/services/core/java/com/android/server/grammaticalinflection/GrammaticalInflectionBackupHelper.java:128-162`)
+(`frameworks/base/services/core/java/com/android/server/grammaticalinflection/GrammaticalInflectionBackupHelper.java`)
 logs those backup and restore events via `BackupRestoreEventLogger`.
 
 ### 47.7.5 CJK Line-Break Word Style
@@ -1885,24 +1814,24 @@ track current CLDR conventions.
 
 Android 17 QPR2 refines font fallback selection in `frameworks/minikin` and
 `frameworks/base` through three default-on flags in `cp4a`
-(`frameworks/base/core/java/android/text/flags/flags.aconfig:188-225`):
+(`frameworks/base/core/java/android/text/flags/flags.aconfig`):
 
 - **Region-matching locale scoring (`use_region_for_font_fallback`)**:
   Enabled read-only in `cp3a` and `cp4a`. In
   `FontCollection::calcLocaleMatchingScore()`
-  (`frameworks/minikin/libs/minikin/FontCollection.cpp:483-512`), Minikin shifts
+  (`frameworks/minikin/libs/minikin/FontCollection.cpp`), Minikin shifts
   the primary locale score (`score * 2`). It adds a `1`-point `region_score`
   tiebreaker when a user locale matches a font family region via
   `isEqualRegion()`.
 - **Default emoji presentation scoring (`emoji_presentation_font_fallback`)**:
   Enabled read-only in `cp4a`. When neither a variation selector (`U+FE0F` /
   `U+FE0E`) nor a locale emoji style is present,
-  `FontCollection::calcCoverageScore()` (`FontCollection.cpp:446-457`) checks
+  `FontCollection::calcCoverageScore()` (`FontCollection.cpp`) checks
   `isEmojiPresentation(ch)`. Default-emoji code points then prefer color emoji
   families, while text-default symbols prefer text fonts.
 - **Duplicate fallback cleanup (`cleanup_duplicate_font_fallbacks`)**:
   Enabled read-only in `cp4a`. `SystemFonts.appendNamedFamilyList()`
-  (`frameworks/base/graphics/java/android/graphics/fonts/SystemFonts.java:341-349`)
+  (`frameworks/base/graphics/java/android/graphics/fonts/SystemFonts.java`)
   marks the primary XML family as seen when it shares a font with the named
   family. This skips redundant fallback scans during variation resolution.
 
@@ -1914,31 +1843,31 @@ and `external/gf-fonts`. Two API features remain flag-gated off by default in
 consolidation is active on desktop builds:
 
 - **Supplemental font updates (`com.android.text.flags.add_supplemental_font`)**:
-  Flag-gated in `flags.aconfig:204-209` (`trunk_staging` only). `@SystemApi`
+  Flag-gated in `flags.aconfig` (`trunk_staging` only). `@SystemApi`
   classes `FontFileUpdateRequest` (`TYPE_SUPPLEMENTAL = 1` at
-  `FontFileUpdateRequest.java:41`) and `FontFamilyUpdateRequest.FontFamily`
-  (`TYPE_FALLBACK_SUPPLEMENTAL = 2` at `FontFamilyUpdateRequest.java:127`)
+  `FontFileUpdateRequest.java`) and `FontFamilyUpdateRequest.FontFamily`
+  (`TYPE_FALLBACK_SUPPLEMENTAL = 2` at `FontFamilyUpdateRequest.java`)
   support supplemental fallback updates. Privileged updaters can append
   supplemental fonts (such as updated symbols or glyphs) to the bottom of the
-  fallback list. `UpdatableFontDir.java:734-761` requires a matching base
+  fallback list. `UpdatableFontDir.java` requires a matching base
   PostScript name (`RESULT_ERROR_BASE_FONT_NOT_FOUND`) and a strictly higher
   revision (`RESULT_ERROR_OLD_SUPPLEMENTAL_FONT`). It persists those entries in
-  `PersistentSystemFontConfig.java:59-62`. `FontManagerShellCommand`
-  (`FontManagerShellCommand.java:107-110`) exposes `update --supplemental`.
+  `PersistentSystemFontConfig.java`. `FontManagerShellCommand`
+  (`FontManagerShellCommand.java`) exposes `update --supplemental`.
 - **Configurable default font and preload strategy
   (`com.android.text.flags.default_font_customization`)**:
-  Flag-gated in `flags.aconfig:212-216` (`trunk_staging` only).
-  `FontManagerService` (`FontManagerService.java:284-288`) loads
+  Flag-gated in `flags.aconfig` (`trunk_staging` only).
+  `FontManagerService` (`FontManagerService.java`) loads
   `R.array.config_defaultGenericFamilies` to select the OEM default `sans-serif`
-  family (`Typeface.java:1686-1702`) and exposes
+  family (`Typeface.java`) and exposes
   `cmd font generic-family [get|set] sans-serif`
-  (`FontManagerShellCommand.java:647-717`). `ActivityThread`
-  (`ActivityThread.java:8677-8683`) reads `"android.graphics.text.default_font"`
+  (`FontManagerShellCommand.java`). `ActivityThread`
+  (`ActivityThread.java`) reads `"android.graphics.text.default_font"`
   manifest metadata to call `Typeface.overrideDefaultFontForApp()`
-  (`Typeface.java:203-230`). `FontConfig.FontFamily` (`FontConfig.java:718-735`)
-  and `FontListParser` (`FontListParser.java:292-301`) also add the `preload`
+  (`Typeface.java`). `FontConfig.FontFamily` (`FontConfig.java`)
+  and `FontListParser` (`FontListParser.java`) also add the `preload`
   attribute (`PRELOAD_STRATEGY_ALWAYS`), which `Typeface` warms during Zygote
-  startup (`Typeface.java:1841-1845`). Alongside this work,
+  startup (`Typeface.java`). Alongside this work,
   `frameworks/base/core/java/android/text/internal/` adds internal AIDL
   parcelables (`SystemFontConfig.aidl`, `SystemFontFamily.aidl`, and
   `SystemFont.aidl`) for structured system font configuration.
@@ -1946,10 +1875,10 @@ consolidation is active on desktop builds:
   `external/gf-fonts` consolidates 15 removed standalone
   `external/google-fonts/*` repositories into one repository. When
   `RELEASE_ENABLE_SUPPLEMENTAL_FONT_FOR_DESKTOP` and `has_desktop` are both
-  true, `external/gf-fonts/Android.bp:31-65` and
-  `external/gf-fonts/supplemental_desktop_fonts.mk:17-60` package 42
+  true, `external/gf-fonts/Android.bp` and
+  `external/gf-fonts/supplemental_desktop_fonts.mk` package 42
   metric-compatible desktop TTF files. On those builds,
-  `frameworks/base/data/fonts/Android.bp:121-127` merges
+  `frameworks/base/data/fonts/Android.bp` merges
   `frameworks/base/data/fonts/alias_desktop.json` so web-font names such as
   `arial` and `times-new-roman` map to desktop equivalents (`arimo`, `tisane`).
 
@@ -1963,7 +1892,6 @@ internationalization infrastructure.
 ### 47.8.1 Exercise: Inspect ICU Data on a Device
 
 Connect to a device or emulator and inspect the ICU installation:
-
 ```bash
 # Check the i18n APEX
 adb shell pm list packages | grep i18n
@@ -1975,7 +1903,6 @@ adb shell ls -la /apex/com.android.i18n/etc/icu/
 ```
 
 ### 47.8.2 Exercise: Explore Locale Settings
-
 ```bash
 # List the device's supported locales
 adb shell cmd locale list-device-locales
@@ -2007,7 +1934,6 @@ adb shell cmd locale get-app-localeconfig com.example.myapp
 ### 47.8.4 Exercise: Build a Multi-Locale App
 
 Create a minimal app that demonstrates locale-aware behavior:
-
 ```java
 public class I18nDemoActivity extends Activity {
     @Override
@@ -2044,7 +1970,6 @@ public class I18nDemoActivity extends Activity {
 ```
 
 Create locale-specific strings:
-
 ```xml
 <!-- res/values/strings.xml -->
 <resources>
@@ -2097,7 +2022,6 @@ Create locale-specific strings:
    including locale and layout direction
 
 ### 47.8.6 Exercise: Explore System Fonts
-
 ```bash
 # List all system fonts
 adb shell ls /system/fonts/
@@ -2118,7 +2042,6 @@ adb shell ls -la /system/fonts/NotoSansCJK*
 ### 47.8.7 Exercise: Test RTL Layout
 
 Create a layout that works correctly in both LTR and RTL:
-
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout
@@ -2177,7 +2100,6 @@ Test by:
 4. Using the `ar-XB` pseudo-locale
 
 ### 47.8.8 Exercise: Use ICU4J Directly
-
 ```java
 import android.icu.text.BreakIterator;
 import android.icu.text.Collator;
@@ -2216,7 +2138,6 @@ String normalized = nfc.normalize("Cafe\u0301");         // "Cafe" (NFC)
 ### 47.8.9 Exercise: Trace the Text Rendering Pipeline
 
 Enable systrace/perfetto tracing to observe the text rendering pipeline:
-
 ```bash
 # Capture a trace with text rendering events
 adb shell perfetto \
@@ -2256,7 +2177,6 @@ In the trace, look for:
 ### 47.8.10 Exercise: Build a Custom Font Configuration
 
 For device vendors, create a custom font overlay:
-
 ```xml
 <!-- vendor/my_device/overlay/fonts/fonts.xml -->
 <familyset version="23">
@@ -2276,7 +2196,6 @@ For device vendors, create a custom font overlay:
 ```
 
 Install the fonts and configuration:
-
 ```makefile
 # In device.mk
 PRODUCT_COPY_FILES += \

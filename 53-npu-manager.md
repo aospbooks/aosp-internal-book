@@ -66,10 +66,10 @@ flags gate the APEX:
   its module SDK. Every Soong module in the APEX wraps its `enabled:` field in
   `select(release_flag("RELEASE_NPUMANAGER_MODULE"), ...)`.
 - A runtime aconfig flag, `npumanager_enabled`, gates `NpuManagerService`
-  startup in `SystemServer` (`frameworks/base/services/java/com/android/server/SystemServer.java:1680`)
+  startup in `SystemServer` (`frameworks/base/services/java/com/android/server/SystemServer.java`)
   and platform manifest and API declarations. In Android 17 QPR2, the module's
   own framework classes remove `@FlaggedApi(Flags.FLAG_NPUMANAGER_ENABLED)`, while
-  `packages/modules/NpuManager/flags/npumanager_flags.aconfig:20-26` keeps the
+  `packages/modules/NpuManager/flags/npumanager_flags.aconfig` keeps the
   exported declaration in the `machine_learning` namespace.
 - Feature-specific aconfig flags in `flags/npumanager_flags.aconfig` govern
   newer capabilities. Five flags are enabled in `cp4a`: `request_unload_reason`,
@@ -90,7 +90,6 @@ module that exposes a framework-side `@SystemApi` *and* runs logic inside
 
 Because vendor and other-module code needs to build against the manager's
 interfaces, the same `apex/Android.bp` defines a module SDK:
-
 ```
 // Source: packages/modules/NpuManager/apex/Android.bp
 sdk {
@@ -116,7 +115,6 @@ The following diagram shows the major components of the NPU Manager and the
 boundary each lives behind.
 
 #### NPU Manager component overview
-
 ```mermaid
 flowchart LR
     subgraph App["App process"]
@@ -155,7 +153,7 @@ flowchart LR
 ### 53.2.1 The NpuManager system service
 
 Apps reach the manager through the `NpuManager` class
-(`packages/modules/NpuManager/framework/java/android/npumanager/NpuManager.java:41-43`).
+(`packages/modules/NpuManager/framework/java/android/npumanager/NpuManager.java`).
 The framework registers this `@SystemApi` class under `Context.NPU_SERVICE` (the
 string `"npu"`). The `@FlaggedApi(Flags.FLAG_NPUMANAGER_ENABLED)` annotation was
 removed from `NpuManager` in Android 17 QPR2. The class is a thin client over
@@ -165,8 +163,7 @@ the binder interface `INpuManagerService`. The registration happens in
 
 The binder contract is small and is, deliberately, *not* a "run my model"
 interface. From
-`packages/modules/NpuManager/framework/java/android/npumanager/INpuManagerService.aidl:31-50`:
-
+`packages/modules/NpuManager/framework/java/android/npumanager/INpuManagerService.aidl`:
 ```java
 // Source: framework/java/android/npumanager/INpuManagerService.aidl
 interface INpuManagerService {
@@ -220,16 +217,16 @@ unprefixed names (`LESS_THAN_1GB`, `BETWEEN_1GB_AND_2GB`, `GREATER_THAN_2G`).
 - `NPU_MODEL_SIZE_BETWEEN_1GB_AND_2GB` (`NpuModelSize.BETWEEN_1GB_AND_2GB`)
 - `NPU_MODEL_SIZE_GREATER_THAN_2G` (`NpuModelSize.GREATER_THAN_2G`)
 
-The model priority on the request itself (`ModelLoadRequestParcelable.aidl:41-43`)
+The model priority on the request itself (`ModelLoadRequestParcelable.aidl`)
 uses three constants on `NpuManager`:
 
 - `NPU_MODEL_PRIORITY_NORMAL` (`0`) — standard foreground or active model load.
 - `NPU_MODEL_PRIORITY_OPPORTUNISTIC` (`100`) — added in Android 17 QPR2 behind
-  `opportunistic_priority` (`NpuManager.java:246-249`, enabled in `cp4a`) for
+  `opportunistic_priority` (`NpuManager.java`, enabled in `cp4a`) for
   jobs that should run immediately or not at all.
 - `NPU_MODEL_PRIORITY_BACKGROUND` (`1000`) — deferrable background load.
 
-In `BudgetModelLoadingPolicy` (`BudgetModelLoadingPolicy.java:248,276`), only
+In `BudgetModelLoadingPolicy` (`BudgetModelLoadingPolicy.java`), only
 `NPU_MODEL_PRIORITY_NORMAL` requests send
 `NPU_MODEL_UNLOAD_REASON_YIELD_IF_IDLE` to loaded models owned by a higher or
 recently-completed equal UID. Opportunistic and background requests receive
@@ -242,7 +239,7 @@ priority notions live in this module. Keep them separate when you read the code.
 
 ### 53.2.3 The asynchronous admission protocol
 
-Apps call `NpuManager.requestCanLoadModel()` (`NpuManager.java:332-344`), which
+Apps call `NpuManager.requestCanLoadModel()` (`NpuManager.java`), which
 forwards to `INpuManagerService.canLoadModel()`. It does not return a yes or no
 answer. The app passes a callback and `Executor`, and the service answers later,
 possibly more than once, through `IModelLoadCallback`. On the framework side,
@@ -261,11 +258,11 @@ finishes with the model, or when the service asks through
 call `notifyModelUnloaded()`. Behind `request_unload_reason` (enabled in
 `cp4a`), the two-argument overload delivers `NPU_MODEL_UNLOAD_REASON_PREEMPTED`
 (0) or `NPU_MODEL_UNLOAD_REASON_YIELD_IF_IDLE` (1)
-(`ModelLoadRequestCallback.java:57-59`). The single-argument
+(`ModelLoadRequestCallback.java`). The single-argument
 `onRequestUnloadModel(ModelLoadRequest)` is `@Deprecated`
-(`ModelLoadRequestCallback.java:68-69`), though
+(`ModelLoadRequestCallback.java`), though
 `ModelLoadCallbackWrapper.onRequestUnloadModelWithReason()`
-(`NpuManager.java:93-101`) still invokes both overloads for compatibility. The
+(`NpuManager.java`) still invokes both overloads for compatibility. The
 service trusts the app to report both load and unload. The terminal callback
 `onModelLoadRequestComplete()` delivers either
 `NPU_MODEL_LOAD_REQUEST_STATUS_CANCELLED` (3) or
@@ -275,7 +272,6 @@ arrive for that request.
 The policy drives the state machine that an app's request moves through:
 
 #### Model load admission state machine
-
 ```mermaid
 stateDiagram-v2
     [*] --> PendingLoad : canLoadModel
@@ -294,11 +290,11 @@ stateDiagram-v2
 
 Android 17 QPR2 adds `@SystemApi` work-lifecycle telemetry behind
 `com.android.npumanager.work_status_listener`
-(`flags/npumanager_flags.aconfig:38-44`, enabled in `cp4a`). Privileged callers
+(`flags/npumanager_flags.aconfig`, enabled in `cp4a`). Privileged callers
 holding `ACCESS_NPU_MODEL_MANAGER_API` register a `WorkStatusListener`
-(`framework/java/android/npumanager/WorkStatusListener.java:25-51`) with
+(`framework/java/android/npumanager/WorkStatusListener.java`) with
 `NpuManager.addWorkStatusListener(Executor, WorkStatusListener)` and unregister
-with `removeWorkStatusListener(WorkStatusListener)` (`NpuManager.java:485-553`).
+with `removeWorkStatusListener(WorkStatusListener)` (`NpuManager.java`).
 
 The listener mirrors the three HAL `ISchedulingCallback` events:
 
@@ -308,15 +304,15 @@ The listener mirrors the three HAL `ISchedulingCallback` events:
   (0) or `START_REASON_RESUMED` (1).
 - `onWorkEnded(WorkInfo, int)` — delivers `END_REASON_CANCELLED_USER` (0),
   `END_REASON_PREEMPTED` (1), `END_REASON_PAUSED` (2), `END_REASON_FAILED` (3),
-  or `END_REASON_COMPLETED` (4) (`NpuManager.java:448-471`).
+  or `END_REASON_COMPLETED` (4) (`NpuManager.java`).
 
-`WorkInfo` (`framework/java/android/npumanager/WorkInfo.java:36-143`) is a
+`WorkInfo` (`framework/java/android/npumanager/WorkInfo.java`) is a
 `Parcelable` wrapper around `WorkInfoParcelable`. It exposes `getId()`,
 `getGroupId()` (a `UUID` or `null`), `getUid()`, `getPid()`,
 `getOriginalUid()`, `getFeatureId()`, `getJobPriority()`,
 `getEffectivePriority()`, `getTimestamp()` (`Duration`), and
 `getDeviceNumber()`. In `NpuManagerServiceImpl`
-(`NpuManagerServiceImpl.java:89-125,358-440`), `mSchedulingCallback` converts
+(`NpuManagerServiceImpl.java`), `mSchedulingCallback` converts
 each HAL `android.hardware.npu.WorkInfo` via `convertWorkInfo()` and broadcasts
 it to registered `IWorkStatusListener` proxies using a
 `RemoteCallbackList<IWorkStatusListener>`.
@@ -327,7 +323,7 @@ The service implementation
 (`packages/modules/NpuManager/service/java/com/android/server/npumanager/NpuManagerServiceImpl.java`)
 holds a single `NpuModelLoadingPolicy` and forwards every `canLoadModel`,
 `notifyModelLoaded`, `notifyModelUnloaded`, and `cancelModelLoad` directly to it.
-At startup, `getInitialPolicy()` (`NpuManagerServiceImpl.java:502-528`) checks
+At startup, `getInitialPolicy()` (`NpuManagerServiceImpl.java`) checks
 `Flags.defaultPolicyConfig()` (enabled in `cp4a`). When enabled, it reads the
 `config_defaultNpuModelLoadingPolicy` string resource (`"status-quo"`,
 `"turn-taking"`, or `"budget"`) so device overlays can choose a non-default
@@ -353,7 +349,6 @@ the real arbiter. It assigns each model size a **weight** and allows concurrent
 loads as long as the summed weight of loaded-and-pending models stays within a
 maximum budget. The default weights map small models to 1, medium models to 2,
 and large models to 4:
-
 ```java
 // Source: service/java/com/android/server/npumanager/BudgetModelLoadingPolicy.java
 private static final Map<Integer, Integer> DEFAULT_MODEL_WEIGHTS =
@@ -373,7 +368,7 @@ UID, or ties on importance with an older completion timestamp. Then the policy
 asks loaded models of that UID to unload with `NPU_MODEL_UNLOAD_REASON_PREEMPTED`
 and cancels pending requests. If the caller is outranked or completed more
 recently, only `NPU_MODEL_PRIORITY_NORMAL` sends
-`NPU_MODEL_UNLOAD_REASON_YIELD_IF_IDLE` (`BudgetModelLoadingPolicy.java:247-294`).
+`NPU_MODEL_UNLOAD_REASON_YIELD_IF_IDLE` (`BudgetModelLoadingPolicy.java`).
 `OPPORTUNISTIC` and `BACKGROUND` requests stop there and receive `NOT_PRIORITIZED`.
 
 If the caller cannot win enough budget, it gets `NOT_PRIORITIZED`. If the policy
@@ -395,7 +390,6 @@ re-evaluate the budget.
 is a thin subclass of the budget policy. It sets every size weight to 1 and the
 maximum budget to 1. This subclass is the clearest demonstration of how general
 the budget mechanism is.
-
 ```java
 // Source: service/java/com/android/server/npumanager/TurnTakingModelLoadingPolicy.java
 super(
@@ -416,7 +410,6 @@ The following diagram shows the admission decision for the budget and turn-takin
 policies, end to end:
 
 #### Budget and turn-taking admission flow
-
 ```mermaid
 flowchart TB
     Req["canLoadModel(request)"] --> Fit{"weight fits in<br/>available budget?"}
@@ -444,9 +437,9 @@ this priority. On this scale, `MIN_PRIORITY = 0` is the **highest** priority and
 `PriorityManager` pins `Process.SYSTEM_UID`, `Process.ROOT_UID`, and
 system-service UIDs below `FIRST_APPLICATION_UID` to a static priority of `0`
 (`SYSTEM_UID_PRIORITY` and `ROOT_UID_PRIORITY`,
-`PriorityManager.java:66-67,378-398`). It treats an unknown UID as
+`PriorityManager.java`). It treats an unknown UID as
 `MAX_PRIORITY`. `PriorityManager` also implements
-`PackageManagerInternal.IsolatedUidListener` (`PriorityManager.java:64,688-729`),
+`PackageManagerInternal.IsolatedUidListener` (`PriorityManager.java`),
 so isolated processes inherit their owner UID's `SchedulingConfig` and priority
 updates.
 
@@ -457,26 +450,26 @@ convention, and 0 means "most important."
 ### 53.4.2 Feature and permission gating
 
 `PriorityManager` also enforces platform access gating through `NpuPackageMonitor`
-and `createPriorityInfo()` (`PriorityManager.java:243-277,548-555`). In Android
+and `createPriorityInfo()` (`PriorityManager.java`). In Android
 17 QPR2, the `npumanager_block_missing_feature` flag was removed. Two rules now
 govern `SchedulingConfig.hasDirectAccess`:
 
 - **SDK 37+ apps (`targetSdk >= Build.VERSION_CODES.CINNAMON_BUN`)**: When
   `USE_NPU` gating does not apply, `PriorityManager` blocks any app that omits
   `PackageManager.FEATURE_NEURAL_PROCESSING_UNIT` (`hasDirectAccess = false`,
-  `PriorityManager.java:264-274`). This branch applies to SDK 37 apps, and to
+  `PriorityManager.java`). This branch applies to SDK 37 apps, and to
   SDK 38+ apps when `npumanager_use_npu_permission` is disabled (such as in
   `cp4a`).
 - **SDK 38+ apps (`targetSdk > Build.VERSION_CODES.CINNAMON_BUN`)**: When
   `com.android.npumanager.npumanager_use_npu_permission`
-  (`flags/npumanager_flags.aconfig:53-59`) is enabled, `PriorityManager` requires
-  `Manifest.permission.USE_NPU` (`PriorityManager.java:255-263,632-639`) instead
+  (`flags/npumanager_flags.aconfig`) is enabled, `PriorityManager` requires
+  `Manifest.permission.USE_NPU` (`PriorityManager.java`) instead
   of checking the hardware feature. That normal permission is allowed in Private
-  Compute Core (`frameworks/base/core/res/AndroidManifest.xml:2089-2094`). In
+  Compute Core (`frameworks/base/core/res/AndroidManifest.xml`). In
   Android 17 QPR2, `npumanager_use_npu_permission` is `ENABLED` (`READ_WRITE`)
   in `trunk_staging` and not yet enabled in `cp4a`.
 
-`PriorityManager.doesPackageUseNpu()` (`PriorityManager.java:614-619`) tracks
+`PriorityManager.doesPackageUseNpu()` (`PriorityManager.java`) tracks
 packages that declare either `USE_NPU` (when the flag is on) or
 `FEATURE_NEURAL_PROCESSING_UNIT`.
 
@@ -538,7 +531,6 @@ The following diagram shows the control and observation loop between the service
 and the HAL:
 
 #### Priority and HAL work-callback sequence
-
 ```mermaid
 sequenceDiagram
     participant AM as ActivityManager
@@ -610,7 +602,6 @@ The buffer moves to **Loading** during `ANpuBuffer_loadAsync()` and back to
 point. `NpuBufferState` encodes the transitions directly:
 
 #### NDK buffer state transitions
-
 ```mermaid
 stateDiagram-v2
     [*] --> Allocating : allocAsync
@@ -643,8 +634,8 @@ from `ndk/npu_buffer_impl.rs`. The call goes through
 
 Replies come back asynchronously on `INpuAllocatorCallback` (`onGetBuffer`,
 `onLoad`, `onNotifyPreempted`). On the service side,
-`NpuManagerServiceImpl.createAllocator()` (`NpuManagerServiceImpl.java:444-451`)
-checks `Flags.memoryPreemptReuse()` (`flags/npumanager_flags.aconfig:29-35`,
+`NpuManagerServiceImpl.createAllocator()` (`NpuManagerServiceImpl.java`)
+checks `Flags.memoryPreemptReuse()` (`flags/npumanager_flags.aconfig`,
 enabled in `cp4a`). When enabled, it delegates to the Rust `INpuAllocator`
 Binder service via `NpuMemoryManager.nativeCreateAllocator()`. When disabled, it
 falls back to the legacy Java `NpuAllocator`
@@ -653,19 +644,19 @@ falls back to the legacy Java `NpuAllocator`
 ### 53.5.4 The Rust INpuAllocator Binder service
 
 In Android 17 QPR2, `NpuMemoryManager`
-(`service/java/com/android/server/npumanager/NpuMemoryManager.java:26-35`) loads
+(`service/java/com/android/server/npumanager/NpuMemoryManager.java`) loads
 `libnpumanager_service_jni` and exposes `nativeCreateAllocator(IBinder callback)`.
-In `service/jni/com_android_server_npumanager_NpuMemoryManager.rs:27-36`, JNI
-calls `create_npu_allocator_jobject()` (`service/jni/npu_allocator.rs:165-235`):
+In `service/jni/com_android_server_npumanager_NpuMemoryManager.rs`, JNI
+calls `create_npu_allocator_jobject()` (`service/jni/npu_allocator.rs`):
 
-1. It validates `dma_heap_config::get()` and `WRAPFD_DRIVER` (`service/jni/buffer_entry.rs:52-53`).
+1. It validates `dma_heap_config::get()` and `WRAPFD_DRIVER` (`service/jni/buffer_entry.rs`).
 2. It converts the Java callback `IBinder` with `AIBinder_fromJavaBinder` and
    `new_spibinder()` into a `Strong<dyn INpuAllocatorCallback>`.
 3. It constructs `NpuAllocatorImpl::new(callback)`, wraps it in
    `BnNpuAllocator::new_binder()`, and returns a Java `IBinder` via
    `AIBinder_toJavaBinder()`.
 
-`NpuAllocatorImpl` (`service/jni/npu_allocator.rs:68-162`) implements
+`NpuAllocatorImpl` (`service/jni/npu_allocator.rs`) implements
 `INpuAllocator` directly in Rust without hopping back to Java:
 
 - `isSupported()` validates each `(deviceNumber, bufferType)` against the
@@ -678,22 +669,21 @@ calls `create_npu_allocator_jobject()` (`service/jni/npu_allocator.rs:165-235`):
   `Arc<BufferEntry>` so the underlying `OwnedFd` closes immediately.
 - `setPriority()` currently validates that the ID exists in
   `AllocatorBufferRegistry`; cross-client priority preemption and buffer reuse
-  are not yet implemented (`service/jni/allocator_buffer_registry.rs:147-153`).
+  are not yet implemented (`service/jni/allocator_buffer_registry.rs`).
 
-`WorkerThreadPool` (`service/jni/worker_thread_pool.rs:47-304`) spawns
+`WorkerThreadPool` (`service/jni/worker_thread_pool.rs`) spawns
 `NUM_WORKER_THREADS` (`1`) worker thread per allocator (`NpuAlloc_<pid>_<idx>`)
 fed by an unbounded `crossbeam_channel`. Each `WorkItem` holds a
 `Weak<Mutex<AllocatorBufferRegistry>>` so queued tasks self-cancel if the client
 allocator drops before execution. On drop, `WorkerThreadPool` closes the sender
 channel and joins all worker threads.
 
-`AllocatorBufferRegistry` (`service/jni/allocator_buffer_registry.rs:83-174`)
+`AllocatorBufferRegistry` (`service/jni/allocator_buffer_registry.rs`)
 maps `appReqId` (`i64`) to immutable `Arc<BufferEntry>` handles. Slow
 operations (`alloc_wrap_load` and `load`) run outside the registry `Mutex`,
 locking only briefly to insert the new entry or clone its `Arc`.
 
 #### Rust INpuAllocator service architecture
-
 ```mermaid
 flowchart LR
     Java["NpuMemoryManager.nativeCreateAllocator()"] --> Bridge["create_npu_allocator_jobject()"]
@@ -719,14 +709,14 @@ library is also `apex_available` to `com.android.npumanager`.
 
 `libwrapfd` takes an existing fd (a dma-buf, in this case) and returns a new
 *wrapfd* that delegates to it but adds protection state. Opening the driver via
-`WrapfdDriver::new()` (`system/memory/libwrapfd/rust/lib.rs:63-79`) opens
+`WrapfdDriver::new()` (`system/memory/libwrapfd/rust/lib.rs`) opens
 `/dev/wrapfd` and probes ioctl compatibility by passing an invalid `-1` fd to
 `wrap_optional_fd(None, libc::PROT_READ)`. A compatible driver fails with
 `EBADF`, while a UAPI mismatch returns `ENOTTY`, which `WrapfdDriver::new()`
 remaps to `ENOTSUP`.
 
 The core operation is `WrapfdDriver::wrap(fd, prot)`
-(`system/memory/libwrapfd/rust/lib.rs:87-89`). It pins the wrapped fd to a
+(`system/memory/libwrapfd/rust/lib.rs`). It pins the wrapped fd to a
 protection mask of `PROT_NONE` or a combination of `PROT_READ` and
 `PROT_WRITE`. From then on, the kernel constrains how processes can map the
 buffer. More operations include:
@@ -748,7 +738,7 @@ surface and the `WrapfdState` enum (`EMPTY`, `RDONLY`, `RDWR`) that
 
 ### 53.6.2 Allocate, wrap, load, and error propagation
 
-In the Rust `INpuAllocator` path, `buffer_entry.rs` (`service/jni/buffer_entry.rs:61-185`)
+In the Rust `INpuAllocator` path, `buffer_entry.rs` (`service/jni/buffer_entry.rs`)
 ties the DMA-buf heap, `libwrapfd`, and the buffer type together (with
 `service/jni/com_android_server_npumanager_NpuAllocator.rs` serving the legacy
 Java `NpuAllocator` fallback). The sequence for one buffer (`alloc_wrapped_buf`
@@ -772,20 +762,19 @@ weights read-only. The manager can still revoke them: on preemption, it empties
 the wrap. The app and the service do not need to trust each other's userspace.
 
 The shared `WRAPFD_DRIVER` static (`LazyLock<nix::Result<WrapfdDriver>>` in
-`service/jni/buffer_entry.rs:52-53`) caches initialization and preserves the
+`service/jni/buffer_entry.rs`) caches initialization and preserves the
 exact `nix::errno::Errno`. In Android 17 QPR2, both allocator creation paths
 propagate that `errno` to callers instead of masking it as
 `UnsupportedOperationException`. `create_npu_allocator_jobject()`
-(`service/jni/npu_allocator.rs:178-185`) and the legacy `NpuAllocator`
-constructor (`NpuAllocator.java:57-63` via `nativeInitWrapfdDriver()`) both throw
+(`service/jni/npu_allocator.rs`) and the legacy `NpuAllocator`
+constructor (`NpuAllocator.java` via `nativeInitWrapfdDriver()`) both throw
 `ServiceSpecificException` carrying the `errno`. On the NDK side,
-`NpuManagerDelegate::get_instance()` (`ndk/npu_manager_delegate.rs:65-68`) maps
+`NpuManagerDelegate::get_instance()` (`ndk/npu_manager_delegate.rs`) maps
 that Binder error via `status_to_errno()`, so `ANpuManager_isSupported()` and
 `ANpuManager_allocAsync()` surface the underlying `errno` (such as `ENOENT` or
 `ENOTSUP`).
 
 #### Buffer allocation, wrapping, and load flow
-
 ```mermaid
 flowchart TB
     Get["getBuffers(request)"] --> Heap["get_heap_name(deviceNumber, bufferType)"]
@@ -803,19 +792,19 @@ In Android 17 QPR2, `external/tensorflow` removes
 `tensorflow/lite/experimental/litert` (moved upstream to
 `google-ai-edge/litert`). To keep end-to-end NPU inference tests self-contained,
 CTS `DelegateApp`
-(`packages/modules/NpuManager/tests/cts/DelegateApp/jni/Android.bp:83-197`) builds
+(`packages/modules/NpuManager/tests/cts/DelegateApp/jni/Android.bp`) builds
 a `libLiteRt_client` shared library. Its source list under
 `include/litert_cc_sdk/` matches `litert_cc_sdk_srcs.txt`.
 
 On `android_arm64`, `DelegateApp` packages the prebuilt `libLiteRt.so`
 (`libLiteRt_testing`) alongside `libLiteRt_client` and links both into
-`librunmodelwithlitertjni`. In `MainActivity.java:108-137`, LiteRT initializes
+`librunmodelwithlitertjni`. In `MainActivity.java`, LiteRT initializes
 only when `ACTION_TRIGGER_LITERT_INIT` arrives and inference requests set
 `useLiteRt`. Legacy NNAPI inference tests (`useNnapi`) skip LiteRT
 initialization completely.
 
 For deterministic CTS and Mobly runs, `NpuManagerServiceImpl` also exposes a
-`reset` shell command (`NpuManagerServiceImpl.java:470`) to clear active policy
+`reset` shell command (`NpuManagerServiceImpl.java`) to clear active policy
 requests and re-initialize `PriorityManager` between test cases.
 
 ## 53.8 Try It
@@ -825,20 +814,17 @@ These commands exercise the module on a device or emulator. Confirm that
 reachable as `npu`.
 
 - Confirm that the service appears in the service list and check the APEX:
-
   ```bash
   adb shell service list | grep npu
   adb shell ls /apex/com.android.npumanager
   ```
 
 - Inspect the live policy, requests, and priority table with `info`:
-
   ```bash
   adb shell cmd npu info
   ```
 
 - Switch admission-control policies at runtime, or reset state between tests:
-
   ```bash
   adb shell cmd npu set-turn-taking-policy
   adb shell cmd npu set-budget-policy
@@ -847,7 +833,6 @@ reachable as `npu`.
   ```
 
 - Disable and re-enable priority updates to the HAL as root:
-
   ```bash
   adb root
   adb shell cmd npu disable
@@ -855,14 +840,12 @@ reachable as `npu`.
   ```
 
 - Check whether a device advertises the NPU HAL and feature:
-
   ```bash
   adb shell dumpsys package | grep android.hardware.npu
   adb shell pm list features | grep android.hardware.npu
   ```
 
 - Read the frozen v1 HAL interface for vendor requirements:
-
   ```bash
   ls hardware/interfaces/npu/aidl/aidl_api/android.hardware.npu/1/
   ```

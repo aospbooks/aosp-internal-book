@@ -37,7 +37,6 @@ SELinux permissions it needs.
 At the center of Android's service discovery mechanism sits `servicemanager`,
 the first and most fundamental native service. Every other service -- native or
 Java -- registers with it, and every client finds services through it.
-
 ```mermaid
 sequenceDiagram
     participant Init as init
@@ -78,7 +77,6 @@ Every native service follows a common pattern. Let us examine it using the GPU
 service as a concrete, minimal example. The entry point is at:
 
 > `frameworks/native/services/gpuservice/main_gpuservice.cpp`
-
 ```cpp
 int main(int /* argc */, char** /* argv */) {
     signal(SIGPIPE, SIG_IGN);
@@ -115,7 +113,6 @@ Some services use a slightly different pattern. The `SensorService` uses the
 `BinderService<T>` template, which wraps steps 2-5 into a single call:
 
 > `frameworks/native/services/sensorservice/main_sensorservice.cpp`
-
 ```cpp
 int main(int /*argc*/, char** /*argv*/) {
     signal(SIGPIPE, SIG_IGN);
@@ -132,7 +129,6 @@ service, calls `addService()`, and enters the thread pool.
 
 Each native service is defined in an `.rc` file that `init` parses at boot.
 A typical definition looks like:
-
 ```
 service surfaceflinger /system/bin/surfaceflinger
     class core animation
@@ -196,7 +192,6 @@ sequentially.
 ### 12.1.7 Death Notifications and Service Recovery
 
 When a native service crashes, the recovery sequence is:
-
 ```mermaid
 sequenceDiagram
     participant Init as init
@@ -224,7 +219,6 @@ its own `IBinder::DeathRecipient` linked directly to the service binder.
 
 The `onrestart` directive in `.rc` files triggers cascading restarts. For
 example, when SurfaceFlinger crashes:
-
 ```
 onrestart restart --only-if-running zygote
 ```
@@ -264,7 +258,6 @@ Native services use multiple layers of security:
 ### 12.1.9 Native Services Map
 
 The following diagram shows the major native services and their relationships:
-
 ```mermaid
 graph TB
     subgraph "Native Services (Standalone Processes)"
@@ -356,7 +349,6 @@ The main implementation lives in `SurfaceFlinger.cpp`. The header at
 `SurfaceFlinger.h` reveals the class hierarchy:
 
 > `frameworks/native/services/surfaceflinger/SurfaceFlinger.h`
-
 ```cpp
 class SurfaceFlinger : public BnSurfaceComposer,
                        public PriorityDumper,
@@ -385,7 +377,6 @@ SurfaceFlinger inherits from:
   frame rate updates).
 
 ### 12.2.2 High-Level Architecture
-
 ```mermaid
 graph TB
     subgraph "Applications"
@@ -467,7 +458,6 @@ Each layer has:
 - Visual properties: alpha, color, blend mode, color space.
 
 From `frameworks/native/services/surfaceflinger/Layer.cpp`:
-
 ```cpp
 Layer::Layer(const surfaceflinger::LayerCreationArgs& args)
       : sequence(args.sequence),
@@ -507,7 +497,6 @@ is responsible for:
   (60Hz, 90Hz, 120Hz, etc.) based on active layer frame rates.
 - **Frame scheduling**: Waking SurfaceFlinger at the right time before
   VSYNC to perform composition.
-
 ```mermaid
 sequenceDiagram
     participant HWC as HWComposer
@@ -545,14 +534,12 @@ Key classes:
 
 SurfaceFlinger communicates with the display hardware through the HWComposer
 HAL (Hardware Composer). The interface is defined as an AIDL HAL at:
-
 ```
 hardware/interfaces/graphics/composer/aidl/
 ```
 
 The `HWComposer` wrapper class (`DisplayHardware/HWComposer.h`) translates
 SurfaceFlinger's internal representation into HAL calls:
-
 ```mermaid
 graph LR
     SF[SurfaceFlinger] --> HWC[HWComposer wrapper]
@@ -581,7 +568,6 @@ It processes a set of `CompositionRefreshArgs` and produces a composited
 frame for each display.
 
 The composition flow within the engine:
-
 ```mermaid
 graph TB
     subgraph "CompositionEngine::present()"
@@ -615,7 +601,6 @@ HWC assigned to that layer on that display).
 **Predictive Composition Strategy**
 
 A modern optimization is predictive composition, controlled by the flag:
-
 ```cpp
 // If set, composition engine tries to predict the composition strategy
 // provided by HWC based on the previous frame. If the strategy can be
@@ -649,7 +634,6 @@ target" layer.
 
 Applications modify layer properties through **transactions**. A transaction
 is an atomic set of changes that are applied together:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -683,7 +667,6 @@ can be:
 The `LayerLifecycleManager` is particularly noteworthy:
 
 > `frameworks/native/services/surfaceflinger/FrontEnd/LayerLifecycleManager.h`
-
 ```cpp
 // Owns a collection of RequestedLayerStates and manages their lifecycle
 // and state changes.
@@ -707,7 +690,6 @@ public:
 ### 12.2.10 HWComposer Callbacks
 
 SurfaceFlinger receives several callbacks from the HWComposer HAL:
-
 ```cpp
 // HWC2::ComposerCallback overrides:
 void onComposerHalVsync(hal::HWDisplayId, nsecs_t timestamp,
@@ -769,7 +751,6 @@ interface. Key method categories include:
 
 Modern displays support Variable Refresh Rate (VRR), where the display's
 refresh period can change dynamically. SurfaceFlinger handles this through:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Active: Content updating
@@ -798,9 +779,9 @@ The `VsyncSchedule` class manages VRR-aware scheduling:
   `onComposerHalVsyncIdle()` is called.
 - The Scheduler's own VRR idle timer notifies SurfaceFlinger through
   `ISchedulerCallback::vrrDisplayIdle()`
-  (`frameworks/native/services/surfaceflinger/Scheduler/ISchedulerCallback.h:35`,
-  fired from `Scheduler.cpp:176`/`182`). SurfaceFlinger's override
-  (`SurfaceFlinger.cpp:8657`) forwards the state to the display's
+  (`frameworks/native/services/surfaceflinger/Scheduler/ISchedulerCallback.h`,
+  fired from `Scheduler.cpp`/`182`). SurfaceFlinger's override
+  (`SurfaceFlinger.cpp`) forwards the state to the display's
   refresh-rate overlay via `onVrrIdle()`. The unnecessary wakeups are
   suppressed inside the Scheduler's timer itself, not in this callback.
 - The `KernelIdleTimerController` enum (in `RefreshRateSelector`) selects how
@@ -811,7 +792,6 @@ The `VsyncSchedule` class manages VRR-aware scheduling:
 The `VsyncModulator` adjusts VSYNC offsets based on workload. It holds a
 `VsyncConfigSet` containing the three possible configurations and tracks
 which one is currently active:
-
 ```cpp
 // Scheduler/include/scheduler/VsyncConfig.h
 struct VsyncConfigSet {
@@ -840,7 +820,6 @@ is the default for predictable workloads.
 
 The `LatchUnsignaledConfig` controls whether SurfaceFlinger can latch
 (use) a buffer before its acquire fence has signaled:
-
 ```cpp
 enum class LatchUnsignaledConfig {
     Disabled,           // Never latch unsignaled buffers
@@ -901,7 +880,6 @@ SurfaceFlinger manages the display's color pipeline:
 ### 12.2.16 Boot Stages
 
 SurfaceFlinger tracks three boot stages:
-
 ```cpp
 enum class BootStage {
     BOOTLOADER,     // Display showing bootloader splash
@@ -956,7 +934,6 @@ The InputFlinger source lives at
 The comment in `InputManager.cpp` describes the complete pipeline:
 
 > `frameworks/native/services/inputflinger/InputManager.cpp`
-
 ```cpp
 /**
  * The event flow is via the "InputListener" interface, as follows:
@@ -976,7 +953,6 @@ constructor builds the listener chain bottom-up, and each stage wraps the one
 constructed before it. It places `InputFilter` after the
 `InputDeviceMetricsCollector`, not right after the
 `UnwantedInteractionBlocker`. The wiring that actually results is:
-
 ```
 InputReader
   -> UnwantedInteractionBlocker
@@ -997,7 +973,6 @@ user interaction -- without disturbing the event stream. (The similarly named
 reports unhandled and dropped keys.)
 
 Let us trace this pipeline from hardware to application:
-
 ```mermaid
 graph LR
     subgraph "Kernel"
@@ -1045,7 +1020,6 @@ The EventHub is the lowest layer of the input stack. It:
    files.
 
 From `frameworks/native/services/inputflinger/reader/EventHub.cpp`:
-
 ```cpp
 static const char* DEVICE_INPUT_PATH = "/dev/input";
 // v4l2 devices go directly into /dev
@@ -1064,7 +1038,6 @@ returns and the EventHub reads up to `EVENT_BUFFER_SIZE` (256) raw events in
 a batch.
 
 Each raw event is a Linux `struct input_event`:
-
 ```c
 struct input_event {
     struct timeval time;  // Kernel timestamp
@@ -1079,7 +1052,6 @@ struct input_event {
 The InputReader runs in its own thread and consumes raw events from EventHub.
 It maintains a set of **InputDevice** objects, each containing one or more
 **InputMapper** instances:
-
 ```mermaid
 graph TB
     subgraph "InputReader"
@@ -1118,7 +1090,6 @@ Key InputMapper types (in `reader/mapper/`):
 
 Sub-device detection merges multiple Linux input device nodes that represent a
 single physical device (e.g., a keyboard with an integrated touchpad):
-
 ```cpp
 bool isSubDevice(const InputDeviceIdentifier& identifier1,
                  const InputDeviceIdentifier& identifier2) {
@@ -1151,18 +1122,18 @@ transformations needed for multi-display setups.
 **InputProcessor**
 
 Communicates with the `android.hardware.input.processor.IInputProcessor` AIDL HAL
-(`hardware/interfaces/input/processor/aidl/android/hardware/input/processor/IInputProcessor.aidl:20-40`,
+(`hardware/interfaces/input/processor/aidl/android/hardware/input/processor/IInputProcessor.aidl`,
 marked `@VintfStability`) to apply hardware-assisted touch and motion
 classification. Historically called `InputClassifier` (still reflected in
 `tests/fuzzers/InputClassifierFuzzer.cpp`), `InputProcessor`
-(`frameworks/native/services/inputflinger/InputProcessor.h:244-289`,
-`InputProcessor.cpp:84-94,378-448`) connects asynchronously to
+(`frameworks/native/services/inputflinger/InputProcessor.h`,
+`InputProcessor.cpp`) connects asynchronously to
 `IInputProcessor/default` via `AServiceManager_waitForService()`. When active, `MotionClassifier`
-(`InputProcessor.cpp:171-229`) forwards touch events (`isTouchEvent()`) to a
+(`InputProcessor.cpp`) forwards touch events (`isTouchEvent`) to a
 dedicated `"InputProcessor"` worker thread. That thread calls
 `IInputProcessor::classify()` and maps `common::Classification` (`NONE`,
 `AMBIGUOUS_GESTURE`, `DEEP_PRESS`) without blocking `InputReader`. A
-`ScopedDeathRecipient` (`InputProcessor.cpp:108-123`) clears the classifier if
+`ScopedDeathRecipient` (`InputProcessor.cpp`) clears the classifier if
 the HAL dies, and `reset()` / `resetDevice()` clear per-device HAL state.
 
 **InputDeviceMetricsCollector**
@@ -1176,7 +1147,6 @@ system's telemetry pipeline.
 Applies filtering rules defined by the system. It serves accessibility
 features (e.g., slow keys, sticky keys). It also serves the `InputFilter` AIDL
 interface, which lets the Rust component apply additional filtering logic:
-
 ```cpp
 mInputFilter = std::make_unique<InputFilter>(
     *mTracingStages.back(), *mInputFlingerRust,
@@ -1196,7 +1166,6 @@ thread and is responsible for:
 4. **Event injection**: Supporting programmatic event injection for testing.
 
 From the header comment in `frameworks/native/services/inputflinger/dispatcher/InputDispatcher.h`:
-
 ```cpp
 /* Dispatches events to input targets. Some functions of the input
  * dispatcher, such as identifying input targets, are controlled by a
@@ -1219,7 +1188,6 @@ The dispatcher maintains several key data structures:
 | `TouchState` (per display) | Tracks ongoing touch sequences |
 | `FocusResolver` | Determines the focused window |
 | `AnrTracker` | Monitors response timeouts |
-
 ```mermaid
 sequenceDiagram
     participant WMS as WindowManagerService
@@ -1248,7 +1216,6 @@ sequenceDiagram
 
 The InputDispatcher processes several types of events, defined in
 `frameworks/native/services/inputflinger/dispatcher/Entry.h`:
-
 ```cpp
 struct EventEntry {
     enum class Type {
@@ -1295,7 +1262,6 @@ Key specializations include:
 The `FocusResolver` class tracks which window has input focus on each display:
 
 > `frameworks/native/services/inputflinger/dispatcher/FocusResolver.h`
-
 ```cpp
 // Focus Policy:
 //   Window focusability - A window token can be focused if there is
@@ -1338,7 +1304,6 @@ ordered correctly with respect to the events that triggered them.
 The InputDispatcher monitors whether applications respond to dispatched
 events within the timeout window. The `AnrTracker` maintains per-connection
 deadlines:
-
 ```mermaid
 graph LR
     subgraph "InputDispatcher"
@@ -1378,7 +1343,6 @@ The `TouchState` class tracks ongoing multi-touch interactions per display:
 - Pointer ID tracking for multi-touch disambiguation.
 
 The `TouchedWindow` class stores per-window touch information:
-
 ```
 frameworks/native/services/inputflinger/dispatcher/TouchedWindow.h
 frameworks/native/services/inputflinger/dispatcher/TouchState.h
@@ -1403,7 +1367,6 @@ at 120-240 Hz, and Binder round-trips would add unacceptable latency.
 ### 12.3.12 Event Injection
 
 InputDispatcher supports event injection for testing and accessibility:
-
 ```mermaid
 graph LR
     subgraph "Injection Sources"
@@ -1442,7 +1405,6 @@ Permission checking ensures that only privileged callers can inject events:
 
 The InputDispatcher includes a `LatencyTracker` that measures end-to-end
 input latency:
-
 ```
 // From LatencyTracker.h / LatencyAggregator.h
 // Tracks the timeline for each event:
@@ -1466,7 +1428,6 @@ reported to the system's telemetry pipeline, enabling:
 
 A notable architectural evolution in the current AOSP is the introduction of
 Rust into the input pipeline via `IInputFlingerRust`:
-
 ```cpp
 // Create the Rust component of InputFlinger that uses AIDL interfaces
 // as the foreign function interface (FFI).
@@ -1494,7 +1455,6 @@ The `InputManager` class ties everything together and implements the
 `BnInputFlinger` Binder interface:
 
 > `frameworks/native/services/inputflinger/InputManager.h`
-
 ```cpp
 class InputManager : public InputManagerInterface, public BnInputFlinger {
 private:
@@ -1512,7 +1472,6 @@ private:
 ```
 
 The `start()` method launches the reader and dispatcher threads:
-
 ```cpp
 status_t InputManager::start() {
     status_t result = mDispatcher->start();
@@ -1546,7 +1505,6 @@ versions of the platform.
 ### 12.4.1 Source Location
 
 The AudioFlinger implementation lives at:
-
 ```
 frameworks/av/services/audioflinger/
 ```
@@ -1565,7 +1523,6 @@ Key files include:
 | `Client.h` / `.cpp` | Per-client state tracking |
 
 ### 12.4.2 Architecture Overview
-
 ```mermaid
 graph TB
     subgraph "Applications"
@@ -1621,7 +1578,6 @@ The thread model is based on specialized thread classes:
 AudioFlinger's thread architecture is central to understanding its design.
 Each audio output device (speaker, headphones, Bluetooth, USB) typically
 has one or more dedicated threads:
-
 ```mermaid
 graph TB
     subgraph "AudioFlinger"
@@ -1677,7 +1633,6 @@ applications.
 ### 12.4.4 Shared Memory Audio Transport
 
 AudioFlinger uses shared memory for zero-copy audio data transfer:
-
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1726,7 +1681,6 @@ ensuring that multiple applications can share camera resources safely.
 ### 12.5.1 Source Location
 
 The CameraService source lives at:
-
 ```
 frameworks/av/services/camera/libcameraservice/
 ```
@@ -1740,7 +1694,6 @@ Key files:
 | `CameraServiceWatchdog.h` / `.cpp` | Detects and recovers from HAL hangs |
 
 An interesting recent addition is the **virtual camera** subsystem at:
-
 ```
 frameworks/av/services/camera/virtualcamera/
 ```
@@ -1749,7 +1702,6 @@ This provides software-based camera devices for testing, remote cameras,
 and virtual displays.
 
 ### 12.5.2 Architecture Overview
-
 ```mermaid
 graph TB
     subgraph "Applications"
@@ -1800,7 +1752,6 @@ CameraService enforces strict resource arbitration:
 CameraService implements a priority-based eviction system. When a higher-priority
 client requests a camera that is already in use by a lower-priority client,
 the lower-priority client is evicted:
-
 ```mermaid
 graph TD
     subgraph "Priority Levels (highest to lowest)"
@@ -1845,7 +1796,6 @@ background processes. It also makes sure that system-level camera access
 
 The watchdog monitors for HAL hangs, which are a common failure mode with
 complex camera hardware:
-
 ```cpp
 class CameraServiceWatchdog {
     // Monitors camera operations and aborts the process if they exceed
@@ -1912,7 +1862,6 @@ the `IOmx`/`IOmxStore` interfaces, so it has nothing to do with the modern
 Codec2 path. It uses seccomp-bpf sandboxing to restrict system calls:
 
 > `frameworks/av/services/mediacodec/main_codecservice.cpp`
-
 ```cpp
 int main(int argc __unused, char** argv) {
     strcpy(argv[0], "media.codec");
@@ -1957,14 +1906,12 @@ process.
 ### 12.6.3 Codec2 (C2) Framework
 
 The modern codec framework is Codec2 (C2), located at:
-
 ```
 frameworks/av/media/codec2/
 ```
 
 Codec2 replaces the older OMX (OpenMAX IL) interface with a more flexible
 architecture:
-
 ```mermaid
 graph LR
     MC[MediaCodec API] --> C2[Codec2 Framework]
@@ -1989,7 +1936,6 @@ Codec2 provides:
 
 The media services demonstrate Android's defense-in-depth approach. Each
 media service runs in its own process with restricted privileges:
-
 ```mermaid
 graph TB
     subgraph "Media Processes"
@@ -2031,7 +1977,6 @@ The rationale for this isolation:
   drivers.
 
 The seccomp policy files restrict system calls to the minimum set needed:
-
 ```
 /system/etc/seccomp_policy/mediacodec.policy
 /vendor/etc/seccomp_policy/mediacodec.policy
@@ -2043,7 +1988,6 @@ A Codec2 component goes through a well-defined lifecycle. The states
 documented in `frameworks/av/media/codec2/core/include/C2Component.h` are
 **released**, **stopped**, and **running**, with **tripped** and **error**
 as sub-states of running:
-
 ```mermaid
 stateDiagram-v2
     [*] --> released
@@ -2117,7 +2061,6 @@ The `installd` main function performs careful initialization before accepting
 Binder calls:
 
 > `frameworks/native/cmds/installd/installd.cpp`
-
 ```cpp
 static int installd_main(const int argc ATTRIBUTE_UNUSED, char *argv[]) {
     // ...
@@ -2156,7 +2099,6 @@ static int installd_main(const int argc ATTRIBUTE_UNUSED, char *argv[]) {
 The `initialize_directories()` function handles filesystem layout upgrades.
 It reads a version file at `{android_data_dir}/misc/installd/layout_version`
 and performs migrations when the layout version changes:
-
 ```cpp
 if (version < 2) {
     SLOGD("Assuming that device has multi-user storage layout; "
@@ -2171,7 +2113,6 @@ The `InstalldNativeService` implements the `IInstalld` AIDL interface,
 exposing dozens of operations to `PackageManagerService`:
 
 > `frameworks/native/cmds/installd/InstalldNativeService.h`
-
 ```cpp
 class InstalldNativeService : public BinderService<InstalldNativeService>,
                               public os::BnInstalld {
@@ -2213,7 +2154,6 @@ public:
 ### 12.7.5 App Data Directory Structure
 
 When an app is installed, `installd` creates the following directory structure:
-
 ```
 /data/user/{userId}/{packageName}/      (CE - Credential Encrypted)
 /data/user_de/{userId}/{packageName}/   (DE - Device Encrypted)
@@ -2228,7 +2168,6 @@ storage is critical for Direct Boot support:
 | DE | After device boot (before unlock) | Alarm data, notification channels |
 
 The flags are defined in `installd_constants.h`:
-
 ```cpp
 // NOTE: keep in sync with StorageManager
 constexpr int FLAG_STORAGE_DE = 1 << 0;
@@ -2242,7 +2181,6 @@ compile DEX bytecode into native machine code. The `dexopt()` function accepts
 a large number of parameters:
 
 > `frameworks/native/cmds/installd/dexopt.h`
-
 ```cpp
 int dexopt(const char *apk_path, uid_t uid, const char *pkgName,
         const char *instruction_set, int dexopt_needed,
@@ -2256,7 +2194,6 @@ int dexopt(const char *apk_path, uid_t uid, const char *pkgName,
 ```
 
 The dex2oat binaries are located in the ART APEX:
-
 ```cpp
 #define ANDROID_ART_APEX_BIN "/apex/com.android.art/bin"
 static constexpr const char* kDex2oat32Path = ANDROID_ART_APEX_BIN "/dex2oat32";
@@ -2266,7 +2203,6 @@ static constexpr const char* kDex2oatDebug64Path = ANDROID_ART_APEX_BIN "/dex2oa
 ```
 
 The dexopt flags control compilation behavior:
-
 ```cpp
 constexpr int DEXOPT_PUBLIC         = 1 << 1;   // Shared library (world-readable)
 constexpr int DEXOPT_DEBUGGABLE     = 1 << 2;   // Include debug info
@@ -2283,7 +2219,6 @@ constexpr int DEXOPT_GENERATE_APP_IMAGE = 1 << 12;
 ```
 
 The dexopt needed level determines the type of compilation required:
-
 ```cpp
 static constexpr int NO_DEXOPT_NEEDED            = 0;  // Already optimized
 static constexpr int DEX2OAT_FROM_SCRATCH        = 1;  // Full compilation
@@ -2306,7 +2241,6 @@ schedules background dexopt to recompile the app with the updated profile
 data.
 
 The result of profile analysis is one of:
-
 ```cpp
 constexpr int PROFILES_ANALYSIS_OPTIMIZE                     = 1;
 constexpr int PROFILES_ANALYSIS_DONT_OPTIMIZE_SMALL_DELTA    = 2;
@@ -2316,7 +2250,6 @@ constexpr int PROFILES_ANALYSIS_DONT_OPTIMIZE_EMPTY_PROFILES = 3;
 ### 12.7.8 The dexopt Flow
 
 The complete dexopt flow from package installation to optimized code:
-
 ```mermaid
 sequenceDiagram
     participant PMS as PackageManagerService
@@ -2366,7 +2299,6 @@ CPU priority and may include extra debugging information.
 ### 12.7.9 Storage Management
 
 `installd` manages storage across multiple volumes and users:
-
 ```mermaid
 graph TB
     subgraph "Internal Storage"
@@ -2412,7 +2344,7 @@ graph TB
 
 The `freeCache()` method is called when disk space runs low, and it picks
 its victims per-UID rather than globally by age
-(`frameworks/native/cmds/installd/InstalldNativeService.cpp:2370`). It
+(`frameworks/native/cmds/installd/InstalldNativeService.cpp`). It
 builds one `CacheTracker` per known UID and loads the stats of each
 tracker. It pushes the trackers into a priority queue ordered by
 `getCacheRatio()` -- how far that UID is over its allocated cache quota.
@@ -2434,7 +2366,6 @@ Disk quotas are managed through the `QuotaUtils` module
 (`frameworks/native/cmds/installd/QuotaUtils.h`). It is a set of free helper
 functions over the Linux filesystem quota system, when the filesystem
 supports it:
-
 ```cpp
 // From QuotaUtils.h
 // Whether quota is supported in the device with the given uuid
@@ -2449,7 +2380,6 @@ bool PrepareAppInodeQuota(const std::string& uuid, uid_t uid);
 
 `InstalldNativeService` calls these helpers, exposes the capability check
 over Binder, and tracks the per-UID cache quotas itself:
-
 ```cpp
 // From InstalldNativeService.h
 // Check if the given UUID volume supports disk quotas
@@ -2464,7 +2394,6 @@ std::unordered_map<uid_t, int64_t> mCacheQuotas;
 
 For performance during bulk operations (e.g., creating data directories for
 all apps after a user is created), `installd` supports batched variants:
-
 ```cpp
 binder::Status createAppDataBatched(
     const std::vector<android::os::CreateAppDataArgs>& args,
@@ -2478,7 +2407,6 @@ operations in a single IPC call.
 
 For the Privacy Sandbox, `installd` manages isolated data directories for
 SDK sandboxes:
-
 ```cpp
 binder::Status createSdkSandboxDataPackageDirectory(
     const std::optional<std::string>& uuid,
@@ -2495,7 +2423,6 @@ Modern `installd` supports fs-verity for APK integrity verification. The
 `createFsveritySetupAuthToken()` and `enableFsverity()` methods allow
 `PackageManagerService` to enable Merkle tree-based integrity checking on
 installed APK files:
-
 ```cpp
 binder::Status createFsveritySetupAuthToken(
     const android::os::ParcelFileDescriptor& authFd,
@@ -2517,7 +2444,6 @@ races.
 
 `installd` uses fine-grained locking to allow concurrent operations on
 different packages:
-
 ```cpp
 private:
     std::recursive_mutex mLock;
@@ -2553,7 +2479,6 @@ The source is at `frameworks/native/services/gpuservice/`:
 ### 12.8.2 Service Implementation
 
 > `frameworks/native/services/gpuservice/include/gpuservice/GpuService.h`
-
 ```cpp
 class GpuService : public BnGpuService, public PriorityDumper {
 public:
@@ -2585,7 +2510,6 @@ Tracks driver loading statistics for each application, including:
 - Vulkan engine names (for game identification).
 
 From `frameworks/native/services/gpuservice/gpustats/GpuStats.cpp`:
-
 ```cpp
 static void addLoadingCount(GpuStatsInfo::Driver driver, bool isDriverLoaded,
                             GpuStatsGlobalInfo* const outGlobalInfo) {
@@ -2616,7 +2540,6 @@ This data is reported to statsd for telemetry.
 Uses eBPF (extended Berkeley Packet Filter) programs to track per-process GPU
 memory allocations. The eBPF program attaches to GPU driver tracepoints and
 maintains a map of PID-to-memory-usage that can be read from userspace.
-
 ```mermaid
 graph TB
     subgraph "Kernel"
@@ -2641,7 +2564,6 @@ graph TB
 
 Similar to GpuMem, uses eBPF to track GPU workload per process, including
 time spent on GPU execution. The BPF program header is at:
-
 ```
 frameworks/native/services/gpuservice/gpuwork/bpfprogs/include/gpuwork/gpuWork.h
 ```
@@ -2651,7 +2573,6 @@ frameworks/native/services/gpuservice/gpuwork/bpfprogs/include/gpuwork/gpuWork.h
 GpuService manages ANGLE (Almost Native Graphics Layer Engine) as a system
 driver. The `toggleAngleAsSystemDriver()` method sets the
 `persist.graphics.egl` property:
-
 ```cpp
 void GpuService::toggleAngleAsSystemDriver(bool enabled) {
     // Permission check: only system_server allowed
@@ -2672,7 +2593,6 @@ void GpuService::toggleAngleAsSystemDriver(bool enabled) {
 **Feature Override Parser**
 
 Parses ANGLE feature override configurations from:
-
 ```cpp
 const std::string kConfigFilePath =
     "/system/etc/angle/feature_config_vk.binarypb";
@@ -2692,7 +2612,6 @@ for each event.
 
 The eBPF program attaches to GPU driver tracepoints and maintains a
 per-process memory map:
-
 ```mermaid
 graph TB
     subgraph "Kernel Space"
@@ -2724,7 +2643,6 @@ counters into the trace when a tracing session starts.
 
 Similarly, the GPU work tracker uses eBPF to monitor time spent executing
 on the GPU per process. The BPF program header:
-
 ```
 frameworks/native/services/gpuservice/gpuwork/bpfprogs/include/gpuwork/gpuWork.h
 ```
@@ -2746,7 +2664,6 @@ execute directly in kernel context, avoiding context switches.
 
 GpuService initializes its eBPF subsystems asynchronously to avoid
 delaying service registration:
-
 ```cpp
 GpuService::GpuService()
       : mGpuMem(std::make_shared<GpuMem>()),
@@ -2769,7 +2686,6 @@ GpuService::GpuService()
 The eBPF program loading and map creation happen on dedicated threads,
 allowing the GpuService to start accepting Binder calls immediately. The
 destructor joins both threads to ensure clean shutdown:
-
 ```cpp
 GpuService::~GpuService() {
     mGpuMem->stop();
@@ -2783,7 +2699,6 @@ GpuService::~GpuService() {
 
 Android supports updatable GPU drivers through the Game Driver mechanism.
 GpuService tracks two driver slots:
-
 ```cpp
 void dumpGameDriverInfo(std::string* result) {
     char stableGameDriver[PROPERTY_VALUE_MAX] = {};
@@ -2840,7 +2755,6 @@ The source is at `frameworks/native/services/sensorservice/`:
 | `BatteryService.h` | Battery usage tracking for sensors |
 
 ### 12.9.2 Architecture
-
 ```mermaid
 graph TB
     subgraph "Applications"
@@ -2881,7 +2795,6 @@ graph TB
 SensorService uses the `BinderService` template for registration:
 
 > `frameworks/native/services/sensorservice/main_sensorservice.cpp`
-
 ```cpp
 int main(int /*argc*/, char** /*argv*/) {
     signal(SIGPIPE, SIG_IGN);
@@ -2891,7 +2804,6 @@ int main(int /*argc*/, char** /*argv*/) {
 ```
 
 The `SensorService` class inherits from three base classes:
-
 ```cpp
 class SensorService :
         public BinderService<SensorService>,
@@ -2909,7 +2821,6 @@ class SensorService :
 `SensorDevice` is a singleton that interfaces with the sensor HAL:
 
 > `frameworks/native/services/sensorservice/SensorDevice.cpp`
-
 ```cpp
 ANDROID_SINGLETON_STATIC_INSTANCE(SensorDevice)
 
@@ -2925,7 +2836,6 @@ SensorDevice::SensorDevice() : mInHalBypassMode(false) {
 
 The HAL wrapper interface (`ISensorHalWrapper`) abstracts over both AIDL and
 HIDL HAL versions:
-
 ```cpp
 class ISensorHalWrapper {
 public:
@@ -2963,7 +2873,6 @@ physical hardware. These are computed from physical sensor data using sensor
 fusion algorithms:
 
 From `frameworks/native/services/sensorservice/RotationVectorSensor.cpp`:
-
 ```cpp
 RotationVectorSensor::RotationVectorSensor(int mode) : mMode(mode) {
     const sensor_t sensor = {
@@ -2995,7 +2904,6 @@ fusion algorithm, allowing other components to correct for gyroscope drift.
 ### 12.9.6 Client Connection Model
 
 Each client that registers for sensor events gets a `SensorEventConnection`:
-
 ```cpp
 SensorService::SensorEventConnection::SensorEventConnection(
         const sp<SensorService>& service, uid_t uid, pid_t pid,
@@ -3012,7 +2920,6 @@ SensorService::SensorEventConnection::SensorEventConnection(
 
 Events are delivered through `BitTube` objects -- low-level socket pairs
 optimized for batch event delivery. The socket buffer size is configurable:
-
 ```cpp
 #define MAX_SOCKET_BUFFER_SIZE_BATCHED (100 * 1024)    // 100 KB
 #define SOCKET_BUFFER_SIZE_NON_BATCHED (4 * 1024)      // 4 KB
@@ -3022,7 +2929,6 @@ optimized for batch event delivery. The socket buffer size is configurable:
 
 For privacy protection, SensorService caps the sampling rate for apps
 targeting Android 12+ that lack the `HIGH_SAMPLING_RATE_SENSORS` permission:
-
 ```cpp
 // Capped at 200 Hz
 #define SENSOR_SERVICE_CAPPED_SAMPLING_PERIOD_NS (5 * 1000 * 1000)
@@ -3036,7 +2942,6 @@ attacks (e.g., inferring screen taps from accelerometer data).
 ### 12.9.8 The SensorService Polling Loop
 
 SensorService inherits from `Thread` and runs a continuous polling loop:
-
 ```mermaid
 graph TB
     subgraph "SensorService Thread Loop"
@@ -3083,7 +2988,6 @@ with a lightweight signaling mechanism using eventfd or futex.
 
 SensorService supports dynamic sensors -- sensors that can be connected
 and disconnected at runtime (e.g., USB sensors, Bluetooth sensors):
-
 ```cpp
 class ISensorHalWrapper {
 public:
@@ -3107,7 +3011,6 @@ When a dynamic sensor connects:
 ### 12.9.10 Operating Modes
 
 SensorService supports multiple operating modes:
-
 ```cpp
 enum Mode {
     NORMAL = 0,         // Regular operation
@@ -3127,7 +3030,6 @@ For ultra-low-latency sensor delivery, SensorService supports **direct
 channels**. Instead of going through the socket-based `SensorEventConnection`,
 events are written directly into a shared memory region that the application
 maps:
-
 ```
 SensorHAL -> Shared Memory (GRALLOC/ashmem) -> Application
 ```
@@ -3161,7 +3063,6 @@ discovery.
 The startup sequence in `main.cpp` is a masterclass in Binder architecture:
 
 > `frameworks/native/cmds/servicemanager/main.cpp`
-
 ```cpp
 int main(int argc, char** argv) {
     android::base::InitLogging(argv, android::base::KernelLogger);
@@ -3234,7 +3135,6 @@ Key initialization steps:
 ### 12.10.3 The Service Registry
 
 The `ServiceManager` class maintains three key data structures:
-
 ```cpp
 ServiceMap mNameToService;                     // name -> Service
 ServiceCallbackMap mNameToRegistrationCallback; // name -> callbacks
@@ -3242,7 +3142,6 @@ ClientCallbackMap mNameToClientCallback;        // name -> client callbacks
 ```
 
 The `Service` struct stores everything about a registered service:
-
 ```cpp
 struct Service {
     sp<IBinder> binder;       // not null
@@ -3260,7 +3159,6 @@ Every operation on servicemanager is subject to SELinux policy enforcement.
 The `Access` class wraps the SELinux check:
 
 > `frameworks/native/cmds/servicemanager/Access.cpp`
-
 ```cpp
 bool Access::canFind(const CallingContext& ctx, const std::string& name) {
     return actionAllowedFromLookup(ctx, name, "find");
@@ -3277,7 +3175,6 @@ bool Access::canList(const CallingContext& ctx) {
 
 The implementation looks up the service's SELinux context from
 `service_contexts` files, then performs a permission check:
-
 ```cpp
 bool Access::actionAllowedFromLookup(const CallingContext& sctx,
         const std::string& name, const char *perm) {
@@ -3300,7 +3197,6 @@ untrusted app process cannot look up `"installd"` because its SELinux domain
 does not have `find` permission for that service's context.
 
 The calling context is extracted from the Binder transaction:
-
 ```cpp
 Access::CallingContext Access::getCallingContext() {
     IPCThreadState* ipc = IPCThreadState::self();
@@ -3319,7 +3215,6 @@ Access::CallingContext Access::getCallingContext() {
 ### 12.10.5 Service Registration Flow
 
 When a service calls `addService()`, the following happens:
-
 ```mermaid
 sequenceDiagram
     participant Svc as New Service
@@ -3351,7 +3246,6 @@ Let us trace the complete code path for both registration and discovery.
 
 When a service calls `sm->addService("SurfaceFlinger", binder, ...)`, the
 following code path executes inside servicemanager:
-
 ```cpp
 // ServiceManager.cpp (simplified)
 binder::Status ServiceManager::addService(
@@ -3394,7 +3288,6 @@ binder::Status ServiceManager::addService(
 **getService Flow**:
 
 When a client calls `sm->getService("SurfaceFlinger")`:
-
 ```cpp
 // ServiceManager.cpp (simplified)
 binder::Status ServiceManager::getService(
@@ -3430,7 +3323,6 @@ os::ServiceWithMetadata ServiceManager::tryGetBinder(
 
 The `tryStartService()` method sets a system property
 (`ctl.interface_start`) that triggers `init` to start the service:
-
 ```cpp
 void ServiceManager::tryStartService(
         const Access::CallingContext& ctx,
@@ -3448,7 +3340,6 @@ first requested, reducing boot time and memory usage.
 
 For non-vendor servicemanager, the `isDeclared()` method checks whether a
 service is declared in the VINTF (Vendor Interface) manifest:
-
 ```cpp
 binder::Status ServiceManager::isDeclared(const std::string& name,
                                           bool* outReturn) {
@@ -3464,7 +3355,6 @@ method returns all declared instances of a particular HAL interface.
 
 servicemanager provides a notification mechanism for services to track whether
 they have active clients:
-
 ```cpp
 binder::Status registerClientCallback(const std::string& name,
                                       const sp<IBinder>& service,
@@ -3472,7 +3362,6 @@ binder::Status registerClientCallback(const std::string& name,
 ```
 
 A timer fires every 5 seconds to check client reference counts:
-
 ```cpp
 // From main.cpp
 itimerspec timespec {
@@ -3489,7 +3378,6 @@ state.
 
 Services can voluntarily unregister themselves. This is used when a service
 determines it is no longer needed:
-
 ```cpp
 binder::Status tryUnregisterService(const std::string& name,
                                      const sp<IBinder>& binder);
@@ -3509,7 +3397,6 @@ The service process can then exit, freeing memory and CPU resources.
 
 The `getServiceDebugInfo()` method returns detailed information about all
 registered services:
-
 ```cpp
 binder::Status getServiceDebugInfo(
     std::vector<ServiceDebugInfo>* outReturn);
@@ -3528,7 +3415,6 @@ provide a snapshot of the service ecosystem.
 
 The system servicemanager (but not the vendor servicemanager) integrates
 with Perfetto for tracing service registration and lookup events:
-
 ```cpp
 #if !defined(VENDORSERVICEMANAGER) && !defined(__ANDROID_RECOVERY__)
 #define PERFETTO_SM_CATEGORIES(C) \
@@ -3547,7 +3433,6 @@ can take too long to start because a HAL it depends on is slow to register.
 It lives at `frameworks/native/cmds/dumpsys/`.
 
 **Usage**:
-
 ```bash
 # Dump all services
 adb shell dumpsys
@@ -3585,7 +3470,6 @@ adb shell dumpsys --skip SurfaceFlinger,input
 The `Dumpsys` class wraps the `IServiceManager` interface:
 
 > `frameworks/native/cmds/dumpsys/dumpsys.h`
-
 ```cpp
 class Dumpsys {
 public:
@@ -3615,7 +3499,6 @@ The dump mechanism works by:
 
 The threaded dump with timeout is essential because `dump()` calls go into
 the service's process and could potentially hang:
-
 ```cpp
 status_t Dumpsys::startDumpThread(int dumpTypeFlags,
         const String16& serviceName, const Vector<String16>& args,
@@ -3653,7 +3536,6 @@ status_t Dumpsys::startDumpThread(int dumpTypeFlags,
 ### 12.10.14 Priority-Based Dumping
 
 Services register with a dump priority when calling `addService()`:
-
 ```cpp
 sm->addService(name, binder, allowIsolated, dumpPriority);
 ```
@@ -3670,7 +3552,6 @@ Priority levels are:
 The `PriorityDumper` helper class (used by SurfaceFlinger, GpuService, etc.)
 routes dump requests to the appropriate handler based on the priority
 argument:
-
 ```cpp
 status_t dumpCritical(int fd, const Vector<String16>& args, bool asProto);
 status_t dumpHigh(int fd, const Vector<String16>& args, bool asProto);
@@ -3685,7 +3566,6 @@ This allows tools like `bugreport` to collect critical information first
 
 The timeout handling deserves special attention because service dumps can
 hang if a service is deadlocked:
-
 ```cpp
 status_t Dumpsys::writeDump(int fd, const String16& serviceName,
         std::chrono::milliseconds timeout, bool asProto,
@@ -3723,7 +3603,6 @@ The mechanism works by:
 4. The dump thread is detached (not joined) to avoid blocking indefinitely.
 
 When a timeout occurs, dumpsys prints:
-
 ```
 *** SERVICE 'SurfaceFlinger' DUMP TIMEOUT (10000ms) EXPIRED ***
 ```
@@ -3733,7 +3612,6 @@ This prevents a hung service from blocking the entire `bugreport` collection.
 ### 12.10.16 dumpsys Additional Dump Types
 
 Beyond the standard `dump()` call, dumpsys can extract other information:
-
 ```cpp
 enum Type {
     TYPE_DUMP = 0x1,       // Call service->dump()
@@ -3746,7 +3624,6 @@ enum Type {
 
 The **thread dump** is particularly useful for diagnosing thread pool
 exhaustion:
-
 ```cpp
 static status_t dumpThreadsToFd(const sp<IBinder>& service,
                                  const unique_fd& fd) {
@@ -3762,7 +3639,6 @@ static status_t dumpThreadsToFd(const sp<IBinder>& service,
 ```
 
 The **client dump** shows which processes are connected to a service:
-
 ```cpp
 static status_t dumpClientsToFd(const sp<IBinder>& service,
                                  const unique_fd& fd) {
@@ -3782,7 +3658,6 @@ parser for *native* (non-AIDL) VINTF instance names of the form
 `hasNativeInstance()` VINTF lookups use this parser:
 
 > `frameworks/native/cmds/servicemanager/NameUtil.h`
-
 ```cpp
 struct NativeName {
     std::string package;
@@ -3829,7 +3704,6 @@ of data directories for a package, distinct from the package's normal app data.
 These directories reuse the package name with a fixed suffix:
 
 > `frameworks/native/cmds/installd/installd_constants.h`
-
 ```cpp
 constexpr const char* kPccDataSuffix = "-pcc";
 ```
@@ -3847,14 +3721,12 @@ create/clear/destroy operations now thread a PCC app id and inode through
 their arguments:
 
 > `frameworks/native/cmds/installd/binder/android/os/CreateAppDataArgs.aidl`
-
 ```aidl
 int pccId;
 int previousPccId;
 ```
 
 > `frameworks/native/cmds/installd/InstalldNativeService.h`
-
 ```cpp
 binder::Status clearAppData(const std::optional<std::string>& uuid,
                             const std::string& packageName, int32_t userId, int32_t flags,
@@ -3885,7 +3757,6 @@ added. They move or copy data between application directories. They are used
 when data moves into or out of the PCC directories:
 
 > `frameworks/native/cmds/installd/InstalldNativeService.h`
-
 ```cpp
 binder::Status copyAppDataPath(const std::optional<std::string>& uuid,
                                const std::string& fromPath, const std::string& toPath,
@@ -3918,7 +3789,6 @@ The input pipeline (12.3.2) gained a new listener stage between the
 `InputFilter` and the dispatcher. As of 17 the `InputListener` chain wired up
 by the constructor in
 `frameworks/native/services/inputflinger/InputManager.cpp` is:
-
 ```
 InputReader
   -> UnwantedInteractionBlocker
@@ -3931,7 +3801,7 @@ InputReader
 ```
 
 `InteractionReporter` (in `frameworks/native/services/inputflinger/InteractionReporter.cpp`,
-listed in `Android.bp` at line 93)
+listed in `Android.bp`)
 observes the event stream and reports user-interaction signals to interested
 system components. For example, it links the interaction provider with the
 attention service's wake-up API, so that user activity can keep attention-aware
@@ -3942,7 +3812,6 @@ it adds no behavioral change to event routing.
 Correspondingly, `InputManager` owns it as a dedicated member:
 
 > `frameworks/native/services/inputflinger/InputManager.h`
-
 ```cpp
 std::unique_ptr<InteractionReporterInterface> mInteractionReporter;
 ```
@@ -3960,7 +3829,6 @@ implements both the death recipient and the frozen-state callback for that
 client:
 
 > `frameworks/native/services/sensorservice/SensorService.h`
-
 ```cpp
 class ClientStateRecipient : public IBinder::DeathRecipient,
                              public IBinder::FrozenStateChangeCallback {
@@ -3989,7 +3857,6 @@ surface can be clipped to a sub-region of the source instead of mirroring the
 whole layer subtree:
 
 > `frameworks/native/services/surfaceflinger/SurfaceFlinger.h`
-
 ```cpp
 status_t mirrorLayer(const LayerCreationArgs& args, const sp<IBinder>& mirrorFromHandle,
                      const sp<IBinder>& stopAtHandle, const sp<IBinder>& cropByHandle,
@@ -4016,7 +3883,6 @@ Two further flags are worth noting because they shape behavior covered earlier:
   applies it once boot has finished:
 
 > `frameworks/native/services/surfaceflinger/SurfaceFlinger.h`
-
 ```cpp
 bool shouldSyncResolutionSwitch() const {
     return FlagManager::getInstance().synced_resolution_switch() &&
@@ -4058,7 +3924,6 @@ service to become ready before dumping. Without this flag, the command fails fas
 the service is not yet registered:
 
 > `frameworks/native/cmds/dumpsys/dumpsys.cpp`
-
 ```
 -w: wait for service indefinitely to be ready before dumping
 ```
@@ -4090,43 +3955,42 @@ startup.
 
 `cpustatsd` (`frameworks/native/services/cpustats/`) is a new Rust
 (`edition: "2024"`) daemon added to `base_system.mk`
-(`build/make/target/product/base_system.mk:95`). It is designed to consume
+(`build/make/target/product/base_system.mk`). It is designed to consume
 per-CPU eBPF ring-buffer events (`sched_switch`, `cpu_frequency`, and
 `sched_process_free`) in userspace instead of polling sysfs files.
 
-Its init configuration (`frameworks/native/services/cpustats/cpustats.rc:1-12`)
+Its init configuration (`frameworks/native/services/cpustats/cpustats.rc`)
 defines the service as `disabled` in `class core` under `user system` and
 `group system`. It grants `capabilities BPF SYS_NICE PERFMON` and assigns
 `task_profiles ServiceCapacityLow`. Init starts `cpustatsd` only after
 `bpfloader` signals `on property:bpf.progs_loaded=1`.
 
-At startup (`frameworks/native/services/cpustats/src/main.rs:35-39`),
+At startup (`frameworks/native/services/cpustats/src/main.rs`),
 `cpustatsd` checks the read-only flag
 `com.android.os.cpustats.cpu_stats_migration_infra_enabled`
-(`cpustats.aconfig:5-11`). When disabled, it parks its main thread indefinitely.
+(`cpustats.aconfig`). When disabled, it parks its main thread indefinitely.
 Both `cpu_stats_migration_infra_enabled` and `cpu_stats_client_migration_enabled`
-(`cpustats.aconfig:13-18`) are enabled in `trunk_staging` but remain off in the
+(`cpustats.aconfig`) are enabled in `trunk_staging` but remain off in the
 `cp4a` release config.
 
-When active, `main.rs:41-97` initializes the BPF pipeline in four steps:
+When active, `main.rs` initializes the BPF pipeline in four steps:
 
-1. **Discover topology**: `topology::parse_topology()` (`topology.rs:69-102`)
+1. **Discover topology**: `topology::parse_topology()` (`topology.rs`)
    reads `/sys/devices/system/cpu/possible` and each core's `cpu_capacity`
    (up to `MAX_CPUSTATS_CPUS = 16`) to assign cluster IDs.
 2. **Open pinned maps**: Opens each CPU's pinned ring buffer at
    `/sys/fs/bpf/cpustats/map_cpustats_cpustats_ringbuf_{i}` and checks
    `map_cpustats_cpustats_ringbuf_reserve_failures_map`. On `x86` and `x86_64`,
-   `setup_x86_perf_events()` (`x86.rs:30-75`) opens `PERF_COUNT_HW_CPU_CYCLES`
+   `setup_x86_perf_events()` (`x86.rs`) opens `PERF_COUNT_HW_CPU_CYCLES`
    counters and inserts them into `cpustats_x86_perf_map`.
 3. **Unpause BPF streaming**: Writes `1` into
    `map_cpustats_cpustats_enabled_map` so kernel tracepoints begin emitting
    events only after `cpustatsd` is ready.
 4. **Enter real-time epoll loop**: `epoll_loop::run_epoll_loop()`
-   (`epoll_loop.rs:315-509`) calls `sched_setscheduler` for `SCHED_FIFO` priority
+   (`epoll_loop.rs`) calls `sched_setscheduler` for `SCHED_FIFO` priority
    1 to avoid ring-buffer overflows under heavy CPU load.
 
 #### cpustatsd eBPF Ringbuffer Synchronization
-
 ```mermaid
 flowchart LR
     RB["Per-CPU BPF Ringbufs<br/>(sched_switch, cpu_freq, process_free)"] --> EP["epoll_wait<br/>(SCHED_FIFO priority 1)"]
@@ -4136,7 +4000,7 @@ flowchart LR
     PAUSE -->|"min_watermark advances"| FLUSH["Flush in timestamp order"]
 ```
 
-Cross-CPU event ordering relies on `EventProcessor` (`epoll_loop.rs:173-302`).
+Cross-CPU event ordering relies on `EventProcessor` (`epoll_loop.rs`).
 Per-CPU `sched_switch` and `cpu_frequency` events stay ordered within each CPU
 ring buffer, so `EventProcessor` passes them through immediately unless that CPU
 is paused. When a `SchedProcessFree` exit event arrives, `EventProcessor`
@@ -4145,47 +4009,46 @@ events in `pending_events`, and pushes the exit event onto `min_heap`.
 
 Events in `min_heap` flush only after every CPU's `watermark` advances past the
 event's timestamp, preventing premature task-metadata cleanup across cores. A
-50 ms `CLOCK_MONOTONIC` `TimerFd` (`epoll_loop.rs:434-444`) triggers
+50 ms `CLOCK_MONOTONIC` `TimerFd` (`epoll_loop.rs`) triggers
 `force_timer_flush()` so idle CPUs do not stall the global watermark. In
 Android 17 QPR2, `cpustatsd` runs this ring-buffer drain and barrier loop,
 while `UidDelta` and `TaskDelta` accumulation callbacks remain stubbed for a
-follow-up change (`epoll_loop.rs:422,501`). Similarly, `cpustatsd.te:11` and
+follow-up change (`epoll_loop.rs`). Similarly, `cpustatsd.te` and
 `service_contexts:293` reserve the `cpustats` Binder context, though `main.rs`
 does not yet publish a Binder service.
 
 ### 12.12.2 hidservice: FMQ Report Streaming and Focus Gating
 
 `hidservice` (`frameworks/native/services/hidservice/`) is a Rust lazy service
-built with Tokio (`Android.bp:47-58`, `hidservice.rc:1-6`). It registers as
-`"hid"` via `binder::register_lazy_service()` (`rust/service.rs:61-74`) and
+built with Tokio (`Android.bp`, `hidservice.rc`). It registers as
+`"hid"` via `binder::register_lazy_service()` (`rust/service.rs`) and
 exits at startup unless `com.android.hardware.input.hid_api` is enabled
-(`service.rs:45-48`, enabled in `cp3a` and `cp4a`). It uses `ueventd`'s async
+(`service.rs`, enabled in `cp3a` and `cp4a`). It uses `ueventd`'s async
 `Watcher` to monitor `/dev/hidraw*` hotplug events.
 
 In Android 17 QPR2, `hidservice` adds low-latency input report streaming over
 Fast Message Queues (FMQ) behind
 `com.android.hardware.input.enable_hid_api_input_reports` (enabled read-only in
 `cp4a`). When an authorized device owner calls
-`IHidManager::getInputReportQueue()` (`IHidManager.aidl:86`,
-`hid_manager.rs:575-589`), `HidDeviceNative::get_input_report_queue()`
-(`hid_device_native.rs:382-448`) performs these steps:
+`IHidManager::getInputReportQueue()` (`IHidManager.aidl`,
+`hid_manager.rs`), `HidDeviceNative::get_input_report_queue()`
+(`hid_device_native.rs`) performs these steps:
 
 1. Allocates a `SynchronizedReadWrite` `MessageQueue<HidReportPacket>` holding
    1,024 packets (`FMQ_QUEUE_SIZE = 1024`).
-2. Calls `drain_stale_events()` (`hid_device_native.rs:493-509`), bounded to 64
+2. Calls `drain_stale_events()` (`hid_device_native.rs`), bounded to 64
    reads (`STALE_FLUSH_MAX_ITERATIONS`), to discard old kernel-buffered reports.
 3. Clones the non-blocking `hidraw` file descriptor into `tokio::io::unix::AsyncFd`
-   and spawns `run_hidraw_polling_task()` (`hid_device_native.rs:511-612`).
+   and spawns `run_hidraw_polling_task()` (`hid_device_native.rs`).
 4. Reads raw reports into a 16 KB buffer (`HIDRAW_BUFFER_SIZE = 16384`) and
-   calls `package_report_chunks()` (`hid_device_native.rs:471-486`) to slice
+   calls `package_report_chunks()` (`hid_device_native.rs`) to slice
    each report into fixed 64-byte `HidReportPacket` chunks (`FMQ_CHUNK_SIZE = 64`).
    Each packet carries `payload`, `payloadSize`, `currentChunk`, and
-   `totalChunks` (`HidReportPacket.aidl:25-43`), written atomically via
+   `totalChunks` (`HidReportPacket.aidl`), written atomically via
    `write_many()`. If the queue fills, `handle_full_queue()` drops the report,
    throttles warnings, and sleeps 1 ms.
 
 #### hidservice FMQ Streaming and Focus Gating
-
 ```mermaid
 flowchart LR
     DEV["/dev/hidraw*"] -->|"AsyncFd read (16 KB)"| POLL["run_hidraw_polling_task"]
@@ -4197,21 +4060,21 @@ flowchart LR
 
 To prevent background apps from sniffing HID reports, `run_hidraw_polling_task()`
 gates every read through `focus_tracker.is_uid_focused()`
-(`hid_device_native.rs:568-570`). `FocusTracker` (`focus_tracker.rs:175-316`)
+(`hid_device_native.rs`). `FocusTracker` (`focus_tracker.rs`)
 registers an `IFocusListener` lazily when active input-report clients rise from
 0 to 1, and unregisters when the last client closes (`client_started()` /
 `client_stopped()`).
 
 Because `IWindowManager` is large and Java-centric, `WindowManagerService` in
 `system_server` exposes `WindowManagerNativeService`
-(`frameworks/base/services/core/java/com/android/server/wm/WindowManagerNativeService.java:32-54`)
+(`frameworks/base/services/core/java/com/android/server/wm/WindowManagerNativeService.java`)
 under the lightweight `"window_native"` Binder service name
-(`WindowManagerService.java:6177-6180`, `IWindowManagerNative.aidl:26-42`).
+(`WindowManagerService.java`, `IWindowManagerNative.aidl`).
 It enforces `android.Manifest.permission.MONITOR_INPUT` and delegates listener
 registration to `FocusNotificationController`
-(`FocusNotificationController.java:39-150`), which pushes
+(`FocusNotificationController.java`), which pushes
 `onFocusedDisplayChanged()` and `onFocusChanged(displayId, uid, pid)` updates.
-`FocusTracker::is_uid_focused()` (`focus_tracker.rs:313-316`) fails secure
+`FocusTracker::is_uid_focused()` (`focus_tracker.rs`) fails secure
 (returning `false` when focus state is absent) and forwards reports only to the
 UID focused on the globally focused display.
 
@@ -4220,20 +4083,20 @@ UID focused on the globally focused display.
 Two storage and peripheral daemons advance toward Rust in Android 17 QPR2:
 
 - **`storaged` (`system/core/storaged/`)**: Adds `libstoraged_rust`
-  (`Android.bp:209-255`), a `rust_library` crate implementing `DiskStats`,
+  (`Android.bp`), a `rust_library` crate implementing `DiskStats`,
   `StreamStats`, `UidInfo`/`IoStats`/`TaskInfo` parsing
-  (`rust/src/uid_io_stats.rs:15-100`), and `HealthService` wrappers over
-  `android.hardware.health-V5-rust` (`rust/src/health.rs:31-100`).
-  `storaged_aidl_interface` enables the Rust backend (`Android.bp:124-146`)
+  (`rust/src/uid_io_stats.rs`), and `HealthService` wrappers over
+  `android.hardware.health-V5-rust` (`rust/src/health.rs`).
+  `storaged_aidl_interface` enables the Rust backend (`Android.bp`)
   and splits `UidInfo.aidl` into `IoStats.aidl` and `TaskInfo.aidl`
   parcelables (`binder/android/os/storaged/`). In QPR2, `libstoraged_rust` is
-  library-only; the `storaged` `cc_binary` (`Android.bp:90-102`) still links
+  library-only; the `storaged` `cc_binary` (`Android.bp`) still links
   the C++ `libstoraged` library.
 - **`aoad` (`system/usb/aoa/daemon/`)**: Replaces its C++ `main.cpp` entry point
-  with a Rust binary (`main.rs:24-40`, `Android.bp:20-33`) serving `BnUsbAoa`
-  through a `cxx` FFI bridge (`ffi.rs:15-65`) over `libaoad_core`. For least
-  privilege, `android_filesystem_config.h:158` reserves `AID_AOAD` (`1103`), and
-  `aoad.rc:3-4` switches from `user system` to `user aoad` and
+  with a Rust binary (`main.rs`, `Android.bp`) serving `BnUsbAoa`
+  through a `cxx` FFI bridge (`ffi.rs`) over `libaoad_core`. For least
+  privilege, `android_filesystem_config.h` reserves `AID_AOAD` (`1103`), and
+  `aoad.rc` switches from `user system` to `user aoad` and
   `group aoad usb uhid` (still gated on `ro.usb.userspace.aoa.enabled=true`).
   See **Chapter 39 (USB and ADB, Section 39.11)** for the full AOA daemon
   architecture and `UsbDeviceManager` integration.
@@ -4241,23 +4104,23 @@ Two storage and peripheral daemons advance toward Rust in Android 17 QPR2:
 ### 12.12.4 cameraserver: On-Demand Startup and Freeze Awareness
 
 `cameraserver` adds `TARGET_LAZY_CAMERASERVER`
-(`frameworks/av/camera/cameraserver/Android.bp:30-38,78-85`; declared in
-`build/make/core/android_soong_config_vars.mk:48`). When enabled at build time,
-`cameraserver` installs `cameraserver_lazy.rc` (`cameraserver_lazy.rc:1-11`)
+(`frameworks/av/camera/cameraserver/Android.bp`; declared in
+`build/make/core/android_soong_config_vars.mk`). When enabled at build time,
+`cameraserver` installs `cameraserver_lazy.rc` (`cameraserver_lazy.rc`)
 instead of `cameraserver.rc`. The lazy `.rc` file adds `disabled` alongside
 `interface aidl android.frameworks.cameraservice.service.ICameraService/default`
 so devices without built-in cameras (such as Android TV or external-USB-camera
 setups) avoid running `cameraserver` until needed.
 
 On the framework side, `CameraServiceProxy`
-(`frameworks/base/services/core/java/com/android/server/camera/CameraServiceProxy.java:701-705,1534-1554`)
+(`frameworks/base/services/core/java/com/android/server/camera/CameraServiceProxy.java`)
 retries USB video-capture hotplug notifications while waiting for lazy startup
 under `com.android.internal.camera.flags.lazy_cameraserver`
-(`frameworks/av/camera/camera_platform.aconfig:325-333`, enabled in
+(`frameworks/av/camera/camera_platform.aconfig`, enabled in
 `trunk_staging`). In addition, `CameraService` adds
-`CameraFrozenStateCallback` (`CameraService.h:1396-1400`,
-`CameraService.cpp:5881,5914-5917`) behind `camera_freeze_aware`
-(`camera_platform.aconfig:315-323`). It uses
+`CameraFrozenStateCallback` (`CameraService.h`,
+`CameraService.cpp`) behind `camera_freeze_aware`
+(`camera_platform.aconfig`). It uses
 `IBinder::FrozenStateChangeCallback` to avoid sending callbacks to frozen
 non-vendor clients, matching the `SensorService` freezer pattern (12.11.3).
 
@@ -4266,46 +4129,41 @@ non-vendor clients, matching the `SensorService` freezer pattern (12.11.3).
 Parsing untrusted images in an app or system process exposes Skia codecs to
 memory-corruption bugs.  Android addresses this with `ImageDecoderSandboxService`,
 an isolated native Android service declared in the framework manifest
-(`frameworks/base/core/res/AndroidManifest.xml`, lines 11753-11763).
+(`frameworks/base/core/res/AndroidManifest.xml`).
 
 The manifest configures `android.graphics.ImageDecoderSandboxService` with
 `android:nativeService="true"`, `android:isolatedProcess="true"`, and
 `android:externalService="true"` in `:image_decoder_sandbox`.  It points
 ActivityManager to the native library `"libimagedecoder_sandbox.so"` and entry
 point `"native_service_createService"`.  At build time,
-`frameworks/base/services/imagedecoder/Android.bp` (lines 21-60) builds
+`frameworks/base/services/imagedecoder/Android.bp` builds
 `libimagedecoder_sandbox` against `libbinder_ndk`,
 `imagedecoder_aidl_interface-ndk`, `libhwui_static`, and `libskia`.
 
 When the isolated process binds, `native_service_createService()`
-(`frameworks/base/services/imagedecoder/ImageDecoderService.cpp`, lines
-435-439) registers the codecs and installs `native_service_onBind()`.  That
-callback returns a `BnImageDecoderService` binder (`ImageDecoderService`, lines
-17-65 and 263-356) implementing `IImageDecoderService`
-(`frameworks/base/graphics/aidl/android/graphics/IImageDecoderService.aidl`,
-lines 28-51):
+(`frameworks/base/services/imagedecoder/ImageDecoderService.cpp`) registers the codecs and installs `native_service_onBind`.  That
+callback returns a `BnImageDecoderService` binder (`ImageDecoderService`) implementing `IImageDecoderService`
+(`frameworks/base/graphics/aidl/android/graphics/IImageDecoderService.aidl`):
 
 - `ping()` and `crash()` support health checks and recovery testing.
 - `createDecoder()` duplicates the input `ParcelFileDescriptor`, opens an
     `SkCodec`, and returns an `ImageDecoderHandle` (`IImageDecoder`) inside
     `ImageDecoderInfo`.
-- `ImageDecoderHandle::decodeBitmap()` (`ImageDecoderService.cpp`, lines
-    119-256) decodes pixels into `Bitmap::allocateAshmemBitmap()` and returns
-    `DecodedBitmap` (`DecodedBitmap.aidl:24-34`) with `ashmemPfd`.
+- `ImageDecoderHandle::decodeBitmap()` (`ImageDecoderService.cpp`) decodes pixels into `Bitmap::allocateAshmemBitmap()` and returns
+    `DecodedBitmap` (`DecodedBitmap.aidl`) with `ashmemPfd`.
 
 On the client side, `ImageDecoder`
-(`frameworks/base/graphics/java/android/graphics/ImageDecoder.java`, lines
-735-769 and 2827-2870) binds using `BIND_EXTERNAL_SERVICE`.  For in-memory
+(`frameworks/base/graphics/java/android/graphics/ImageDecoder.java`) binds using `BIND_EXTERNAL_SERVICE`.  For in-memory
 inputs, it copies encoded bytes into read-only `SharedMemory` (`memfd`-backed
 `ParcelFileDescriptor`) before calling `createDecoder()`.  After decoding, it
-maps `ashmemPfd` and seals immutable bitmaps with `nSeal()` (line 2343).  HEIF
+maps `ashmemPfd` and seals immutable bitmaps with `nSeal()`.  HEIF
 and AVIF inputs return `kHeifAvifImageFormat` so `ImageDecoder` falls back to
 already-sandboxed `MediaCodec` decoders.
 
 The flag `com.android.graphics.hwui.flags.image_decoder_sandbox`
-(`frameworks/base/libs/hwui/aconfig/hwui_flags.aconfig`, lines 249-254) gates
+(`frameworks/base/libs/hwui/aconfig/hwui_flags.aconfig`) gates
 this feature.  When enabled, `ImageDecoder.shouldSandbox()`
-(`ImageDecoder.java:2920-2937`) routes untrusted decodes in system apps through
+(`ImageDecoder.java`) routes untrusted decodes in system apps through
 the sandbox automatically, and apps can opt in with `setSandboxEnabled(true)`.
 See **Chapter 13 (Graphics and Render Pipeline)** and **Chapter 25 (View System
 and Input Dispatch)** for HWUI rendering and UI bitmap consumption.
@@ -4313,42 +4171,42 @@ and Input Dispatch)** for HWUI rendering and UI bitmap consumption.
 ### 12.12.6 vibrationflinger: FMQ Haptic PCM Streaming
 
 Android 17 introduces `libvibrationflinger`
-(`frameworks/native/services/vibrationflinger/Android.bp:26-49`). This shared
+(`frameworks/native/services/vibrationflinger/Android.bp`). This shared
 C++ library manages Fast Message Queue (FMQ) streaming between `system_server`
 and `android.hardware.vibrator` V5 HALs (Chapter 10, Section 10.7.6). Unlike
 standalone native daemons, `libvibrationflinger` links directly into
-`libandroid_servers` via `frameworks/base/services/core/jni/Android.bp:172`.
+`libandroid_servers` via `frameworks/base/services/core/jni/Android.bp`.
 `VibratorManagerService` JNI drives it
-(`frameworks/base/services/core/jni/com_android_server_vibrator_VibratorManagerService.cpp:31-32,511-688`).
+(`frameworks/base/services/core/jni/com_android_server_vibrator_VibratorManagerService.cpp`).
 
 When `android.os.vibrator.haptic_pcm_generation`
-(`frameworks/base/core/java/android/os/vibrator/flags.aconfig:37-46`) is enabled
+(`frameworks/base/core/java/android/os/vibrator/flags.aconfig`) is enabled
 and the HAL advertises `IVibratorManager::CAP_HAPTIC_GENERATOR`,
 `VibratorManagerService.startHapticGeneratorSession()`
-(`VibratorManagerService.java:1009-1060`) calls
+(`VibratorManagerService.java`) calls
 `nativeStartHapticGeneratorSessionWithCallback()`. The JNI layer invokes
-`IVibratorManager::startHapticGeneratorSession()` (`VibratorManagerService.cpp:512`)
+`IVibratorManager::startHapticGeneratorSession()` (`VibratorManagerService.cpp`)
 and wraps the returned HAL `HapticGeneratorSession` in
-`android::vibrator::HapticGeneratorSession` (`HapticGeneratorSession.cpp:34-45`).
+`android::vibrator::HapticGeneratorSession` (`HapticGeneratorSession.cpp`).
 
 Each vibrator in the session gets a `VibratorQueues` bundle
-(`include/vibrationflinger/VibratorQueues.h:32-48`) wrapping four
+(`include/vibrationflinger/VibratorQueues.h`) wrapping four
 `SynchronizedReadWrite` `AidlMessageQueue` channels:
 
 1. `command` (`HapticGeneratorCommand`): carries `Effect::START`, `Effect::COMPLETE`,
    `Effect::CANCEL`, `Session::CLOSE`, and `burstBytes` requests.
 2. `reply` (`HapticGeneratorReply`): returns HAL status and `burstBytesReady`
-   counts within `kFmqTimeout` (1 second, `HapticGeneratorConstants.h:24`).
+   counts within `kFmqTimeout` (1 second, `HapticGeneratorConstants.h`).
 3. `effect` (`VibrationEffectContent`): streams serialized vibration segments
    from framework to HAL.
 4. `pcm` (`int8_t`): returns generated haptic PCM bytes from HAL to framework.
 
 `HapticGeneratorSession::startStream()`, `readStream()`, and `stopStream()`
-(`HapticGeneratorSession.cpp:55-126`) delegate per-vibrator conversion to
-`HapticGeneratorStream` (`HapticGeneratorStream.cpp:53-208`). `start()` sends
+(`HapticGeneratorSession.cpp`) delegate per-vibrator conversion to
+`HapticGeneratorStream` (`HapticGeneratorStream.cpp`). `start()` sends
 `START` and drains stale `pcm` data; `read()` loops up to `kReadPcmTimeout`
 (2 seconds) calling `maybeWriteEffects()` and `burstBytes` until `burstBytesReady == 0`
-signals end-of-stream. `close()` (`HapticGeneratorSession.cpp:128-165`) stops
+signals end-of-stream. `close()` (`HapticGeneratorSession.cpp`) stops
 active streams and sends `Session::CLOSE` to every vibrator queue.
 
 ---
@@ -4357,19 +4215,19 @@ active streams and sends `Session::CLOSE` to every vibrator queue.
 
 `llkd` (`system/core/llkd/`) is Android's userspace live-lock watchdog daemon
 designed to catch unrecoverable kernel deadlocks and hung processes. Its init
-configuration (`system/core/llkd/llkd.rc:1-45`) sets `llk.enable` and
+configuration (`system/core/llkd/llkd.rc`) sets `llk.enable` and
 `khungtask.enable` from `ro.llk.enable` and `ro.khungtask.enable`, then launches
 `/system/bin/llkd` in `class late_start` under `user llkd`, `group llkd readproc`,
 and `capabilities KILL IPC_LOCK`. It also grants write access to `/dev/kmsg` and
 `/proc/sysrq-trigger`.
 
-At startup, `llkd.cpp:29-48` drops dumpability (`PR_SET_DUMPABLE`), calls
-`llkInit()` (`system/core/llkd/libllkd.cpp:1280-1395`), switches to `SCHED_BATCH`,
-and polls `llkCheck()` (`libllkd.cpp:955-1270`) on a timer (`ro.llk.check_ms`,
+At startup, `llkd.cpp` drops dumpability (`PR_SET_DUMPABLE`), calls
+`llkInit()` (`system/core/llkd/libllkd.cpp`), switches to `SCHED_BATCH`,
+and polls `llkCheck()` (`libllkd.cpp`) on a timer (`ro.llk.check_ms`,
 default two minutes). `llkInit()` optionally configures kernel `[khungtaskd]`
 parameters (`/proc/sys/kernel/hung_task_timeout_secs`, `hung_task_warnings`,
 `hung_task_check_count`, and `hung_task_panic`) and installs a `SIGALRM`
-self-watchdog (`llkAlarmHandler`, `libllkd.cpp:574-578,965`).
+self-watchdog (`llkAlarmHandler`, `libllkd.cpp`).
 
 During each scan, `llkCheck()` walks `/proc/<pid>/task/<tid>/stat` while
 skipping frozen cgroup threads and configured ignorelists (`ro.llk.ignorelist.*`).
@@ -4380,14 +4238,14 @@ It monitors three failure conditions:
 - **Persistent `Z` state**: Zombie threads whose parent fails to reap them
   beyond `ro.llk.Z.timeout_ms`.
 - **Persistent stack signatures (debuggable builds)**: Under `__PTRACE_ENABLED__`
-  (`Android.bp:28-32`), threads matching kernel symbols in `ro.llk.stack`
+  (`Android.bp`), threads matching kernel symbols in `ro.llk.stack`
   (such as `cma_alloc` or `bit_wait_io`) inside `/proc/<tid>/stack`.
 
 When a thread stays stuck without forward scheduling progress, `llkd` first
-issues a test `SIGKILL` via `llkKillOneProcess()` (`libllkd.cpp:460-493,1168-1207`).
+issues a test `SIGKILL` via `llkKillOneProcess()` (`libllkd.cpp`).
 It targets the thread for `D` state, or the parent process for `Z` state (unless
 `ppid == 1`). If the thread survives to the next scan, `llkPanicKernel()`
-(`libllkd.cpp:524-572`) dumps SysRq state to `/proc/sysrq-trigger`. Those dumps
+(`libllkd.cpp`) dumps SysRq state to `/proc/sysrq-trigger`. Those dumps
 include held locks (`d`), waiting tasks (`w`), and optional all-thread backtraces
 (`t`, via `ro.llk.sysrq_t`).
 
@@ -4413,7 +4271,6 @@ chapter, progressing from simple observation to active experimentation.
 ### Exercise 1: List All Running Services
 
 Connect to a device or emulator and list all registered services:
-
 ```bash
 # List all services registered with servicemanager
 adb shell service list
@@ -4430,7 +4287,6 @@ services (simple names like `SurfaceFlinger`, `gpu`, `installd`) and Java
 services (names like `activity`, `window`, `package`).
 
 ### Exercise 2: Explore SurfaceFlinger State
-
 ```bash
 # Full SurfaceFlinger dump
 adb shell dumpsys SurfaceFlinger
@@ -4455,7 +4311,6 @@ In the dump output, look for:
 - **Frame statistics**: Missed frames, jank counts, composition times.
 
 ### Exercise 3: Monitor Input Events
-
 ```bash
 # Watch raw input events
 adb shell getevent -lt
@@ -4476,7 +4331,6 @@ Touch the screen while `getevent` is running and observe:
 5. `EV_ABS ABS_MT_TRACKING_ID ffffffff` -- Touch end (tracking ID -1).
 
 ### Exercise 4: Inspect installd Operations
-
 ```bash
 # Watch installd operations in real time
 adb logcat -s installd
@@ -4493,7 +4347,6 @@ Install a new app while watching `logcat` to see the `createAppData`,
 `dexopt`, and profile setup operations.
 
 ### Exercise 5: GPU Service Diagnostics
-
 ```bash
 # Dump GPU service state
 adb shell dumpsys gpu
@@ -4512,7 +4365,6 @@ adb shell dumpsys gpu --gpustats
 ```
 
 ### Exercise 6: Sensor Service Exploration
-
 ```bash
 # Dump all sensor information
 adb shell dumpsys sensorservice
@@ -4536,10 +4388,9 @@ In the output, identify:
 
 Note that `dumpsys manager` prints nothing. `ServiceManager` never
 overrides `dump()`, so it inherits `BBinder::dump()`
-(`frameworks/native/libs/binder/Binder.cpp:608`). That method writes no
+(`frameworks/native/libs/binder/Binder.cpp`). That method writes no
 output and returns `NO_ERROR`. Inspect the registry through the service list
 instead.
-
 ```bash
 # List every service name the registry knows about
 adb shell dumpsys -l
@@ -4555,7 +4406,6 @@ adb shell service list
 ### Exercise 8: Trace a Binder Call End-to-End
 
 Use Perfetto to trace a complete Binder transaction:
-
 ```bash
 # Record a 5-second trace with Binder and scheduling info
 adb shell perfetto \
@@ -4593,7 +4443,6 @@ Open the trace in the Perfetto UI (https://ui.perfetto.dev) and look for:
 
 To understand the build system integration, try modifying a simple native
 service:
-
 ```bash
 # Navigate to the GPU service
 cd $AOSP_ROOT/frameworks/native/services/gpuservice/
@@ -4611,7 +4460,6 @@ m gpuservice
 ```
 
 ### Exercise 10: Observe SurfaceFlinger Composition Types
-
 ```bash
 # Dump SurfaceFlinger layer state
 adb shell dumpsys SurfaceFlinger --list
@@ -4633,7 +4481,6 @@ Open a video player while watching the SurfaceFlinger dump. Notice how:
   composition types.
 
 ### Exercise 11: Explore the Input Pipeline Latency
-
 ```bash
 # Enable input event tracing
 adb shell atrace -c input -b 32768 -t 5 > /tmp/input-trace.txt
@@ -4669,7 +4516,6 @@ Touch the screen during the trace capture, then analyze the trace to measure:
 - **Application handling**: Time from event receipt to finished signal.
 
 ### Exercise 12: Monitor installd During App Install
-
 ```bash
 # In one terminal, watch installd logs
 adb logcat -s installd:* &
@@ -4685,7 +4531,6 @@ adb install some-app.apk
 ```
 
 After installation, verify the data layout:
-
 ```bash
 # List the app's data directories (requires root)
 adb shell su -c "ls -la /data/user/0/com.example.app/"
@@ -4700,7 +4545,6 @@ adb shell su -c "ls -la /data/misc/profiles/ref/com.example.app/"
 ```
 
 ### Exercise 13: Examine Service Process Isolation
-
 ```bash
 # View the processes and their UIDs
 adb shell ps -A | grep -E "surface|sensor|audio|camera|install|gpu"
@@ -4723,7 +4567,6 @@ adb shell su -c "cat /proc/$(pidof media.codec)/status | grep Seccomp"
 ### Exercise 14: Service Death and Recovery
 
 On a `userdebug` or `eng` build, you can observe crash recovery:
-
 ```bash
 # In one terminal, watch for crash/recovery
 adb logcat -s init:* servicemanager:* &
@@ -4743,7 +4586,6 @@ adb shell service check gpu
 ```
 
 For SurfaceFlinger, the recovery is more dramatic:
-
 ```bash
 # WARNING: This will restart all applications!
 # Only do this on a test device.
@@ -4761,7 +4603,6 @@ adb shell su -c "kill -9 $(pidof surfaceflinger)"
 ### Exercise 15: Compare servicemanager Variants
 
 Examine how the same source builds into different binaries:
-
 ```bash
 # System servicemanager
 adb shell ls -la /system/bin/servicemanager
@@ -4782,7 +4623,6 @@ the SELinux context lookup to use `vendor_service_contexts` instead of
 ---
 
 ### Exercise 16: Analyze GPU Driver Statistics
-
 ```bash
 # Dump complete GPU service state
 adb shell dumpsys gpu
@@ -4799,7 +4639,6 @@ adb shell dumpsys gpu --gpustats
 ```
 
 ### Exercise 17: Sensor Fusion in Action
-
 ```bash
 # List all registered sensors
 adb shell dumpsys sensorservice | grep "handle"
@@ -4819,7 +4658,6 @@ See which physical sensors (accelerometer, gyroscope, magnetometer) are
 activated. See also how they feed into the virtual rotation vector sensor.
 
 ### Exercise 18: servicemanager SELinux Policy
-
 ```bash
 # View the service_contexts file
 adb shell cat /system/etc/selinux/plat_service_contexts | head -30
@@ -4834,7 +4672,6 @@ adb shell run-as com.android.settings service call installd 1
 ```
 
 ### Exercise 19: Examine the Binder Thread Pool
-
 ```bash
 # View Binder threads for a service
 adb shell su -c "ls /proc/$(pidof surfaceflinger)/task/"
@@ -4860,7 +4697,6 @@ Observe how different services have different numbers of threads:
 
 This is the capstone exercise. Trace a touch event from the kernel through
 the entire native service stack:
-
 ```bash
 # Step 1: Start tracing (atrace writes the trace to stdout,
 # which we redirect into a file on the host)

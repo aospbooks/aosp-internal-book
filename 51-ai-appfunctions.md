@@ -25,7 +25,6 @@ Before examining any single framework in detail, it helps to see the entire
 AI / ML surface of AOSP at a glance. The following diagram maps the major
 subsystems, the process boundaries they cross, and the data flows that connect
 them.
-
 ```mermaid
 graph TB
     subgraph "App Process"
@@ -182,7 +181,6 @@ model. The headline additions, each detailed later in this chapter, are:
   allowlist), alongside the original `EXECUTE_APP_FUNCTIONS`.
 
 **Source tree overview (Android 17):**
-
 ```
 frameworks/base/core/java/android/app/appfunctions/
     AppFunctionManager.java              -- Client-side system service
@@ -229,7 +227,6 @@ frameworks/base/services/permission/java/com/android/server/permission/access/ap
 ```
 
 ### 51.2.1 Architecture Overview
-
 ```mermaid
 sequenceDiagram
     participant Agent as Agent App
@@ -252,7 +249,6 @@ sequenceDiagram
 
 `AppFunctionManager` is registered as a system service under
 `Context.APP_FUNCTION_SERVICE`:
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/AppFunctionManager.java
 
@@ -264,7 +260,6 @@ The primary API is `executeAppFunction()`, which takes four parameters (with an
 Android 17 QPR2 overload that also accepts an `AppInteractionSession` under
 `FLAG_APP_INTERACTION_ACCESS_CONTROL_ENABLED`). An app may also execute its own
 functions with no permission:
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/AppFunctionManager.java
 
@@ -284,7 +279,6 @@ public void executeAppFunction(
 
 Internally, the manager wraps the public request into an
 `ExecuteAppFunctionAidlRequest` that adds caller identity and timing:
-
 ```java
 ExecuteAppFunctionAidlRequest aidlRequest =
         new ExecuteAppFunctionAidlRequest(
@@ -297,7 +291,6 @@ ExecuteAppFunctionAidlRequest aidlRequest =
 
 The Binder call returns an `ICancellationSignal` transport that is
 wired back to the caller's `CancellationSignal`:
-
 ```java
 ICancellationSignal cancellationTransport =
         mService.executeAppFunction(
@@ -328,7 +321,6 @@ Each app function has a tri-state lifecycle:
 | `APP_FUNCTION_STATE_DISABLED` | 2 | Explicitly disabled |
 
 Apps control their own functions via `setAppFunctionEnabled()`:
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/AppFunctionManager.java
 
@@ -360,7 +352,6 @@ read in bulk through `AppFunctionManager.getAppFunctionStates(...)` (see 51.12.2
 ### 51.2.4 Access Control Model
 
 The AppFunctions access model operates on three levels:
-
 ```mermaid
 graph TD
     A[Permission Check] --> B{Has EXECUTE_APP_FUNCTIONS?}
@@ -399,7 +390,6 @@ with a wildcard target for "all targets". The AppFunctions service reads it thro
 `SystemAppFunctionAllowlistReader`
 (`frameworks/base/services/appfunctions/.../allowlist/SystemAppFunctionAllowlistReader.java`),
 which caches per-agent `AllowlistEntry` records in an `ArrayMap`:
-
 ```java
 // frameworks/base/services/appfunctions/.../allowlist/SystemAppFunctionAllowlistReader.java
 
@@ -427,7 +417,6 @@ the target app.
 execution, discovery, observation, enabled-state, and runtime registration
 calls. In Android 17 QPR2, the access-management methods moved off
 `IAppFunctionManager` onto `IAppInteractionManager.aidl` (51.12.7):
-
 ```
 // frameworks/base/core/java/android/app/appfunctions/IAppFunctionManager.aidl
 
@@ -477,7 +466,6 @@ callback the system invokes for dynamically registered functions) rather than
 binding a separate component.
 
 **IAppFunctionService** (system\_server-to-target app, `oneway`):
-
 ```
 // frameworks/base/core/java/android/app/appfunctions/IAppFunctionService.aidl
 
@@ -498,7 +486,6 @@ for the target app to finish. Results flow back through the
 ### 51.2.6 The Target: AppFunctionService
 
 Target apps extend `AppFunctionService` and implement a single abstract method:
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/AppFunctionService.java
 
@@ -513,7 +500,6 @@ public abstract void onExecuteFunction(
 
 The service enforces that only system\_server (which holds
 `BIND_APP_FUNCTION_SERVICE`) can call it:
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/AppFunctionService.java
 
@@ -524,7 +510,6 @@ if (context.checkCallingPermission(BIND_APP_FUNCTION_SERVICE)
 ```
 
 The manifest declaration requires the binding permission:
-
 ```xml
 <service android:name=".YourService"
        android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
@@ -542,7 +527,6 @@ arbitrary -- it ensures that function parameters can be described by a schema
 that AppSearch already knows how to index and query.
 
 **Request:**
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/ExecuteAppFunctionRequest.java
 
@@ -555,7 +539,6 @@ public final class ExecuteAppFunctionRequest implements Parcelable {
 ```
 
 **Response:**
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/ExecuteAppFunctionResponse.java
 
@@ -576,7 +559,6 @@ Every execution can carry an `AppInteractionAttribution` describing the
 interaction that triggered it. In Android 17 this attribution type moved out of
 the appfunctions package into `android.app`. This lets the broader App
 Interaction API share it. The flag `FLAG_ENABLE_APP_INTERACTION_API` gates it:
-
 ```java
 // frameworks/base/core/java/android/app/AppInteractionAttribution.java
 
@@ -597,7 +579,6 @@ execution to the platform metrics pipeline (statsd). The system server's
 runs on a shared background executor. It emits a structured event for every
 success or error. It also normalizes the public attribution constants and tags
 the function's type:
-
 ```java
 // frameworks/base/services/appfunctions/.../AppFunctionsLoggerWrapper.java
 
@@ -625,7 +606,6 @@ The logged event captures these values:
 ### 51.2.9 Error Handling
 
 `AppFunctionException` defines a categorized error code scheme:
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/AppFunctionException.java
 
@@ -645,7 +625,6 @@ public static final int ERROR_APP_UNKNOWN_ERROR = 3000;
 ```
 
 The `getErrorCategory()` method maps ranges to categories:
-
 ```java
 public int getErrorCategory() {
     if (mErrorCode >= 1000 && mErrorCode < 2000) return ERROR_CATEGORY_REQUEST_ERROR;
@@ -663,7 +642,6 @@ constructs and publishes the binder under `Context.APP_FUNCTION_SERVICE` and
 forwards the user lifecycle. The real logic lives in
 `AppFunctionManagerServiceImpl`, which extends `IAppFunctionManager.Stub` and
 coordinates the collaborators wired up by the `SystemService`:
-
 ```java
 // frameworks/base/services/appfunctions/.../AppFunctionManagerServiceImpl.java
 
@@ -710,7 +688,6 @@ the device boots, the `MetadataSyncAdapter` *reads* those static documents.
 It creates or removes the matching `AppFunctionRuntimeMetadata` documents
 (which carry the per-function enabled state) so the two stay in sync. Agents
 discover functions by querying AppSearch:
-
 ```mermaid
 sequenceDiagram
     participant PM as PackageManager
@@ -728,7 +705,6 @@ sequenceDiagram
 ### 51.2.12 SafeOneTimeExecuteAppFunctionCallback
 
 A critical defensive wrapper ensures exactly-once delivery:
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/SafeOneTimeExecuteAppFunctionCallback.java
 
@@ -794,7 +770,6 @@ This design pattern is essential because:
    logging, URI grants, and access history recording) around the callback
    delivery. Multiple completion callbacks can be appended onto one wrapper.
    They are invoked in order:
-
 ```java
     public interface CompletionCallback {
         void finalizeOnSuccess(
@@ -823,7 +798,6 @@ the entire framework. Let us trace it line by line from the AIDL entry point
 through to the target service binding.
 
 **Step 1: Entry and initial validation.**
-
 ```java
 // frameworks/base/services/appfunctions/.../AppFunctionManagerServiceImpl.java
 
@@ -858,7 +832,6 @@ response (success or error) is delivered, even if the target app sends multiple
 replies or crashes before responding.
 
 **Step 2: Asynchronous execution on the thread pool.**
-
 ```java
     ICancellationSignal localCancelTransport = CancellationSignal.createTransport();
 
@@ -884,7 +857,6 @@ The work is dispatched to `THREAD_POOL_EXECUTOR` (defined in
 `AppFunctionExecutors`) to avoid blocking the Binder thread pool.
 
 **Step 3: Permission and state validation.**
-
 ```java
 @WorkerThread
 private void executeAppFunctionInternal(...) {
@@ -910,7 +882,6 @@ private void executeAppFunctionInternal(...) {
 The implementation uses `AndroidFuture.thenCompose()` for non-blocking
 permission and `accessLevel` verification. It then checks `checkAppInteractionAccess(...)`,
 looks up enabled state in AppSearch, and optionally evaluates request safety:
-
 ```java
 // frameworks/base/services/appfunctions/.../AppFunctionManagerServiceImpl.java (lines 502-585)
     mCallerValidator
@@ -952,19 +923,18 @@ looks up enabled state in AppSearch, and optionally evaluates request safety:
 **Step 5: Dynamic dispatch or multi-service resolution and binding.**
 
 Static targets route through `executeMultiServiceAppFunctionInternal(...)`
-(`AppFunctionManagerServiceImpl.java:603,721`), while dynamic targets invoke
+(`AppFunctionManagerServiceImpl.java`), while dynamic targets invoke
 `mDynamicAppFunctionRegistry.executeAppFunction(...)`. When the caller has
 `EXECUTE_APP_FUNCTIONS`, the system uses `BIND_FOREGROUND_SERVICE` to elevate
 the target service's process priority. Self-calls (same package) do not get
 this elevation. Before returning responses, `SafeOneTimeExecuteAppFunctionCallback`
 runs an optional `ResponseInterceptor` backed by
 `AppFunctionSafetyEvaluationHelper.evaluateExecuteAppFunctionResponse(...)`
-(`AppFunctionManagerServiceImpl.java:1684-1689`).
+(`AppFunctionManagerServiceImpl.java`).
 
 ### 51.2.14 The RemoteServiceCaller Pattern
 
 `RemoteServiceCallerImpl` implements the one-shot service binding pattern:
-
 ```java
 // frameworks/base/services/appfunctions/.../RemoteServiceCallerImpl.java
 
@@ -988,7 +958,6 @@ The `OneOffServiceConnection` is a `ServiceConnection` that:
 2. Sets a cancellation listener that triggers unbinding after a timeout
 3. Links to the caller's binder death to cancel if the caller dies
 4. Unbinds automatically after the callback completes
-
 ```java
 private class OneOffServiceConnection
         implements ServiceConnection, ServiceUsageCompleteListener {
@@ -1026,7 +995,6 @@ The service implementation is multi-user aware. Each user has:
   registrations
 - Separate access state and flags per (agent, target) pair, persisted by the
   permission subsystem
-
 ```java
 // AppFunctionManagerServiceImpl.java
 
@@ -1072,7 +1040,6 @@ In Android 17 the agent allowlist is no longer a merge of `DeviceConfig` and
 (allowlist id `ALLOWLIST_ID_APP_FUNCTION`), which returns, for a *signed* agent
 package, the set of target packages it may access. The AppFunctions service
 consumes it through `SystemAppFunctionAllowlistReader`:
-
 ```mermaid
 graph TD
     A["AllowlistManager<br/>(ALLOWLIST_ID_APP_FUNCTION)"] --> B["SystemAppFunctionAllowlistReader<br/>(ArrayMap cache + change listener)"]
@@ -1086,7 +1053,6 @@ The reader hashes the agent's latest signing certificate into a `SignedPackage`
 and asks `AllowlistManager` for that agent's valid targets. The reader caches
 the result in an `ArrayMap`, so repeated executions by the same agent skip the
 IPC:
-
 ```java
 // frameworks/base/services/appfunctions/.../allowlist/SystemAppFunctionAllowlistReader.java
 
@@ -1121,7 +1087,6 @@ Three behaviors are worth noting:
 
 When a target app returns content URIs in its response, the framework can
 grant temporary URI permissions to the calling agent:
-
 ```java
 // AppFunctionManagerServiceImpl.java
 
@@ -1142,7 +1107,6 @@ grants live until the owner releases them or the device reboots.
 ### 51.2.18 Shell Command Support
 
 The service implements `onShellCommand()` for developer debugging:
-
 ```java
 // AppFunctionManagerServiceImpl.java
 
@@ -1165,7 +1129,6 @@ publishes the binder under `Context.APP_FUNCTION_SERVICE` (only when
 `AppFunctionManagerConfiguration.isSupported(context)` is true). It also
 publishes the `AppInteractionService` local service, but only when the App
 Interaction API flag is on:
-
 ```java
 // frameworks/base/services/appfunctions/.../AppFunctionManagerService.java
 
@@ -1207,7 +1170,6 @@ its virtual-display, input, and lifecycle machinery is covered in depth in Chapt
 agent-facing session API and how it complements AppFunctions.
 
 **Source tree (Android 17):**
-
 ```
 frameworks/base/core/java/android/companion/virtual/computercontrol/
     ComputerControlSession.java                  -- Core session API
@@ -1235,7 +1197,6 @@ frameworks/base/libs/computercontrol/              -- Extension library (sidecar
 ```
 
 ### 51.3.1 Architecture
-
 ```mermaid
 graph TB
     subgraph "Agent App Process"
@@ -1271,7 +1232,6 @@ graph TB
 The entry point is `ComputerControlExtensions.getInstance()`, which checks for
 `FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS` and `VirtualDeviceManager`
 availability:
-
 ```java
 // frameworks/base/libs/computercontrol/.../ComputerControlExtensions.java
 
@@ -1287,7 +1247,6 @@ private static boolean isAvailable(Context context) {
 Session creation flows through `requestSession()`, which requires both
 `ACCESS_COMPUTER_CONTROL` and `POST_NOTIFICATIONS` (the latter because a
 session posts a user-visible notification):
-
 ```java
 // frameworks/base/libs/computercontrol/.../ComputerControlExtensions.java
 
@@ -1315,7 +1274,6 @@ Note that there are no display-geometry setters: the caller does not choose
 the virtual display's size, density, or surface (see 51.3.4).
 
 The callback lifecycle mirrors VirtualDeviceManager session creation:
-
 ```mermaid
 stateDiagram-v2
     [*] --> Pending: requestSession
@@ -1329,7 +1287,6 @@ stateDiagram-v2
 ```
 
 Error codes for session creation:
-
 ```java
 // frameworks/base/core/java/android/companion/virtual/computercontrol/ComputerControlSession.java
 
@@ -1341,7 +1298,6 @@ public static final int ERROR_PERMISSION_DENIED = 3;
 ### 51.3.3 The Core Session API
 
 Once created, `ComputerControlSession` exposes a high-level input API:
-
 ```java
 // frameworks/base/core/java/android/companion/virtual/computercontrol/ComputerControlSession.java
 
@@ -1397,17 +1353,16 @@ the gesture API (`tap`, `swipe`, `longPress`, `performAction`) and `insertText`.
 In Android 17 QPR2, all input methods and `handOverApplications()` on the
 platform `ComputerControlSession` use asynchronous `OutcomeReceiver` and
 `CancellationSignal` callbacks. The synchronous `getScreenshot()` method is
-deprecated in favor of `requestScreenshot()` (`ComputerControlSession.java:589,750`).
+deprecated in favor of `requestScreenshot()` (`ComputerControlSession.java`).
 The extension library keeps synchronous overloads alongside the async ones for
 backward compatibility.
 
 Screenshots are captured through an `ImageReader` whose `Surface` passes
 to the system server via `IComputerControlSession.initialize()`; the server
 renders the virtual display into it. The deprecated `getScreenshot()` method
-(`ComputerControlSession.java:592-595`) delegates to `requestScreenshotSync()`,
+(`ComputerControlSession.java`) delegates to `requestScreenshotSync`,
 while `requestScreenshot()` and `onImageAvailable()` guard `mImageReader`
 under `mImageReaderLock`:
-
 ```java
 // frameworks/base/core/java/android/companion/virtual/computercontrol/ComputerControlSession.java
 
@@ -1428,7 +1383,6 @@ public Image getScreenshot() {
 
 `ComputerControlSessionParams` names the session and scopes what it may
 automate; it does not configure the virtual display:
-
 ```java
 // frameworks/base/core/java/android/companion/virtual/computercontrol/ComputerControlSessionParams.java
 
@@ -1457,7 +1411,6 @@ device permission controller.
 The `InteractiveMirror` (created via `ComputerControlSession.createInteractiveMirror`)
 mirrors the session's virtual display onto a caller-supplied `Surface` and
 allows a human user to observe and interact simultaneously:
-
 ```java
 // frameworks/base/core/java/android/companion/virtual/computercontrol/InteractiveMirror.java
 
@@ -1477,7 +1430,6 @@ while a human watches and, when `setInteractive(true)`, can intervene.
 Knowing when an app's UI has "settled" is critical for AI agents that need
 to screenshot and analyze before acting. The `StabilityListener` interface
 provides this signal:
-
 ```java
 // frameworks/base/core/java/android/companion/virtual/computercontrol/ComputerControlSession.java
 
@@ -1496,7 +1448,6 @@ has settled. Then it invokes the registered `StabilityListener`.
 In Android 17 QPR2, the system server owns `ComputerControlAccessibilityProxy`,
 which extends `AccessibilityDisplayProxy` and is registered for the session's
 virtual display (`services/companion/.../computercontrol/ComputerControlAccessibilityProxy.java`):
-
 ```java
 // frameworks/base/services/companion/java/com/android/server/companion/virtual/
 //   computercontrol/ComputerControlAccessibilityProxy.java
@@ -1509,18 +1460,17 @@ final class ComputerControlAccessibilityProxy extends AccessibilityDisplayProxy
 
 This gives the agent structured information about the UI (view hierarchy,
 content descriptions, bounding boxes) asynchronously via `requestUiSnapshot()`
-(`ComputerControlSession.java:841-879`). Server-side, `ComputerControlSessionImpl.requestUiSnapshot()`
-(`ComputerControlSessionImpl.java:1930-1947`) reads `mA11yProxy.getWindows()` and builds a
+(`ComputerControlSession.java`). Server-side, `ComputerControlSessionImpl.requestUiSnapshot`
+(`ComputerControlSessionImpl.java`) reads `mA11yProxy.getWindows` and builds a
 `ComputerControlUiSnapshot`. By contrast, `getAccessibilityWindows()` is `@Deprecated`
-(`ComputerControlSession.java:1218-1223`; extension
-`libs/computercontrol/.../ComputerControlSession.java:877-879`) and unconditionally returns
+(`ComputerControlSession.java`; extension
+`libs/computercontrol/.../ComputerControlSession.java`) and unconditionally returns
 `Collections.emptyList()`. So the agent does not rely only on pixel-level screenshot
 analysis. The proxy also drives `StabilitySignalTracker` (51.3.27).
 
 ### 51.3.8 Automated Package Listener
 
 Launcher apps can register to be notified when apps are being automated:
-
 ```java
 // frameworks/base/libs/computercontrol/.../ComputerControlExtensions.java
 
@@ -1540,7 +1490,6 @@ under AI control.
 
 Computer Control builds on top of the VirtualDeviceManager framework
 (Chapter 52). The relationship is:
-
 ```mermaid
 graph LR
     CCE[ComputerControlExtensions] --> VDM[VirtualDeviceManager]
@@ -1562,7 +1511,6 @@ In Android 17 the extension library exposes a high-level, gesture-oriented API
 rather than low-level event wrappers. The earlier `TouchEvent` / `KeyEvent`
 wrapper classes and a `sendTouchEvent` path are gone. An agent works in screen
 coordinates, and the extension translates them to platform input:
-
 ```java
 // frameworks/base/libs/computercontrol/.../ComputerControlSession.java
 
@@ -1581,7 +1529,6 @@ touch gestures to `VirtualTouchscreen` and injects `ACTION_GO_BACK` via
 
 For text fields, the extension session provides a high-level `insertText()`
 that avoids the complexity of individual key events:
-
 ```java
 // frameworks/base/libs/computercontrol/.../ComputerControlSession.java
 
@@ -1598,7 +1545,6 @@ field's current contents before inserting.
 Beyond input, the extension session exposes `requestScreenshot()` (and the
 deprecated synchronous `getScreenshot()`), delivering an `Image` captured from
 the trusted virtual display:
-
 ```java
 // frameworks/base/libs/computercontrol/.../ComputerControlSession.java
 
@@ -1619,7 +1565,6 @@ In Android 17 the extension-layer `ComputerControlSession` returns the platform
 `InteractiveMirror` directly. It does not wrap it in a separate type. The
 extension library also ships a `MirrorView` (a `FrameLayout`) that hosts the
 mirror inside an agent's own UI:
-
 ```java
 // frameworks/base/libs/computercontrol/.../ComputerControlSession.java
 
@@ -1640,7 +1585,6 @@ This enables several important use cases:
 4. **Multi-agent**: One agent controls, another observes via the mirror
 
 ### 51.3.14 Session Close and Resource Cleanup
-
 ```java
 // frameworks/base/libs/computercontrol/.../ComputerControlSession.java
 
@@ -1661,7 +1605,6 @@ did.
 In Android 17 stability detection lives in the platform
 `ComputerControlAccessibilityProxy`, driven by a `StabilitySignalTracker`. The
 flow is:
-
 ```mermaid
 graph TB
     A[Tap injected] --> B["resetStabilityState(reason)"]
@@ -1699,7 +1642,6 @@ stability proxy and a gesture-level API replace them:
 ### 51.3.17 Permission Model
 
 Computer Control uses a layered permission model:
-
 ```mermaid
 graph TD
     A["ACCESS_COMPUTER_CONTROL<br/>(required to create session)"] --> B[Session Creation]
@@ -1726,7 +1668,6 @@ also contains the integration with the input, display, and accessibility
 stacks.
 
 **Source tree:**
-
 ```
 frameworks/base/services/companion/java/com/android/server/companion/virtual/computercontrol/
     ComputerControlSessionProcessor.java                -- Session creation and policy gate
@@ -1749,7 +1690,6 @@ process. The proxy tracks accessibility events and forwards stability callbacks
 to the session's `StabilityListener` over `IStabilityListener.aidl` (51.3.6).
 The diagram below shows how the extension-side session relates to its
 system-server counterparts.
-
 ```mermaid
 graph LR
     subgraph Agent["Agent app process"]
@@ -1786,12 +1726,12 @@ decides only whether the consent *dialog* is needed:
 
 1. **Per-target-app consent check.** `processNewSessionRequestInternal()` queries
    `mConsentController.getUserConsent(...)` for each requested target package
-   (`frameworks/base/services/companion/java/com/android/server/companion/virtual/computercontrol/ComputerControlSessionProcessor.java:496-516`).
+   (`frameworks/base/services/companion/java/com/android/server/companion/virtual/computercontrol/ComputerControlSessionProcessor.java`).
    When `appInteractionAccessControlEnabled() && computerControlConsentMigration()`
-   (`frameworks/base/core/java/android/permission/flags.aconfig:47` and
-   `frameworks/base/core/java/android/companion/virtual/flags/flags.aconfig:372`)
+   (`frameworks/base/core/java/android/permission/flags.aconfig` and
+   `frameworks/base/core/java/android/companion/virtual/flags/flags.aconfig`)
    and `mAppInteractionAccessService` is present
-   (`ComputerControlConsentController.java:126-144`),
+   (`ComputerControlConsentController.java`),
    `ComputerControlConsentController` delegates state to
    `AppInteractionAccessService`. `NOT_ALLOWED` fails with
    `ERROR_PERMISSION_DENIED`. `ALLOWED` skips the dialog, and `DEFAULT`
@@ -1858,7 +1798,7 @@ Its responsibilities, ordered by lifecycle:
 - **Display surface.** Accepts the client-supplied `Surface` via
   `initialize()` and renders the virtual display into it. In Android 17 QPR2,
   `requestScreenshot(IInteractionResultReceiver)` triggers a frame draw and
-  notifies the client's `ImageReader` asynchronously (`ComputerControlSessionImpl.java:1588`).
+  notifies the client's `ImageReader` asynchronously (`ComputerControlSessionImpl.java`).
 - **Application launch.** Implements `launchApplication()` and `startShortcut()`
   after checking the package against the session's allowlist. A launch of an
   automated package by someone other than the agent surfaces
@@ -1882,7 +1822,7 @@ neither side can hold the other's resources after a process exit.
 In Android 17 QPR2, `ComputerControlSessionImpl` creates a `VirtualTouchscreen`
 with a fixed product ID in a Computer-Control-reserved product-ID range. This
 lets the input system distinguish it from physical inputs and other virtual
-displays (`ComputerControlSessionImpl.java:209,783-790`):
+displays (`ComputerControlSessionImpl.java`):
 
 | Device | Product ID | Constant | Purpose |
 |--------|-----------|----------|---------|
@@ -1922,7 +1862,6 @@ drive without the user's UX-pleasantness layer adding noise.
 
 This is what happens from the agent's `requestSession()` call to a
 ready-to-drive session.
-
 ```mermaid
 sequenceDiagram
     participant Agent as Agent app
@@ -2002,18 +1941,18 @@ processor returns when consent is missing.
 The dialog presents three choices:
 
 - **Allow** — grant consent for this session only
-  (`RequestComputerControlAccessFragment.java:177-183`). Under
+  (`RequestComputerControlAccessFragment.java`). Under
   `computer_control_per_app_consent_v2`,
   `ComputerControlConsentManager.setUserConsent(...)` sets `DEFAULT`, which maps
   to `ACCESS_FLAG_ONE_TIME` in `AppInteractionAccessService` or remains `DEFAULT`
   in `ComputerControlDataStore`.
 - **Don't Allow** — deny the request
-  (`RequestComputerControlAccessFragment.java:191-201`). The processor returns
+  (`RequestComputerControlAccessFragment.java`). The processor returns
   `ERROR_PERMISSION_DENIED` to the caller, and three consecutive denials under
   `computer_control_per_app_consent_v2` persist `NOT_ALLOWED`.
 - **Always Allow** — persist `ALLOWED` through
   `ComputerControlConsentManager.setUserConsent(...)` for that agent and target
-  package (`RequestComputerControlAccessFragment.java:185-189`).
+  package (`RequestComputerControlAccessFragment.java`).
   `ComputerControlConsentController` stores the grant in
   `AppInteractionAccessService` or `ComputerControlDataStore`, so future
   `requestSession()` calls for that target skip the dialog.
@@ -2044,7 +1983,6 @@ does not apply to the agent's sanctioned launches.
 Earlier builds used the AppOps system to track per-package consent state via
 `OP_COMPUTER_CONTROL` (`OPSTR_COMPUTER_CONTROL`) in
 `frameworks/base/core/java/android/app/AppOpsManager.java`:
-
 ```java
 @Deprecated
 @Hide
@@ -2053,17 +1991,17 @@ public static final int OP_COMPUTER_CONTROL = AppOpEnums.APP_OP_COMPUTER_CONTROL
 
 Earlier builds checked `OP_COMPUTER_CONTROL` via `noteOpNoThrow`, where
 `MODE_ALLOWED` skipped the dialog unless per-app consent applied. In Android 17
-QPR2, `AppOpsManager.java:3926-3931` deprecates `OP_COMPUTER_CONTROL` in favor
+QPR2, `AppOpsManager.java` deprecates `OP_COMPUTER_CONTROL` in favor
 of `AppInteractionAccessService`. Under `computer_control_per_app_consent_v2` and
 `computer_control_consent_migration`
-(`frameworks/base/core/java/android/companion/virtual/flags/flags.aconfig:133,372`),
+(`frameworks/base/core/java/android/companion/virtual/flags/flags.aconfig`),
 `ComputerControlSessionProcessor` calls
 `ComputerControlConsentController.getUserConsent()` per target. `NOT_ALLOWED`
 fails with `ERROR_PERMISSION_DENIED`, `ALLOWED` skips the dialog, and `DEFAULT`
 launches the consent flow. When `appInteractionAccessControlEnabled()` or
 `computerControlConsentMigration()` is off, `ComputerControlConsentController`
 reads and writes per-target consent in `ComputerControlDataStore`
-(`ComputerControlConsentController.java:124-168`).
+(`ComputerControlConsentController.java`).
 
 `createSession()` still evaluates the preconditions regardless of prior consent.
 They are the concurrent-session cap, cross-device auth, keyguard, and the
@@ -2155,7 +2093,6 @@ an injected event and notifies the client over `IStabilityListener.aidl`.
 
 The decision is timeout-based. The agent registers a listener with a caller
 chosen `Duration`:
-
 ```java
 // frameworks/base/core/java/android/companion/virtual/computercontrol/ComputerControlSession.java
 
@@ -2271,8 +2208,8 @@ In Android 17 QPR2, the key Computer Control flags include:
 | `computer_control_start_shortcut` | `ComputerControlSession.startShortcut()` support |
 | `computer_control_cross_device_notifications` | Cross-device peripheral session notifications (1-hour TTL) |
 | `computer_control_cross_device_authentication` | Cross-device authentication via `CrossDeviceAuthenticatedMessage` |
-| `computer_control_support_v5` | Computer Control v5 API surface (`flags.aconfig:162`) |
-| `computer_control_require_v5` | Minimum extension target version 5 (`flags.aconfig:230`) |
+| `computer_control_support_v5` | Computer Control v5 API surface (`flags.aconfig`) |
+| `computer_control_require_v5` | Minimum extension target version 5 (`flags.aconfig`) |
 | `computer_control_v6` / `computer_control_v7` | Computer Control v6 and v7 API surfaces |
 | `computer_control_from_virtual_devices` / `_from_service_bindings` | Session creation from `VirtualDevice` owners or service bindings |
 
@@ -2366,7 +2303,6 @@ new Computer Control agent:
 How the Bonobo agent loop composes with the Computer Control API
 documented in this chapter. The agent itself is GMS-side; the framework
 on the right is AOSP.
-
 ```mermaid
 sequenceDiagram
     participant Bonobo as Bonobo agent in AGSA
@@ -2417,10 +2353,10 @@ it. This is the "substantially expanded and reworked" of the section opener:
 
 - **Permission hardening.** The gating permission `ACCESS_COMPUTER_CONTROL` moved from 16's
   `internal|knownSigner` (cert-pinned through `config_accessComputerControlKnownSigners`) to 17's
-  `internal|privileged` (`core/res/AndroidManifest.xml:9801`), backed by a
+  `internal|privileged` (`core/res/AndroidManifest.xml`), backed by a
   `privapp-permissions-platform.xml` entry. The change is from signer-pinning to the privileged-app
   allowlist model. A new signature permission `MANAGE_COMPUTER_CONTROL_CONSENT`
-  (`AndroidManifest.xml:9807`) guards the consent-management surface.
+  (`AndroidManifest.xml`) guards the consent-management surface.
 - **Per-app consent.** The consent model moved from 16's session/global `computer_control_consent`
   flag to 17's per-target-app consent (`computer_control_per_app_consent_v2`, migrating to
   `AppInteractionAccessService` under `computer_control_consent_migration`). The
@@ -2433,11 +2369,11 @@ it. This is the "substantially expanded and reworked" of the section opener:
   This capability is absent in 16. It extends the agent's observe/act loop past screen and input.
 - **The "observe" half made explicit.** Android 17 added `getAccessibilityWindows()` so agents
   could read structured UI alongside screenshots, and QPR2 replaced it with asynchronous
-  `requestUiSnapshot()` (`core/java/android/companion/virtual/computercontrol/ComputerControlSession.java:841-879`).
-  Server-side, `ComputerControlSessionImpl.requestUiSnapshot()` (`:1930-1947`) reads
+  `requestUiSnapshot()` (`core/java/android/companion/virtual/computercontrol/ComputerControlSession.java`).
+  Server-side, `ComputerControlSessionImpl.requestUiSnapshot()` reads
   `mA11yProxy.getWindows()` from the system-owned `ComputerControlAccessibilityProxy` (51.3.27).
-  `getAccessibilityWindows()` (`:1218-1223`, and extension
-  `libs/computercontrol/.../ComputerControlSession.java:877-879`) is now `@Deprecated` and
+  `getAccessibilityWindows()` (and extension
+  `libs/computercontrol/.../ComputerControlSession.java`) is now `@Deprecated` and
   unconditionally returns `Collections.emptyList()`.
 
 ### 51.3.34 Android 17 QPR2 Updates: Async Interactions, System Proxy, and Cross-Device Controls
@@ -2448,26 +2384,26 @@ boundaries, and cross-device security:
 - **Asynchronous interactions (`AsyncInteraction`).** Input APIs (`tap`, `swipe`,
   `longPress`, `insertText`, `performAction`) and `handOverApplications()` now
   take a `CancellationSignal`, `Executor`, and `OutcomeReceiver`
-  (`ComputerControlSession.java:921-1060`). Server-side,
+  (`ComputerControlSession.java`). Server-side,
   `ComputerControlSessionImpl.performAsyncInteraction()`
-  (`ComputerControlSessionImpl.java:2461-2560`) serializes execution so at most
+  (`ComputerControlSessionImpl.java`) serializes execution so at most
   one `AsyncInteraction` runs at a time. Starting a new interaction cancels any
   in-flight interaction after checking local policy, waking the display, and
   checking remote policy.
 - **Async `requestScreenshot()`, `requestUiSnapshot()`, and `startShortcut()`.**
   `requestScreenshot()` replaces the deprecated synchronous `getScreenshot()`
   with a one-shot async callback and `ScreenshotException` codes
-  (`ComputerControlSession.java:656-822`). `requestUiSnapshot()` returns a
-  structured `ComputerControlUiSnapshot` (`:841-879`). `startShortcut()`
-  (`:530-545`, gated by `computer_control_start_shortcut`) launches pinned or
+  (`ComputerControlSession.java`). `requestUiSnapshot` returns a
+  structured `ComputerControlUiSnapshot`. `startShortcut()`
+  (gated by `computer_control_start_shortcut`) launches pinned or
   dynamic app shortcuts via `LauncherAppsServiceInternal`
-  (`ComputerControlSessionImpl.java:1023-1039`).
+  (`ComputerControlSessionImpl.java`).
 - **System-owned `ComputerControlAccessibilityProxy` and display checks.** The
-  `VirtualDevice` (`ComputerControlSessionImpl.java:737-740`, using
-  `AttributionSource.myAttributionSource()`) and accessibility proxy (`:809-810`)
+  `VirtualDevice` (`ComputerControlSessionImpl.java`, using
+  `AttributionSource.myAttributionSource()`) and accessibility proxy
   now belong to `system_server` rather than the agent process. In Window
   Manager, `DisplayLaunchPermissionChecker`
-  (`services/core/java/com/android/server/wm/DisplayLaunchPermissionChecker.java:206-220`)
+  (`services/core/java/com/android/server/wm/DisplayLaunchPermissionChecker.java`)
   queries `VirtualDeviceManagerInternal.getComputerControlSessionOwnerForDisplay()`
   so display launch checks still recognize the original session owner UID.
 - **Cross-device notifications and authentication.**
@@ -2483,7 +2419,7 @@ boundaries, and cross-device security:
   (`ALLOWLIST_ID_COMPUTER_CONTROL_INTERACTOR`, `ALLOWLIST_ID_COMPUTER_CONTROL`,
   and `ALLOWLIST_ID_COMPUTER_CONTROL_DENIED_TARGETS`). Under
   `computer_control_consent_migration`, `ComputerControlConsentController`
-  (`ComputerControlConsentController.java:369-420`) delegates per-app user
+  (`ComputerControlConsentController.java`) delegates per-app user
   consent to `AppInteractionAccessServiceInterface`. Version gates
   (`computer_control_support_v5`, `computer_control_require_v5`,
   `computer_control_v6`, `computer_control_v7`) govern extension compatibility.
@@ -2492,18 +2428,18 @@ boundaries, and cross-device security:
   Three `cp4a`-enabled `android.companion.virtualdevice.flags` rules govern how
   Computer Control virtual devices appear in
   `frameworks/base/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java`.
-  `normalize_computer_control` (`:767-780`) hides `DEVICE_PROFILE_COMPUTER_CONTROL`
+  `normalize_computer_control` hides `DEVICE_PROFILE_COMPUTER_CONTROL`
   devices in `isDeviceVisibleToUid()` unless the caller holds
   `ACCESS_ALL_VIRTUAL_DEVICES` or is Recents.
-  `computer_control_default_device_id` (`:1155-1158`) makes
+  `computer_control_default_device_id` makes
   `getContextDeviceIdForDisplayId()` return `Context.DEVICE_ID_DEFAULT` for
-  Computer Control displays. `computer_control_from_service_bindings` (`:1491`)
+  Computer Control displays. `computer_control_from_service_bindings`
   extends `isUidAssociatedWithDevice()` to UIDs with an active service binding or
   content-provider use (`hasServiceBindingOrProviderUse()`) to the device owner.
 - **Dynamic target addition and source-device info.**
   `ComputerControlSession.addPackagesForAutomation()`
-  (`ComputerControlSession.java:1361`) uses
-  `frameworks/base/core/java/android/companion/virtual/computercontrol/ITargetPackagesAdditionCallback.aidl:26`
+  (`ComputerControlSession.java`) uses
+  `frameworks/base/core/java/android/companion/virtual/computercontrol/ITargetPackagesAdditionCallback.aidl`
   to stream pending consent `IntentSender`s, successes, and failures.
   `frameworks/base/core/java/android/security/authenticationpolicy/extensions/ComputerControlSourceDeviceInfo.aidl`
   adds a parcelable extension to `CrossDeviceAuthenticatedMessage` carrying
@@ -2519,7 +2455,6 @@ designed around the principle that model weights and inference logic should
 never be directly accessible to the calling app.
 
 **Source tree:**
-
 ```
 frameworks/base/packages/NeuralNetworks/
     framework/platform/java/android/app/ondeviceintelligence/
@@ -2551,7 +2486,6 @@ frameworks/base/packages/NeuralNetworks/
 ```
 
 ### 51.4.1 Architecture
-
 ```mermaid
 graph TB
     subgraph "Calling App"
@@ -2588,7 +2522,6 @@ graph TB
 ### 51.4.2 The Client: OnDeviceIntelligenceManager
 
 The manager is a `@SystemApi` service requiring `USE_ON_DEVICE_INTELLIGENCE`:
-
 ```java
 // frameworks/base/packages/NeuralNetworks/framework/platform/java/
 //   android/app/ondeviceintelligence/OnDeviceIntelligenceManager.java
@@ -2615,7 +2548,6 @@ Key operations:
 ### 51.4.3 The Sandboxed Inference Service
 
 The actual inference runs in an isolated process:
-
 ```java
 // frameworks/base/packages/NeuralNetworks/framework/platform/java/
 //   android/service/ondeviceintelligence/OnDeviceSandboxedInferenceService.java
@@ -2648,7 +2580,6 @@ companion).
 ### 51.4.4 Dual-Service Architecture
 
 ODI employs a two-service architecture:
-
 ```mermaid
 graph LR
     subgraph "Normal Process"
@@ -2673,7 +2604,6 @@ graph LR
 ### 51.4.5 Model Lifecycle Events
 
 The framework supports model load/unload broadcast notifications:
-
 ```java
 // OnDeviceSandboxedInferenceService.java
 
@@ -2688,7 +2618,6 @@ public static final String MODEL_UNLOADED_BROADCAST_INTENT =
 `OnDeviceIntelligenceManagerService` extends `SystemService` and runs under
 the SYSTEM user (not per-user), since ML models may have high memory
 footprint:
-
 ```java
 // frameworks/base/packages/NeuralNetworks/service/platform/java/
 //   com/android/server/ondeviceintelligence/OnDeviceIntelligenceManagerService.java
@@ -2709,7 +2638,6 @@ The service maintains connection state to both remote services and handles:
 ### 51.4.7 InferenceInfo
 
 The framework introduces `InferenceInfo` for providing performance metadata:
-
 ```java
 // OnDeviceIntelligenceManager.java
 
@@ -2722,7 +2650,6 @@ throughput metrics from the inference run.
 ### 51.4.8 Feature Discovery and Download
 
 The feature lifecycle follows a discover-download-use pattern:
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -2755,7 +2682,6 @@ sequenceDiagram
 ```
 
 The `DownloadCallback` interface provides fine-grained progress:
-
 ```java
 // OnDeviceIntelligenceManager.java
 
@@ -2776,7 +2702,6 @@ Download failure reasons include:
 ODI supports two processing modes:
 
 **Non-streaming (request/response):**
-
 ```java
 @RequiresPermission(Manifest.permission.USE_ON_DEVICE_INTELLIGENCE)
 public void processRequest(@NonNull Feature feature,
@@ -2789,7 +2714,6 @@ public void processRequest(@NonNull Feature feature,
 ```
 
 **Streaming (token-by-token):**
-
 ```java
 @RequiresPermission(Manifest.permission.USE_ON_DEVICE_INTELLIGENCE)
 public void processRequestStreaming(@NonNull Feature feature,
@@ -2808,7 +2732,6 @@ response may take seconds but individual tokens arrive much faster.
 
 The `requestTokenInfo()` API computes token-level metadata without performing
 full inference:
-
 ```java
 @RequiresPermission(Manifest.permission.USE_ON_DEVICE_INTELLIGENCE)
 public void requestTokenInfo(@NonNull Feature feature,
@@ -2827,7 +2750,6 @@ This is useful for:
 ### 51.4.11 Lifecycle Listeners
 
 Apps can register to be notified when models are loaded or unloaded:
-
 ```java
 // OnDeviceIntelligenceManager.java
 
@@ -2860,7 +2782,6 @@ State updates allow the system to track:
 
 The system service is controlled through the `ondeviceintelligence`
 DeviceConfig namespace:
-
 ```java
 // OnDeviceIntelligenceManagerService.java
 
@@ -2875,7 +2796,6 @@ service can be temporarily overridden for testing via shell commands.
 ### 51.4.14 Streaming Inference Protocol Detail
 
 The streaming API delivers partial inference results incrementally, which suits LLM token-by-token output well but is not LLM-specific:
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -2899,7 +2819,6 @@ sequenceDiagram
 ```
 
 The `IStreamingResponseCallback` defines the wire protocol:
-
 ```java
 // OnDeviceIntelligenceManager.java (processRequestStreaming)
 
@@ -2937,7 +2856,6 @@ IStreamingResponseCallback callback = new IStreamingResponseCallback.Stub() {
 A unique feature of ODI is the data augmentation callback, which allows the
 sandboxed inference service to request additional data from the calling app
 mid-inference:
-
 ```java
 // OnDeviceIntelligenceManager.java
 
@@ -2952,7 +2870,6 @@ public void onDataAugmentRequest(@NonNull @InferenceParams Bundle request,
             })));
 }
 ```
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -2975,7 +2892,6 @@ can request relevant documents mid-generation.
 
 Beyond `CancellationSignal`, ODI provides a `ProcessingSignal` for
 sending custom control signals to the inference service during processing:
-
 ```java
 // OnDeviceIntelligenceManager.java
 
@@ -2997,7 +2913,6 @@ This allows apps to:
 ### 51.4.17 Power Attribution
 
 ODI tracks inference power usage for attribution:
-
 ```java
 // OnDeviceIntelligenceManager.java
 
@@ -3015,7 +2930,6 @@ triggered the inference rather than blaming the inference service itself.
 ### 51.4.18 Security Boundaries
 
 The ODI framework enforces several security boundaries:
-
 ```mermaid
 graph TB
     subgraph "App Process"
@@ -3059,7 +2973,7 @@ This holds even if the attacker compromises the inference engine
 
 The ODI surface described above is the generic, `Bundle`-based `processRequest` path. Android 17
 adds a *typed* layer on top, gated by the `on_device_intelligence_26q2` flag
-(`packages/modules/NeuralNetworks/flags/ondevice_intelligence.aconfig:26`), under
+(`packages/modules/NeuralNetworks/flags/ondevice_intelligence.aconfig`), under
 `frameworks/base/packages/NeuralNetworks/framework/platform/java/android/app/ondeviceintelligence/`:
 
 - **Structured multimodal content.** `Content.java` and its `Part` carry typed pieces -- text,
@@ -3086,36 +3000,36 @@ model prewarming, embedding lifecycle dates, and content-protection scanning:
 - **AI Gateway sessions (`on_device_intelligence_26q4`).** Privileged system
   apps with binding restrictions (such as Private Compute Core apps) can query
   `OnDeviceIntelligenceManager.getAvailableAiGatewayBackends()`
-  (`OnDeviceIntelligenceManager.java:1390`) and call `createGatewaySession()`
-  (`:1422`). The platform binds an OEM's `OnDeviceIntelligenceGatewayService`
-  (`OnDeviceIntelligenceGatewayService.java:57-153`) holding
+  (`OnDeviceIntelligenceManager.java`) and call `createGatewaySession`
+  . The platform binds an OEM's `OnDeviceIntelligenceGatewayService`
+  (`OnDeviceIntelligenceGatewayService.java`) holding
   `PROVIDE_ON_DEVICE_INTELLIGENCE` and returns a `GatewaySession`
-  (`GatewaySession.java:48-96`) carrying the backend's direct `IBinder` and
+  (`GatewaySession.java`) carrying the backend's direct `IBinder` and
   metadata `PersistableBundle`. Both APIs are gated by
   `android.app.ondeviceintelligence.flags.on_device_intelligence_26q4`
-  (`packages/modules/NeuralNetworks/flags/ondevice_intelligence.aconfig:33-37`).
+  (`packages/modules/NeuralNetworks/flags/ondevice_intelligence.aconfig`).
 - **Prewarming and request kinds.** `OnDeviceModel.prewarm()`
-  (`OnDeviceModel.java:212-223`) lets callers warm a model before inference.
+  (`OnDeviceModel.java`) lets callers warm a model before inference.
   `OnDeviceModel` also defines `OPTION_OVERRIDE_REQUEST_KIND` and
   `REQUEST_KIND_INTERACTIVE` (LIFO), `REQUEST_KIND_NON_INTERACTIVE` (FIFO), and
-  `REQUEST_KIND_OPPORTUNISTIC` (`OnDeviceModel.java:75-137`) under
+  `REQUEST_KIND_OPPORTUNISTIC` (`OnDeviceModel.java`) under
   `on_device_intelligence_26q4`.
 - **Embedding lifecycle dates and options.** `EmbeddingModel` adds
-  `getReleaseDate()` and `getShutdownDate()` (`EmbeddingModel.java:245,279`)
+  `getReleaseDate()` and `getShutdownDate()` (`EmbeddingModel.java`)
   under `on_device_intelligence_26q4` so callers can schedule vector reindexing
   before a model retires. `EmbeddingRequest` adds `getRequestOptions()`
-  (`EmbeddingRequest.java:175`).
+  (`EmbeddingRequest.java`).
 - **Content protection scanning.** Under
   `android.app.privatecompute.flags.enable_intent_classification`,
-  `OnDeviceIntelligenceManager.fetchContentProtectionModel()` (`:1122`) returns
-  a `ContentProtectionModel` (`contentprotection/ContentProtectionModel.java:52`).
-  `scanContent()` (`:1190`, `@Hide`) evaluates a `ContentProtectionRequest` and
-  returns `ContentProtectionResponse` (`ContentProtectionResponse.java:43-209`).
+  `OnDeviceIntelligenceManager.fetchContentProtectionModel()` returns
+  a `ContentProtectionModel` (`contentprotection/ContentProtectionModel.java`).
+  `scanContent()` (`@Hide`) evaluates a `ContentProtectionRequest` and
+  returns `ContentProtectionResponse` (`ContentProtectionResponse.java`).
   The response carries a `FLAG_CATEGORY_*` sensitivity bitmask (`HEALTH`,
   `FINANCE`, `POLITICS`, `RELIGION`, `RACE`, `SEXUAL_ORIENTATION`,
   `BIOMETRICS`, `TRADE_UNIONS`).
 - **Async inference info.** `OnDeviceIntelligenceManager.getLatestInferenceInfo()`
-  adds an asynchronous `OutcomeReceiver` overload (`:680`).
+  adds an asynchronous `OutcomeReceiver` overload.
 
 ---
 
@@ -3135,7 +3049,6 @@ its bundled vendor NNAPI driver stacks (`external/armnn`,
 the NNAPI runtime architecture in `packages/modules/NeuralNetworks/`.
 
 **Source tree:**
-
 ```
 packages/modules/NeuralNetworks/          (104 MB)
     runtime/                              -- C++ runtime library
@@ -3156,7 +3069,6 @@ packages/modules/NeuralNetworks/          (104 MB)
 ```
 
 ### 51.5.1 Architecture
-
 ```mermaid
 graph TB
     subgraph "App Process"
@@ -3206,7 +3118,6 @@ graph TB
 The public API is a C interface defined in `NeuralNetworks.h`. The
 implementation in `NeuralNetworks.cpp` validates parameters and delegates to
 C++ builder classes:
-
 ```cpp
 // packages/modules/NeuralNetworks/runtime/NeuralNetworks.cpp
 
@@ -3216,7 +3127,6 @@ C++ builder classes:
 ```
 
 Key data types verified at compile time:
-
 ```cpp
 static_assert(ANEURALNETWORKS_FLOAT32 == 0, "...");
 static_assert(ANEURALNETWORKS_INT32 == 1, "...");
@@ -3229,7 +3139,6 @@ static_assert(ANEURALNETWORKS_TENSOR_QUANT8_ASYMM == 5, "...");
 ### 51.5.3 The Runtime Pipeline
 
 The NNAPI execution pipeline has four stages:
-
 ```mermaid
 graph LR
     A["1. Model<br/>Definition"] --> B["2. Compilation"]
@@ -3258,7 +3167,6 @@ graph LR
 ### 51.5.4 The HAL: IDevice
 
 The `IDevice` interface represents a hardware accelerator driver:
-
 ```cpp
 // packages/modules/NeuralNetworks/common/types/include/nnapi/IDevice.h
 
@@ -3289,7 +3197,6 @@ Device types include:
 The `ExecutionPlan` handles model partitioning across multiple devices.
 If a model contains operations that different accelerators handle best,
 NNAPI can split the model:
-
 ```mermaid
 graph TB
     subgraph "Model Graph"
@@ -3314,7 +3221,6 @@ graph TB
 The `BurstBuilder` creates a reusable execution context for repeated
 inferences with different input data but the same model. This amortizes
 compilation and setup costs:
-
 ```cpp
 // packages/modules/NeuralNetworks/runtime/Manager.h
 
@@ -3336,7 +3242,6 @@ class RuntimeExecution {
 The `extensions/` directory allows vendors to define custom operations and
 data types beyond the standard NNAPI specification. Extensions use a
 namespaced identifier to avoid conflicts:
-
 ```
 vendor.google.custom_op = 0x0001
 ```
@@ -3355,7 +3260,6 @@ The `shim_and_sl/` directory provides:
 
 The `RuntimePreparedModel` provides a unified interface for both hardware
 accelerated and CPU-based execution:
-
 ```cpp
 // packages/modules/NeuralNetworks/runtime/Manager.h
 
@@ -3395,7 +3299,6 @@ The `executeFenced` variant supports:
 ### 51.5.10 NNAPI Data Types
 
 The C API defines a rich set of tensor and scalar types:
-
 ```cpp
 // packages/modules/NeuralNetworks/runtime/NeuralNetworks.cpp
 
@@ -3421,7 +3324,6 @@ compilation fails.
 ### 51.5.11 Device Discovery
 
 The `Manager` class discovers available accelerators at runtime:
-
 ```mermaid
 graph TB
     MGR["Manager::getDevices()"]
@@ -3443,7 +3345,6 @@ The Manager:
 
 NNAPI uses shared memory for zero-copy data transfer between the app and
 accelerators:
-
 ```mermaid
 graph LR
     APP["App Memory<br/>(AHardwareBuffer)"] --> SHARED["Shared Memory<br/>(ashmem / ion)"]
@@ -3484,7 +3385,6 @@ constants, never against `Build.VERSION.SDK_INT`.
 
 The runtime includes a `Telemetry` module that collects anonymized performance
 metrics:
-
 ```cpp
 // packages/modules/NeuralNetworks/runtime/NeuralNetworks.cpp
 
@@ -3502,7 +3402,6 @@ Metrics include:
 ### 51.5.15 The NNAPI C API Lifecycle
 
 A complete NNAPI workflow involves these API calls in order:
-
 ```mermaid
 graph TD
     A["ANeuralNetworksModel_create()"] --> B["ANeuralNetworksModel_addOperand()<br/>(repeat for each tensor)"]
@@ -3524,7 +3423,6 @@ graph TD
 ```
 
 ### 51.5.16 Compilation Preferences
-
 ```c
 // ANeuralNetworksCompilation_setPreference() options:
 ANEURALNETWORKS_PREFER_LOW_POWER       // Battery efficient
@@ -3637,7 +3535,7 @@ vendor stacks:
 
 - **Compatibility matrix removal.** `android.hardware.neuralnetworks` (`IDevice`)
   is absent from `hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml`
-  (last listed in `compatibility_matrix.202604.xml:384`).
+  (last listed in `compatibility_matrix.202604.xml`).
 - **Removed vendor and RenderScript projects.** `external/armnn`,
   `external/android-nn-driver`, `external/ComputeLibrary`, and
   `external/renderscript-intrinsics-replacement-toolkit` are removed from the
@@ -3645,12 +3543,12 @@ vendor stacks:
 - **LiteRT externalization and TensorFlow/TSL 2.19.** `external/tensorflow`
   removes `tensorflow/lite/experimental/litert` (moved upstream to
   `google-ai-edge/litert`). Meanwhile,
-  `packages/modules/NeuralNetworks/Android.bp:49-51` adds
+  `packages/modules/NeuralNetworks/Android.bp` adds
   `ml_dtypes_headers`, and `packages/modules/NeuralNetworks/common/Android.bp`
   links `tensorflow_headers` for TensorFlow/TSL 2.19. Updated CPU operations
-  include `cpu_operations/Reverse.cpp:70-75`,
-  `cpu_operations/Multinomial.cpp:29-35`, and
-  `common/random/random_distributions.h:31-37`. On-device ML execution shifts
+  include `cpu_operations/Reverse.cpp`,
+  `cpu_operations/Multinomial.cpp`, and
+  `common/random/random_distributions.h`. On-device ML execution shifts
   to `NpuManager` (Chapter 53), `OnDeviceIntelligence` (51.4), and standalone
   LiteRT SDKs.
 
@@ -3664,14 +3562,13 @@ producing useful aggregate models.
 
 > **Android 17 status: deprecation.** The ODP public API surface is now marked
 > `@Deprecated` behind the new `odp_depreciation_enabled` flag
-> (`packages/modules/OnDevicePersonalization/flags/ondevicepersonalization_flags.aconfig:78`). The module and
+> (`packages/modules/OnDevicePersonalization/flags/ondevicepersonalization_flags.aconfig`). The module and
 > the architecture below still ship, but new code should not target the ODP APIs.
 > The platform invests in the agentic/on-device-inference direction. This direction is the
 > OnDeviceIntelligence + ContentSafety family (51.4, 51.15). The section below documents the
 > mechanism as it stands, with that deprecation in mind.
 
 **Source tree:**
-
 ```
 packages/modules/OnDevicePersonalization/     (~890 files, ~580 excluding tests)
     framework/                                -- Public API
@@ -3689,7 +3586,6 @@ packages/modules/OnDevicePersonalization/     (~890 files, ~580 excluding tests)
 ```
 
 ### 51.6.1 Architecture
-
 ```mermaid
 graph TB
     subgraph "App Process"
@@ -3726,7 +3622,6 @@ graph TB
 
 Federated learning trains a shared model across many devices without
 centralizing the training data:
-
 ```mermaid
 sequenceDiagram
     participant Server as Federated Compute Server
@@ -3753,7 +3648,6 @@ sequenceDiagram
 ### 51.6.3 IsolatedTrainingService
 
 The actual TFLite training runs in an isolated process:
-
 ```java
 // packages/modules/OnDevicePersonalization/federatedcompute/
 //   src/.../training/IsolatedTrainingService.java
@@ -3781,7 +3675,6 @@ raw data to the network-connected scheduling process.
 ### 51.6.4 Example Store
 
 The example store provides training data to the isolated process:
-
 ```
 federatedcompute/src/.../examplestore/
     ExampleIterator.java              -- Iterator interface
@@ -3794,7 +3687,6 @@ federatedcompute/src/.../examplestore/
 
 Federated compute jobs are scheduled through Android's `JobScheduler`
 with conditions that protect user experience:
-
 ```
 federatedcompute/src/.../scheduling/
     FederatedComputeJobManager.java
@@ -3820,7 +3712,6 @@ The federated compute protocol applies multiple privacy layers:
    a threshold, preventing single-device fingerprinting
 
 ### 51.6.7 Federated Compute Module Structure
-
 ```
 packages/modules/OnDevicePersonalization/federatedcompute/
     src/com/android/federatedcompute/services/
@@ -3848,7 +3739,6 @@ packages/modules/OnDevicePersonalization/federatedcompute/
 ### 51.6.8 Training Protocol
 
 The federated training protocol follows these steps on each device:
-
 ```mermaid
 graph TB
     A["Scheduler triggers<br/>training job"] --> B{Check conditions}
@@ -3868,7 +3758,6 @@ graph TB
 ### 51.6.9 Example Store Architecture
 
 The example store provides a clean abstraction for training data:
-
 ```mermaid
 graph TB
     subgraph "App Process"
@@ -3897,7 +3786,6 @@ used, preventing over-representation of frequently available data.
 ### 51.6.10 Plugin Architecture
 
 OEMs can extend ODP through the plugin library:
-
 ```
 packages/modules/OnDevicePersonalization/pluginlib/
 ```
@@ -3922,7 +3810,6 @@ and app usage predictions.
 
 The Content Capture subsystem silently captures the structure and content of
 activities as the user interacts with them:
-
 ```java
 // frameworks/base/core/java/android/view/contentcapture/ContentCaptureManager.java
 
@@ -3932,7 +3819,6 @@ public final class ContentCaptureManager {
 
 **Source:**
 `frameworks/base/core/java/android/view/contentcapture/ContentCaptureManager.java`
-
 
 From the Javadoc:
 
@@ -3951,7 +3837,6 @@ From the Javadoc:
 ### 51.7.2 ContentCaptureService
 
 The service side receives captured content:
-
 ```
 frameworks/base/core/java/android/service/contentcapture/
     ContentCaptureService.java           -- Abstract service base
@@ -3961,7 +3846,6 @@ frameworks/base/core/java/android/service/contentcapture/
     FlushMetrics.java                    -- Batching metrics
     DataShareCallback.java               -- Data export
 ```
-
 ```mermaid
 sequenceDiagram
     participant Activity
@@ -3981,7 +3865,6 @@ sequenceDiagram
 ### 51.7.3 TextClassifierService
 
 The `TextClassifierService` provides entity classification for text:
-
 ```
 frameworks/base/core/java/android/service/textclassifier/
     TextClassifierService.java
@@ -3996,7 +3879,6 @@ Capabilities:
 | `onGenerateLinks()` | Generate clickable links for entities in text |
 | `onDetectLanguage()` | Detect the language of a text span |
 | `onSuggestConversationActions()` | Suggest actions for conversation messages |
-
 ```mermaid
 graph LR
     A[User selects text] --> B[TextClassifierManager]
@@ -4012,7 +3894,6 @@ graph LR
 ### 51.7.4 AppPredictionManager
 
 The App Prediction service predicts which apps the user will use next:
-
 ```java
 // frameworks/base/core/java/android/app/prediction/AppPredictionManager.java
 
@@ -4030,7 +3911,6 @@ day, location, recent usage patterns). Launchers use this to order the app
 drawer and populate suggestions.
 
 ### 51.7.5 TextClassifierService Manifest and Interface
-
 ```java
 // frameworks/base/core/java/android/service/textclassifier/TextClassifierService.java
 
@@ -4041,7 +3921,6 @@ public abstract class TextClassifierService extends Service {
 ```
 
 Manifest registration:
-
 ```xml
 <service android:name=".YourTextClassifierService"
          android:permission="android.permission.BIND_TEXTCLASSIFIER_SERVICE">
@@ -4061,7 +3940,6 @@ the default `TextClassifierService` (ExtServices), not in the calling app's
 process.
 
 ### 51.7.6 Text Classification Flow
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -4088,7 +3966,6 @@ The `TextClassification` result includes:
 ### 51.7.7 Content Capture Event Batching
 
 The Content Capture system optimizes for performance through event batching:
-
 ```mermaid
 graph LR
     A["View Change<br/>Event"] --> B["Buffer<br/>(per session)"]
@@ -4107,7 +3984,6 @@ Events are buffered per `ContentCaptureSession` and flushed:
 - When the activity pauses or stops
 
 `FlushMetrics` provides statistics about the batching:
-
 ```
 frameworks/base/core/java/android/service/contentcapture/FlushMetrics.java
 ```
@@ -4116,7 +3992,6 @@ frameworks/base/core/java/android/service/contentcapture/FlushMetrics.java
 
 The `DataShareCallback` and `DataShareReadAdapter` support sharing captured
 content with external analytics while preserving privacy:
-
 ```
 frameworks/base/core/java/android/service/contentcapture/
     DataShareCallback.java
@@ -4132,7 +4007,6 @@ sensitive content through shared memory.
 
 A separate `IContentProtectionService` interface supports content protection
 use cases (detecting and redacting sensitive content):
-
 ```
 frameworks/base/core/java/android/service/contentcapture/
     IContentProtectionService.aidl
@@ -4142,7 +4016,6 @@ frameworks/base/core/java/android/service/contentcapture/
 ### 51.7.10 The Intelligence Pipeline
 
 These three services form a coherent pipeline:
-
 ```mermaid
 graph TB
     subgraph "Capture Layer"
@@ -4179,7 +4052,6 @@ graph TB
 ### 51.7.11 AppPrediction Context
 
 The `AppPredictionContext` configures what kind of predictions are requested:
-
 ```java
 // frameworks/base/core/java/android/app/prediction/AppPredictionManager.java
 
@@ -4203,7 +4075,6 @@ The prediction context specifies:
 ### 51.7.12 Privacy Architecture for Intelligence Services
 
 All three services share a common privacy model:
-
 ```mermaid
 graph TB
     subgraph "Privacy Guarantees"
@@ -4234,29 +4105,29 @@ Android 17 QPR2 adds an in-`system_server` processing pipeline when no OEM
 `ContentCaptureService` package is overlaid:
 
 - **`SystemServer` and flag gating.** In
-  `frameworks/base/services/java/com/android/server/SystemServer.java:3814-3820`,
+  `frameworks/base/services/java/com/android/server/SystemServer.java`,
   `startContentCaptureService()` checks `Flags.enableContentCaptureProcessingService()`
   (`trunk_staging` enabled) alongside `DeviceConfig` property
   `DEVICE_CONFIG_PROPERTY_ENABLE_CONTENT_CAPTURE_PROCESSING` and
   `R.bool.config_enableContentCaptureProcessing`. When both are enabled, Content
   Capture starts even without `config_defaultContentCaptureService`.
 - **`ContentCaptureProcessingService` in `system_server`.**
-  `frameworks/base/services/contentcapture/java/com/android/server/contentcapture/processing/ContentCaptureProcessingService.java:66,138,254-333`
+  `frameworks/base/services/contentcapture/java/com/android/server/contentcapture/processing/ContentCaptureProcessingService.java`
   is instantiated per user by `ContentCapturePerUserService` when no remote
   service component resolves. It registers `EphemeralMemoryModule` and
   `ConversationProcessingModule`, tracks `ContentCaptureProcessingSession`
-  instances (`:330-333`), exposes `IContentCaptureDirectManager`, and routes
+  instances, exposes `IContentCaptureDirectManager`, and routes
   `TargetedHint` outputs to `PersonalContextManagerInternal.publishTriggeringHint()`
-  (`:254-302`).
+  .
 - **`ContentCaptureProcessingConfigurationProviderService`.**
-  `frameworks/base/core/java/android/service/contentcapture/ContentCaptureProcessingConfigurationProviderService.java:52-54`
+  `frameworks/base/core/java/android/service/contentcapture/ContentCaptureProcessingConfigurationProviderService.java`
   defines the `@SystemApi` `@FlaggedApi` service (bound with
   `BIND_CONTENT_CAPTURE_PROCESSING_CONFIGURATION_PROVIDER` from packages listed in
   `config_contentCaptureProcessingConfigurationProviders`) that supplies
   allowlists and `ContentCaptureProcessingRule` sets to
   `ContentCaptureConfigurationFetcher`.
 - **`ContentCaptureSingleBufferMemoryManager`.**
-  `frameworks/base/core/java/android/view/contentcapture/ContentCaptureSingleBufferMemoryManager.java:32`
+  `frameworks/base/core/java/android/view/contentcapture/ContentCaptureSingleBufferMemoryManager.java`
   implements a Single Free List First-Fit allocator with an *O(1)* node cache
   (`mNodeFreeList`) inside a contiguous `ByteBuffer`. Four-byte boundary tags
   isolate producer heap allocations from stateless consumer scans.
@@ -4270,7 +4141,6 @@ module. It underpins the AppFunctions discovery mechanism and provides
 structured data indexing for any app.
 
 **Source tree:**
-
 ```
 packages/modules/AppSearch/
     framework/java/android/app/appsearch/
@@ -4288,7 +4158,6 @@ packages/modules/AppSearch/
 ```
 
 ### 51.8.1 Architecture
-
 ```mermaid
 graph TB
     subgraph "App Process"
@@ -4316,7 +4185,6 @@ graph TB
 ### 51.8.2 Core Concepts
 
 From the `AppSearchManager` Javadoc:
-
 ```java
 // packages/modules/AppSearch/framework/java/android/app/appsearch/AppSearchManager.java
 
@@ -4340,7 +4208,6 @@ From the `AppSearchManager` Javadoc:
 | **Visibility** | Per-schema access control for cross-app search |
 
 ### 51.8.3 Schema Definition
-
 ```java
 AppSearchSchema emailSchemaType = new AppSearchSchema.Builder("Email")
     .addProperty(new StringPropertyConfig.Builder("subject")
@@ -4352,7 +4219,6 @@ AppSearchSchema emailSchemaType = new AppSearchSchema.Builder("Email")
 ```
 
 ### 51.8.4 Document Indexing
-
 ```java
 GenericDocument email = new GenericDocument.Builder<>(NAMESPACE, ID, "Email")
     .setPropertyString("subject", EMAIL_SUBJECT)
@@ -4366,7 +4232,6 @@ session.put(request, executor, callback);
 ```
 
 ### 51.8.5 Search
-
 ```java
 SearchSpec spec = new SearchSpec.Builder()
     .addFilterSchemas("Email")
@@ -4390,7 +4255,6 @@ This library provides:
 ### 51.8.7 Visibility and Access Control
 
 AppSearch enforces visibility at the schema level:
-
 ```java
 SetSchemaRequest.Builder builder = new SetSchemaRequest.Builder();
 builder.addSchemas(emailSchemaType);
@@ -4411,7 +4275,6 @@ Three visibility levels:
 
 Apps with the `READ_GLOBAL_APP_SEARCH_DATA` permission (typically system apps)
 can search across all packages' visible data:
-
 ```mermaid
 graph TB
     subgraph "App A Database"
@@ -4450,7 +4313,6 @@ When AppFunctions indexes function metadata, it creates documents of type
 2. Querying for `AppFunctionStaticMetadata` documents
 3. Extracting `functionIdentifier` and schema information
 4. Using these to construct `ExecuteAppFunctionRequest`
-
 ```mermaid
 sequenceDiagram
     participant Agent as AI Agent
@@ -4478,7 +4340,6 @@ AppSearch supports a rich query language:
 | Semantic search | `semanticSearch(...)` | Vector similarity search |
 
 The AST (Abstract Syntax Tree) for queries is represented by node classes:
-
 ```
 packages/modules/AppSearch/framework/java/external/android/app/appsearch/ast/
     FunctionNode.java
@@ -4494,7 +4355,6 @@ packages/modules/AppSearch/framework/java/external/android/app/appsearch/ast/
 
 The `GenericDocument` is the foundational data type shared between AppSearch
 and AppFunctions:
-
 ```java
 // packages/modules/AppSearch/framework/java/external/android/app/appsearch/GenericDocument.java
 
@@ -4520,7 +4380,6 @@ Properties support multiple cardinalities:
 ### 51.8.12 AppSearchImpl and IcingSearchEngine
 
 The `AppSearchImpl` class wraps the native IcingSearchEngine:
-
 ```
 packages/modules/AppSearch/service/java/com/android/server/appsearch/
     external/localstorage/AppSearchImpl.java
@@ -4538,7 +4397,6 @@ IcingSearchEngine provides:
 ### 51.8.13 Observer API
 
 Apps can register observers to be notified of changes:
-
 ```java
 // packages/modules/AppSearch/framework/java/android/app/appsearch/GlobalSearchSession.java
 globalSearchSession.registerObserverCallback(
@@ -4561,7 +4419,6 @@ service registers an observer in AppSearch and reacts to
 
 `AppSearchImpl` wraps the native IcingSearchEngine through a JNI boundary.
 The engine provides a complete search stack implemented in C++:
-
 ```java
 // packages/modules/AppSearch/service/java/com/android/server/appsearch/
 //   external/localstorage/AppSearchImpl.java
@@ -4585,7 +4442,6 @@ public final class AppSearchImpl implements Closeable {
 `AppSearchImpl` achieves per-package, per-database isolation within a single
 IcingSearchEngine instance by prefixing all schema types, namespaces, and
 document IDs:
-
 ```mermaid
 graph TB
     subgraph "App A, Database 'mail'"
@@ -4658,7 +4514,6 @@ field weights.
 **Optimization:**
 
 `AppSearchImpl` periodically optimizes the Icing index:
-
 ```java
 @VisibleForTesting static final int CHECK_OPTIMIZE_INTERVAL = 100;
 // After every 100 mutations, check GetOptimizeInfoResult
@@ -4672,7 +4527,6 @@ rebuilding internal data structures.
 
 Schema management is a critical concern because schema changes can break
 existing documents.  `AppSearchImpl.setSchema()` handles migrations:
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -4709,7 +4563,6 @@ documents from the old schema to the new one.
 
 The `VisibilityStore` manages per-schema access control within
 `AppSearchImpl`:
-
 ```
 packages/modules/AppSearch/service/java/com/android/server/appsearch/
   external/localstorage/visibilitystore/
@@ -4734,7 +4587,6 @@ filters results by checking:
 
 3. **Self-access** -- Is the querier the same package that indexed the
    schema?
-
 ```mermaid
 graph TB
     Q["Global Search Query"]
@@ -4755,7 +4607,6 @@ graph TB
 
 AppSearch supports storing binary large objects (BLOBs) alongside documents
 through `AppSearchBlobHandle`:
-
 ```java
 // AppSearchImpl wraps IcingSearchEngine's blob support:
 // - BlobProto for storage
@@ -4771,7 +4622,6 @@ process boundaries.
 
 `AppSearchImpl` uses a `ReentrantReadWriteLock` to achieve high query
 throughput while maintaining data consistency:
-
 ```mermaid
 graph TB
     subgraph "READ Lock (concurrent)"
@@ -4810,7 +4660,6 @@ main thread.
 ### 51.8.19 Document Lifecycle and TTL
 
 Documents in AppSearch have a configurable time-to-live:
-
 ```java
 GenericDocument doc = new GenericDocument.Builder<>(namespace, id, schemaType)
     .setTtlMillis(TimeUnit.DAYS.toMillis(30))  // Expire after 30 days
@@ -4829,7 +4678,6 @@ A TTL of 0 means the document never expires (default).
 ### 51.8.20 Join Queries
 
 AppSearch supports join queries that combine results from two schema types:
-
 ```java
 JoinSpec joinSpec = new JoinSpec.Builder("referencedPropertyName")
     .setNestedSearch("childQuery", new SearchSpec.Builder().build())
@@ -4844,7 +4692,6 @@ SearchSpec spec = new SearchSpec.Builder()
 
 Join queries enable patterns like "find emails with the most attachments"
 or "find contacts with recent messages":
-
 ```mermaid
 graph LR
     subgraph "Parent Documents"
@@ -4872,7 +4719,6 @@ graph LR
 
 `AppSearchManagerService` is the system\_server component that mediates all
 AppSearch access:
-
 ```java
 // packages/modules/AppSearch/service/java/com/android/server/appsearch/
 //   AppSearchManagerService.java
@@ -4909,51 +4755,50 @@ Android 17 QPR2 expands AppSearch's isolated VM storage, vector-index
 maintenance, pagination, and access checks:
 
 - **Bidirectional Aegis / AiSeal VM migration.** `IsolatedStorageServiceManager`
-  (`packages/modules/AppSearch/service/java/com/android/server/appsearch/isolated_storage_service/IsolatedStorageServiceManager.java:113-138`)
-  abstracts VM storage behind `VmBackend` (`VmBackend.java:30-150`) with
+  (`packages/modules/AppSearch/service/java/com/android/server/appsearch/isolated_storage_service/IsolatedStorageServiceManager.java`)
+  abstracts VM storage behind `VmBackend` (`VmBackend.java`) with
   `AegisBackend` and `AiSealBackend`. `DataMigrationUtil`
-  (`DataMigrationUtil.java:73-74,95-111,137-169`) implements
+  (`DataMigrationUtil.java`) implements
   `MIGRATE_AEGIS_TO_AISEAL` and reverse `MIGRATE_AISEAL_TO_AEGIS` (which wipes
   AiSeal Icing data on rollback). Both paths are gated by
   `com.android.appsearch.flags.enable_aiseal_isolated_storage`
-  (`packages/modules/AppSearch/flags/appsearch.aconfig:752-756`) and DeviceConfig
+  (`packages/modules/AppSearch/flags/appsearch.aconfig`) and DeviceConfig
   `aiseal_storage_enabled` (default `false`).
-  `packages/modules/AppSearch/AppSearchAiSealConfig/assets/vm_config.json:7-32`
+  `packages/modules/AppSearch/AppSearchAiSealConfig/assets/vm_config.json`
   configures tenant UIDs `20000` (`com.android.appsearch`) and `20001`
   (`com.android.i18n`).
 - **ANN index maintenance and client-side pagination.** Under
-  `enable_embedding_approximate_nearest_neighbor` (`appsearch.aconfig:810`),
-  `AppSearchMaintenanceService` (`AppSearchMaintenanceService.java:69-80,121-152,326-338`)
+  `enable_embedding_approximate_nearest_neighbor` (`appsearch.aconfig`),
+  `AppSearchMaintenanceService` (`AppSearchMaintenanceService.java`)
   schedules `maintainAnnIndex` jobs on schema or document updates
-  (`AppSearchManagerService.java:820,1041,1487`) and cancels them when a user
-  stops or is removed. Under `enable_client_side_pagination` (`appsearch.aconfig:796`),
+  (`AppSearchManagerService.java`) and cancels them when a user
+  stops or is removed. Under `enable_client_side_pagination` (`appsearch.aconfig`),
   `AppSearchImpl` enforces client-side page size limits and Java-side page
-  buffering (`AppSearchImpl.java:3450,3718,3753`).
+  buffering (`AppSearchImpl.java`).
 - **AppFunctions `accessLevel` and enterprise access hardening.**
   `AppFunctionStaticMetadata`
-  (`packages/modules/AppSearch/service/java/com/android/server/appsearch/appsindexer/appsearchtypes/AppFunctionStaticMetadata.java:55,69-71`)
+  (`packages/modules/AppSearch/service/java/com/android/server/appsearch/appsindexer/appsearchtypes/AppFunctionStaticMetadata.java`)
   adds `PROPERTY_ACCESS_LEVEL` (`androidTrusted`, `system`, `self`) matching
   `AppFunctionMetadata.getAccessLevel()` (`enable_restricting_function_callers`).
   `VisibilityCheckerImpl` removes its legacy `AppFunctionManager.getValidAgents()`
   allowlist check, decoupling AppSearch from `AppFunctionManager`. Under
-  `enable_restrict_enterprise_access_without_policy` (`appsearch.aconfig:971`),
-  `VisibilityCheckerImpl.java:447-452` requires `INTERACT_ACROSS_USERS_FULL` when
+  `enable_restrict_enterprise_access_without_policy` (`appsearch.aconfig`),
+  `VisibilityCheckerImpl.java` requires `INTERACT_ACROSS_USERS_FULL` when
   accessing `ENTERPRISE_ACCESS` schemas without an enterprise policy permission.
 - **Package-level AppFunctions caps, blocking migration, delete propagation, and schema deduping.**
   Four `cp3a`/`cp4a` flags in `packages/modules/AppSearch/flags/appsearch.aconfig`
   harden indexing and storage. `enable_app_functions_package_level_limit` (`cp3a`
-  enabled, `:818`) enforces the per-package AppFunctions cap cumulatively across
-  all XML resources in `AppFunctionsIndexerUtil.java:283,308`.
-  `enable_isolated_storage_blocking_migration` (`cp4a` enabled, `:863`)
-  switches `AppSearchUserInstanceManager` (`:1191,1269`) to blocking
+  enabled) enforces the per-package AppFunctions cap cumulatively across
+  all XML resources in `AppFunctionsIndexerUtil.java`.
+  `enable_isolated_storage_blocking_migration` (`cp4a` enabled)
+  switches `AppSearchUserInstanceManager` to blocking
   `getUserInstance()` during forward and reverse migration to eliminate races.
-  `enable_delete_propagation_rw` (`cp4a` enabled, `:717`) enables read-write
+  `enable_delete_propagation_rw` (`cp4a` enabled) enables read-write
   delete propagation in `IcingOptionsConfig`, `VisibilityStore`, and
   `HandleExpiredDocumentsAlarmListener`. `enable_schema_definition_deduping`
-  (`cp4a` enabled, `:803`) deduplicates property definitions in `IcingOptionsConfig`.
+  (`cp4a` enabled) deduplicates property definitions in `IcingOptionsConfig`.
 
 #### AppSearch VM Backend Migration Path in Android 17 QPR2
-
 ```mermaid
 flowchart LR
     HOST["Host Icing Storage"] -->|"MIGRATE_HOST_TO_VM"| AEGIS["AegisBackend<br/>(IsolatedStorageService)"]
@@ -4970,12 +4815,12 @@ Sandbox initiative.
 
 > **Android 17 QPR2 status: on-device teardown.** Under
 > `com.android.adservices.flags.adservices_deprecated`
-> (`packages/modules/AdServices/adservices/flags/adservices_flags.aconfig:20-26`)
+> (`packages/modules/AdServices/adservices/flags/adservices_flags.aconfig`)
 > and `sdk_sandbox_api_deprecation`
-> (`packages/modules/AdServices/sdksandbox/flags/sandbox_app_flags.aconfig:12-17`),
+> (`packages/modules/AdServices/sdksandbox/flags/sandbox_app_flags.aconfig`),
 > Android 17 QPR2 deletes the core on-device execution classes for Topics,
 > AdSelection, Protected Signals, and SDK Sandbox. `TopicsServiceImpl`
-> (`adservices/service-core/java/com/android/adservices/service/topics/TopicsServiceImpl.java:49-96`),
+> (`adservices/service-core/java/com/android/adservices/service/topics/TopicsServiceImpl.java`),
 > `AdSelectionServiceImpl`, `CustomAudienceServiceImpl`,
 > `ProtectedSignalsServiceImpl`, and `MeasurementServiceImpl` drop their
 > kill-switches and unconditionally return `STATUS_ADSERVICES_DISABLED`. Subsections
@@ -4983,7 +4828,6 @@ Sandbox initiative.
 > design for reference.
 
 **Source tree (Android 17 QPR2):**
-
 ```
 packages/modules/AdServices/
     adservices/
@@ -5003,7 +4847,6 @@ packages/modules/AdServices/
 
 Before the Android 17 QPR2 teardown, the AdServices module wired its components
 as follows:
-
 ```mermaid
 graph TB
     subgraph "App / SDK"
@@ -5039,7 +4882,6 @@ graph TB
 Prior to QPR2 teardown, the Topics API classified apps into interest categories
 using an on-device ML classifier (`TopicsServiceImpl` now returns
 `STATUS_ADSERVICES_DISABLED`):
-
 ```java
 // packages/modules/AdServices/adservices/framework/java/
 //   android/adservices/topics/TopicsManager.java
@@ -5066,7 +4908,6 @@ The pre-teardown classifier ran entirely on-device:
 Before the QPR2 teardown, Protected Audiences ran ad auctions on-device
 (`AdSelectionServiceImpl` and `CustomAudienceServiceImpl` now return
 `STATUS_ADSERVICES_DISABLED`):
-
 ```mermaid
 sequenceDiagram
     participant Buyer as Ad Buyer SDK
@@ -5087,7 +4928,6 @@ sequenceDiagram
 
 AdServices introduced the SDK Runtime sandbox (deprecated behind
 `sdk_sandbox_api_deprecation` in QPR2):
-
 ```
 packages/modules/AdServices/sdksandbox/
     framework/    -- SDK sandbox framework
@@ -5101,7 +4941,6 @@ permissions, preventing unauthorized data collection.
 ### 51.9.5 Topics Classification Pipeline
 
 In the pre-teardown design, the on-device topics classifier followed this pipeline:
-
 ```mermaid
 graph TB
     A[App Usage Data] --> B["Epoch Computation<br/>Weekly"]
@@ -5132,7 +4971,6 @@ Pre-teardown privacy mechanisms:
 
 Before QPR2 removal, the Protected Audiences API ran a full ad auction
 on-device:
-
 ```mermaid
 graph TB
     subgraph "Buyer Phase"
@@ -5176,7 +5014,6 @@ bidding and scoring phases.
 Prior to QPR2 (`MeasurementServiceImpl` now returns
 `STATUS_ADSERVICES_DISABLED`), AdServices included attribution reporting that
 linked ad impressions to conversions while preserving privacy:
-
 ```mermaid
 sequenceDiagram
     participant Publisher as Publisher App
@@ -5197,7 +5034,6 @@ sequenceDiagram
 ### 51.9.8 AdServices Module Structure
 
 The pre-teardown module layout before Android 17 QPR2 cleanup:
-
 ```
 packages/modules/AdServices/
     adservices/
@@ -5219,7 +5055,6 @@ packages/modules/AdServices/
 ### 51.9.9 Comparison of AI Privacy Mechanisms
 
 A comparison of privacy approaches across AOSP AI subsystems:
-
 ```mermaid
 graph TB
     subgraph "Process Isolation"
@@ -5262,7 +5097,6 @@ graph TB
 The Topics classification pipeline was orchestrated by `EpochManager`, which
 ran epoch computation as a scheduled job. The complete data flow from app
 usage to topic delivery involved several classes:
-
 ```
 packages/modules/AdServices/adservices/service-core/java/com/android/adservices/service/topics/
   TopicsWorker.java          -- API implementation, thread-safe singleton
@@ -5284,7 +5118,6 @@ packages/modules/AdServices/adservices/service-core/java/com/android/adservices/
 **EpochManager -- The Computation Engine:**
 
 `EpochManager` maintains a database of per-epoch computations:
-
 ```java
 // packages/modules/AdServices/adservices/service-core/java/com/android/adservices/service/topics/
 //   EpochManager.java
@@ -5300,7 +5133,6 @@ public class EpochManager {
 ```
 
 **Epoch Computation Flow:**
-
 ```mermaid
 sequenceDiagram
     participant JM as EpochJobService
@@ -5334,7 +5166,6 @@ sequenceDiagram
 
 The `ClassifierManager` supports two classifiers and selects based on
 configuration:
-
 ```mermaid
 graph TB
     CM["ClassifierManager"]
@@ -5351,7 +5182,6 @@ graph TB
 ```
 
 The on-device classifier uses TensorFlow Lite's `BertNLClassifier`:
-
 ```java
 // packages/modules/AdServices/adservices/service-core/java/com/android/adservices/service/topics/
 //   classifier/OnDeviceClassifier.java
@@ -5372,7 +5202,6 @@ description) as input text for the BERT model.
 **Topic Delivery with Privacy:**
 
 When `TopicsManager.getTopics()` is called:
-
 ```mermaid
 sequenceDiagram
     participant SDK as Ad SDK
@@ -5421,7 +5250,6 @@ while serializing writes:
 
 The Protected Audiences (FLEDGE) auction was implemented through a multi-phase
 pipeline that executed JavaScript in a sandboxed environment:
-
 ```mermaid
 graph TB
     subgraph "Phase 1: Custom Audience Management"
@@ -5470,7 +5298,6 @@ graph TB
 ```
 
 Key service classes:
-
 ```
 packages/modules/AdServices/adservices/service-core/java/com/android/adservices/service/
   customaudience/
@@ -5502,7 +5329,6 @@ Before a custom audience is stored, it passes through a chain of validators:
 **Background Fetch Pipeline:**
 
 `BackgroundFetchRunner` periodically updates custom audience data:
-
 ```mermaid
 sequenceDiagram
     participant BFS as BackgroundFetchJobService
@@ -5532,7 +5358,6 @@ sequenceDiagram
 
 The SDK Runtime sandbox isolated third-party advertising SDKs in a separate
 process:
-
 ```
 packages/modules/AdServices/sdksandbox/
   framework/java/android/app/sdksandbox/
@@ -5547,7 +5372,6 @@ packages/modules/AdServices/sdksandbox/
 ```
 
 **SDK Loading Flow:**
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -5595,7 +5419,6 @@ This ensures that advertising SDKs cannot:
 
 The diagram and flag list below preserve the pre-teardown (Android 13–17 r1)
 module structure before Android 17 QPR2 removed the on-device services.
-
 ```mermaid
 graph TB
     subgraph "APEX Module (com.android.adservices)"
@@ -5653,7 +5476,6 @@ graph TB
 **Feature Flags:**
 
 AdServices uses extensive feature flagging to control rollout:
-
 ```
 packages/modules/AdServices/adservices/flags/  -- Feature flag definitions
 ```
@@ -5673,7 +5495,6 @@ Key flags control:
 ### 51.10.1 The Manager-AIDL-Service Pattern
 
 Every AI subsystem in AOSP follows the same three-layer pattern:
-
 ```mermaid
 graph LR
     subgraph "App Process"
@@ -5698,7 +5519,6 @@ graph LR
 | Remote Service | `AppFunctionService` | Activity on VDisplay | `OnDeviceSandboxedInferenceService` | `IDevice` (HAL) | `ContentCaptureService` |
 
 ### 51.10.2 Permission Model Comparison
-
 ```mermaid
 graph TB
     subgraph "Runtime Permissions"
@@ -5735,7 +5555,6 @@ graph TB
 ### 51.10.4 Thread and Executor Patterns
 
 Most AI subsystems dispatch work off the Binder thread pool:
-
 ```mermaid
 graph TD
     A[Binder Thread Pool] --> B{Dispatch}
@@ -5764,7 +5583,6 @@ private final Executor mLifecycleExecutor = Executors.newSingleThreadExecutor(
 ### 51.10.5 Cancellation Pattern
 
 All asynchronous AI APIs support cancellation through the same mechanism:
-
 ```mermaid
 sequenceDiagram
     participant App
@@ -5789,7 +5607,6 @@ cancellation in the app process propagates to the remote service.
 ## 51.11 Evolution and Future Direction
 
 ### 51.11.1 Historical Timeline
-
 ```mermaid
 gantt
     title AOSP AI Feature Timeline
@@ -5823,7 +5640,6 @@ surface (NpuManager, Chapter 53) develops beside NNAPI.
 
 Looking at all the pieces together, a modern AI agent on Android uses
 multiple layers:
-
 ```mermaid
 graph TB
     subgraph "Agent Intelligence"
@@ -5896,7 +5712,6 @@ In Android 16 a target app could only expose functions statically: declare an
 `AppFunctionService` component and ship a metadata XML. Android 17 adds runtime
 registration behind `FLAG_ENABLE_DYNAMIC_APP_FUNCTIONS`. An app implements the
 `AppFunction` interface and registers it from an `Activity` or `Service`:
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/AppFunction.java
 
@@ -5907,7 +5722,6 @@ public interface AppFunction {
             @NonNull OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException> callback);
 }
 ```
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/AppFunctionManager.java
 
@@ -5948,7 +5762,6 @@ guard all of them:
 An `AppFunctionName` is the (package, identifier) pair that uniquely names a
 function. `observeAppFunctions` returns an `AppFunctionObservation` the caller
 cancels when done; the `AppFunctionObserver` receives two callbacks:
-
 ```java
 // frameworks/base/core/java/android/app/appfunctions/AppFunctionObserver.java
 
@@ -6006,7 +5819,7 @@ App Interaction API (`FLAG_ENABLE_APP_INTERACTION_API`). The attribution type
 moved to `android.app.AppInteractionAttribution` (51.2.8).
 `AppFunctionManagerService` publishes an `AppInteractionService` local service
 when the flag is on. Android 17 QPR2 adds `AppInteractionManagerService`
-(`SystemServer.java:1874-1878`, `Context.APP_INTERACTION_SERVICE = "app_interaction"`)
+(`SystemServer.java`, `Context.APP_INTERACTION_SERVICE = "app_interaction"`)
 under `app_interaction_access_control_enabled`, unifying access control and
 `AppInteractionSession` creation across AppFunctions and Computer Control
 (51.12.7).
@@ -6018,10 +5831,10 @@ Two further 17 changes loosen and instrument the execution path described in 51.
 - **Multiple services per package.** The single-`AppFunctionService`-per-package model of 51.2
   is relaxed: a package may expose functions from several `AppFunctionService` components,
   indexed and executed together. `AppFunctionManagerServiceImpl` routes these unconditionally
-  through `executeMultiServiceAppFunctionInternal(...)` (`AppFunctionManagerServiceImpl.java:603,721`).
+  through `executeMultiServiceAppFunctionInternal(...)` (`AppFunctionManagerServiceImpl.java`).
   The earlier `enable_multi_service` and `enable_multi_service_bugfix` flags were removed in QPR2.
 - **Persistent request/response logging.** On debuggable builds (`Build.isDebuggable()` at
-  `AppFunctionManagerServiceImpl.java:1739`), `AppFunctionRequestResponseLogger` and
+  `AppFunctionManagerServiceImpl.java`), `AppFunctionRequestResponseLogger` and
   `AppFunctionPersistentLogger` record execute requests and responses per user to
   `app_functions_request_response.log`, held in
   `AppFunctionManagerServiceImpl.mRequestResponseLoggerPerUser`.
@@ -6034,7 +5847,7 @@ The access-management framework of 51.12.3 gained two supporting pieces, both ne
   / `Settings.Secure`. 17 adds a dedicated system service
   (`frameworks/base/services/allowlist/.../AllowlistService.java`). The service is published as
   `Context.ALLOWLIST_SERVICE`. `SystemServer` starts it only when `enableAppFunctionPermissionV2()`
-  is set (`SystemServer.java:1704`). AppFunctions consumes it through an
+  is set (`SystemServer.java`). AppFunctions consumes it through an
   ArrayMap-cached `SystemAppFunctionAllowlistReader`, and shell tooling can
   inspect and override allowlist entries.
 - **Interaction history as a queryable provider.** The App Interaction API (51.12.4) backs its
@@ -6057,34 +5870,34 @@ Android 17 QPR2 layers runtime safety evaluation, access-level restrictions, and
 unified `AppInteractionSession` enforcement onto AppFunctions:
 
 - **Pre-request and post-response safety evaluation.** `SafetyEvaluatorManagerService`
-  (`frameworks/base/libs/safetyevaluator/services/com/android/server/safetyevaluator/SafetyEvaluatorManagerService.java:71`)
-  starts at `SystemServer.java:1541-1545` (`Context.SAFETY_EVALUATOR_SERVICE`)
+  (`frameworks/base/libs/safetyevaluator/services/com/android/server/safetyevaluator/SafetyEvaluatorManagerService.java`)
+  starts at `SystemServer.java` (`Context.SAFETY_EVALUATOR_SERVICE`)
   only when an OEM overlays `R.string.config_defaultSafetyEvaluatorService`
   (with `RELEASE_SAFETY_EVALUATOR_EXTENSION`). When enabled and a request carries
   an `IAppInteractionSession`, `AppFunctionManagerServiceImpl` invokes
   `AppFunctionSafetyEvaluationHelper.evaluateExecuteAppFunctionRequest()`
-  (`safety/AppFunctionSafetyEvaluationHelper.java:53-80`) before binding the
-  target service, and `evaluateExecuteAppFunctionResponse()` (`:90-130`) through
-  `SafeOneTimeExecuteAppFunctionCallback`'s `ResponseInterceptor` (`:1684-1689`).
+  (`safety/AppFunctionSafetyEvaluationHelper.java`) before binding the
+  target service, and `evaluateExecuteAppFunctionResponse()` through
+  `SafeOneTimeExecuteAppFunctionCallback`'s `ResponseInterceptor`.
   Both paths wrap `ExecuteAppFunctionRequestSafetyEvent` or
   `ExecuteAppFunctionResponseSafetyEvent` and delegate to
   `AppInteractionSessionServer.evaluateSafetyEvent()`.
 - **`AppInteractionManagerService` and sessions.** `AppInteractionManagerService`
-  (`frameworks/base/services/appinteraction/java/com/android/server/appinteraction/AppInteractionManagerService.java:63`,
-  `SystemServer.java:1874-1878`) publishes `Context.APP_INTERACTION_SERVICE` and
+  (`frameworks/base/services/appinteraction/java/com/android/server/appinteraction/AppInteractionManagerService.java`,
+  `SystemServer.java`) publishes `Context.APP_INTERACTION_SERVICE` and
   `AppInteractionManagerInternal`. Callers can bind an `AppInteractionSession`
   via `AppFunctionManager.executeAppFunction(AppInteractionSession, ...)`
-  (`AppFunctionManager.java:236-256`). Access control checks run in
-  `checkAppInteractionAccess()` (`AppFunctionManagerServiceImpl.java:621-669`).
+  (`AppFunctionManager.java`). Access control checks run in
+  `checkAppInteractionAccess()` (`AppFunctionManagerServiceImpl.java`).
 - **Caller access levels and bugfix flags.** Under
-  `enable_restricting_function_callers` (`flags.aconfig:78-83`), functions can
+  `enable_restricting_function_callers` (`flags.aconfig`), functions can
   declare `AppFunctionStaticMetadata.PROPERTY_ACCESS_LEVEL` (`self`, `system`,
   or `androidTrusted`). `AppFunctionMetadata.getAccessLevel()` maps these to
   `ACCESS_LEVEL_SELF` (`100`), `ACCESS_LEVEL_SYSTEM` (`200`), and
   `ACCESS_LEVEL_ANDROID_TRUSTED` (`300`), enforced by
-  `CallerValidatorImpl.java:199-233`. Companion flags in `flags.aconfig` add
+  `CallerValidatorImpl.java`. Companion flags in `flags.aconfig` add
   caller-death cancellation for dynamic functions
-  (`cancel_execution_on_caller_death` at `SafeOneTimeExecuteAppFunctionCallback.java:135`)
+  (`cancel_execution_on_caller_death` at `SafeOneTimeExecuteAppFunctionCallback.java`)
   and allowlist checks on state queries (`enable_allowlist_in_get_state_api`).
 
 ---
@@ -6110,7 +5923,6 @@ verification. This section covers only the AiSeal host service on top
 of it and the connect flow an app uses to talk into the VM.
 
 **Source tree (Android 17 QPR2):**
-
 ```
 frameworks/base/core/java/android/aiseal/
     AiSealManager.java              -- @SystemApi host-side client (+ DMA donation)
@@ -6179,9 +5991,8 @@ the tenant's own vsock service.
 In Android 17 QPR2, `AiSealSystemService` publishes `"aiseal_system_internal"`
 (`IAiSealSystemInternalService`) in `system_server`. `aisealhostservice` then
 registers its `IAiSealInternalService` callback back with `system_server`
-(`main.rs:287-297`) instead of publishing `"aiseal_internal"` in ServiceManager.
+(`main.rs`) instead of publishing `"aiseal_internal"` in ServiceManager.
 The following diagram shows the connect path and lifecycle registration.
-
 ```mermaid
 graph TB
     subgraph host["Host OS"]
@@ -6243,11 +6054,11 @@ service again if `service.aiseal.enable` goes to `0`.
 At startup `main.rs` reads `service.aiseal.enable`. It waits for boot
 completion, connects to `VirtualizationService`, and loads the tenant payload
 (plus `/vendor/etc/avf/microdroid/microdroid_vendor.img` when present at
-`main.rs:180-192`). It starts the VM with optional ramdump when
-`aiseal_enable_ramdump` and `debuggable` are set (`main.rs:199`). Next,
-`main.rs` registers `aiseal_host` (`:284`), connects to `"aiseal_system_internal"`
-(`:287-289`), links to `system_server` death (`:290-294`), and calls
-`registerAiSealInternalService(&internal_service)` (`:295-297`).
+`main.rs`). It starts the VM with optional ramdump when
+`aiseal_enable_ramdump` and `debuggable` are set (`main.rs`). Next,
+`main.rs` registers `aiseal_host`, connects to `"aiseal_system_internal"`
+, links to `system_server` death, and calls
+`registerAiSealInternalService(&internal_service)`.
 
 ### 51.13.3 Per-User CE-Key (kekFile) Handling
 
@@ -6256,12 +6067,12 @@ That storage must be locked and unlocked in lockstep with Android's
 credential-encrypted (CE) storage on the host. The bridge is
 `AiSealSystemService`
 (`frameworks/base/services/aiseal/java/com/android/server/aiseal/AiSealSystemService.java`),
-a `SystemService` registered in `SystemServer.java:3085-3087` (guarded by both
+a `SystemService` registered in `SystemServer.java` (guarded by both
 `PackageManager.FEATURE_AISEAL` and `android.aiseal.Flags.aisealHostApis()`).
 It publishes `"aiseal_system_internal"` (`IAiSealSystemInternalService`,
-`AiSealSystemService.java:59,76-95`), receives the `IAiSealInternalService`
+`AiSealSystemService.java`), receives the `IAiSealInternalService`
 binder callback from `aisealhostservice`, and forwards user-lifecycle events
-plus memory-pressure `trimMemory()` (`ComponentCallbacks2` at `:321-341`):
+plus memory-pressure `trimMemory()` (`ComponentCallbacks2` ):
 
 | Host callback | Forwarded call | In-VM effect |
 |---------------|----------------|--------------|
@@ -6312,22 +6123,22 @@ protected-VM firmware attestation.
 ### 51.13.5 DMA Memory Buffer Donation (Android 17 QPR2)
 
 Android 17 QPR2 adds zero-copy DMA buffer sharing into the AiSeal VM behind
-`android.aiseal.aiseal_memory_sharing_api` (`aiseal.aconfig:18-23`):
+`android.aiseal.aiseal_memory_sharing_api` (`aiseal.aconfig`):
 
-- **Client donation API.** `AiSealManager` (`AiSealManager.java:146-227`) adds
+- **Client donation API.** `AiSealManager` (`AiSealManager.java`) adds
   `isMemoryDonationSupported()`, `donateMemoryBuffer(DonateMemoryBufferRequest)`,
   and `relinquishMemoryBuffer(DonatedMemoryBuffer)`, all guarded by
   `MANAGE_AISEAL_VIRTUAL_MACHINE`. `DonateMemoryBufferRequest.Builder` pairs a
   client key string with a DMA buffer `ParcelFileDescriptor`
-  (`DonateMemoryBufferRequest.java:55-94`). Once donated, the host cannot read
+  (`DonateMemoryBufferRequest.java`). Once donated, the host cannot read
   or modify the buffer until `relinquishMemoryBuffer()` returns it.
 - **Native `MemoryManager` enforcement.** In `aisealhostservice`,
-  `memory::MemoryManager` (`frameworks/native/services/aisealhostservice/src/memory.rs:157-200`)
+  `memory::MemoryManager` (`frameworks/native/services/aisealhostservice/src/memory.rs`)
   verifies hypervisor support with
   `hypervisor_props::is_dynamic_zero_copy_memshare_supported()`. It also checks
   that the descriptor is a real `dma_buf` via `DMA_BUF_IOCTL_SYNC`. Last, it
   calls `VmInstance::add_memory_mapping()` or `remove_memory_mapping()`
-  (`memory.rs:96-122`) to map or unmap the buffer in guest physical address
+  (`memory.rs`) to map or unmap the buffer in guest physical address
   space.
 
 ## 51.14 PersonalContext: On-Device Personal Context in the PCC
@@ -6351,21 +6162,21 @@ understanders and surface-specific renderers.
 
 `SystemServer` starts `PersonalContextManagerService` when
 `R.bool.config_enablePersonalContextManagerService` is enabled
-(`frameworks/base/services/java/com/android/server/SystemServer.java:2720-2722`):
+(`frameworks/base/services/java/com/android/server/SystemServer.java`):
 
 - **Dual binder publication and internal service.**
   `PersonalContextManagerService`
-  (`frameworks/base/services/core/java/com/android/server/personalcontext/PersonalContextManagerService.java:165,487-497,3010`)
+  (`frameworks/base/services/core/java/com/android/server/personalcontext/PersonalContextManagerService.java`)
   extends `SystemService` and implements `AccessController.EventListener`. In
   `onStart()`, it publishes `Context.PERSONAL_CONTEXT_SERVICE` (`BinderService`
   implementing `frameworks/base/core/java/android/service/personalcontext/IPersonalContextManager.aidl`)
   and, when `Flags.publicApis()` is enabled, `Context.APP_PERSONAL_CONTEXT_SERVICE`
   (`AppBinderService` implementing
   `frameworks/base/core/java/android/app/personalcontext/IPersonalContextManager.aidl`).
-  Its `LocalService` (`:3010`) publishes `PersonalContextManagerInternal` for
+  Its `LocalService` publishes `PersonalContextManagerInternal` for
   in-process callers such as `ContentCaptureProcessingService`.
 - **App-facing adapter (`AppBinderService`).**
-  `frameworks/base/services/core/java/com/android/server/personalcontext/AppBinderService.java:55-119`
+  `frameworks/base/services/core/java/com/android/server/personalcontext/AppBinderService.java`
   handles `Context.APP_PERSONAL_CONTEXT_SERVICE` calls, enforcing permissions
   such as `CHANGE_PERSONAL_CONTEXT_MODE` and translating app-layer metadata,
   events, and insights via `InsightConversionUtils.toService()` before
@@ -6396,7 +6207,7 @@ dedicated provenance service:
   and forwards hints directly to active visualizer sessions instead of falling
   back to full workflow discovery.
 - **PCC-confined attribution (`AttributionHandlerService`).**
-  `frameworks/base/core/java/android/service/personalcontext/attribution/AttributionHandlerService.java:71-73`
+  `frameworks/base/core/java/android/service/personalcontext/attribution/AttributionHandlerService.java`
   is a `@SystemApi` `@FlaggedApi(Flags.FLAG_ENABLE_PERSONAL_CONTEXT_ATTRIBUTION_SUPPORT)`
   abstract `Service` for displaying insight data provenance. Subclasses must
   run inside the PCC sandbox or a PCC-trusted component and declare
@@ -6455,7 +6266,6 @@ In Android 17 r1, PersonalContext acted as a *consumer* of OnDeviceIntelligence
 (51.4) to summarize and rank recalls. It also stored derived `GenericDocument`s
 in AppSearch via `MemoryIndexManager` and `MemorySearchAgent` (both removed in
 QPR2). The following diagram shows that Android 17 r1 reference-app pipeline:
-
 ```mermaid
 graph LR
     subgraph sources["Passive sources (51.7)"]
@@ -6517,14 +6327,14 @@ namespace `ondevicesafety`) and only starts when an OEM ships an implementation.
 `@SystemService(Context.CONTENT_SAFETY_SERVICE)` entry point, annotated
 `@FlaggedApi(FLAG_ENABLE_CONTENTSAFETY)`. A caller holding `CHECK_CONTENT_SAFETY`
 submits a `requestCheckContent(...)` call. In Android 17 QPR2, `content_safety_api_v2`
-(`contentsafety.aconfig:13`) adds a `List<ClassifiableContent>` overload
-(`ContentSafetyManager.java:397`) returning `ContentClassificationResult`s via
-`CheckContentCallback`, deprecating the older `Map`-based overload (`:320,343`).
+(`contentsafety.aconfig`) adds a `List<ClassifiableContent>` overload
+(`ContentSafetyManager.java`) returning `ContentClassificationResult`s via
+`CheckContentCallback`, deprecating the older `Map`-based overload.
 On the legacy path, success codes include `CONTENT_SAFETY_SUCCESS_NONE` and
-`CONTENT_SAFETY_SUCCESS_SENSITIVE` (`:213,218`). A companion
-`requestIsFeatureEnabled(...)` (`:497`) lets callers probe feature availability.
-Separately, `content_restriction_api` (`contentsafety.aconfig:21`) pairs
-`ContentRestrictionService` (`SystemServer.java:3196`) with
+`CONTENT_SAFETY_SUCCESS_SENSITIVE`. A companion
+`requestIsFeatureEnabled(...)` lets callers probe feature availability.
+Separately, `content_restriction_api` (`contentsafety.aconfig`) pairs
+`ContentRestrictionService` (`SystemServer.java`) with
 `ContentSafetyAppService` (`frameworks/base/core/java/android/service/contentsafety/ContentSafetyAppService.java`).
 
 ### 51.15.2 The Broker and the Sandbox
@@ -6535,15 +6345,13 @@ isolation of 51.4.4:
 - **`ContentSafetyService`** (`frameworks/base/core/java/android/service/contentsafety/ContentSafetyService.java`)
   is the *privileged* broker, bound by the system with `BIND_CONTENT_SAFETY_SERVICE`. It does no
   inference itself. It manages sandboxed and settings service lifecycles
-  (`onNotifySandboxedServiceConnected/Disconnected`, `onNotifySettingsServiceConnected/Disconnected`,
-  lines 259-272) and supplies feature data (`onGetFeatureRequest`, line 235).
+  (`onNotifySandboxedServiceConnected/Disconnected`, `onNotifySettingsServiceConnected/Disconnected`) and supplies feature data (`onGetFeatureRequest`).
   Under `content_safety_api_v2`, it also reports supported MIME types
-  (`onGetSupportedMimeTypes()`, line 245) and cancels active scans
-  (`onCancelClassification()`, line 251).
+  (`onGetSupportedMimeTypes`) and cancels active scans
+  (`onCancelClassification`).
 - **`ContentSafetySandboxedService`** (`.../service/contentsafety/ContentSafetySandboxedService.java`)
   is the *isolated* inference process, bound with `BIND_SANDBOXED_CONTENT_SAFETY_SERVICE`.
-  Under `content_safety_api_v2`, `onRequestClassification(List<ClassifiableContent>, CheckContentCallback)`
-  (line 278) replaces the deprecated `onCheckContentRequest(...)` hook (line 264), while
+  Under `content_safety_api_v2`, `onRequestClassification(List<ClassifiableContent>, CheckContentCallback)` replaces the deprecated `onCheckContentRequest(...)` hook, while
   `onLoadFeatureRequest(...)` loads a model/feature. An isolated sandbox keeps the
   model away from the privileged broker's process, matching the ODI sandboxed
   inference service.
@@ -6558,11 +6366,10 @@ directly.
 
 `SystemServer` starts this service only when an OEM has
 defined the implementation and the flag is on. The start method is `startContentSafetyManagerService`
-(`SystemServer.java:2152`/`3721`). Otherwise, this method logs "ContentSafetyManagerService not
+(`SystemServer.java`/`3721`). Otherwise, this method logs "ContentSafetyManagerService not
 defined by OEM or disabled by flag". The caller permission `CHECK_CONTENT_SAFETY` and the two bind
 permissions `BIND_CONTENT_SAFETY_SERVICE` / `BIND_SANDBOXED_CONTENT_SAFETY_SERVICE` are declared
-in `core/res/AndroidManifest.xml` (lines 10060, 10069, 10079).
-
+in `core/res/AndroidManifest.xml`.
 ```mermaid
 graph TD
     APP["Caller: ContentSafetyManager.requestCheckContent()<br/>(holds CHECK_CONTENT_SAFETY)"] --> MS["ContentSafetyManagerService<br/>(system_server, orchestrates)"]
@@ -6588,10 +6395,10 @@ assistant egress, non-PCC data migration, and crash-backoff service recovery.
 ### 51.16.1 `PccSandboxManagerService` and `PccSandboxManagerServiceImpl`
 
 `SystemServer` unconditionally starts `PccSandboxManagerService` during
-`startOtherServices()` (`frameworks/base/services/java/com/android/server/SystemServer.java:1886-1887`):
+`startOtherServices()` (`frameworks/base/services/java/com/android/server/SystemServer.java`):
 
 - **Lifecycle and wiring (`PccSandboxManagerService`).**
-  `frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java:30-100`
+  `frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java`
   initializes `PccEgressDatabaseHelper`, `EgressValidationHelper`, and
   `EgressReminderHandler` when `Flags.enablePccAssistantEgress()` is enabled.
   `onStart()` publishes `Context.PCC_SANDBOX_SERVICE` (`mServiceImpl`), native
@@ -6612,7 +6419,7 @@ to per-user SQLite databases with three user-facing states (`STATUS_OFF`,
 `STATUS_LIMITED`, and `STATUS_ALL` on `PccSandboxManager`):
 
 - **Lazy per-user manager (`AuditLogDatabaseManager`).**
-  `frameworks/base/services/core/java/com/android/server/privatecompute/AuditLogDatabaseManager.java:51-98`
+  `frameworks/base/services/core/java/com/android/server/privatecompute/AuditLogDatabaseManager.java`
   lazily creates one `UserDatabaseHandler` per user under CE storage
   (`Environment.getDataMiscCeDirectory(userId)`). Each handler serializes writes
   on a single-thread executor and enforces a 10 MB default cap
@@ -6653,7 +6460,7 @@ outside the sandbox through a multi-stage validation pipeline:
   closed and rejects egress if screening times out, throws, or flags sensitive
   content.
 - **Proxy delivery and reminders (`EgressReceiverService` and `EgressReminderHandler`).**
-  `frameworks/base/core/java/android/app/privatecompute/EgressReceiverService.java:47-96`
+  `frameworks/base/core/java/android/app/privatecompute/EgressReceiverService.java`
   and `frameworks/base/core/java/android/app/privatecompute/IEgressReceiver.aidl`
   define the partner agent proxy service (bound with `BIND_PCC_EGRESS_SERVICE`)
   that receives `AssistantQueryRequest` calls in `onQueryReceived()`.
@@ -6669,9 +6476,9 @@ outside the sandbox through a multi-stage validation pipeline:
   returned extras through `PccBundleSanitizationUtil`.
 - **Privileged file migration (`FileService` and `InstalldProcessor`).**
     Under `frameworks/base/services/files/`, `FileService`
-    (`frameworks/base/services/files/java/com/android/server/files/FileService.java:54,108-119`)
+    (`frameworks/base/services/files/java/com/android/server/files/FileService.java`)
     publishes `Context.FILE_SERVICE` and registers `InstalldProcessor`
-    (`frameworks/base/services/files/java/com/android/server/files/InstalldProcessor.java:53-68,125-232`).
+    (`frameworks/base/services/files/java/com/android/server/files/InstalldProcessor.java`).
     `InstalldProcessor` handles `(AppDataFileSource, PccTarget)` pairs for
     `OPERATION_MOVE` and `OPERATION_COPY`. It verifies
     `Process.isPrivateComputeCoreUid(aInfo.pccUid)`, dispatches
@@ -6707,23 +6514,23 @@ bindings, and isolated hotword or visual-query sandboxes.
 
 `SystemServer` starts `VoiceInteractionManagerService` during
 `startOtherServices()`
-(`frameworks/base/services/java/com/android/server/SystemServer.java:2116`).
+(`frameworks/base/services/java/com/android/server/SystemServer.java`).
 `VoiceInteractionManagerService`
-(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerService.java:146,245-266`)
+(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerService.java`)
 publishes `Context.VOICE_INTERACTION_MANAGER_SERVICE` via
 `VoiceInteractionManagerServiceStub` and `VoiceInteractionManagerInternal` via
 `LocalService`.
 
 At `PHASE_SYSTEM_SERVICES_READY`, `VoiceInteractionManagerService` retrieves
-`SoundTriggerInternal` (`VoiceInteractionManagerService.java:265`). When the
+`SoundTriggerInternal` (`VoiceInteractionManagerService.java`). When the
 active assistant creates a hardware detector,
-`createSoundTriggerSessionAsOriginator()` (`:705-730`) calls
+`createSoundTriggerSessionAsOriginator()` calls
 `mSoundTriggerInternal.attach()`. It sets `forHotwordDetectionService` when an
 active `HotwordDetectionConnection` exists (see Chapter 15, Section 15.16 for
 `SoundTriggerService` and `SoundTriggerMiddlewareService`).
 
 In Android 17 (`CINNAMON_BUN`), `ENABLE_RESTRICT_ASSIST_STRUCTURE`
-(`VoiceInteractionManagerService.java:165-167`) stops sending view hierarchies
+(`VoiceInteractionManagerService.java`) stops sending view hierarchies
 by default. Assistants targeting that SDK level must declare
 `usesAssistStructureScreenContent`, hold `READ_ASSIST_STRUCTURE_SCREEN_CONTENT`,
 and pass `SHOW_WITH_ASSIST_STRUCTURE_SCREEN_CONTENT`.
@@ -6731,17 +6538,16 @@ and pass `SHOW_WITH_ASSIST_STRUCTURE_SCREEN_CONTENT`.
 ### 51.17.2 HotwordDetectionConnection and Isolated Process Sandboxing
 
 `VoiceInteractionManagerServiceImpl`
-(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerServiceImpl.java:909-981`)
+(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerServiceImpl.java`)
 validates every detector request in `initAndVerifyDetectorLocked()`. It checks
 that the target requires `BIND_HOTWORD_DETECTION_SERVICE` or
 `BIND_VISUAL_QUERY_DETECTION_SERVICE`. It also rejects `SERVICE_TYPE_UNRESTRICTED`
 and ensures the voice interaction service does not hold those binding
 permissions. Finally, it marks any `SharedMemory` read-only with
-`OsConstants.PROT_READ` (`:865,903`) and verifies shared isolated process
-manifest attributes (`:939-946`).
+`OsConstants.PROT_READ` and verifies shared isolated process
+manifest attributes.
 
 #### Voice Interaction and Sandboxed Detection Architecture
-
 ```mermaid
 flowchart LR
     ST["SoundTriggerService<br/>(Ch 15 Sec 15.16)"] -- "KeyphraseRecognitionEvent" --> VIMS["VoiceInteractionManagerService<br/>(system_server)"]
@@ -6757,36 +6563,36 @@ flowchart LR
 ```
 
 `HotwordDetectionConnection`
-(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordDetectionConnection.java:100,120,869-909,1050-1083`)
+(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordDetectionConnection.java`)
 manages the sandboxed `ServiceConnection` (`ServiceConnector.Impl<ISandboxedDetectionService>`).
 For `SERVICE_TYPE_ISOLATED`, it calls `bindIsolatedService()` with instance name
 `"hotword_detector_" + mInstanceNumber`, rotating across
 `MAX_ISOLATED_PROCESS_NUMBER` (`10`) slots. For `SERVICE_TYPE_PCC`, it calls
 `bindService()` and applies the 60-second `BACKOFF_WINDOW_MS` crash backoff
-when `implement_backoff_on_pcc_service_crash_v2` is active (`:131,994-1027`;
+when `implement_backoff_on_pcc_service_crash_v2` is active (
 see Section 51.16.4).
 
 ### 51.17.3 Detector Sessions and Audio Stream Egress Limits
 
 `HotwordDetectionConnection.createDetectorLocked()`
-(`HotwordDetectionConnection.java:1166-1238`) creates one `DetectorSession`
-(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/DetectorSession.java:129`)
+(`HotwordDetectionConnection.java`) creates one `DetectorSession`
+(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/DetectorSession.java`)
 per detector type in `mDetectorSessions`:
 
 1. **`DspTrustedHotwordDetectorSession`**
-    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/DspTrustedHotwordDetectorSession.java:68,72-74,97-189`)
+    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/DspTrustedHotwordDetectorSession.java`)
     validates hardware SoundTrigger events in `detectFromDspSourceLocked()`. It
     enforces `VALIDATION_TIMEOUT_MILLIS` (`3000` ms) and
     `MAX_VALIDATION_TIMEOUT_MILLIS` (`4000` ms). Under `ENFORCE_HOTWORD_PHRASE_ID`,
     the sandbox cannot return phrase IDs that hardware did not detect.
 
 2. **`SoftwareTrustedHotwordDetectorSession`**
-    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/SoftwareTrustedHotwordDetectorSession.java:64,84-211`)
+    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/SoftwareTrustedHotwordDetectorSession.java`)
     runs microphone detection (`detectFromMicrophoneSource()`) and wearable or
     external audio streams when DSP triggering is absent.
 
 3. **`VisualQueryDetectorSession`**
-    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VisualQueryDetectorSession.java:63,118-250`)
+    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VisualQueryDetectorSession.java`)
     gates `onQueryDetected()` and `onResultDetected()` behind attention state
     (`mEgressingData` from `onAttentionGained()` and `onAttentionLost()`). It
     also enforces `RECORD_AUDIO` and `CAMERA` AppOps and checks
@@ -6796,14 +6602,14 @@ Before any detected audio or metadata leaves the sandbox, `DetectorSession`
 enforces strict egress limits:
 
 - **Permission and AppOps gating.** `DetectorSession.enforcePermissionsForDataDelivery()`
-    (`DetectorSession.java:884-900`) checks `RECORD_AUDIO` and the active
+    (`DetectorSession.java`) checks `RECORD_AUDIO` and the active
     voice-activation AppOp before delivering results.
 - **Bundle and field bounds.** `HotwordDetectedResult`
-    (`frameworks/base/core/java/android/service/voice/HotwordDetectedResult.java:286-292,393-433`)
+    (`frameworks/base/core/java/android/service/voice/HotwordDetectedResult.java`)
     caps `PersistableBundle` extras at `config_hotwordDetectedResultMaxBundleSize`
     (`getMaxBundleSize()`) and clamps offsets, channels, scores, and durations.
 - **System-managed pipe copying.** `HotwordAudioStreamCopier`
-    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordAudioStreamCopier.java:59,66-70,113-178,226-294`)
+    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordAudioStreamCopier.java`)
     replaces sandbox `ParcelFileDescriptor` handles with system-created
     `ParcelFileDescriptor.createReliablePipe()` pairs. It charges
     `OPSTR_RECORD_AUDIO_HOTWORD`, caps copy buffers at
@@ -6821,58 +6627,58 @@ snapshot and view hierarchy after explicit invocation and token validation.
 ### 51.18.1 Service Registration and Entrypoints
 
 `SystemServer` starts `ContextualSearchManagerService`
-(`frameworks/base/services/java/com/android/server/SystemServer.java:2207-2214`)
+(`frameworks/base/services/java/com/android/server/SystemServer.java`)
 when `R.string.config_defaultContextualSearchPackageName` is non-empty.
 `ContextualSearchManagerService`
-(`frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerService.java:104,207-209`)
+(`frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerService.java`)
 publishes `Context.CONTEXTUAL_SEARCH_SERVICE` implementing
 `IContextualSearchManager.aidl`
-(`frameworks/base/core/java/android/app/contextualsearch/IContextualSearchManager.aidl:10-15`).
+(`frameworks/base/core/java/android/app/contextualsearch/IContextualSearchManager.aidl`).
 
 On the client side, `ContextualSearchManager`
-(`frameworks/base/core/java/android/app/contextualsearch/ContextualSearchManager.java:53,162-212`)
+(`frameworks/base/core/java/android/app/contextualsearch/ContextualSearchManager.java`)
 defines `@SystemApi` entrypoints for SystemUI triggers (see Chapter 48). These
 entrypoints cover navigation handle, home, overview, keyboard shortcut, and
 Quick Settings tile invocations. Privileged callers invoke `startContextualSearch()` with
 `ACCESS_CONTEXTUAL_SEARCH` and `START_TASKS_FROM_RECENTS`. Foreground apps may
 call `startContextualSearchForApp()`
-(`ContextualSearchManagerService.java:565-576`), which enforces
-`enforceForegroundApp()` (`:476-488`).
+(`ContextualSearchManagerService.java`), which enforces
+`enforceForegroundApp()`.
 
 ### 51.18.2 Ephemeral Token Issuance and Gated Handoff
 
-In `startContextualSearchInternal()` (`ContextualSearchManagerService.java:595-618`),
+In `startContextualSearchInternal()` (`ContextualSearchManagerService.java`),
 the service executes three gated steps:
 
-1. **Issue a single-use `CallbackToken`.** `issueToken()` (`:533-554`) allocates
+1. **Issue a single-use `CallbackToken`.** `issueToken()` allocates
     a `CallbackToken`
-    (`frameworks/base/core/java/android/app/contextualsearch/CallbackToken.java:46,75-107`)
-    valid for `MAX_TOKEN_VALID_DURATION_MS` (10 minutes, `:109`).
+    (`frameworks/base/core/java/android/app/contextualsearch/CallbackToken.java`)
+    valid for `MAX_TOKEN_VALID_DURATION_MS` (10 minutes).
 
 2. **Capture screenshot and request `AssistStructure`.** Under
-    `Binder.withCleanCallingIdentity()`, `getContextualSearchIntent()` (`:336-426`)
+    `Binder.withCleanCallingIdentity()`, `getContextualSearchIntent()`
     checks `mAtmInternal.isAssistDataAllowed()`. When allowed, it triggers
     `AssistDataRequester` (`OP_ASSIST_STRUCTURE` and `OP_ASSIST_SCREENSHOT`) and
-    attaches `WindowManagerInternal.takeContextualSearchScreenshot()` (`:399-410`)
+    attaches `WindowManagerInternal.takeContextualSearchScreenshot()`
     plus `EXTRA_VISIBLE_PACKAGE_NAMES`. When disallowed, it omits the screenshot
     and package list, keeping only `EXTRA_FLAG_SECURE_FOUND` and
     `EXTRA_IS_MANAGED_PROFILE_VISIBLE`.
 
-3. **Launch and redeem state.** `invokeContextualSearchIntent()` (`:443-458`)
+3. **Launch and redeem state.** `invokeContextualSearchIntent()`
     launches the non-exported `ACTION_LAUNCH_CONTEXTUAL_SEARCH` activity without
     animations. The activity redeems `CallbackToken.getContextualSearchState()`
-    once (`:621-682`, optionally refreshing under `Flags.enableTokenRefresh()`) to
+    once (optionally refreshing under `Flags.enableTokenRefresh()`) to
     receive `ContextualSearchState`
-    (`frameworks/base/core/java/android/app/contextualsearch/ContextualSearchState.java:40-56`).
+    (`frameworks/base/core/java/android/app/contextualsearch/ContextualSearchState.java`).
 
 ### 51.18.3 Shell Overrides and Flags
 
 `ContextualSearchManagerShellCommand`
-(`frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerShellCommand.java:24-75`)
+(`frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerShellCommand.java`)
 exposes `cmd contextual_search set temporary-package [PACKAGE_NAME DURATION]`
 (capped at 2 minutes) and `set token-duration [DURATION]` (capped at 10
 minutes). `enforceOverridingPermission()`
-(`ContextualSearchManagerService.java:490-500`) restricts overrides to shell,
+(`ContextualSearchManagerService.java`) restricts overrides to shell,
 root, and system UIDs.
 
 Feature flags live in
@@ -6895,9 +6701,9 @@ unprivileged callers.
 
 `SystemServer` starts `TranslationManagerService` unconditionally during
 `startOtherServices()`
-(`frameworks/base/services/java/com/android/server/SystemServer.java:3161-3162`).
+(`frameworks/base/services/java/com/android/server/SystemServer.java`).
 `TranslationManagerService`
-(`frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerService.java:67-80,150-328`)
+(`frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerService.java`)
 extends `AbstractMasterSystemService` and resolves
 `R.string.config_defaultTranslationService` with
 `PACKAGE_UPDATE_POLICY_REFRESH_EAGER`. It publishes
@@ -6905,10 +6711,10 @@ extends `AbstractMasterSystemService` and resolves
 `MANAGE_UI_TRANSLATION` for management and UI state updates.
 
 Per user, `TranslationManagerServiceImpl`
-(`frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerServiceImpl.java:78-80,154-227`)
+(`frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerServiceImpl.java`)
 extends `AbstractPerUserSystemService`. It binds lazily to the configured
 `TranslationService` via `RemoteTranslationService`
-(`frameworks/base/services/translation/java/com/android/server/translation/RemoteTranslationService.java:35-96`),
+(`frameworks/base/services/translation/java/com/android/server/translation/RemoteTranslationService.java`),
 which extends `ServiceConnector.Impl<ITranslationService>` and forwards
 `onTranslationCapabilitiesRequest()` and `onCreateTranslationSession()` calls.
 
@@ -6916,11 +6722,11 @@ which extends `ServiceConnector.Impl<ITranslationService>` and forwards
 
 Privileged controllers drive inline view translation through
 `UiTranslationManager`
-(`frameworks/base/core/java/android/view/translation/UiTranslationManager.java:93,194-200`,
+(`frameworks/base/core/java/android/view/translation/UiTranslationManager.java`,
 `Context.UI_TRANSLATION_SERVICE`), passing `TranslationSpec`s, `AutofillId`s,
 and an `ActivityId`. In `system_server`,
 `TranslationManagerServiceImpl.updateUiTranslationStateLocked()`
-(`TranslationManagerServiceImpl.java:261-357`) resolves the activity via
+(`TranslationManagerServiceImpl.java`) resolves the activity via
 `ActivityTaskManagerInternal.getAttachedNonFinishingActivityForTask()` and calls
 `candidateActivityTokens.getApplicationThread().updateUiTranslationState()`. It
 also tracks active sessions in `mActiveTranslations` with `linkToDeath()` and
@@ -6939,11 +6745,11 @@ delegation pattern built on `AbstractMasterSystemService` and
 ### 51.20.1 The `AbstractMasterSystemService` / `AbstractPerUserSystemService` Pattern
 
 `AbstractMasterSystemService`
-(`frameworks/base/services/core/java/com/android/server/infra/AbstractMasterSystemService.java:83-128`)
+(`frameworks/base/services/core/java/com/android/server/infra/AbstractMasterSystemService.java`)
 implements a `SystemService` facade in `system_server`. It resolves an
 OEM-configured service name with `FrameworkResourcesServiceNameResolver` and
 caches one `AbstractPerUserSystemService`
-(`frameworks/base/services/core/java/com/android/server/infra/AbstractPerUserSystemService.java:49-50`)
+(`frameworks/base/services/core/java/com/android/server/infra/AbstractPerUserSystemService.java`)
 per user. It also watches `UserManager` restrictions, package update/restart
 policies (`PACKAGE_UPDATE_POLICY_*` and `PACKAGE_RESTART_POLICY_*`), and
 temporary shell overrides.
@@ -6978,7 +6784,6 @@ AppSearch registers no shell command (`cmd appsearch` does not exist). The
 service is published as `app_search`, and `AppSearchManagerService` implements
 no `onShellCommand`. Inspect the indexed metadata through the AppFunctions
 service instead:
-
 ```bash
 # Dump the AppFunctions service state (includes metadata sync status)
 adb shell dumpsys app_function
@@ -6996,7 +6801,6 @@ in the `apps-db` database. The runtime metadata lives in `appfunctions-db`
 
 `AppFunctionManagerServiceShellCommand` exposes discovery, execution, and
 allowlist inspection commands under `cmd app_function`:
-
 ```bash
 # Check AppFunctions service status
 adb shell dumpsys app_function
@@ -7018,7 +6822,6 @@ adb shell cmd app_interaction set-test-session-timeout --timeout 60000
 ### Exercise 51-3: Implement a Minimal AppFunctionService
 
 Create a service that exposes a "createNote" function:
-
 ```java
 public class NoteAppFunctionService extends AppFunctionService {
 
@@ -7057,7 +6860,6 @@ public class NoteAppFunctionService extends AppFunctionService {
 ```
 
 Register in `AndroidManifest.xml`:
-
 ```xml
 <service android:name=".NoteAppFunctionService"
          android:permission="android.permission.BIND_APP_FUNCTION_SERVICE"
@@ -7069,7 +6871,6 @@ Register in `AndroidManifest.xml`:
 ```
 
 ### Exercise 51-4: Call an AppFunction
-
 ```java
 AppFunctionManager afm = context.getSystemService(AppFunctionManager.class);
 
@@ -7106,7 +6907,6 @@ afm.executeAppFunction(request, executor, cancellation,
 ### Exercise 51-5: Computer Control Session
 
 Request a computer control session and take a screenshot:
-
 ```java
 ComputerControlExtensions extensions =
         ComputerControlExtensions.getInstance(context);
@@ -7166,7 +6966,6 @@ extensions.requestSession(params, executor,
 ```
 
 ### Exercise 51-6: Inspect NNAPI Devices
-
 ```bash
 # List NNAPI accelerator HAL instances (no dumpsys service exists;
 # the NNAPI runtime is an in-process library). From code, enumerate
@@ -7179,7 +6978,6 @@ adb shell /data/local/tmp/NeuralNetworksTest_static \
 ```
 
 ### Exercise 51-7: OnDeviceIntelligence Shell Commands
-
 ```bash
 # Check OnDeviceIntelligence service status
 adb shell dumpsys on_device_intelligence
@@ -7196,7 +6994,6 @@ adb shell cmd on_device_intelligence set-temporary-services \
 ```
 
 ### Exercise 51-8: Explore Content Capture
-
 ```bash
 # Check Content Capture status
 adb shell dumpsys content_capture
@@ -7210,7 +7007,6 @@ adb shell dumpsys content_capture --no-history
 ```
 
 ### Exercise 51-9: AdServices Status Debugging
-
 ```bash
 # Check AdServices status (the system service is named adservices_manager)
 adb shell dumpsys adservices_manager
@@ -7222,7 +7018,6 @@ In Android 17 QPR2, `TopicsServiceImpl`, `AdSelectionServiceImpl`,
 no longer runs on-device epoch classification.
 
 ### Exercise 51-10: Build and Test AppFunctions
-
 ```bash
 # Build the AppFunctions service library
 cd $AOSP_ROOT
@@ -7236,7 +7031,6 @@ atest CtsAppFunctionTestCases
 ```
 
 ### Exercise 51-11: Implement a ComputerControlSession Callback
-
 ```java
 public class AutomationCallback implements ComputerControlSession.Callback {
 
@@ -7317,7 +7111,6 @@ public class AutomationCallback implements ComputerControlSession.Callback {
 ```
 
 ### Exercise 51-12: Query OnDeviceIntelligence Features
-
 ```java
 OnDeviceIntelligenceManager odim =
         context.getSystemService(OnDeviceIntelligenceManager.class);
@@ -7361,7 +7154,6 @@ odim.listFeatures(executor, new OutcomeReceiver<>() {
 ```
 
 ### Exercise 51-13: Use AppSearch for Function Discovery
-
 ```java
 AppSearchManager appSearchManager =
         context.getSystemService(AppSearchManager.class);
@@ -7399,7 +7191,6 @@ appSearchManager.createSearchSession(searchContext, executor, result -> {
 In Android 17 QPR2, access-flag management lives on `AppInteractionManager`
 (`MANAGE_APP_INTERACTION_ACCESS`), while function enabled-state queries remain
 on `AppFunctionManager`:
-
 ```java
 AppInteractionManager aim = context.getSystemService(AppInteractionManager.class);
 AppFunctionManager afm = context.getSystemService(AppFunctionManager.class);
@@ -7428,7 +7219,6 @@ afm.isAppFunctionEnabled("createNote", targetPackage, executor,
 ```
 
 ### Exercise 51-15: NNAPI Model Building (C API)
-
 ```c
 #include <NeuralNetworks.h>
 
@@ -7519,7 +7309,6 @@ ANeuralNetworksModel_free(model);
 
 In Android 17 QPR2, `cmd app_function` inspects indexed functions, agent/target
 allowlist mappings, and enabled states (`AppFunctionManagerServiceShellCommand`):
-
 ```bash
 # List the agents and target mappings the framework considers allowlisted
 adb shell cmd app_function list-agents
@@ -7541,7 +7330,6 @@ content provider. Agent eligibility comes from the platform `AllowlistManager`
 `AppInteractionHistoryProvider` (51.12.6).
 
 ### Exercise 51-17: Implement AppFunction with Attribution
-
 ```java
 // Caller side: include attribution in request
 AppInteractionAttribution attribution =
@@ -7556,7 +7344,6 @@ ExecuteAppFunctionRequest request = new ExecuteAppFunctionRequest.Builder(
         .setAttribution(attribution)
         .build();
 ```
-
 ```java
 // Target side: read attribution
 @Override
@@ -7600,7 +7387,6 @@ public void onExecuteFunction(
 ```
 
 ### Exercise 51-18: AppFunction with URI Grants
-
 ```java
 // Target side: return a URI grant in the response
 @Override
@@ -7631,7 +7417,6 @@ public void onExecuteFunction(
 ```
 
 ### Exercise 51-19: Computer Control with Mirror Display
-
 ```java
 // Create a session with a mirror for human observation
 ComputerControlSession session = ...; // from callback
@@ -7712,7 +7497,6 @@ adb logcat -s AppFunctionsServiceCall
 ### Exercise 51-21: Trace an AppFunction Execution End-to-End
 
 Use systrace/perfetto to observe the complete flow:
-
 ```bash
 # Start a perfetto trace capturing binder transactions
 adb shell perfetto \

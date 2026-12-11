@@ -44,7 +44,6 @@ AVF targets several critical use cases:
 ### 56.1.2 High-Level Architecture
 
 AVF is structured as a layered system with clear boundaries between components:
-
 ```mermaid
 graph TB
     subgraph "Host Android"
@@ -92,7 +91,7 @@ independently of the main Android platform. The APEX contains:
 - Java and native client libraries
 - Optional `vm_profiles.json` (when `RELEASE_AVF_VM_PROFILES` is enabled)
 
-In Android 17 QPR2, `packages/modules/Virtualization/build/apex/Android.bp:89-90,111-112` adds `crosvm_minimal` to the APEX. `crosvm_minimal` omits GPU, audio, network, and display crates (`external/crosvm/Android.bp:157-251`) to reduce RAM usage for headless VMs such as Microdroid and Trusty. `virtmgr` picks `crosvm_minimal` automatically through `CrosvmCommand::should_use_crosvm_minimal()` (`android/virtmgr/src/crosvm/args.rs:83-103`) when a VM configures no shared paths, audio, or GPU. When `RELEASE_AVF_VM_PROFILES` is `true`, `build/apex/Android.bp:191-194` also bundles `/apex/com.android.virt/etc/vm_profiles.json`.
+In Android 17 QPR2, `packages/modules/Virtualization/build/apex/Android.bp` adds `crosvm_minimal` to the APEX. `crosvm_minimal` omits GPU, audio, network, and display crates (`external/crosvm/Android.bp`) to reduce RAM usage for headless VMs such as Microdroid and Trusty. `virtmgr` picks `crosvm_minimal` automatically through `CrosvmCommand::should_use_crosvm_minimal()` (`android/virtmgr/src/crosvm/args.rs`) when a VM configures no shared paths, audio, or GPU. When `RELEASE_AVF_VM_PROFILES` is `true`, `build/apex/Android.bp` also bundles `/apex/com.android.virt/etc/vm_profiles.json`.
 
 Two closely related components live outside this APEX. The `composd`
 compilation orchestration daemon ships in the separate `com.android.compos`
@@ -101,7 +100,6 @@ APEX. `pvmfw.bin` is a standalone firmware image (installed at
 It is not unpacked from the APEX.
 
 To install the APEX from source:
-
 ```sh
 banchan com.android.virt aosp_arm64
 UNBUNDLED_BUILD_SDKS_FROM_SOURCE=true m apps_only dist
@@ -123,7 +121,6 @@ AVF supports two VM modes:
 | Debug support | Full | Limited (controlled by debug policy) |
 
 The `vm info` command reports which modes a device supports:
-
 ```
 Both protected and non-protected VMs are supported.
 Hypervisor version: 1.0
@@ -132,7 +129,6 @@ Hypervisor version: 1.0
 
 From `packages/modules/Virtualization/android/vm/src/main.rs`, the info command
 implementation queries device capabilities:
-
 ```rust
 fn command_info(service: &dyn IVirtualizationService) -> Result<(), Error> {
     let non_protected_vm_supported = hypervisor_props::is_vm_supported()?;
@@ -159,7 +155,6 @@ supports:
 - **Cuttlefish** (`aosp_cf_x86_64_phone`, `aosp_cf_arm64_phone`) -- Non-protected VMs by default; experimental nested pKVM on `arm64` via `--enable_pkvm`
 
 For Pixel 6 devices, pKVM must be explicitly enabled:
-
 ```shell
 adb reboot bootloader
 fastboot flashing unlock
@@ -167,14 +162,13 @@ fastboot oem pkvm enable
 fastboot reboot
 ```
 
-In Android 17 QPR2, Cuttlefish adds experimental nested pKVM host provisioning for `arm64` guests. Launching with `--enable_pkvm` (default `false` in `device/google/cuttlefish/host/commands/assemble_cvd/flags_defaults.h:95`) passes `--nested=on` to `crosvm` and disables `virtio-pmem` (`host/libs/vm_manager/crosvm_manager.cpp:583-584,653`). It also appends `kvm-arm.mode=protected` and `kvm-arm.protected_modules=pkvm_iommu_temp` to the kernel command line (`host/libs/config/kernel_args.cpp:111-114`). Phone targets allocate a 1 MiB `pvmfw` partition in `device/google/cuttlefish/shared/BoardConfig.mk:269-275`.
+In Android 17 QPR2, Cuttlefish adds experimental nested pKVM host provisioning for `arm64` guests. Launching with `--enable_pkvm` (default `false` in `device/google/cuttlefish/host/commands/assemble_cvd/flags_defaults.h`) passes `--nested=on` to `crosvm` and disables `virtio-pmem` (`host/libs/vm_manager/crosvm_manager.cpp`). It also appends `kvm-arm.mode=protected` and `kvm-arm.protected_modules=pkvm_iommu_temp` to the kernel command line (`host/libs/config/kernel_args.cpp`). Phone targets allocate a 1 MiB `pvmfw` partition in `device/google/cuttlefish/shared/BoardConfig.mk`.
 
 ### 56.1.6 DICE Attestation Chain
 
 The Device Identifier Composition Engine (DICE) provides a cryptographic chain of trust
 from device ROM through each boot stage to the running VM payload. Each stage measures
 the next, creating a certificate chain that can prove the VM's identity.
-
 ```mermaid
 graph LR
     ROM["ROM (UDS)"] --> ABL["Android Bootloader"]
@@ -204,7 +198,6 @@ handover format is CBOR-encoded. Illustrative CDDL for the three fields follows.
 The labels below are descriptive, not source identifiers. The Rust side parses
 this as `BccHandover` and walks it via `DiceChainInfo` / `DiceChainEntry` in
 `packages/modules/Virtualization/guest/pvmfw/src/dice/chain.rs`:
-
 ```
 DiceHandover = {
   1 : bstr .size 32,     ; CDI_Attest
@@ -229,7 +222,6 @@ mechanism involves two stages as described in
 
 2. **pVM attestation** -- The now-trusted RKP VM validates the DICE chain of client
    pVMs, confirming they are running expected code in a genuine VM environment.
-
 ```mermaid
 sequenceDiagram
     participant pVM as Protected VM
@@ -250,7 +242,6 @@ sequenceDiagram
 
 The output of successful attestation includes a leaf certificate with a custom OID
 extension (`1.3.6.1.4.1.11129.2.1.29.1`) that describes the VM payload:
-
 ```
 AttestationExtension ::= SEQUENCE {
     attestationChallenge       OCTET_STRING,
@@ -261,16 +252,15 @@ AttestationExtension ::= SEQUENCE {
 ```
 
 In Android 17 QPR2, `RELEASE_AVF_ENABLE_UDS_CERTS_IN_VM_ATTESTATION2` is `true`
-in `cp4a`. `packages/modules/Virtualization/build/Android.bp:70-73` maps this
+in `cp4a`. `packages/modules/Virtualization/build/Android.bp` maps this
 flag to the `uds_certs_in_vm_attestation` Rust `cfg` feature. When enabled,
-`generate_certificate_request()` (`android/virtualizationservice/src/rkpvm.rs:86-111`)
+`generate_certificate_request()` (`android/virtualizationservice/src/rkpvm.rs`)
 reads `UDS_CERTS_PATH` and includes `uds_certs` in `GenerateCertificateRequestParams`
 for the non-accessor attestation path.
 
 ### 56.1.8 Source Repository Structure
 
 The AVF repository at `packages/modules/Virtualization/` is organized as:
-
 ```
 packages/modules/Virtualization/
     android/
@@ -315,7 +305,6 @@ pKVM (protected KVM) is a lightweight hypervisor that runs at ARM Exception Leve
 hold even if the host kernel is compromised. Unlike traditional hypervisors, pKVM is
 designed to have a minimal trusted computing base (TCB). It does not manage devices
 or schedule VMs. Instead, it focuses exclusively on memory access control.
-
 ```mermaid
 graph TB
     subgraph "EL3 (Secure Monitor)"
@@ -399,7 +388,6 @@ specifies the hypervisor calls available to guests:
 
 When pKVM starts a protected VM, it creates a dedicated set of Stage-2 page tables.
 The key operations are:
-
 ```mermaid
 sequenceDiagram
     participant Host as Host Kernel
@@ -423,7 +411,6 @@ sequenceDiagram
 When the VMM requests a protected VM, pKVM loads pvmfw from a protected memory region
 into the guest's address space. This region was prepared by the Android Bootloader (ABL)
 and is described via a device tree reserved memory node:
-
 ```
 reserved-memory {
     pkvm_guest_firmware {
@@ -447,7 +434,6 @@ Key points about pvmfw loading:
 
 For virtio communication, guest memory must be explicitly shared with the host. The
 sharing protocol uses hypercalls:
-
 ```mermaid
 sequenceDiagram
     participant Guest as Guest (pvmfw/kernel)
@@ -508,7 +494,6 @@ The `external/crosvm/ARCHITECTURE.md` document describes the core design princip
 
 A crosvm VM session follows a well-defined startup sequence, as documented in
 `external/crosvm/ARCHITECTURE.md`:
-
 ```mermaid
 graph TB
     A["main.rs: Parse CLI args into Config"] --> B["run_config: Setup VM"]
@@ -523,7 +508,6 @@ graph TB
 ```
 
 From `external/crosvm/src/main.rs`, the top-level `run_vm` function:
-
 ```rust
 fn run_vm(cmd: RunCommand, log_config: LogConfig) -> Result<CommandStatus> {
     let cfg = match TryInto::<Config>::try_into(cmd) {
@@ -543,7 +527,6 @@ fn run_vm(cmd: RunCommand, log_config: LogConfig) -> Result<CommandStatus> {
 
 crosvm defines specific exit codes that distinguish between different VM termination
 conditions, as defined in `external/crosvm/src/main.rs`:
-
 ```rust
 #[repr(i32)]
 enum CommandStatus {
@@ -582,7 +565,6 @@ Each architecture implements the `Arch` trait with these key methods:
 - `generate_pci_root()` -- Build the PCI device tree
 
 The x86_64 module contains additional components not needed on ARM:
-
 ```
 external/crosvm/x86_64/src/
     acpi.rs        # ACPI table generation
@@ -600,7 +582,6 @@ external/crosvm/x86_64/src/
 
 The most distinctive architectural feature of crosvm is its process-per-device model.
 Each virtual device runs in a separate forked process, sandboxed using minijail:
-
 ```mermaid
 graph TB
     subgraph "crosvm main process"
@@ -640,7 +621,6 @@ As described in the architecture documentation:
 
 Each device process is sandboxed using minijail with Linux namespaces and seccomp
 filters. Seccomp policies are architecture-specific:
-
 ```
 external/crosvm/jail/seccomp/
     aarch64/           # ARM64 seccomp policies
@@ -659,7 +639,6 @@ an isolated namespace.
 ### 56.3.7 Hypervisor Abstraction Layer
 
 crosvm supports multiple hypervisor backends through an abstraction layer:
-
 ```
 external/crosvm/hypervisor/src/
     lib.rs          # Trait definitions
@@ -673,7 +652,6 @@ external/crosvm/hypervisor/src/
 
 On Android, the primary backend is KVM (including pKVM for protected VMs). The
 hypervisor module in `external/crosvm/hypervisor/src/` provides:
-
 ```
 hypervisor/src/
     aarch64.rs      # ARM64-specific hypervisor traits
@@ -685,7 +663,6 @@ hypervisor/src/
 ### 56.3.8 Device Model
 
 The crosvm device model is built on a hierarchy of traits:
-
 ```mermaid
 classDiagram
     class BusDevice {
@@ -729,7 +706,7 @@ As the ARCHITECTURE.md explains:
 > `BusDevice` trait. The `Bus` structure is a virtual computer bus used to emulate
 > the memory-mapped I/O bus and also I/O ports for x86 VMs.
 
-The virtio device implementations include both standalone modular crates (implementing `VirtioDeviceModule` from `devices/src/device_module.rs:37-47`) and core `devices/src/virtio/` modules:
+The virtio device implementations include both standalone modular crates (implementing `VirtioDeviceModule` from `devices/src/device_module.rs`) and core `devices/src/virtio/` modules:
 
 | Device | Source Path | Purpose |
 |---|---|---|
@@ -799,7 +776,6 @@ the `crosvm_control` library or CLI subcommands like `crosvm stop`.
 Most crosvm threads use a `WaitContext` for their event loop. This is a
 cross-platform abstraction over `epoll` (Linux) and `WaitForMultipleObjects`
 (Windows):
-
 ```rust
 // Conceptual event loop (simplified)
 #[derive(EventToken)]
@@ -830,7 +806,6 @@ loop {
 
 The crosvm codebase is organized into Rust crates, as documented in
 `external/crosvm/ARCHITECTURE.md`:
-
 ```
 external/crosvm/
     src/                  # Top-level binary frontend
@@ -859,12 +834,12 @@ external/crosvm/
 
 In Android 17 QPR2, `external/crosvm` introduces several architectural and platform updates:
 
-- **Modular `VirtioDeviceModule` crate split:** `devices/src/device_module.rs:37-47` defines the `VirtioDeviceModule` trait (`sort_name`, `create`, `create_jail`). Eight virtio devices—block, console, net, rng, scsi, snd, tpm, and vsock—now reside in separate `device_virtio_*` crates under `external/crosvm/devices/`. This split lets `crosvm_minimal` (`external/crosvm/Android.bp:157-251`) link only `_minimal` variants of the five headless devices it needs.
-- **AArch64 virtual EL2 (`FEAT_NV2`):** Passing `--nested=on` boots AArch64 vCPUs at `PSR_MODE_EL2H` with `VcpuFeature::NestedVirt` (`aarch64/src/lib.rs:663-717,1504-1535`). `AArch64::ensure_nested_virt_available()` (`aarch64/src/lib.rs:1404-1415`) requires `VmCap::NestedVirt` and a GICv3 irqchip. `aarch64/src/fdt.rs:293-300` switches the PSCI conduit method from `"hvc"` to `"smc"` so the guest hypervisor can issue SMC calls.
-- **pKVM device assignment:** `devices/src/vfio.rs:319` defines `IommuType::PkvmPviommu = VFIO_PKVM_PVIOMMU`, and `devices/src/lib.rs:205-206` maps `"pkvm-iommu"` to `IommuDevType::PkvmPviommu`. `devices/src/vfio.rs:944-953` matches `IommuDevType::PkvmPviommu` for `--vfio ...,iommu=pkvm-iommu`, sharing one VFIO container across assigned devices.
-- **CLI MTE configuration:** `src/crosvm/cmdline.rs:1048-1050,1431-1433,2374-2380` replaces the deprecated `--mte` flag with `--cpus mte=[auto=true|false]`.
-- **`pvclock` snapshot restore:** `vm_control/src/lib.rs:2176-2245,2512,2620` snapshots and restores `suspended_pvclock_state` across VM suspend and restore cycles.
-- **`rutabaga_gfx`, `virtio_wl`, and `vhost-device-vsock`:** `external/crosvm/Cargo.toml:214,225,298` enables `virtio_wl` in default Android `crosvm` builds (`Android.bp:52`) and pins `rutabaga_gfx` at `0.1.80` (while `external/rust/rutabaga_gfx/Cargo.toml:12` advances to `0.1.85`). Separately, the standalone `external/rust/crates/vhost-device-vsock` repository is removed after consolidating version `0.3.0` into `external/rust/android-crates-io/crates/vhost-device-vsock/`.
+- **Modular `VirtioDeviceModule` crate split:** `devices/src/device_module.rs` defines the `VirtioDeviceModule` trait (`sort_name`, `create`, `create_jail`). Eight virtio devices—block, console, net, rng, scsi, snd, tpm, and vsock—now reside in separate `device_virtio_*` crates under `external/crosvm/devices/`. This split lets `crosvm_minimal` (`external/crosvm/Android.bp`) link only `_minimal` variants of the five headless devices it needs.
+- **AArch64 virtual EL2 (`FEAT_NV2`):** Passing `--nested=on` boots AArch64 vCPUs at `PSR_MODE_EL2H` with `VcpuFeature::NestedVirt` (`aarch64/src/lib.rs`). `AArch64::ensure_nested_virt_available()` (`aarch64/src/lib.rs`) requires `VmCap::NestedVirt` and a GICv3 irqchip. `aarch64/src/fdt.rs` switches the PSCI conduit method from `"hvc"` to `"smc"` so the guest hypervisor can issue SMC calls.
+- **pKVM device assignment:** `devices/src/vfio.rs` defines `IommuType::PkvmPviommu = VFIO_PKVM_PVIOMMU`, and `devices/src/lib.rs` maps `"pkvm-iommu"` to `IommuDevType::PkvmPviommu`. `devices/src/vfio.rs` matches `IommuDevType::PkvmPviommu` for `--vfio ...,iommu=pkvm-iommu`, sharing one VFIO container across assigned devices.
+- **CLI MTE configuration:** `src/crosvm/cmdline.rs` replaces the deprecated `--mte` flag with `--cpus mte=[auto=true|false]`.
+- **`pvclock` snapshot restore:** `vm_control/src/lib.rs` snapshots and restores `suspended_pvclock_state` across VM suspend and restore cycles.
+- **`rutabaga_gfx`, `virtio_wl`, and `vhost-device-vsock`:** `external/crosvm/Cargo.toml` enables `virtio_wl` in default Android `crosvm` builds (`Android.bp`) and pins `rutabaga_gfx` at `0.1.80` (while `external/rust/rutabaga_gfx/Cargo.toml` advances to `0.1.85`). Separately, the standalone `external/rust/crates/vhost-device-vsock` repository is removed after consolidating version `0.3.0` into `external/rust/android-crates-io/crates/vhost-device-vsock/`.
 
 ---
 
@@ -912,7 +887,6 @@ What Microdroid retains:
 
 Microdroid VMs are configured through JSON files. The base configuration from
 `packages/modules/Virtualization/build/microdroid/microdroid.json`:
-
 ```json
 {
   "kernel": "/apex/com.android.virt/etc/fs/microdroid_kernel",
@@ -946,22 +920,21 @@ The configuration specifies:
 - **Memory** -- 256 MiB default allocation
 - **Console** -- `hvc0` for virtio console I/O
 
-Android 17 QPR2 also adds `android17-6.18` GKI guest kernel support in `packages/modules/Virtualization/build/microdroid/microdroid_gki-android17-6.18.json:1-20` and `build/apex/Android.bp:155-160`. The build selects the variant when `avf_microdroid_guest_gki_version` (`RELEASE_AVF_MICRODROID_KERNEL_VERSION` in `build/Android.bp:41-48`) is `"android17_618"`. In `android-17.0.0_r2`, both `cp4a` and `trunk_staging` still keep `RELEASE_AVF_MICRODROID_KERNEL_VERSION` set to `"android16_612"`.
+Android 17 QPR2 also adds `android17-6.18` GKI guest kernel support in `packages/modules/Virtualization/build/microdroid/microdroid_gki-android17-6.18.json` and `build/apex/Android.bp`. The build selects the variant when `avf_microdroid_guest_gki_version` (`RELEASE_AVF_MICRODROID_KERNEL_VERSION` in `build/Android.bp`) is `"android17_618"`. In `android-17.0.0_r2`, both `cp4a` and `trunk_staging` still keep `RELEASE_AVF_MICRODROID_KERNEL_VERSION` set to `"android16_612"`.
 
 Android 17 QPR2 also enables vGIC ITS in protected Microdroid VMs behind the
 `microdroid_pvm_gic_its` flag
-(`packages/modules/Virtualization/build/avf_flags.aconfig:45-50`), which is
+(`packages/modules/Virtualization/build/avf_flags.aconfig`), which is
 `ENABLED` and `READ_ONLY` in `cp4a`. In `virtmgr`,
-`android/virtmgr/src/virtualmachine/config.rs:438` assigns
+`android/virtmgr/src/virtualmachine/config.rs` assigns
 `vm_config.allowVgicItsInPvm` from `avf_aconfig::microdroid_pvm_gic_its()`.
-On AArch64, `android/virtmgr/src/crosvm/args.rs:411-412` passes
+On AArch64, `android/virtmgr/src/crosvm/args.rs` passes
 `--irqchip=kernel[allow-vgic-its={allow_vgic_its}]` when the guest is
 non-protected or `allowVgicItsInPvm` is `true`.
 
 ### 56.4.4 Boot Process
 
 The Microdroid boot process is tightly controlled:
-
 ```mermaid
 sequenceDiagram
     participant PVMFW as pvmfw
@@ -998,7 +971,6 @@ sequenceDiagram
 
 The init.rc from `packages/modules/Virtualization/build/microdroid/init.rc` reveals
 the boot orchestration:
-
 ```
 on init
     mkdir /mnt/apk 0755 root root
@@ -1020,7 +992,6 @@ on init
 
 Microdroid uses a minimal filesystem layout from
 `packages/modules/Virtualization/build/microdroid/fstab.microdroid`:
-
 ```
 /dev/block/by-name/system /system erofs noatime,ro wait,slotselect,avb=vbmeta,first_stage_mount
 /dev/block/by-name/microdroid-vendor /vendor ext4 noatime,ro,errors=panic wait,first_stage_mount,avb_hashtree_digest=/proc/device-tree/avf/vendor_hashtree_descriptor_root_digest
@@ -1061,7 +1032,6 @@ From the Microdroid README:
 
 The VM Payload API provides the interface for code running inside a Microdroid VM.
 It is a C API defined in `packages/modules/Virtualization/libs/libvm_payload/`:
-
 ```c
 // Entry point for VM payload code
 extern "C" int AVmPayload_main() {
@@ -1078,7 +1048,6 @@ Available APIs include:
 - NDK subset: libc, logging, NdkBinder
 
 Building a VM payload requires two build modules:
-
 ```blueprint
 // The payload shared library
 cc_library_shared {
@@ -1107,7 +1076,6 @@ Microdroid requires:
 4. **For protected VMs** -- pKVM hypervisor must be active.
 
 To add the APEX to a product, include it in the product makefile:
-
 ```makefile
 $(call inherit-product, packages/modules/Virtualization/build/apex/product_packages.mk)
 ```
@@ -1119,7 +1087,6 @@ data across reboots. The encrypted store is backed by a file on the host and
 mounted at `/mnt/encryptedstore` inside the VM.
 
 From the init.rc:
-
 ```
 on property:microdroid_manager.encrypted_store.status=mounted
     restorecon /mnt/encryptedstore
@@ -1164,7 +1131,6 @@ The threat model assumes:
 
 The pvmfw source code is at `packages/modules/Virtualization/guest/pvmfw/src/` and
 is a `no_std` Rust binary:
-
 ```rust
 // packages/modules/Virtualization/guest/pvmfw/src/main.rs
 #![no_main]
@@ -1193,7 +1159,6 @@ operating system services. This minimizes the trusted computing base.
 
 The entry point in `packages/modules/Virtualization/guest/pvmfw/src/entry.rs` defines
 the boot arguments and initialization sequence:
-
 ```rust
 pub struct BootArgs {
     /// Address of FDT
@@ -1208,7 +1173,6 @@ pub struct BootArgs {
 ```
 
 Platform-specific argument parsing handles the differences between AArch64 and x86_64:
-
 ```rust
 pub fn from_vmbase_args(argv: &[usize]) -> Self {
     cfg_if::cfg_if! {
@@ -1235,7 +1199,6 @@ pub fn from_vmbase_args(argv: &[usize]) -> Self {
 
 The main function in `packages/modules/Virtualization/guest/pvmfw/src/main.rs`
 orchestrates the complete verification process:
-
 ```mermaid
 graph TB
     START["pvmfw entry"] --> PARSE_DICE["Parse DICE handover"]
@@ -1252,7 +1215,6 @@ graph TB
 ```
 
 The core `main` function signature from the source:
-
 ```rust
 fn main<'a>(
     untrusted_fdt: &mut Fdt,
@@ -1274,7 +1236,6 @@ the parsed set of pvmfw configuration-data entries (see section 56.9).
 
 pvmfw uses Android Verified Boot (AVB) to verify the guest kernel and optional
 ramdisk. The verification uses an embedded public key:
-
 ```rust
 /// Trusted public key, used during verification of the signed kernel & ramdisk.
 const PUBLIC_KEY: &[u8] = include_bytes!(
@@ -1287,7 +1248,6 @@ keys. Before verification, `main()` extends the slice with any additional keys
 carried in the `TrustedKeys` configuration entry.
 
 The verified boot process:
-
 ```rust
 fn perform_verified_boot<'a>(
     signed_kernel: &[u8],
@@ -1309,7 +1269,6 @@ fn perform_verified_boot<'a>(
 
 After verification, pvmfw derives the next-stage DICE secrets. The DICE module at
 `packages/modules/Virtualization/guest/pvmfw/src/dice/mod.rs` handles this:
-
 ```rust
 // DICE Configuration Descriptor keys
 const COMPONENT_NAME_KEY: i64 = -70002;
@@ -1325,7 +1284,6 @@ The derivation process:
 3. Incorporate the instance hash (for per-VM differentiation)
 4. Perform rollback protection
 5. Derive the next-stage CDIs and certificate
-
 ```rust
 fn perform_dice_derivation(
     dice_handover_bytes: &[u8],
@@ -1353,7 +1311,6 @@ fn perform_dice_derivation(
 
 The instance-specific salt ensures that different VM instances with identical payloads
 receive different secrets:
-
 ```rust
 fn salt_from_instance_id(fdt: &Fdt) -> Result<Option<Hidden>, RebootReason> {
     let Some(id) = read_instance_id(fdt).map_err(|e| {
@@ -1374,7 +1331,6 @@ fn salt_from_instance_id(fdt: &Fdt) -> Result<Option<Hidden>, RebootReason> {
 
 pvmfw defines specific reboot reasons that help diagnose boot failures. From
 `packages/modules/Virtualization/guest/pvmfw/src/entry.rs`:
-
 ```rust
 pub enum RebootReason {
     InvalidDiceHandover,       // "PVM_FIRMWARE_INVALID_DICE_HANDOVER"
@@ -1389,7 +1345,6 @@ pub enum RebootReason {
 ```
 
 Each reason is written to a dedicated console before reboot:
-
 ```rust
 const REBOOT_REASON_CONSOLE: usize = 1;
 console_writeln!(REBOOT_REASON_CONSOLE, "{}", reboot_reason.as_avf_reboot_string())
@@ -1402,7 +1357,6 @@ reboot()
 pvmfw receives configuration data appended to its binary by the bootloader.
 The configuration uses a versioned header format from
 `packages/modules/Virtualization/guest/pvmfw/src/config/mod.rs`:
-
 ```rust
 #[repr(C, packed)]
 #[derive(Clone, Copy, Debug, FromBytes, Immutable, KnownLayout)]
@@ -1419,7 +1373,6 @@ struct Header {
 ```
 
 The configuration data memory layout:
-
 ```
 +===============================+
 |          pvmfw.bin            |
@@ -1470,7 +1423,7 @@ The configuration format has evolved across five versions:
 - Entry 5: Trusted keys (`TrustedKeys`, optional)
 - Entry 6: Extra rollback info (`ExtraRollback`, optional)
 
-In `packages/modules/Virtualization/guest/pvmfw/src/config/mod.rs:121,134-159`, `Header::VERSION_1_4` sets the last entry to `Entry::ExtraRollback` (index 6), covering both `TrustedKeys` and `ExtraRollback`. Missing optional entries are denoted by zero size.
+In `packages/modules/Virtualization/guest/pvmfw/src/config/mod.rs`, `Header::VERSION_1_4` sets the last entry to `Entry::ExtraRollback` (index 6), covering both `TrustedKeys` and `ExtraRollback`. Missing optional entries are denoted by zero size.
 
 ### 56.5.10 VBMeta Properties
 
@@ -1498,7 +1451,6 @@ environment and jumps to the kernel:
 5. Jump to the payload
 
 The DICE chain is passed to the guest via a device tree reserved-memory node:
-
 ```
 / {
     reserved-memory {
@@ -1527,7 +1479,6 @@ configuration:
 
 For rapid iteration, pvmfw can be built and pushed without reflashing the
 device partition:
-
 ```shell
 m pvmfw-tool pvmfw_bin
 PVMFW_BIN=${ANDROID_PRODUCT_OUT}/system/etc/pvmfw.bin
@@ -1546,7 +1497,6 @@ adb shell /apex/com.android.virt/bin/vm run-microdroid --protected
 ```
 
 To run without pvmfw entirely (for debugging early boot issues):
-
 ```shell
 adb shell 'setprop hypervisor.pvmfw.path "none"'
 ```
@@ -1559,7 +1509,6 @@ adb shell 'setprop hypervisor.pvmfw.path "none"'
 
 The AVF userspace service architecture consists of several cooperating components
 that manage VM lifecycle, security, and communication:
-
 ```mermaid
 graph TB
     subgraph "System Services"
@@ -1599,7 +1548,6 @@ graph TB
 
 The `VirtualizationService` is the central daemon that manages global VM resources.
 From `packages/modules/Virtualization/android/virtualizationservice/src/main.rs`:
-
 ```rust
 fn try_main() -> Result<()> {
     // ...
@@ -1644,12 +1592,11 @@ The service registers up to three Binder interfaces:
 
 3. **`android.system.virtualizationmaintenance`** -- VM maintenance operations
 
-When `use_vm_attestation_service_accessor` is compiled in, `VirtualizationService` also starts an `AccessorProvider` for RKP VM attestation (`android/virtualizationservice/src/main.rs:103-106`).
+When `use_vm_attestation_service_accessor` is compiled in, `VirtualizationService` also starts an `AccessorProvider` for RKP VM attestation (`android/virtualizationservice/src/main.rs`).
 
 ### 56.6.3 Global State Management
 
 The `VirtualizationServiceInternal` singleton manages globally-unique resources:
-
 ```rust
 pub struct VirtualizationServiceInternal {
     state: Arc<Mutex<GlobalState>>,
@@ -1661,7 +1608,6 @@ pub struct VirtualizationServiceInternal {
 Key managed resources include:
 
 - **CID allocation** -- Each VM receives a unique vsock CID in the range 2048-65535:
-
 ```rust
 const GUEST_CID_MIN: Cid = 2048;
 const GUEST_CID_MAX: Cid = 65535;
@@ -1677,7 +1623,6 @@ const GUEST_CID_MAX: Cid = 65535;
 
 The VirtualizationService exposes a rich AIDL interface. The key types from
 `packages/modules/Virtualization/android/virtmgr/src/aidl.rs`:
-
 ```rust
 // VM configuration types
 pub use VirtualMachineConfig::VirtualMachineConfig;
@@ -1700,7 +1645,6 @@ pub use IMicrodroidGuestAgent::{BnMicrodroidGuestAgent, IMicrodroidGuestAgent};
 ### 56.6.5 VM Lifecycle
 
 A VM goes through a well-defined lifecycle managed by the service:
-
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_STARTED: createVm
@@ -1716,7 +1660,6 @@ stateDiagram-v2
 ```
 
 VM states from the AIDL definition:
-
 ```rust
 fn state_to_str(vm_state: VirtualMachineState) -> &'static str {
     match vm_state {
@@ -1734,7 +1677,6 @@ fn state_to_str(vm_state: VirtualMachineState) -> &'static str {
 ### 56.6.6 VM Creation Flow
 
 The complete flow of creating and starting a VM:
-
 ```mermaid
 sequenceDiagram
     participant App as Android App
@@ -1781,7 +1723,6 @@ sequenceDiagram
 
 The `vm` command-line tool at `packages/modules/Virtualization/android/vm/src/main.rs`
 provides shell access to VM operations:
-
 ```rust
 #[derive(Parser)]
 enum Opt {
@@ -1807,7 +1748,6 @@ enum Opt {
 ```
 
 Common operations:
-
 ```shell
 # Run Microdroid with default configuration
 adb shell /apex/com.android.virt/bin/vm run-microdroid
@@ -1831,7 +1771,6 @@ adb shell /apex/com.android.virt/bin/vm info
 Two configuration types are supported:
 
 **AppConfig** -- For running payloads from an APK:
-
 ```rust
 VirtualMachineConfig::AppConfig(VirtualMachineAppConfig {
     name: "VmRunApp".to_string(),
@@ -1854,7 +1793,6 @@ VirtualMachineConfig::AppConfig(VirtualMachineAppConfig {
 ```
 
 **RawConfig** -- For running custom VM configurations from a JSON file:
-
 ```rust
 let config_file = File::open(&config_path)?;
 let vm_config = VmConfig::load(&config_file)?.to_parcelable()?;
@@ -1865,7 +1803,6 @@ VirtualMachineConfig::RawConfig(vm_config)
 
 The `composd` service orchestrates trusted compilation of ART artifacts inside
 a VM. From `packages/modules/Virtualization/android/composd/src/composd_main.rs`:
-
 ```rust
 fn try_main() -> Result<()> {
     // ...
@@ -1883,7 +1820,6 @@ fn try_main() -> Result<()> {
 ```
 
 The composd architecture:
-
 ```mermaid
 graph LR
     subgraph "Host Android"
@@ -1913,7 +1849,6 @@ a key derived from the VM's DICE chain.
 
 VM shutdown follows a graceful protocol as defined in
 `packages/modules/Virtualization/docs/shutdown.md`:
-
 ```mermaid
 sequenceDiagram
     participant Host as VM Owner
@@ -1966,7 +1901,6 @@ Key characteristics:
 - Instance ID remains constant across updates
 - Shares common code with pvmfw via `libvmbase`
 - Processes CBOR-encoded requests over virtio-vsock
-
 ```mermaid
 graph TB
     subgraph "Service VM"
@@ -2002,7 +1936,6 @@ Each VM receives two identifiers:
   Used for host-guest communication.
 
 Instance ID allocation from `packages/modules/Virtualization/android/vm/src/run.rs`:
-
 ```rust
 let instance_id = {
     let id_file = config.instance_id;
@@ -2025,7 +1958,6 @@ let instance_id = {
 
 VirtualizationService runs a tombstone receiver that listens for crash dumps
 from VMs over vsock. The receiver port is defined by the AIDL interface:
-
 ```rust
 use virtualmachineservice::IVirtualMachineService::VM_TOMBSTONES_SERVICE_PORT;
 ```
@@ -2035,13 +1967,13 @@ the host. There it is stored using the standard Android tombstone infrastructure
 
 ### 56.6.14 VM Scheduling Profiles (`libvm_profiles`)
 
-Android 17 QPR2 extracts `vm_profiles.json` parsing into `packages/modules/Virtualization/libs/libvm_profiles/src/lib.rs`, gated by `RELEASE_AVF_VM_PROFILES`. That build flag is `true` in both `trunk_staging` and `cp4a` (inherited from `cp3a`). The Java API flag `add_vm_profiles_api` (`Flags.FLAG_ADD_VM_PROFILES_API`) is enabled in `trunk_staging`, but unset in `cp4a`. A profile maps an ASCII name to a `VmSchedProfile` (`libvm_profiles/src/lib.rs:180-189`) with three fields:
+Android 17 QPR2 extracts `vm_profiles.json` parsing into `packages/modules/Virtualization/libs/libvm_profiles/src/lib.rs`, gated by `RELEASE_AVF_VM_PROFILES`. That build flag is `true` in both `trunk_staging` and `cp4a` (inherited from `cp3a`). The Java API flag `add_vm_profiles_api` (`Flags.FLAG_ADD_VM_PROFILES_API`) is enabled in `trunk_staging`, but unset in `cp4a`. A profile maps an ASCII name to a `VmSchedProfile` (`libvm_profiles/src/lib.rs`) with three fields:
 
-- **`cpu_topology`** -- Either `MatchHost` or `VCpuTopology` with `num_cpus` and optional per-vCPU `vcpu_affinity` (`libvm_profiles/src/lib.rs:108-171`).
+- **`cpu_topology`** -- Either `MatchHost` or `VCpuTopology` with `num_cpus` and optional per-vCPU `vcpu_affinity` (`libvm_profiles/src/lib.rs`).
 - **`use_virtfreq`** -- Enables virtual CPU frequency scaling when `cpu_topology` is `MatchHost`.
 - **`boost_uclamp`** -- Enables UClamp boosting (`--boost-uclamp` in `crosvm`).
 
-At startup, `virtmgr` merges profiles from five locations in precedence order (`libvm_profiles/src/lib.rs:59-74`):
+At startup, `virtmgr` merges profiles from five locations in precedence order (`libvm_profiles/src/lib.rs`):
 
 1. `/apex/com.android.virt/etc/vm_profiles.json`
 2. `/system/etc/avf/vm_profiles.json`
@@ -2049,13 +1981,13 @@ At startup, `virtmgr` merges profiles from five locations in precedence order (`
 4. `/product/etc/avf/vm_profiles.json`
 5. `/vendor/etc/avf/vm_profiles.json`
 
-Later files override earlier definitions of the same profile name. This lets OEMs tune vCPU pinning and boosting per hardware target. Clients select a profile via `VirtualMachineConfig.Builder.setProfileName()` (`VirtualMachineConfig.java:1532`, guarded by `Flags.FLAG_ADD_VM_PROFILES_API`) or `AVirtualMachineRawConfig_setProfileName()` (`libs/libavf/include/android/virtualization.h:257`, `__INTRODUCED_IN(38)`). The `vm` CLI adds `--profile` and `vm list profiles` (`android/vm/src/main.rs:84-86,519,566-573`). Inside `virtmgr`, `android/virtmgr/src/crosvm/args.rs:341-373` translates `vcpu_affinity` into `--cpu-affinity=...` and `boost_uclamp` into `--boost-uclamp`.
+Later files override earlier definitions of the same profile name. This lets OEMs tune vCPU pinning and boosting per hardware target. Clients select a profile via `VirtualMachineConfig.Builder.setProfileName()` (`VirtualMachineConfig.java`, guarded by `Flags.FLAG_ADD_VM_PROFILES_API`) or `AVirtualMachineRawConfig_setProfileName()` (`libs/libavf/include/android/virtualization.h`, `__INTRODUCED_IN(38)`). The `vm` CLI adds `--profile` and `vm list profiles` (`android/vm/src/main.rs`). Inside `virtmgr`, `android/virtmgr/src/crosvm/args.rs` translates `vcpu_affinity` into `--cpu-affinity=...` and `boost_uclamp` into `--boost-uclamp`.
 
 Clients can also request UClamp boosting directly via `CpuOptions.boostUclamp`
-(`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationservice/CpuOptions.aidl:33`).
-In `virtmgr`, `from_aidl_cpu_options()` (`android/virtmgr/src/virtualmachine/mod.rs:1041,1051`)
+(`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationservice/CpuOptions.aidl`).
+In `virtmgr`, `from_aidl_cpu_options()` (`android/virtmgr/src/virtualmachine/mod.rs`)
 copies `cpu_options.boostUclamp` into `VmSchedProfile.boost_uclamp` for both
-`MatchHost` and `CpuCount` topologies, which `crosvm/args.rs:370` translates
+`MatchHost` and `CpuCount` topologies, which `crosvm/args.rs` translates
 into `--boost-uclamp`.
 
 ---
@@ -2067,7 +1999,6 @@ into `--boost-uclamp`.
 The `IVmCapabilitiesService` HAL enables vendor-specific capabilities to be
 granted to VMs. It is defined at
 `hardware/interfaces/virtualization/capabilities_service/aidl/android/hardware/virtualization/capabilities/IVmCapabilitiesService.aidl`:
-
 ```java
 @VintfStability
 interface IVmCapabilitiesService {
@@ -2090,7 +2021,6 @@ As described in `hardware/interfaces/virtualization/capabilities_service/README.
 
 The HAL has two implementations (default and noop), alongside the `aidl/`
 interface definition and `vts/` tests:
-
 ```
 hardware/interfaces/virtualization/capabilities_service/
     aidl/        # Interface definition
@@ -2101,7 +2031,6 @@ hardware/interfaces/virtualization/capabilities_service/
 
 **Default implementation** at
 `hardware/interfaces/virtualization/capabilities_service/default/src/aidl.rs`:
-
 ```rust
 pub struct VmCapabilitiesService {}
 
@@ -2120,7 +2049,6 @@ impl IVmCapabilitiesService for VmCapabilitiesService {
 
 **No-op implementation** at
 `hardware/interfaces/virtualization/capabilities_service/noop/src/aidl.rs`:
-
 ```rust
 pub struct NoOpVmCapabilitiesService {}
 
@@ -2136,13 +2064,12 @@ impl IVmCapabilitiesService for NoOpVmCapabilitiesService {
 }
 ```
 
-While `hardware/interfaces/virtualization/capabilities_service/default/src/aidl.rs:37-41` remains a stub in AOSP, Android 17 QPR2 adds a concrete implementation for `memshare_vm` in `device/generic/trusty/custom_vm/capabilities_service/default/src/aidl.rs:36-85` (Section 56.28.5).
+While `hardware/interfaces/virtualization/capabilities_service/default/src/aidl.rs` remains a stub in AOSP, Android 17 QPR2 adds a concrete implementation for `memshare_vm` in `device/generic/trusty/custom_vm/capabilities_service/default/src/aidl.rs` (Section 56.28.5).
 
 ### 56.7.3 Service Registration
 
 The default service registers as a lazy Binder service from
 `hardware/interfaces/virtualization/capabilities_service/default/src/main.rs`:
-
 ```rust
 const SERVICE_NAME: &str =
     "android.hardware.virtualization.capabilities.IVmCapabilitiesService/default";
@@ -2171,7 +2098,6 @@ fn try_main() -> Result<()> {
 
 The capability grant flow allows VMs to issue vendor-specific SMC (Secure
 Monitor Call) instructions to communicate with trusted execution environments:
-
 ```mermaid
 sequenceDiagram
     participant App as Android App
@@ -2216,14 +2142,12 @@ The device assignment flow requires:
 3. VFIO-platform kernel driver support
 
 The `vm` CLI supports device assignment through the `--devices` flag:
-
 ```shell
 adb shell /apex/com.android.virt/bin/vm run-microdroid \
     --devices /sys/bus/platform/devices/example-device
 ```
 
 Device presence is checked by the `vm info` command:
-
 ```rust
 if Path::new("/dev/vfio/vfio").exists() {
     println!("/dev/vfio/vfio exists.");
@@ -2237,7 +2161,6 @@ if Path::new("/sys/bus/platform/drivers/vfio-platform").exists() {
 
 AVF queries hypervisor capabilities through system properties, managed by the
 `hypervisor_props` library:
-
 ```rust
 let non_protected_vm_supported = hypervisor_props::is_vm_supported()?;
 let protected_vm_supported = hypervisor_props::is_protected_vm_supported()?;
@@ -2265,7 +2188,6 @@ pvmfw implements multiple rollback protection strategies, selected based on the
 VM type and platform capabilities.
 
 From `packages/modules/Virtualization/guest/pvmfw/src/rollback.rs`:
-
 ```rust
 pub fn perform_rollback_protection<'a>(
     fdt: &Fdt,
@@ -2296,7 +2218,6 @@ pub fn perform_rollback_protection<'a>(
 ```
 
 ### 56.8.2 Rollback Protection Strategies
-
 ```mermaid
 graph TB
     START["perform_rollback_protection()"] --> CHECK_FIXED{"Is well-known VM?\n(RKP VM, Trusty)"}
@@ -2314,7 +2235,6 @@ graph TB
 ```
 
 **Fixed Rollback Protection** -- For well-known system VMs with specific identity:
-
 ```rust
 pub(crate) enum FixedRollbackCriterion<'a> {
     /// Image must match one of the allowed kernel hashes.
@@ -2327,7 +2247,6 @@ pub(crate) enum FixedRollbackCriterion<'a> {
 ```
 
 The RKP VM uses rollback index + public key verification:
-
 ```rust
 match verified_boot_data.name.as_deref()? {
     VerifiedBootData::RKP_VM_NAME =>
@@ -2344,7 +2263,6 @@ match verified_boot_data.name.as_deref()? {
 
 **Deferred Rollback Protection** -- The guest handles its own rollback protection
 through Secretkeeper. pvmfw only validates that the rollback index is positive:
-
 ```rust
 fn perform_deferred_rollback_protection(
     verified_boot_data: &VerifiedBootData,
@@ -2362,7 +2280,6 @@ fn perform_deferred_rollback_protection(
 **Legacy Rollback Protection** -- Uses the instance.img block device to store
 recorded DICE measurements. On subsequent boots, pvmfw compares current
 measurements against the recorded entry:
-
 ```rust
 fn ensure_dice_measurements_match_entry(
     dice_inputs: &PartialInputs,
@@ -2389,7 +2306,6 @@ fn ensure_dice_measurements_match_entry(
 The pvmfw configuration parser at
 `packages/modules/Virtualization/guest/pvmfw/src/config/mod.rs` implements rigorous
 validation of the configuration data appended by the bootloader:
-
 ```rust
 impl Header {
     const MAGIC: u32 = u32::from_ne_bytes(*b"pvmf");
@@ -2412,7 +2328,6 @@ The parser validates:
 ### 56.9.2 Entry Types
 
 The configuration entries are defined as an enum with a count sentinel:
-
 ```rust
 #[derive(Clone, Copy, Debug)]
 pub enum Entry {
@@ -2428,7 +2343,6 @@ pub enum Entry {
 ```
 
 The entries structure that main receives:
-
 ```rust
 #[derive(Default)]
 pub struct Entries<'a> {
@@ -2450,7 +2364,6 @@ Read-only references are used for entries that only need inspection.
 
 The parser handles forward compatibility by treating unknown minor versions
 as the latest known version:
-
 ```rust
 pub fn entry_count(&self) -> Result<usize> {
     let last_entry = match self.version {
@@ -2477,7 +2390,6 @@ silently ignored. Major version changes (2.x) would be rejected.
 ### 56.9.4 Error Handling
 
 The config module defines precise error variants for each failure mode:
-
 ```rust
 pub enum Error {
     BufferTooSmall,
@@ -2494,7 +2406,6 @@ pub enum Error {
 Each error produces a clear diagnostic message. The `InvalidMagic` error has
 special handling -- it triggers the legacy DICE handover path for backward
 compatibility with Android T:
-
 ```rust
 match config::Config::new(data) {
     Ok(valid) => Some(Self::Config(valid)),
@@ -2520,7 +2431,6 @@ pvmfw uses a template-based approach, starting from a known-good FDT template an
 selectively copying validated properties from the untrusted FDT.
 
 From `packages/modules/Virtualization/guest/pvmfw/src/fdt.rs`:
-
 ```rust
 // Architecture-specific FDT templates
 #[cfg(target_arch = "aarch64")]
@@ -2535,7 +2445,6 @@ const FDT_TEMPLATE: &Fdt = unsafe {
 ```
 
 The FDT validation catches several error conditions:
-
 ```rust
 pub enum FdtValidationError {
     /// Invalid CPU count.
@@ -2560,7 +2469,6 @@ After sanitization, pvmfw modifies the FDT to pass information to the guest kern
 5. **Device assignment info** -- If device passthrough is configured
 
 The reserved-memory DICE node format:
-
 ```
 / {
     reserved-memory {
@@ -2625,7 +2533,6 @@ vmbase provides:
 - **PSCI calls** -- Power State Coordination Interface wrappers
 
 ### 56.11.3 Source Organization
-
 ```
 packages/modules/Virtualization/libs/libvmbase/src/
     acpi/              # ACPI table support
@@ -2657,7 +2564,6 @@ packages/modules/Virtualization/libs/libvmbase/src/
 ### 56.11.4 Using vmbase for Custom Binaries
 
 A minimal vmbase binary requires:
-
 ```rust
 #![no_main]
 #![no_std]
@@ -2679,7 +2585,6 @@ adjusts the log level with `log::set_max_level()`.
 
 The build system uses a combination of `rust_ffi_static` and `cc_binary` rules
 with custom linker scripts:
-
 ```soong
 rust_ffi_static {
     name: "libvmbase_example",
@@ -2699,7 +2604,6 @@ The entry point macro wraps the user function with:
 ### 56.11.5 Memory Management in vmbase
 
 The `memory.rs` module in pvmfw uses vmbase's memory tracking:
-
 ```rust
 pub(crate) struct MemorySlices<'a> {
     pub fdt: &'a mut libfdt::Fdt,
@@ -2711,7 +2615,6 @@ pub(crate) struct MemorySlices<'a> {
 ```
 
 Memory regions are mapped with explicit read-only or read-write permissions:
-
 ```rust
 fn map_data_slice_mut<'a>(addr: usize, size: usize)
     -> Result<&'a mut [u8], MemoryTrackerError>
@@ -2762,7 +2665,6 @@ From `packages/modules/Virtualization/docs/device_assignment.md`:
 > Device assignment allows a VM to have direct access to HW without host/hyp
 > intervention. AVF uses `vfio-platform` for device assignment, and host kernel
 > support is required.
-
 ```mermaid
 graph TB
     subgraph "Host"
@@ -2831,7 +2733,6 @@ sections:
 The pvmfw device assignment module at
 `packages/modules/Virtualization/guest/pvmfw/src/device_assignment.rs` validates
 the DTBO against the physical platform:
-
 ```rust
 pub enum DeviceAssignmentError {
     InvalidDtbo,
@@ -2867,7 +2768,6 @@ The validation ensures:
 Each IOMMU in the VM DTBO carries a token -- a hypervisor-specific 64-bit value
 that uniquely identifies a physical IOMMU. pvmfw validates these tokens against
 what the hypervisor reports:
-
 ```mermaid
 sequenceDiagram
     participant ABL as Bootloader
@@ -2895,21 +2795,21 @@ Android 17 QPR2 refactors host device selection and VFIO driver lifetime managem
 around typed AIDL selectors and RAII binder guards:
 
 - **Typed device selectors**: `AssignableDeviceSelector`
-  (`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationservice/AssignableDeviceSelector.aidl:22-28`)
+  (`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationservice/AssignableDeviceSelector.aidl`)
   is an AIDL union with `byLabel` (DTBO label) and `byPath` (sysfs path)
   variants. Both `VirtualMachineAppConfig.CustomConfig`
-  (`VirtualMachineAppConfig.aidl:135`) and `DeviceAssignmentConfig`
-  (`DeviceAssignmentConfig.aidl:25`) accept `AssignableDeviceSelector[]` arrays.
+  (`VirtualMachineAppConfig.aidl`) and `DeviceAssignmentConfig`
+  (`DeviceAssignmentConfig.aidl`) accept `AssignableDeviceSelector[]` arrays.
 - **Guard-backed VFIO binding**: `virtmgr` calls
   `IVirtualizationServiceInternal.prepareAssignableDevices()`
-  (`IVirtualizationServiceInternal.aidl:102`;
-  `android/virtmgr/src/crosvm/args.rs:976`), which resolves selectors in
-  `VirtualizationService` (`android/virtualizationservice/src/aidl.rs:657-706`).
+  (`IVirtualizationServiceInternal.aidl`;
+  `android/virtmgr/src/crosvm/args.rs`), which resolves selectors in
+  `VirtualizationService` (`android/virtualizationservice/src/aidl.rs`).
   For devices with a sysfs path, `VirtualizationService` calls
-  `IVfioHandler.bindDevicesToVfioDriver()` (`IVfioHandler.aidl:30`) to obtain an
-  `IVfioBindingGuard` (`IVfioBindingGuard.aidl:23`) per bound device. Dropping
+  `IVfioHandler.bindDevicesToVfioDriver()` (`IVfioHandler.aidl`) to obtain an
+  `IVfioBindingGuard` (`IVfioBindingGuard.aidl`) per bound device. Dropping
   the guard unbinds the device and restores the host driver
-  (`vfio_handler/src/vfio.rs:39-58`).
+  (`vfio_handler/src/vfio.rs`).
 
 ---
 
@@ -2929,7 +2829,6 @@ From the code organization in `external/crosvm/ARCHITECTURE.md`:
 > `Future` executor based on `io_uring` and one based on `epoll`.
 
 The executor type can be configured at VM startup:
-
 ```rust
 if let Some(async_executor) = cfg.async_executor {
     cros_async::Executor::set_default_executor_kind(async_executor)
@@ -2941,7 +2840,6 @@ if let Some(async_executor) = cfg.async_executor {
 
 Each virtio device's worker thread uses the async runtime for queue processing.
 The general pattern (simplified from the architecture doc):
-
 ```rust
 // Worker thread for a virtio device (conceptual)
 async fn process_queue(
@@ -2968,7 +2866,6 @@ async fn process_queue(
 For protected VMs, the virtio transport operates over shared memory regions.
 The guest must explicitly share the memory used for virtio rings with the host
 using pKVM hypercalls:
-
 ```mermaid
 graph LR
     subgraph "Guest Memory (Protected)"
@@ -2997,7 +2894,6 @@ graph LR
 
 AVF provides optional network support for VMs through the `vmnic` and
 `vmtethering` services. Network capability is gated behind a feature flag:
-
 ```rust
 // From vm CLI configuration
 #[cfg(network)]
@@ -3006,7 +2902,6 @@ network_supported: bool,
 ```
 
 When enabled, the VM configuration includes:
-
 ```rust
 custom_config.networkSupported = config.common.network_supported();
 ```
@@ -3019,7 +2914,6 @@ The network stack uses virtio-net for guest-host communication, with the
 The `TerminalApp` at `packages/modules/Virtualization/android/TerminalApp/`
 provides a terminal interface for VM interaction. Display forwarding uses
 the `display_service` registered with VirtualizationService:
-
 ```rust
 pub struct VirtualizationServiceInternal {
     state: Arc<Mutex<GlobalState>>,
@@ -3040,7 +2934,6 @@ and development tools — running alongside Android apps on the same device.
 ### 56.15.1 Architecture Overview
 
 The Linux VM stack combines several components:
-
 ```mermaid
 graph TB
     subgraph STACK["Linux VM Display and Input Stack"]
@@ -3084,10 +2977,9 @@ graph TB
 ### 56.15.2 TerminalApp: The Linux VM Frontend
 
 The TerminalApp at `packages/modules/Virtualization/android/TerminalApp/`
-is the Android-side UI for Linux VMs. In Android 17 QPR2, it uses a Jetpack Compose and Kotlin Coroutines/Flow architecture (`android/TerminalApp/README.md:20-107`) centered on `VmController`, `VmService`, and `DisplayScreen`.
+is the Android-side UI for Linux VMs. In Android 17 QPR2, it uses a Jetpack Compose and Kotlin Coroutines/Flow architecture (`android/TerminalApp/README.md`) centered on `VmController`, `VmService`, and `DisplayScreen`.
 
 #### VM Launch Flow
-
 ```mermaid
 sequenceDiagram
     participant User
@@ -3108,9 +3000,8 @@ sequenceDiagram
     TA->>VMS: Connect DisplayProvider surface
     Note over TA,CV: Display output flows<br/>Guest → virtio-gpu → crosvm → Android Surface
 ```
-
 ```kotlin
-// Source: packages/modules/Virtualization/android/TerminalApp/java/.../new2/core/VmController.kt:325
+// Source: packages/modules/Virtualization/android/TerminalApp/java/.../new2/core/VmController.kt
 // VmController manages VM lifecycle, GPU config, USB hotplug, and disk management
 // VmService keeps the Linux VM alive as a foreground service
 ```
@@ -3118,9 +3009,8 @@ sequenceDiagram
 #### Display Configuration
 
 The VM display starts with a placeholder `DisplayConfig` and updates to the host surface dimensions once `DisplayScreen` creates the `SurfaceView`:
-
 ```kotlin
-// Source: packages/modules/Virtualization/android/TerminalApp/java/.../new2/core/VmController.kt:602-614
+// Source: packages/modules/Virtualization/android/TerminalApp/java/.../new2/core/VmController.kt
 VirtualMachineCustomImageConfig.DisplayConfig.Builder()
     .setWidth(1280)
     .setHeight(720)
@@ -3143,9 +3033,8 @@ The Linux VM supports two GPU rendering modes:
 
 When hardware GPU acceleration is available, the VM uses gfxstream to forward
 Vulkan commands from the guest to the host GPU:
-
 ```kotlin
-// Source: packages/modules/Virtualization/android/TerminalApp/java/.../new2/core/VmController.kt:575-599
+// Source: packages/modules/Virtualization/android/TerminalApp/java/.../new2/core/VmController.kt
 if (GraphicsManager.getInstance(context).isGfxstreamEnabled()) {
     builder.addParam("gfxstream_enabled")
     val gpuConfigBuilder =
@@ -3164,9 +3053,8 @@ if (GraphicsManager.getInstance(context).isGfxstreamEnabled()) {
 ```
 
 The GPU configuration supports these parameters:
-
 ```java
-// Source: packages/modules/Virtualization/.../VirtualMachineCustomImageConfig.java:1069
+// Source: packages/modules/Virtualization/.../VirtualMachineCustomImageConfig.java
 class GpuConfig {
     String backend;           // "gfxstream" or "2d"
     String[] contextTypes;    // ["gfxstream-vulkan", "gfxstream-composer"]
@@ -3184,7 +3072,6 @@ class GpuConfig {
 
 The `GraphicsManager` lets users choose between hardware and software
 rendering:
-
 ```kotlin
 // Source: packages/modules/Virtualization/android/TerminalApp/java/.../GraphicsManager.kt
 // Checks R.bool.gfxstream_supported (default: false, overridable per device)
@@ -3192,7 +3079,6 @@ rendering:
 ```
 
 Device manufacturers enable gfxstream by overriding the resource:
-
 ```xml
 <!-- Source: packages/modules/Virtualization/android/TerminalApp/res/values/config.xml:20 -->
 <bool name="gfxstream_supported">false</bool>
@@ -3203,7 +3089,6 @@ Device manufacturers enable gfxstream by overriding the resource:
 
 The display pipeline bridges the Linux guest's framebuffer to an Android
 `SurfaceView`:
-
 ```mermaid
 graph LR
     subgraph Guest["Linux Guest"]
@@ -3233,7 +3118,6 @@ graph LR
 #### ICrosvmAndroidDisplayService AIDL
 
 The crosvm GPU backend communicates with Android through a Binder interface:
-
 ```java
 // Source: packages/modules/Virtualization/libs/android_display_backend/aidl/
 //         android/crosvm/ICrosvmAndroidDisplayService.aidl
@@ -3246,7 +3130,6 @@ interface ICrosvmAndroidDisplayService {
 
 The display backend manages two surfaces — **MAIN** for the desktop and
 **CURSOR** for the mouse pointer:
-
 ```kotlin
 // Source: packages/modules/Virtualization/android/TerminalApp/java/.../DisplayProvider.kt
 // Manages Surface lifecycle for MAIN and CURSOR
@@ -3256,7 +3139,6 @@ The display backend manages two surfaces — **MAIN** for the desktop and
 #### Android Display Backend (C++)
 
 The native backend interfaces with Android's graphics stack:
-
 ```cpp
 // Source: packages/modules/Virtualization/libs/android_display_backend/
 //         crosvm_android_display_client.cpp:81
@@ -3274,7 +3156,6 @@ Android input events (touch, keyboard, mouse, trackpad) are forwarded to the
 Linux guest as evdev events:
 
 #### Key Code Translation
-
 ```kotlin
 // Source: packages/modules/Virtualization/android/TerminalApp/java/
 //         .../DisplaySurfaceView.kt:37-110
@@ -3289,7 +3170,6 @@ Linux guest as evdev events:
 #### Input Mode Detection
 
 The `InputForwarder` automatically adapts to the input device:
-
 ```kotlin
 // Source: packages/modules/Virtualization/android/TerminalApp/java/
 //         .../InputForwarder.kt:115-142
@@ -3306,7 +3186,6 @@ VM's configured display resolution.
 
 Linux VMs are configured via a JSON file that maps to
 `VirtualMachineCustomImageConfig`:
-
 ```json
 // Source: packages/modules/Virtualization/build/debian/vm_config.json
 {
@@ -3331,13 +3210,12 @@ Linux VMs are configured via a JSON file that maps to
 }
 ```
 
-Memory size defaults to `min(1/2 host memory, 4096 MiB)` via `SettingsViewModel.calculateDefaultMemoryMiB()` (`SettingsViewModel.kt:515-525`). Note that `VmController.kt:366` explicitly calls `disableHugepages()` when loading `vm_config.json` to avoid guest `khugepaged` hangs during split-screen transitions. `VirtualMachineCustomImageConfig` also understands an `input` section (with
-`keyboard`, `mouse`, `multi_touch`, `trackpad`, and `switches` keys). The shipped Debian config omits it. Instead, `VmController.setDisplayConfig()` enables keyboard, mouse, touch, and trackpad directly (`VmController.kt:615-618`).
+Memory size defaults to `min(1/2 host memory, 4096 MiB)` via `SettingsViewModel.calculateDefaultMemoryMiB()` (`SettingsViewModel.kt`). Note that `VmController.kt` explicitly calls `disableHugepages()` when loading `vm_config.json` to avoid guest `khugepaged` hangs during split-screen transitions. `VirtualMachineCustomImageConfig` also understands an `input` section (with
+`keyboard`, `mouse`, `multi_touch`, `trackpad`, and `switches` keys). The shipped Debian config omits it. Instead, `VmController.setDisplayConfig()` enables keyboard, mouse, touch, and trackpad directly (`VmController.kt`).
 
 #### Debian Image Building
 
 The build system creates Debian VM images from scratch:
-
 ```
 packages/modules/Virtualization/build/debian/
 ├── build.sh                   # Main build script (Docker wrapper)
@@ -3359,9 +3237,8 @@ to expose the device's actual CPU topology to the guest.
 ### 56.15.7 Feature Flags
 
 Linux VM GUI support is gated behind aconfig feature flags:
-
 ```
-// Source: packages/modules/Virtualization/build/avf_flags.aconfig:13-19
+// Source: packages/modules/Virtualization/build/avf_flags.aconfig
 flag {
     name: "terminal_gui_support"
     is_exported: true
@@ -3370,9 +3247,8 @@ flag {
     bug: "386296118"
 }
 ```
-
 ```
-// Source: packages/modules/Virtualization/build/avf_flags.aconfig:27-33
+// Source: packages/modules/Virtualization/build/avf_flags.aconfig
 flag {
     name: "terminal_storage_balloon"
     is_exported: true
@@ -3384,15 +3260,14 @@ flag {
 
 Note that `terminal_gui_support` is declared in `avf_flags.aconfig` but is not
 currently consulted anywhere in the TerminalApp code -- it gates no behavior
-yet. In Android 17 QPR2, `packages/modules/Virtualization/build/avf_flags.aconfig:52-114` adds several flags for TerminalApp and VM profiles. These include `terminal_wayland_bridge`, `terminal_usb_support`, `vhost_user_network`, `guest_file_sharing`, `selective_host_file_sharing`, `terminal_backup_restore`, `add_vm_profiles_api`, and `terminal_adb_debugging` (Section 56.31).
+yet. In Android 17 QPR2, `packages/modules/Virtualization/build/avf_flags.aconfig` adds several flags for TerminalApp and VM profiles. These include `terminal_wayland_bridge`, `terminal_usb_support`, `vhost_user_network`, `guest_file_sharing`, `selective_host_file_sharing`, `terminal_backup_restore`, `add_vm_profiles_api`, and `terminal_adb_debugging` (Section 56.31).
 
 ### 56.15.8 Virtio GPU Capabilities
 
 The crosvm virtio-gpu implementation supports multiple capability sets that
 determine how the guest GPU driver communicates:
-
 ```rust
-// Source: external/crosvm/devices/src/virtio/gpu/protocol.rs:423
+// Source: external/crosvm/devices/src/virtio/gpu/protocol.rs
 VIRTIO_GPU_CAPSET_CROSS_DOMAIN = 0x5  // Cross-domain buffer sharing
 ```
 
@@ -3422,7 +3297,6 @@ in Android's SurfaceFlinger composition without extra copies.
 The primary use case is running a full Linux desktop environment on Android
 tablets and foldables. Developers can use familiar Linux tools (VS Code,
 terminal, compilers) alongside Android apps:
-
 ```mermaid
 graph LR
     subgraph Device["Android Device"]
@@ -3452,7 +3326,6 @@ or vice versa. This provides stronger isolation than containers.
 ### 56.16.1 Trust Boundaries
 
 AVF defines clear trust boundaries between components:
-
 ```mermaid
 graph TB
     subgraph "Fully Trusted"
@@ -3525,7 +3398,6 @@ and `unsafe` blocks are limited to:
 
 The DICE chain provides cryptographic binding between boot stages. Key
 derivation follows the Open DICE specification:
-
 ```
 CDI_Attest_pub, CDI_Attest_priv = KDF_ASYM(KDF(CDI_Attest))
 ```
@@ -3558,7 +3430,6 @@ Each VM requires:
 ### 56.17.2 Huge Pages
 
 AVF supports transparent huge pages (THP) for improved memory performance:
-
 ```rust
 /// Ask the kernel for transparent huge-pages (THP). This is only a hint
 /// and the kernel will allocate THP-backed memory only if globally enabled
@@ -3570,7 +3441,6 @@ hugepages: bool,
 ### 56.17.3 CPU Topology
 
 The `--cpu-topology` option controls vCPU allocation:
-
 ```rust
 fn parse_cpu_topology(s: &str) -> Result<CpuTopology, String> {
     match s {
@@ -3592,7 +3462,6 @@ for performance-sensitive workloads and correct NUMA behavior.
 ### 56.17.4 I/O Performance Tuning
 
 Microdroid applies several I/O optimizations in init.rc:
-
 ```
 # Disable proactive compaction
 write /proc/sys/vm/compaction_proactiveness 0
@@ -3620,17 +3489,16 @@ ballooning** is the same idea applied to the sparse disk image. Neither is novel
 What Android contributes is the *policy* that drives the balloon from the app lifecycle.
 As a result, the Linux VM gives resources back the moment it is not in use:
 
-- **`VmService`** (`android/TerminalApp/java/com/android/virtualization/terminal/new2/core/VmService.kt:52-65`)
+- **`VmService`** (`android/TerminalApp/java/com/android/virtualization/terminal/new2/core/VmService.kt`)
   observes the Terminal app lifecycle via `ProcessLifecycleOwner`. On `onStart`, it calls
-  `VmController.setMemoryBalloonPercent(0)` (`VmService.kt:54-58`) so a foreground Linux desktop
+  `VmController.setMemoryBalloonPercent(0)` (`VmService.kt`) so a foreground Linux desktop
   runs with full RAM. On `onStop` (backgrounded), it calls `VmController.setMemoryBalloonPercent(10)`
-  (`VmService.kt:60-64`), delegating to `vm.setMemoryBalloonByPercent()` (`VmController.kt:260-270`)
+  (`VmService.kt`), delegating to `vm.setMemoryBalloonByPercent` (`VmController.kt`)
   to return 10% of RAM to Android.
 - **`StorageBalloonWorker`** does the analogous job for disk, gated by the
   `terminal_storage_balloon` flag ("Flag for storage ballooning support in terminal"); the
   VM config also carries `auto_memory_balloon`.
-- **`IMicrodroidGuestAgent.trimAsync()`** is a method on `IMicrodroidGuestAgent` (`android/virtualizationservice/aidl/android/system/virtualizationcommon/IMicrodroidGuestAgent.aidl:32`, Section 56.30.2). In Android 17 QPR2, `trimAsync()` and Microdroid-specific lifecycle hooks sit on `IMicrodroidGuestAgent`, obtained from `IGuestAgent.getAgentExtension()`. The method lets `virtmgr` ask a Microdroid guest to *trim* its memory under host PSI contention (`android/virtmgr/src/crosvm/mod.rs:275-282`). This works on top of the coarse balloon.
-
+- **`IMicrodroidGuestAgent.trimAsync()`** is a method on `IMicrodroidGuestAgent` (`android/virtualizationservice/aidl/android/system/virtualizationcommon/IMicrodroidGuestAgent.aidl`, Section 56.30.2). In Android 17 QPR2, `trimAsync()` and Microdroid-specific lifecycle hooks sit on `IMicrodroidGuestAgent`, obtained from `IGuestAgent.getAgentExtension()`. The method lets `virtmgr` ask a Microdroid guest to *trim* its memory under host PSI contention (`android/virtmgr/src/crosvm/mod.rs`). This works on top of the coarse balloon.
 ```mermaid
 graph TD
     FG["Terminal app foreground<br/>(Linux desktop active)"] -->|"onStart (0%)"| DEFLATE["Deflate balloon to 0%<br/>(guest gets maximum RAM)"]
@@ -3662,7 +3530,6 @@ over a virtual transport that does not require network configuration.
 
 Each VM receives a unique CID (Context ID) for vsock addressing. The
 VirtualizationService manages CID allocation:
-
 ```rust
 const GUEST_CID_MIN: Cid = 2048;
 const GUEST_CID_MAX: Cid = 65535;
@@ -3679,7 +3546,6 @@ Special CID values:
 ### 56.18.3 Communication Channels
 
 AVF uses vsock for several internal communication channels:
-
 ```mermaid
 graph LR
     subgraph "Guest VM"
@@ -3703,7 +3569,6 @@ graph LR
 ### 56.18.4 Binder Over Vsock
 
 The VM Payload API allows hosting Binder RPC servers over vsock:
-
 ```c
 // Host a Binder server in the VM, accessible from the host.
 // Never returns; on_ready is invoked once the server is up.
@@ -3726,7 +3591,6 @@ without requiring a network stack.
 Microdroid provides encrypted persistent storage for VMs that need to retain
 data across reboots. The storage is backed by a host-side file but encrypted
 with keys derived from the VM's DICE chain.
-
 ```mermaid
 graph TB
     subgraph "Host"
@@ -3760,7 +3624,6 @@ the DICE chain. This ensures that:
 4. The host cannot decrypt the data (it never sees the key)
 
 ### 56.19.3 Storage Lifecycle
-
 ```mermaid
 sequenceDiagram
     participant App as Host App
@@ -3787,7 +3650,6 @@ sequenceDiagram
 ### 56.19.4 Storage Size Management
 
 Storage can be pre-allocated or resized:
-
 ```rust
 let storage = if let Some(ref path) = config.storage {
     if !path.exists() {
@@ -3812,17 +3674,17 @@ Default size is 10 MiB, configurable via `--storage-size`.
 
 Microdroid notifies guest payloads of per-user encrypted storage transitions
 through `IVmUserStorageStateCallback`
-(`packages/modules/Virtualization/guest/microdroid_manager/aidl/android/system/virtualization/payload/IVmUserStorageStateCallback.aidl:24-29`).
+(`packages/modules/Virtualization/guest/microdroid_manager/aidl/android/system/virtualization/payload/IVmUserStorageStateCallback.aidl`).
 Its one-way `onUserStorageStateChanged(userId, state)` method delivers
 `UserStorageState` values (`UNLOCKED = 0` or `LOCKING = 1`;
-`UserStorageState.aidl:23-28`).
+`UserStorageState.aidl`).
 
 Payloads register or clear this callback through
-`IVmPayloadService.setUserStorageStateCallback()` (`IVmPayloadService.aidl:226`)
+`IVmPayloadService.setUserStorageStateCallback()` (`IVmPayloadService.aidl`)
 or `AVmPayload_setUserStorageStateCallback()`
-(`libs/libvm_payload/src/lib.rs:730-785`). In `microdroid_manager`,
+(`libs/libvm_payload/src/lib.rs`). In `microdroid_manager`,
 `UserStorageStateManager`
-(`guest/microdroid_manager/src/vm_payload_service.rs:50-100,362-375`) tracks
+(`guest/microdroid_manager/src/vm_payload_service.rs`) tracks
 per-user states, replays current states on registration, and notifies active
 callbacks on each transition.
 
@@ -3841,7 +3703,6 @@ old CDI cannot be decrypted by the new version.
 Secretkeeper solves this by providing a secure key-value store that persists
 across VM updates. The VM stores its secrets in Secretkeeper rather than
 encrypting them directly with DICE-derived keys.
-
 ```mermaid
 sequenceDiagram
     participant VM_v1 as VM (version 1)
@@ -3862,7 +3723,6 @@ sequenceDiagram
 ```
 
 The pvmfw integration handles Secretkeeper-capable VMs:
-
 ```rust
 if verified_boot_data.has_capability(Capability::SecretkeeperProtection) {
     perform_deferred_rollback_protection(verified_boot_data)?;
@@ -3901,7 +3761,6 @@ Early VMs are used for:
 - Hardware initialization that requires a trusted execution environment
 
 ### 56.21.2 Boot Sequence Integration
-
 ```mermaid
 graph TB
     ABL["Android Bootloader"] --> KERNEL["Linux Kernel Boot"]
@@ -3922,7 +3781,6 @@ The debug policy controls what debugging features are available for protected VM
 It is passed as a DTBO in the pvmfw configuration data (entry 1).
 
 The debug policy is only applied when the DICE chain indicates debug mode:
-
 ```rust
 // The bootloader should never pass us a debug policy when the boot is secure
 if debug_policy.is_some() && !dice_debug_mode {
@@ -3934,7 +3792,6 @@ if debug_policy.is_some() && !dice_debug_mode {
 ### 56.22.2 Debug Levels
 
 The `vm` CLI supports two debug levels:
-
 ```rust
 fn parse_debug_level(s: &str) -> Result<DebugLevel, String> {
     match s {
@@ -3952,7 +3809,6 @@ fn parse_debug_level(s: &str) -> Result<DebugLevel, String> {
 
 For debugging early boot issues, earlycon can be enabled to get kernel output
 before the normal console driver initializes:
-
 ```rust
 if config.debug.enable_earlycon() {
     if cfg!(target_arch = "aarch64") {
@@ -3969,7 +3825,6 @@ if config.debug.enable_earlycon() {
 
 For protected VMs, pvmfw controls UART access. Debuggable payloads keep UART
 mapped after pvmfw hands off:
-
 ```rust
 // Keep UART MMIO_GUARD-ed for debuggable payloads, to enable earlycon.
 let keep_uart = cfg!(debuggable_vms_improvements) && debuggable_payload;
@@ -3978,7 +3833,6 @@ let keep_uart = cfg!(debuggable_vms_improvements) && debuggable_payload;
 ### 56.22.4 GDB Debugging
 
 crosvm supports GDB remote debugging of the guest kernel:
-
 ```rust
 /// Port at which crosvm will start a gdb server to debug guest kernel.
 /// Note: this is only supported on Android kernels android14-5.15 and higher.
@@ -3987,7 +3841,6 @@ gdb: Option<NonZeroU16>,
 ```
 
 Usage:
-
 ```shell
 # Start VM with GDB server
 adb shell /apex/com.android.virt/bin/vm run-microdroid \
@@ -4003,7 +3856,6 @@ gdb-multiarch vmlinux -ex "target remote :1234"
 ### 56.22.5 Device Tree Dump
 
 The `--dump-device-tree` option captures the VM's device tree for inspection:
-
 ```rust
 #[arg(long)]
 dump_device_tree: Option<PathBuf>,
@@ -4015,7 +3867,6 @@ sanitized FDT that pvmfw produces.
 ### 56.22.6 VM Callback Debugging
 
 The `vm` CLI implements callbacks that print VM lifecycle events:
-
 ```rust
 struct Callback {}
 
@@ -4069,7 +3920,6 @@ From `packages/modules/Virtualization/docs/pvm_dice_chain.md`:
 > and checks the following properties using the hwtrust library.
 
 ### 56.23.3 Running Specific Tests
-
 ```shell
 # Run all Microdroid host tests
 atest MicrodroidHostTestCases
@@ -4087,7 +3937,6 @@ atest VtsVmCapabilitiesServiceTest
 ### 56.23.4 Test VM Configuration
 
 Tests use the `EmptyPayloadApp` as a baseline VM payload:
-
 ```rust
 fn find_empty_payload_apk_path() -> Result<PathBuf, Error> {
     const GLOB_PATTERN: &str =
@@ -4110,7 +3959,6 @@ fn find_empty_payload_apk_path() -> Result<PathBuf, Error> {
 ### 56.24.1 APEX Build
 
 The `com.android.virt` APEX is built using the `banchan` build target:
-
 ```shell
 banchan com.android.virt aosp_arm64
 UNBUNDLED_BUILD_SDKS_FROM_SOURCE=true m apps_only dist
@@ -4133,7 +3981,6 @@ files are at `packages/modules/Virtualization/build/microdroid/`:
 ### 56.24.3 pvmfw Build
 
 pvmfw is built as a bare-metal binary using the vmbase infrastructure:
-
 ```
 packages/modules/Virtualization/guest/pvmfw/
     Android.bp       # Build rules
@@ -4150,13 +3997,11 @@ written to a dedicated `pvmfw` partition on the device.
 ### 56.24.4 Product Configuration
 
 To enable AVF in a product, add to the product makefile:
-
 ```makefile
 $(call inherit-product, packages/modules/Virtualization/build/apex/product_packages.mk)
 ```
 
 For devices with protected VM support, additional configuration may be needed:
-
 ```makefile
 PRODUCT_BUILD_PVMFW_IMAGE := true
 PRODUCT_AVF_REMOTE_ATTESTATION_DISABLED := false
@@ -4170,7 +4015,6 @@ PRODUCT_AVF_REMOTE_ATTESTATION_DISABLED := false
 
 pvmfw uses Rust `cfg` attributes to conditionally compile features based on the
 target platform:
-
 ```rust
 // instance.img-based rollback protection
 } else if cfg!(feature = "instance-img") {
@@ -4198,7 +4042,6 @@ let bytes_for_next = if cfg!(dice_changes) {
 
 The `vm` CLI uses `cfg` blocks to gate features that may not be available on
 all platforms:
-
 ```rust
 // Network support
 #[cfg(network)]
@@ -4237,7 +4080,6 @@ profile: Option<String>,
 
 Each feature flag is accompanied by a runtime accessor that returns a default
 value when the feature is not compiled in:
-
 ```rust
 impl CommonConfig {
     fn network_supported(&self) -> bool {
@@ -4256,7 +4098,6 @@ impl CommonConfig {
 
 The VirtualizationService uses `cfg` for the LLPVM (Long-Lived Protected VM)
 maintenance service:
-
 ```rust
 if cfg!(llpvm_changes) {
     let maintenance_service =
@@ -4270,7 +4111,6 @@ if cfg!(llpvm_changes) {
 ### 56.25.4 crosvm Feature Flags
 
 crosvm uses Cargo features extensively to control optional components:
-
 ```rust
 #[cfg(feature = "composite-disk")]
 use disk::create_composite_disk;
@@ -4323,7 +4163,6 @@ VMs are headless.
 ARM Confidential Compute Architecture (CCA) introduces Realms as a hardware
 feature for confidential computing. pKVM is designed to be compatible with
 CCA where available:
-
 ```mermaid
 graph TB
     subgraph "Current (pKVM)"
@@ -4377,10 +4216,8 @@ verifiable identity. The untrusted host cannot tamper with it.
 
 The config schema lives in
 `packages/modules/Virtualization/libs/libmicrodroid_payload_metadata/config/src/lib.rs`.
-The top-level `VmPayloadConfig` gains a `tenants: Vec<TenantConfig>` field
-(line 45). Each `TenantConfig` is an enum tagged by the `package` field as either
-an APK or an APEX tenant (lines 151-158):
-
+The top-level `VmPayloadConfig` gains a `tenants: Vec<TenantConfig>` field. Each `TenantConfig` is an enum tagged by the `package` field as either
+an APK or an APEX tenant:
 ```rust
 #[serde(tag = "package")]
 pub enum TenantConfig {
@@ -4391,8 +4228,7 @@ pub enum TenantConfig {
 }
 ```
 
-Both variants carry a `TenantConfiguration` (lines 203-222):
-
+Both variants carry a `TenantConfiguration`:
 ```rust
 pub struct TenantConfiguration {
     pub name: String,                         // tenant package name
@@ -4404,9 +4240,8 @@ pub struct TenantConfiguration {
 }
 ```
 
-The `expected_authority` is a per-build-type map (lines 162-172) so the same
+The `expected_authority` is a per-build-type map so the same
 config works across `dev-keys`, `test-keys`, and `release-keys` builds:
-
 ```rust
 pub struct ExpectedAuthority {
     #[serde(rename = "dev-keys")]     pub dev_key: String,
@@ -4415,14 +4250,13 @@ pub struct ExpectedAuthority {
 }
 ```
 
-At runtime `ExpectedAuthority::resolve_authority()` (lines 182-198) reads the
+At runtime `ExpectedAuthority::resolve_authority()` reads the
 `ro.build.tags` system property and selects the matching authority string.
 It falls back to the `release-keys` value when the tag is absent. The authority
 is the hex-encoded SHA-512 hash of the signing certificate (for an APK tenant)
 or of the signing public key (for an APEX tenant).
 
 The following diagram shows how the signed config shapes a multitenant VM.
-
 ```mermaid
 graph TB
     OWNER["VM owner authors<br/>TenancyConfig (JSON)"]
@@ -4440,25 +4274,25 @@ graph TB
 
 Validation runs inside the guest, in `microdroid_manager`, at
 `packages/modules/Virtualization/guest/microdroid_manager/src/tenant_config.rs`.
-The `validate_tenants_against_tenant_config()` function (lines 32-119) enforces
+The `validate_tenants_against_tenant_config()` function enforces
 four invariants, documented at the top of the file:
 
 1. The provided tenant APKs and APEXes must exactly match the set described in
-   the config, compared by package name (lines 42-68). A count mismatch fails
+   the config, compared by package name. A count mismatch fails
    with `PayloadInvalidConfig`.
 2. Tenant ordering in the config is irrelevant; lookup is by name through
-   `HashMap`s built at lines 37-40.
+   `HashMap`s built.
 3. The tenant's `rollback_index` (or `version_code` when no rollback index is
-   present) must be at least `min_version` (lines 101-107), defeating rollback
+   present) must be at least `min_version`, defeating rollback
    to a vulnerable build.
 4. The signing authority must match `expected_authority`. For an APK the
-   authority is `hex::encode(&apk_data.cert_hash)` (line 96); for an APEX it is
-   `hex::encode(Sha512::hash(&apex_data.public_key))` (line 84). An empty
-   expected authority is treated as "any" and skips the check (line 110).
+   authority is `hex::encode(&apk_data.cert_hash)`; for an APEX it is
+   `hex::encode(Sha512::hash(&apex_data.public_key))`. An empty
+   expected authority is treated as "any" and skips the check.
 
 Because `expected_authority` is now mandatory in the schema (a deserialization
 test enforces this), a tenant cannot be admitted without pinning its signer.
-The comment at lines 217-218 explains why. Microdroid does not persist authority
+The comment explains why. Microdroid does not persist authority
 data in the replay-protected instance spec. So the authority must travel with
 the signed config on every boot.
 
@@ -4489,7 +4323,7 @@ is documented in `packages/modules/Virtualization/guest/trusty/docs/trusty_vm.md
 Moving a TEE workload into a pVM gives it a pKVM-enforced memory boundary and a
 DICE-based identity without consuming scarce secure-world resources. To work in
 the AVF environment, the Trusty kernel was extended with several capabilities
-(trusty_vm.md, lines 10-35):
+(trusty_vm.md):
 
 - **Virtio-vsock over PCI** for host-to-VM communication.
 - **Virtio-vsock over virtio-msg over FF-A**, a channel that lets the Trusty pVM
@@ -4503,9 +4337,8 @@ the AVF environment, the Trusty kernel was extended with several capabilities
 ### 56.28.2 Building and Signing the Trusty Payload
 
 A Trusty pVM image is a single signed ELF. The Trusty kernel and all its TAs are
-baked in, because Trusty pVMs do not yet load TAs dynamically (trusty_vm.md,
-lines 228-231). The image is produced by a chain of Soong rules
-(trusty_vm.md, lines 37-121):
+baked in, because Trusty pVMs do not yet load TAs dynamically (trusty_vm.md). The image is produced by a chain of Soong rules
+(trusty_vm.md):
 
 1. A `genrule` (for example `trusty_security_vm_arm64.bin`) compiles Trusty into
    a raw binary.
@@ -4519,7 +4352,7 @@ lines 228-231). The image is produced by a chain of Soong rules
    that crosvm can load, installed via `prebuilt_etc` as `trusty_security_vm.elf`.
 
 The `com.android.virt.name` property is the only AVF-managed value inside the
-signature. As trusty_vm.md notes (lines 96-101), this prevents a malicious
+signature. As trusty_vm.md notes, this prevents a malicious
 host from making two Trusty VMs impersonate each other for DICE-based
 authentication. This holds even when the same key signs both VMs.
 
@@ -4530,15 +4363,14 @@ The pVM is started by the `trusty_security_vm_launcher` binary at
 service usually invoked from an `.rc` file at device boot. Its argument parsing
 lives in `.../launcher/src/main.rs`. The `VmConfig` it builds plus the
 `run_vm()` entry point are in `.../launcher/src/lib.rs` (the `vm_launcher`
-crate, struct at line 35, `run_vm` at line 74).
+crate, struct, `run_vm`).
 
-The CLI flags (main.rs, lines 35-83) include `--kernel` (the signed ELF),
+The CLI flags (main.rs) include `--kernel` (the signed ELF),
 `--protected`, `--name`, `--memory-size-mib`, `--rpc-services-config` (repeatable),
 `--cpu-topology` (`one-cpu` or `match-host`), `--vm-instance-id`, and
 `--allow-ffa`. The FF-A flag is special. When set, the launcher converts it into
 a single TEE service request. This request is the `guest_ffa_tee_service`
-constant defined at main.rs line 33 (lines 138-141):
-
+constant defined at main.rs :
 ```rust
 let tee_services = match args.allow_ffa {
     true => vec![GUEST_FFA_TEE_SERVICE.to_owned()],
@@ -4547,7 +4379,6 @@ let tee_services = match args.allow_ffa {
 ```
 
 The following diagram shows the Trusty pVM launch and service-exposure flow.
-
 ```mermaid
 sequenceDiagram
     participant Init as "init (.rc service)"
@@ -4567,14 +4398,14 @@ sequenceDiagram
 
 Because `--allow-ffa` requires `CAP_IPC_OWNER`, the FF-A-enabled launcher
 currently runs as `user root` in its `.rc` file; non-FF-A Trusty pVMs run as
-`user system` (trusty_vm.md, lines 166-177). This root requirement is a known
+`user system` (trusty_vm.md). This root requirement is a known
 temporary measure tracked for refinement.
 
 ### 56.28.4 Instance Identity, RPC Services, and Early Boot
 
 A Trusty pVM uses a statically defined 64-byte instance ID built by
 `gen_instance_id_for_vm_with_trusted_hal.py` from a JSON config such as
-`.../launcher/security_vm_instance_id_config.json` (trusty_vm.md, lines 181-220).
+`.../launcher/security_vm_instance_id_config.json` (trusty_vm.md).
 For the security VM the config marks it persistent
 (`"is_vm_persistent": true`), pins it to the `"system"` partition, and assigns a
 fixed `vm_primary_uuid`. The host always supplies the instance ID, which is only
@@ -4583,23 +4414,23 @@ one input to the DICE chain, never a security guarantee on its own.
 The launcher acts as an accessor for the AIDL services the pVM implements over
 BinderRPC. Each service is described in a `--rpc-services-config` JSON entry
 with `port`, `accessor_name`, and `internal_rpc_service_name`
-(main.rs `RpcServiceConfig`, lines 178-183). The matching `IAccessor`
+(main.rs `RpcServiceConfig`). The matching `IAccessor`
 instances are declared in the `.rc` file so host processes can discover them.
-`register_accessor_service()` (main.rs, lines 192-206) calls
+`register_accessor_service()` (main.rs) calls
 `createAccessorBinder` and registers the result in the service manager.
 
 Security VMs that must run before `/data` is mounted use early boot. They take a
 fixed CID from the early-VM range. An `early_vms.xml` installed under
 `/system_ext/etc/avf/` maps them to their launcher. `early_virtmgr` serves them
-(trusty_vm.md, lines 291-310; see also Section 56.6.11).
+(trusty_vm.md; see also Section 56.6.11).
 
 ### 56.28.5 Android 17 QPR2 Trusty VM Updates
 
 Android 17 QPR2 expands Trusty pVM host services, GKI kernel support, and vendor memory-sharing targets:
 
-- **`security_vm` proxies and scheduling profile:** `packages/modules/Virtualization/guest/trusty/security_vm/launcher/security_vm_launcher.rc.template:15,29` passes `--profile-name TrustyVM` and declares an `IAccessor/ISecureClock/security_vm_keymint` interface (`security_vm_rpc_services.json:18-21`). In `virtmgr`, `android/virtmgr/src/host_services.rs:50-81,104-163` adds `AuthGraphKeyExchangeDelegator` (proxying `IAuthGraphKeyExchange/face` into the guest) and `SecureClockDelegator` (proxying `ISecureClock/toscana`).
-- **6.18 GKI and `qemu_trusty_extended_arm64`:** `device/generic/trusty/BoardConfigCommon.mk:48,82-97` switches QEMU Trusty to the `6.18` GKI kernel and loads `pkvm-dma-buf-heap.ko` from `kernel/prebuilts/common-modules/trusty/6.18/arm64`. `device/generic/trusty/trusty_extended/qemu_trusty_extended_arm64.mk:15-33` adds a QEMU target that boots Trusty and Android with AVF and `PRODUCT_BUILD_PVMFW_IMAGE := true`.
-- **`memshare_vm` and `IVmCapabilitiesService`:** `device/generic/trusty/custom_vm/memshare_vm/` defines a Trusty memory-sharing VM (`memshare_vm_launcher-arm64.vendor.rc:2-18`, using `--profile-name TrustyMemshareVM` and `--tee-services vendor.memshare_tee_service`). It stays disabled by default via `ro.boot.vendor.apex.com.google.trusty.memshare_vm=none` (`memshare_vm_vendor.mk:36-37`). Its companion HAL in `device/generic/trusty/custom_vm/capabilities_service/default/src/aidl.rs:36-85` implements `grantAccessToVendorTeeServices()` by opening `/dev/pkvm_dma_buf_heap` and issuing `PKVM_VENDOR_IOCTL_ENABLE_SMC` (`0xC0045000`) with `vm_fd`.
+- **`security_vm` proxies and scheduling profile:** `packages/modules/Virtualization/guest/trusty/security_vm/launcher/security_vm_launcher.rc.template` passes `--profile-name TrustyVM` and declares an `IAccessor/ISecureClock/security_vm_keymint` interface (`security_vm_rpc_services.json`). In `virtmgr`, `android/virtmgr/src/host_services.rs` adds `AuthGraphKeyExchangeDelegator` (proxying `IAuthGraphKeyExchange/face` into the guest) and `SecureClockDelegator` (proxying `ISecureClock/toscana`).
+- **6.18 GKI and `qemu_trusty_extended_arm64`:** `device/generic/trusty/BoardConfigCommon.mk` switches QEMU Trusty to the `6.18` GKI kernel and loads `pkvm-dma-buf-heap.ko` from `kernel/prebuilts/common-modules/trusty/6.18/arm64`. `device/generic/trusty/trusty_extended/qemu_trusty_extended_arm64.mk` adds a QEMU target that boots Trusty and Android with AVF and `PRODUCT_BUILD_PVMFW_IMAGE := true`.
+- **`memshare_vm` and `IVmCapabilitiesService`:** `device/generic/trusty/custom_vm/memshare_vm/` defines a Trusty memory-sharing VM (`memshare_vm_launcher-arm64.vendor.rc`, using `--profile-name TrustyMemshareVM` and `--tee-services vendor.memshare_tee_service`). It stays disabled by default via `ro.boot.vendor.apex.com.google.trusty.memshare_vm=none` (`memshare_vm_vendor.mk`). Its companion HAL in `device/generic/trusty/custom_vm/capabilities_service/default/src/aidl.rs` implements `grantAccessToVendorTeeServices()` by opening `/dev/pkvm_dma_buf_heap` and issuing `PKVM_VENDOR_IOCTL_ENABLE_SMC` (`0xC0045000`) with `vm_fd`.
 
 ## 56.29 TEE Service Access for pVMs
 
@@ -4612,15 +4443,14 @@ access silently; access is gated by SELinux and, for vendor services, by a HAL.
 
 TEE services are requested through the VM raw config. The AIDL field is
 `String[] teeServices` in
-`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationservice/VirtualMachineRawConfig.aidl`
-(line 141), mirrored in `VirtualMachineAppConfig.aidl` (line 149).
+`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationservice/VirtualMachineRawConfig.aidl`, mirrored in `VirtualMachineAppConfig.aidl`.
 
 Native
 clients populate it through the libavf LLNDK introduced in Android 17,
 `AVirtualMachineRawConfig_addTeeService`. Its declaration is at
 `packages/modules/Virtualization/libs/libavf/include/android/virtualization.h`
-(lines 238-239, `__INTRODUCED_IN(37)`). The implementation is in
-`.../libs/libavf/src/lib.rs` (lines 326-339). It validates the UTF-8 string
+(`__INTRODUCED_IN(37)`). The implementation is in
+`.../libs/libavf/src/lib.rs`. It validates the UTF-8 string
 and pushes it onto `config.teeServices`. The header documents the constraints:
 
 > TEE services are only supported for protected VMs. Attempting to create a
@@ -4635,14 +4465,12 @@ capability rather than a free-form string.
 ### 56.29.2 SELinux Gating and the Vendor HAL Handover
 
 When a VM is created, `virtmgr` enforces the policy. In
-`packages/modules/Virtualization/android/virtmgr/src/virtualmachine.rs`
-(lines 704-726) it first refuses TEE services on a non-protected VM, then calls
+`packages/modules/Virtualization/android/virtmgr/src/virtualmachine.rs` it first refuses TEE services on a non-protected VM, then calls
 `check_tee_service_permission(&caller_secontext, &config.teeServices)`. That
-function, in `.../virtmgr/src/selinux.rs` (lines 231-242), resolves each service
+function, in `.../virtmgr/src/selinux.rs`, resolves each service
 name to its SELinux context through `TeeServiceSelinuxBackend` (which wraps
-`selinux_android_tee_service_context_handle`, lines 125-142). It then checks the
+`selinux_android_tee_service_context_handle`). It then checks the
 caller against that context with the `tee_service` class and `use` permission:
-
 ```rust
 for tee_service in tee_services {
     let tee_service_ctx = backend.lookup(tee_service)?;
@@ -4653,19 +4481,18 @@ for tee_service in tee_services {
 
 Built-in services and `vendor.`-prefixed services then diverge. The only
 built-in service is `guest_ffa_tee_service`. crosvm turns it into an
-`--ffa=auto` argument (`.../virtmgr/src/crosvm.rs`, lines 1176-1189). This is
+`--ffa=auto` argument (`.../virtmgr/src/crosvm.rs`). This is
 the Trusty FF-A path from Section 56.28.
 
 Vendor services require the
 `IVmCapabilitiesService` HAL (Section 56.7.1). `virtmgr` separates them out
-(virtualmachine.rs, lines 714-719) and refuses to start if the HAL is absent
-(lines 721-726).
+(virtualmachine.rs) and refuses to start if the HAL is absent.
 
 When vendor services are present, the VM is started suspended
-(`start_suspended: !vendor_tee_services.is_empty()`, line 817). `virtmgr` then
+(`start_suspended: !vendor_tee_services.is_empty`). `virtmgr` then
 calls `grantAccessToVendorTeeServices(vm_pfd, vendor_tee_services)` on the HAL
-(`handle_vendor_tee_services_internal`, lines 1504-1516). It resumes the VM only
-afterward, with `resume_full()` (line 1519). This is the concrete plumbing behind
+(`handle_vendor_tee_services_internal`). It resumes the VM only
+afterward, with `resume_full()`. This is the concrete plumbing behind
 the capability-grant sequence already shown in Section 56.7.4.
 
 ## 56.30 In-Guest Linux VM Management
@@ -4681,8 +4508,7 @@ and exposes management interfaces back to the host over vsock. Its source is at
 On startup (`.../linux_vm_manager/src/main.rs`) the manager dials the host's
 `IVirtualMachineService` over an RPC-binder vsock connection. It reads its own
 CID with `vsock::get_local_cid()` and connects to `VMADDR_CID_HOST`
-(`get_vms_rpc_binder`, lines 31-40):
-
+(`get_vms_rpc_binder`):
 ```rust
 let port = vsock::get_local_cid().context("Could not determine local CID")?;
 let session = RpcSession::new();
@@ -4691,7 +4517,7 @@ session.setup_vsock_client(VMADDR_CID_HOST, port)
 ```
 
 It then stands up a `DebianService` binder and wraps it inside an in-guest
-`GuestAgent` served over vsock (`main.rs`, lines 60-73). It registers the
+`GuestAgent` served over vsock (`main.rs`). It registers the
 assigned vsock port with the host via `service.registerGuestAgent(assigned_port as i32)`. The manager is deliberately not a static executable.
 Its `Android.bp` warns that `static_executable: true` would crash the binder
 runtime with `SIGSEGV`. The manager pulls in helper crates already used elsewhere in
@@ -4703,12 +4529,11 @@ cleanly.
 
 In Android 17 QPR2, the guest-agent contract is split into a generic `IGuestAgent` base and an optional `IMicrodroidGuestAgent` extension:
 
-- **`IGuestAgent`** (`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationcommon/IGuestAgent.aidl:18-28`) defines `shutdownAsync()` and `getAgentExtension(String name)`. `linux_vm_manager`'s `GuestAgent` (`guest/linux_vm_manager/src/guest_agent.rs:40-55`) implements `IGuestAgent` and returns the `IDebianService` binder when `getAgentExtension()` is called with the `IDebianService` descriptor.
-- **`IMicrodroidGuestAgent`** (`.../virtualizationcommon/IMicrodroidGuestAgent.aidl:20-52`) holds Microdroid-specific controls: `startDumpVsockServer()`, `trimAsync()`, `userUnlocked()`, `startOrStopAdbd()`, `userRemoved()`, `userLocked()`, and `pruneUsers()`. `microdroid_manager` returns this interface from `getAgentExtension()` (`guest/microdroid_manager/src/main.rs:1456,1584`).
+- **`IGuestAgent`** (`packages/modules/Virtualization/android/virtualizationservice/aidl/android/system/virtualizationcommon/IGuestAgent.aidl`) defines `shutdownAsync()` and `getAgentExtension(String name)`. `linux_vm_manager`'s `GuestAgent` (`guest/linux_vm_manager/src/guest_agent.rs`) implements `IGuestAgent` and returns the `IDebianService` binder when `getAgentExtension()` is called with the `IDebianService` descriptor.
+- **`IMicrodroidGuestAgent`** (`.../virtualizationcommon/IMicrodroidGuestAgent.aidl`) holds Microdroid-specific controls: `startDumpVsockServer()`, `trimAsync()`, `userUnlocked()`, `startOrStopAdbd()`, `userRemoved()`, `userLocked()`, and `pruneUsers()`. `microdroid_manager` returns this interface from `getAgentExtension()` (`guest/microdroid_manager/src/main.rs`).
 
 `registerGuestAgent` is method 1 of `IVirtualMachineService`
-(`.../aidl/android/system/virtualmachineservice/IVirtualMachineService.aidl`,
-line 37); the host surfaces the registered agent through
+(`.../aidl/android/system/virtualmachineservice/IVirtualMachineService.aidl`); the host surfaces the registered agent through
 `IVirtualMachine.getGuestAgent()` and notifies callbacks via
 `IVirtualMachineCallback.onGuestAgentRegistered(cid, guestAgent)`. Note that
 `linux_vm_manager` builds against the `_non_microdroid` AIDL variants
@@ -4717,7 +4542,6 @@ line 37); the host surfaces the registered agent through
 a full Linux guest rather than in Microdroid.
 
 The following diagram shows the in-guest agent talking back to the host.
-
 ```mermaid
 graph LR
     subgraph "Host (Android)"
@@ -4743,7 +4567,6 @@ graph LR
 Android 17 QPR2 extends `TerminalApp` (`packages/modules/Virtualization/android/TerminalApp/`) beyond a browser terminal view. New client APIs, SFTP file transfers, userspace networking, a Wayland window bridge, USB passthrough, and profiling turn the Debian guest into an integrated app environment.
 
 ### 56.31.1 Host-to-Guest Bridges Architecture
-
 ```mermaid
 flowchart LR
     DOC["DocumentsUI"] -->|"MANAGE_DOCUMENTS"| GDP["GuestDocumentsProvider"]
@@ -4761,43 +4584,42 @@ flowchart LR
 
 ### 56.31.2 `LinuxVmManager` Client Library and SFTP Copy-and-Run
 
-The `LinuxVmManager` Java library (`android/TerminalApp/client/Android.bp:19-35`) lets external Android apps interact with the Linux VM. Its interface at `client/src/.../LinuxVmManager.kt:57-228` exposes `runCommand()`, `shareDirectory()`, `getStatus()`, `registerStatusListener()`, `isAutoPortForwardEnabled()`, and `setAutoPortForwardEnabled()`. A copy-and-run `runCommand()` overload (`LinuxVmManager.kt:181-188`) takes a host `sourceUri`, a `relativeDestinationPath` under the guest home directory, and tokenized command arguments.
+The `LinuxVmManager` Java library (`android/TerminalApp/client/Android.bp`) lets external Android apps interact with the Linux VM. Its interface at `client/src/.../LinuxVmManager.kt` exposes `runCommand()`, `shareDirectory()`, `getStatus()`, `registerStatusListener()`, `isAutoPortForwardEnabled()`, and `setAutoPortForwardEnabled()`. A copy-and-run `runCommand()` overload (`LinuxVmManager.kt`) takes a host `sourceUri`, a `relativeDestinationPath` under the guest home directory, and tokenized command arguments.
 
-`TerminalIntentActivity` (`new2/ui/TerminalIntentActivity.kt:147-232`) validates every external request before forwarding it to `MainActivity`:
+`TerminalIntentActivity` (`new2/ui/TerminalIntentActivity.kt`) validates every external request before forwarding it to `MainActivity`:
 
-- **`SourceUriVerifier`** (`new2/core/SourceUriVerifier.kt:43-140,322`, called by `TerminalIntentActivity.kt:217`) blocks confused-deputy reads of TerminalApp's own providers, URI user-ID spoofing, and cross-user DLP leaks.
+- **`SourceUriVerifier`** (`new2/core/SourceUriVerifier.kt`, called by `TerminalIntentActivity.kt`) blocks confused-deputy reads of TerminalApp's own providers, URI user-ID spoofing, and cross-user DLP leaks.
 - **`GuestPathSanitizer`** (`client/.../GuestPathSanitizer.kt`) validates the guest destination path, and **`CommandValidator`** (`new2/core/CommandValidator.kt`) checks the requested command.
 
-For file transfer, `GuestAgentController.startSftpServer()` (`new2/core/GuestAgentController.kt:269-325`) asks `DebianService` to start a guest SFTP server over vsock. On the host, `SftpClient` (`SftpClient.kt:41-90`, backed by `libsftp_client_jni`) transfers ownership of the vsock `ParcelFileDescriptor` to Rust JNI and streams the file into the guest.
+For file transfer, `GuestAgentController.startSftpServer()` (`new2/core/GuestAgentController.kt`) asks `DebianService` to start a guest SFTP server over vsock. On the host, `SftpClient` (`SftpClient.kt`, backed by `libsftp_client_jni`) transfers ownership of the vsock `ParcelFileDescriptor` to Rust JNI and streams the file into the guest.
 
 ### 56.31.3 `GuestDocumentsProvider` Host-Guest File Sharing
 
-`GuestDocumentsProvider` (`GuestDocumentsProvider.kt:70-166`) implements Android's `DocumentsProvider` under the authority `com.android.virtualization.terminal.guestdocuments`. `AndroidManifest.xml:140-149` guards it with `android.permission.MANAGE_DOCUMENTS`, and `queryRoots()` hides the root unless `Flags.guestFileSharing()` is enabled. Queries delegate through `VmController` to `SftpClient` and `IDebianService` (`queryRecentFiles()`, `querySearchFiles()`). `GuestAgentController` also registers `IFileSystemObserverCallback` (`GuestAgentController.kt:134-139,327-338`) so guest filesystem mutations push live `DocumentsContract` change notifications to Android's Files UI.
+`GuestDocumentsProvider` (`GuestDocumentsProvider.kt`) implements Android's `DocumentsProvider` under the authority `com.android.virtualization.terminal.guestdocuments`. `AndroidManifest.xml` guards it with `android.permission.MANAGE_DOCUMENTS`, and `queryRoots()` hides the root unless `Flags.guestFileSharing()` is enabled. Queries delegate through `VmController` to `SftpClient` and `IDebianService` (`queryRecentFiles()`, `querySearchFiles()`). `GuestAgentController` also registers `IFileSystemObserverCallback` (`GuestAgentController.kt`) so guest filesystem mutations push live `DocumentsContract` change notifications to Android's Files UI.
 
 ### 56.31.4 Userspace Networking (`smol-usernet`)
 
-`android/TerminalApp/smol-usernet/` implements a Rust `vhost-user` network backend built on `smoltcp`. When `Flags.vhostUserNetwork()` and the `KEY_USERSPACE_NETWORK` preference are enabled, `VmController.kt:416-422` appends `vhost_user_network=true` to the guest kernel command line. Inside `smol-usernet`, `VhostWorker::start()` (`smol-usernet/src/worker/vhost.rs:200-237`) binds the `vhost-user` socket and exchanges Ethernet frames with `SmoltcpPhyDevice` (`smol-usernet/src/smoltcp_device.rs:31-51`). Dedicated workers proxy TCP (`worker/tcp.rs`), UDP (`worker/udp.rs`), and ICMP (`worker/icmp.rs`), including `traceroute` support via preserved ICMP and UDP header metadata (`icmp.rs:265`, `udp.rs:272`). However, `smol_usernet` (`smol-usernet/Android.bp:53`) builds as a standalone `rust_binary` not yet packaged in `VmTerminalApp` or `com.android.virt`. `VmController` and `virtmgr` do not yet launch or wire it to `crosvm`.
+`android/TerminalApp/smol-usernet/` implements a Rust `vhost-user` network backend built on `smoltcp`. When `Flags.vhostUserNetwork()` and the `KEY_USERSPACE_NETWORK` preference are enabled, `VmController.kt` appends `vhost_user_network=true` to the guest kernel command line. Inside `smol-usernet`, `VhostWorker::start()` (`smol-usernet/src/worker/vhost.rs`) binds the `vhost-user` socket and exchanges Ethernet frames with `SmoltcpPhyDevice` (`smol-usernet/src/smoltcp_device.rs`). Dedicated workers proxy TCP (`worker/tcp.rs`), UDP (`worker/udp.rs`), and ICMP (`worker/icmp.rs`), including `traceroute` support via preserved ICMP and UDP header metadata (`icmp.rs`, `udp.rs`). However, `smol_usernet` (`smol-usernet/Android.bp`) builds as a standalone `rust_binary` not yet packaged in `VmTerminalApp` or `com.android.virt`. `VmController` and `virtmgr` do not yet launch or wire it to `crosvm`.
 
 ### 56.31.5 Experimental Wayland Bridge (`sommelier` and `wayland-bridge`)
 
-An experimental Wayland bridge allows Linux GUI applications to open as individual Android windows instead of one full-desktop surface. At build time, `RELEASE_AVF_ENABLE_WAYLAND_BRIDGE` (`true` in `trunk_staging`, unset in `cp4a`) controls whether `TerminalApp/Android.bp:50-54,108-112` embeds `assets-wayland` XKB keymaps and `libwayland_android_bridge` on `arm64` and `x86_64`.
+An experimental Wayland bridge allows Linux GUI applications to open as individual Android windows instead of one full-desktop surface. At build time, `RELEASE_AVF_ENABLE_WAYLAND_BRIDGE` (`true` in `trunk_staging`, unset in `cp4a`) controls whether `TerminalApp/Android.bp` embeds `assets-wayland` XKB keymaps and `libwayland_android_bridge` on `arm64` and `x86_64`.
 
-At runtime, the toggle stays hidden unless `Application.waylandBridgeAvailable` and `isGfxstreamSupported` are true (`SettingsScreen.kt:638-644`). When `gfxstream` is supported but not selected, the switch appears disabled (`enabled = isGfxstreamSelected`, `SettingsScreen.kt:648-678`). When enabled, `VmController.kt:413-415,592-596` passes `wayland_bridge=true` to the guest and sets `GpuConfig.setWaylandSocketFd()` for cross-domain rendering. Inside Debian, `sommelier.service` (`build/debian/cloud-init_config/root_files/etc/systemd/user/sommelier.service:3-7`) launches `/usr/local/bin/sommelier` when `wayland_bridge` appears on `/proc/cmdline`. On Android, `wayland-bridge/src/lib.rs:56-120` hosts the Wayland compositor and Vulkan swapchain renderer, spawning a `WaylandActivity` (`WaylandActivity.kt:39-103`) per guest window.
+At runtime, the toggle stays hidden unless `Application.waylandBridgeAvailable` and `isGfxstreamSupported` are true (`SettingsScreen.kt`). When `gfxstream` is supported but not selected, the switch appears disabled (`enabled = isGfxstreamSelected`, `SettingsScreen.kt`). When enabled, `VmController.kt` passes `wayland_bridge=true` to the guest and sets `GpuConfig.setWaylandSocketFd()` for cross-domain rendering. Inside Debian, `sommelier.service` (`build/debian/cloud-init_config/root_files/etc/systemd/user/sommelier.service`) launches `/usr/local/bin/sommelier` when `wayland_bridge` appears on `/proc/cmdline`. On Android, `wayland-bridge/src/lib.rs` hosts the Wayland compositor and Vulkan swapchain renderer, spawning a `WaylandActivity` (`WaylandActivity.kt`) per guest window.
 
 ### 56.31.6 USB Device Passthrough
 
-USB passthrough is gated by `Flags.terminalUsbSupport()` (`SettingsScreen.kt:704`, `ConfigJson.kt:144-146`), while `build/debian/vm_config.json:38-40` enables the virtual XHCI controller by default. When enabled, `VmController.kt:897-1048` filters host devices with `UsbDenylist`, requests user permission via `UsbManager`, and opens the device with `usbManager.openDevice(device)` (`VmController.kt:906`). It then calls `VirtualMachine.attachUsbDevice(connection)` (`VirtualMachine.java:1671-1689`), which forwards the `ParcelFileDescriptor` to `IVirtualMachine.attachUsbDevice()` (`android/virtmgr/src/virtualmachine/aidl.rs:416-421`). Hotplug unplug events call `vm.detachUsbDevice(dev)` (`VmController.kt:981`), whose `UsbDevice` overload (`VirtualMachine.java:1719-1722`) delegates to `detachUsbDevice(int vendorId, int productId)` (`VirtualMachine.java:1699-1710`). (An earlier prototype RPC `openUsbDevice` on `VirtualizationService`, still mentioned in a comment at `aidl.rs:419`, was replaced by this `UsbManager` plus `IVirtualMachine.attachUsbDevice()` flow.)
+USB passthrough is gated by `Flags.terminalUsbSupport()` (`SettingsScreen.kt`, `ConfigJson.kt`), while `build/debian/vm_config.json` enables the virtual XHCI controller by default. When enabled, `VmController.kt` filters host devices with `UsbDenylist`, requests user permission via `UsbManager`, and opens the device with `usbManager.openDevice(device)` (`VmController.kt`). It then calls `VirtualMachine.attachUsbDevice(connection)` (`VirtualMachine.java`), which forwards the `ParcelFileDescriptor` to `IVirtualMachine.attachUsbDevice()` (`android/virtmgr/src/virtualmachine/aidl.rs`). Hotplug unplug events call `vm.detachUsbDevice(dev)` (`VmController.kt`), whose `UsbDevice` overload (`VirtualMachine.java`) delegates to `detachUsbDevice(int vendorId, int productId)` (`VirtualMachine.java`). (An earlier prototype RPC `openUsbDevice` on `VirtualizationService`, still mentioned in a comment at `aidl.rs`, was replaced by this `UsbManager` plus `IVirtualMachine.attachUsbDevice()` flow.)
 
 ### 56.31.7 `TerminalProfilingManager` Memory Anomaly Capture
 
-`TerminalProfilingManager` (`TerminalProfilingManager.kt:28-140`), initialized in `Application.onCreate()` (`Application.kt:53`), integrates Android's `ProfilingManager` into `TerminalApp`. It registers triggers for `TRIGGER_TYPE_ANOMALY` and `TRIGGER_TYPE_OOM` (`TerminalProfilingManager.kt:66-79`) and retains up to three dumps on internal debug builds for BetterBug bug-report attachment. On production builds, it logs structured JSON memory telemetry (`sendTelemetry()`, lines 83-103) and deletes the dump file immediately to save storage.
+`TerminalProfilingManager` (`TerminalProfilingManager.kt`), initialized in `Application.onCreate()` (`Application.kt`), integrates Android's `ProfilingManager` into `TerminalApp`. It registers triggers for `TRIGGER_TYPE_ANOMALY` and `TRIGGER_TYPE_OOM` (`TerminalProfilingManager.kt`) and retains up to three dumps on internal debug builds for BetterBug bug-report attachment. On production builds, it logs structured JSON memory telemetry (`sendTelemetry()`) and deletes the dump file immediately to save storage.
 
 ## 56.32 Try It
 
 ### 56.32.1 Checking Device Support
 
 First, verify that your device supports virtualization:
-
 ```shell
 # Check for KVM support
 adb shell ls -la /dev/kvm
@@ -4807,7 +4629,6 @@ adb shell /apex/com.android.virt/bin/vm info
 ```
 
 Expected output on a supported device:
-
 ```
 Both protected and non-protected VMs are supported.
 Hypervisor version: 1.0
@@ -4822,7 +4643,6 @@ Debug policy: none
 ### 56.32.2 Running a Microdroid VM
 
 The simplest way to run a VM is using the shell helper script:
-
 ```shell
 # Run a non-protected Microdroid VM
 packages/modules/Virtualization/android/vm/vm_shell.sh start-microdroid
@@ -4833,7 +4653,6 @@ packages/modules/Virtualization/android/vm/vm_shell.sh \
 ```
 
 Or directly with the `vm` tool:
-
 ```shell
 # Run Microdroid directly
 adb shell /apex/com.android.virt/bin/vm run-microdroid
@@ -4851,7 +4670,6 @@ adb shell /apex/com.android.virt/bin/vm run-microdroid \
 Create a minimal VM payload:
 
 **Native payload (C++):**
-
 ```cpp
 // my_payload.cpp
 #include <stdio.h>
@@ -4864,7 +4682,6 @@ extern "C" int AVmPayload_main() {
 ```
 
 **Build rules (Android.bp):**
-
 ```blueprint
 cc_library_shared {
     name: "MyMicrodroidPayload",
@@ -4883,7 +4700,6 @@ android_app {
 ```
 
 **Run the payload:**
-
 ```shell
 # Build and install
 TARGET_BUILD_APPS=MyPayloadApp m apps_only dist
@@ -4907,7 +4723,6 @@ adb shell /apex/com.android.virt/bin/vm run-app \
 ### 56.32.4 Java API Usage
 
 For programmatic VM management from an Android app:
-
 ```java
 // Create VM configuration
 VirtualMachineConfig config = new VirtualMachineConfig.Builder(context)
@@ -4947,7 +4762,6 @@ vm.run();
 ### 56.32.5 Running Tests
 
 AVF includes comprehensive test suites:
-
 ```shell
 # Run the main Microdroid host tests
 atest MicrodroidHostTestCases
@@ -4962,7 +4776,6 @@ atest MicrodroidTests#protectedVmHasValidDiceChain
 ### 56.32.6 Debugging VMs
 
 **Console output:**
-
 ```shell
 # Direct console to a file
 adb shell /apex/com.android.virt/bin/vm run-microdroid \
@@ -4973,7 +4786,6 @@ adb shell cat /data/local/tmp/console.txt
 ```
 
 **GDB debugging:**
-
 ```shell
 # Start VM with GDB server
 adb shell /apex/com.android.virt/bin/vm run-microdroid \
@@ -4985,7 +4797,6 @@ gdb-multiarch -ex "target remote :1234"
 ```
 
 **Early console (earlycon):**
-
 ```shell
 # Enable earlycon for early boot debugging
 adb shell /apex/com.android.virt/bin/vm run-microdroid \
@@ -4993,13 +4804,11 @@ adb shell /apex/com.android.virt/bin/vm run-microdroid \
 ```
 
 **Listing running VMs:**
-
 ```shell
 adb shell /apex/com.android.virt/bin/vm list
 ```
 
 **Device tree dump:**
-
 ```shell
 # Dump the VM's device tree for inspection
 adb shell /apex/com.android.virt/bin/vm run-microdroid \
@@ -5009,7 +4818,6 @@ adb shell /apex/com.android.virt/bin/vm run-microdroid \
 ### 56.32.7 Custom VM Configuration
 
 For advanced use cases, you can create a custom VM configuration:
-
 ```json
 {
     "name": "my-custom-vm",
@@ -5034,7 +4842,6 @@ For advanced use cases, you can create a custom VM configuration:
 ```
 
 Run with:
-
 ```shell
 adb push my_vm_config.json /data/local/tmp/
 adb shell /apex/com.android.virt/bin/vm run /data/local/tmp/my_vm_config.json
@@ -5043,7 +4850,6 @@ adb shell /apex/com.android.virt/bin/vm run /data/local/tmp/my_vm_config.json
 ### 56.32.8 Inspecting AVF Components
 
 **APEX contents:**
-
 ```shell
 # List what's inside the AVF APEX
 adb shell ls -la /apex/com.android.virt/
@@ -5056,7 +4862,6 @@ adb shell ls -la /apex/com.android.virt/etc/fs/
 ```
 
 **System properties:**
-
 ```shell
 # Check hypervisor status
 adb shell getprop ro.boot.hypervisor.vm.supported
@@ -5072,7 +4877,6 @@ adb shell /apex/com.android.virt/bin/vm check-feature-enabled com.android.kvm.LL
 ### 56.32.9 Building AVF from Source
 
 To build the complete AVF stack from AOSP source:
-
 ```shell
 # Set up build environment
 source build/envsetup.sh
@@ -5114,7 +4918,6 @@ adb reboot
 
 The `VmAttestationDemoApp` at `packages/modules/Virtualization/android/VmAttestationDemoApp/`
 demonstrates how a pVM payload can request remote attestation:
-
 ```cpp
 // Inside VM payload
 extern "C" int AVmPayload_main() {
@@ -5141,7 +4944,6 @@ extern "C" int AVmPayload_main() {
 ```
 
 The attestation flow within the device:
-
 ```mermaid
 sequenceDiagram
     participant Payload as pVM Payload
@@ -5208,4 +5010,3 @@ security-critical components.
 | Remote attestation docs | `packages/modules/Virtualization/docs/vm_remote_attestation.md` |
 | Shutdown docs | `packages/modules/Virtualization/docs/shutdown.md` |
 | Device assignment docs | `packages/modules/Virtualization/docs/device_assignment.md` |
-
