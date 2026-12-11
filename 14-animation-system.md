@@ -1,12 +1,9 @@
 # Chapter 14: Animation System
 
-Android's animation system has evolved across four generations of APIs. Each
-generation addresses a wider class of motion -- from simple view-level
-transforms through physics-based spring models to coordinated window-manager
-shell transitions.  This chapter traces the full path an animated value takes
-from application code to the compositor.  It examines every major subsystem in
-detail.  It also shows how the pieces connect through Choreographer's
-VSYNC-driven timing pulse.
+Android's animation stack spans four API layers, from single-view matrix
+transforms and physics-based springs to window-manager shell transitions. This
+chapter follows an animated value from application code to the compositor and
+shows how Choreographer's VSYNC callback drives each layer.
 
 ---
 
@@ -24,12 +21,12 @@ before it:
 | Transition Framework | 19 | `android.transition` | Scene-change choreography across a ViewGroup |
 | Shell Transitions | 12L+ | `com.android.wm.shell.transition` | Cross-window, cross-task WM transitions |
 
-Additionally, the platform provides specialized subsystems for physics-based
-motion (`DynamicAnimation`, `SpringAnimation`, `FlingAnimation`), native
-RenderThread animations (HWUI), and drawable-level animations
-(`AnimatedVectorDrawable`).
+Alongside these layers, the platform provides physics-based motion
+(`DynamicAnimation`, `SpringAnimation`, `FlingAnimation`), native RenderThread
+animations (HWUI), and drawable animations (`AnimatedVectorDrawable`).
 
 ### 14.1.2 End-to-End Animation Data Flow
+
 ```mermaid
 graph TD
     subgraph "Application Process"
@@ -70,6 +67,7 @@ graph TD
 All animations on the UI thread share a single timing source: the
 **Choreographer**.  Choreographer receives VSYNC signals from the display
 subsystem and dispatches five ordered callback types every frame:
+
 ```
 // frameworks/base/core/java/android/view/Choreographer.java, lines 336-377
 
@@ -90,6 +88,7 @@ bolted onto each `ValueAnimator` has been removed (see §14.3.12).
 The `AnimationHandler` registers a `VsyncCallback` with Choreographer that,
 on each VSYNC, iterates all registered `AnimationFrameCallback` instances --
 which includes every running `ValueAnimator` and `DynamicAnimation`.
+
 ```mermaid
 sequenceDiagram
     participant VSYNC as Display VSYNC
@@ -128,6 +127,7 @@ sequenceDiagram
 
 Understanding which thread runs each animation type is critical for
 performance analysis:
+
 ```mermaid
 graph TD
     subgraph "UI Thread (Main Looper)"
@@ -161,16 +161,16 @@ graph TD
     end
 ```
 
-The key insight is that only **AnimatedVectorDrawable** (API 25+) and other
-HWUI `RenderNodeAnimator`-backed animations run natively on the RenderThread.
-This makes them immune to UI thread jank.  **ViewPropertyAnimator**, despite
-its name, is a convenience wrapper that drives a plain `ValueAnimator` on the
-UI thread (`frameworks/base/core/java/android/view/ViewPropertyAnimator.java`).  It and all other Java-based animations run on the UI thread.  Garbage
-collection, heavy layout, or other main-thread work can interrupt them.
+Only **AnimatedVectorDrawable** (API 25+) and other HWUI `RenderNodeAnimator`-backed animations run natively
+on the RenderThread. This makes them immune to UI thread jank. **ViewPropertyAnimator**, despite its name, is
+a convenience wrapper that drives a plain `ValueAnimator` on the UI thread
+(`frameworks/base/core/java/android/view/ViewPropertyAnimator.java`). It and all other Java-based animations
+run on the UI thread. Garbage collection, heavy layout, or other main-thread work can interrupt them.
 
 ### 14.1.6 Animation Coordination Across Processes
 
 Modern Android animations often span multiple processes:
+
 ```mermaid
 sequenceDiagram
     participant App as App Process
@@ -208,6 +208,7 @@ There are three independent scale factors:
 | `transition_animation_scale` | Activity transitions | 1.0 |
 
 These can be modified through Developer Options or programmatically:
+
 ```bash
 adb shell settings put global animator_duration_scale 2.0
 adb shell settings put global window_animation_scale 0.5
@@ -243,8 +244,8 @@ warning when more than 30 frames are skipped.
 
 The original animation framework, present since API 1, operates by applying a
 `Transformation` (matrix + alpha) to a View during the drawing phase.
-Crucially, View Animations **do not change the actual layout properties** of
-the view -- a translated view still receives touch events at its original
+View Animations **do not change the layout properties** of
+the view: a translated view still receives touch events at its original
 position.
 
 Source directory:
@@ -253,6 +254,7 @@ Source directory:
 ### 14.2.2 The Animation Base Class
 
 The abstract class `Animation` defines the lifecycle:
+
 ```
 // frameworks/base/core/java/android/view/animation/Animation.java, lines 47-84
 
@@ -293,6 +295,7 @@ Key internal state:
 The lifecycle is driven by `getTransformation(long, Transformation)`, which
 computes elapsed time, applies the interpolator, and calls the abstract method
 `applyTransformation(float interpolatedTime, Transformation t)`.
+
 ```mermaid
 stateDiagram-v2
     [*] --> NotStarted
@@ -311,6 +314,7 @@ stateDiagram-v2
 
 The `Transformation` class encapsulates what a View Animation
 produces:
+
 ```
 // frameworks/base/core/java/android/view/animation/Transformation.java, lines 39-55
 
@@ -336,6 +340,7 @@ transformations, which is how `AnimationSet` combines child animations.
 #### AlphaAnimation
 
 The simplest animation -- modifies only the alpha component:
+
 ```
 // frameworks/base/core/java/android/view/animation/AlphaAnimation.java, lines 69-72
 
@@ -352,6 +357,7 @@ modification, just alpha blending.
 #### TranslateAnimation
 
 Moves a view by modifying the matrix translation:
+
 ```
 // frameworks/base/core/java/android/view/animation/TranslateAnimation.java, lines 173-184
 
@@ -378,6 +384,7 @@ The `initialize()` method resolves value types:
 #### RotateAnimation
 
 Rotates around a configurable pivot point:
+
 ```
 // frameworks/base/core/java/android/view/animation/RotateAnimation.java, lines 167-176
 
@@ -397,6 +404,7 @@ protected void applyTransformation(float interpolatedTime, Transformation t) {
 
 Scales with pivot support; resolves from/to values which may be fractions
 or dimensions:
+
 ```
 // frameworks/base/core/java/android/view/animation/ScaleAnimation.java, lines 242-260
 
@@ -424,6 +432,7 @@ protected void applyTransformation(float interpolatedTime, Transformation t) {
 `AnimationSet` groups multiple animations that play together.
 Its `getTransformation()` iterates children in reverse order and calls
 `compose()` to concatenate their transformations:
+
 ```
 // frameworks/base/core/java/android/view/animation/AnimationSet.java, lines 390-423
 
@@ -453,6 +462,7 @@ public boolean getTransformation(long currentTime, Transformation t) {
 
 Properties like `duration`, `fillBefore`, `fillAfter`, and `repeatMode` can
 be pushed down to child animations via property flags:
+
 ```
 // AnimationSet.java, lines 57-64
 private static final int PROPERTY_FILL_AFTER_MASK         = 0x1;
@@ -484,7 +494,8 @@ The `android.view.animation` package provides 12 built-in interpolators:
 | `BackGestureInterpolator` | Back gesture curves | Predictive back |
 | `BaseInterpolator` | Abstract base | Custom implementations |
 
-The `AccelerateDecelerateInterpolator` formula is elegantly concise:
+`AccelerateDecelerateInterpolator` computes a cosine ease-in-out curve:
+
 ```
 // frameworks/base/core/java/android/view/animation/AccelerateDecelerateInterpolator.java, line 43
 
@@ -499,6 +510,7 @@ Introduced in API 21 for Material Design motion, `PathInterpolator` maps
 any `Path` from (0,0) to (1,1) into an interpolation curve.  The path is
 approximated into discrete (x,y) pairs, then binary search finds the y
 value for any input t:
+
 ```
 // frameworks/base/core/java/android/view/animation/PathInterpolator.java, lines 209-240
 
@@ -538,6 +550,7 @@ All interpolators implement `NativeInterpolator` to provide a native handle
 for HWUI RenderThread animations.
 
 ### 14.2.8 View Animation Class Hierarchy
+
 ```mermaid
 classDiagram
     class Animation {
@@ -615,6 +628,7 @@ These limitations motivated the Property Animation framework in API 11.
 
 The heart of View Animation is the `getTransformation()` method that
 computes the transformation for each frame.  This is the complete algorithm:
+
 ```
 // frameworks/base/core/java/android/view/animation/Animation.java, lines 1010-1079
 
@@ -704,6 +718,7 @@ The algorithm breaks down into these steps:
 
 The `resolveSize()` method converts animation values to pixels
 based on their type:
+
 ```
 // Animation.java, lines 1184-1195
 
@@ -721,8 +736,8 @@ protected float resolveSize(int type, float value, int size, int parentSize) {
 }
 ```
 
-This enables XML declarations like `android:fromXDelta="50%"` (relative to
-self) or `android:fromXDelta="50%p"` (relative to parent).
+XML attributes such as `android:fromXDelta="50%"` (relative to self) and
+`android:fromXDelta="50%p"` (relative to parent) map to these modes.
 
 ### 14.2.12 View Animation in Window Manager Context
 
@@ -740,6 +755,7 @@ All built-in interpolators implement `NativeInterpolator`, which provides
 a `createNativeInterpolator()` method returning a native handle.  This
 handle is used by HWUI to run the same interpolation curve on the
 RenderThread without crossing the JNI boundary per frame:
+
 ```
 // AccelerateDecelerateInterpolator.java, lines 47-50
 
@@ -802,6 +818,7 @@ Source directory:
 `frameworks/base/core/java/android/animation/` (33 files)
 
 ### 14.3.2 Core Class Hierarchy
+
 ```mermaid
 classDiagram
     class Animator {
@@ -862,6 +879,7 @@ classDiagram
 `ValueAnimator.java` is the engine of property animation.
 
 **Key fields**:
+
 ```
 // frameworks/base/core/java/android/animation/ValueAnimator.java
 
@@ -884,9 +902,10 @@ adjusted the start time was removed (see §14.3.12).
 **Duration Scale**: The system-wide `sDurationScale` multiplies all animation
 durations.  Developer Options > "Animator duration scale" modifies this.
 `setDurationScale()` (`ValueAnimator.java`) returns early when the
-new scale matches `sDurationScale`.  This avoids dirtying copy-on-write heap
-pages across forked processes.
+new scale matches `sDurationScale`, avoiding copy-on-write heap page writes
+across forked processes.
 When set to 0, `areAnimatorsEnabled()` returns false:
+
 ```
 // ValueAnimator.java, lines 411-413
 public static boolean areAnimatorsEnabled() {
@@ -909,6 +928,7 @@ public static boolean areAnimatorsEnabled() {
 When `start()` is called, `ValueAnimator` registers itself with
 `AnimationHandler` as an `AnimationFrameCallback`.  The handler schedules
 a Choreographer frame callback.  On each VSYNC:
+
 ```mermaid
 sequenceDiagram
     participant C as Choreographer
@@ -959,6 +979,7 @@ two mechanisms:
 
 2. **Property object**: Uses the `Property<T, V>` abstraction which avoids
    reflection entirely.
+
 ```
 // frameworks/base/core/java/android/animation/ObjectAnimator.java, lines 73-87
 
@@ -989,6 +1010,7 @@ Common factory methods:
 `PropertyValuesHolder` encapsulates one animated property:
 its name/Property reference, the setter/getter methods, the keyframe set,
 and the type evaluator.
+
 ```
 // frameworks/base/core/java/android/animation/PropertyValuesHolder.java, lines 41-80
 
@@ -1005,6 +1027,7 @@ public class PropertyValuesHolder implements Cloneable {
 
 The class maintains static caches of setter/getter methods per class to avoid
 repeated reflection:
+
 ```
 // PropertyValuesHolder.java, lines 93-98
 private static Class[] FLOAT_VARIANTS = {float.class, Float.class, double.class,
@@ -1035,6 +1058,7 @@ Built-in evaluators:
 
 `AnimatorSet` organizes multiple `Animator` instances into
 a dependency graph using a node-based internal structure:
+
 ```mermaid
 graph LR
     subgraph AnimatorSet
@@ -1046,6 +1070,7 @@ graph LR
 ```
 
 The Builder API chains dependencies:
+
 ```java
 AnimatorSet set = new AnimatorSet();
 set.play(fadeIn).before(moveRight);
@@ -1065,6 +1090,7 @@ or ending child animators as needed.
 Key mechanism -- **background pausing**: When all windows in
 a process go to the background, `AnimationHandler` pauses all infinite-duration
 animators to save CPU.  It tracks visibility through `mAnimatorRequestors`:
+
 ```
 // frameworks/base/core/java/android/animation/AnimationHandler.java, lines 278-294
 
@@ -1088,10 +1114,10 @@ private Choreographer.FrameCallback mPauser = frameTimeNanos -> {
 
 ### 14.3.10 ValueAnimator.start() Complete Flow
 
-The `start()` method orchestrates the full animation
-startup sequence.
+The `start()` method runs the animation startup sequence:
 
 #### ValueAnimator.start() Control Flow
+
 ```mermaid
 flowchart TD
     A[start called] --> B{Looper exists?}
@@ -1121,6 +1147,7 @@ through to `AnimationHandler.addAnimationFrameCallback()`, which:
 
 This method is called each frame and converts wall-clock
 time to an animation fraction:
+
 ```
 // ValueAnimator.java, lines 1430-1455
 
@@ -1151,6 +1178,7 @@ boolean animateBasedOnTime(long currentTime) {
 ```
 
 Note how `getScaledDuration()` applies the system-wide duration scale:
+
 ```
 private long getScaledDuration() {
     return (long)(mDuration * resolveDurationScale());
@@ -1201,6 +1229,7 @@ animations complete instantly.  This is critical for:
 - Battery conservation
 
 Applications can listen for scale changes:
+
 ```java
 ValueAnimator.registerDurationScaleChangeListener(scale -> {
     // Adjust behavior when animation scale changes
@@ -1214,6 +1243,7 @@ ValueAnimator.registerDurationScaleChangeListener(scale -> {
 
 When `mAutoCancel` is true, starting an ObjectAnimator automatically cancels
 any running ObjectAnimator targeting the same object and property:
+
 ```java
 ObjectAnimator anim = ObjectAnimator.ofFloat(view, "alpha", 1f);
 anim.setAutoCancel(true);
@@ -1234,6 +1264,7 @@ same property (`ViewPropertyAnimator.java`).
 `StateListAnimator` maps view states (pressed, focused, selected, etc.) to
 `Animator` objects, enabling state-driven animations.  It is commonly used
 for Material Design elevation changes:
+
 ```xml
 <selector>
     <item android:state_pressed="true">
@@ -1281,6 +1312,7 @@ for Material Design elevation changes:
 The per-frame animation dispatch is the core of the
 animation loop.  In Android 17 it has been simplified -- it dispatches each
 due frame callback and optionally runs leak detection:
+
 ```
 // AnimationHandler.java, lines 390-409
 
@@ -1323,6 +1355,7 @@ trimmed to three methods and moved from `FrameCallback` to `VsyncCallback`.
 The `postCommitCallback` and `getFrameTime` members
 were dropped along with the commit hook of §14.3.12.  The default
 implementation wraps Choreographer:
+
 ```java
 // frameworks/base/core/java/android/animation/AnimationHandler.java, lines 488-506
 
@@ -1362,6 +1395,7 @@ When a new `ObjectAnimator` starts with `setAutoCancel(true)`,
 `AnimationHandler.autoCancelBasedOn()` scans all running
 callbacks. It cancels any `ObjectAnimator` that targets the same property
 on the same object:
+
 ```
 // AnimationHandler.java, lines 451-461
 
@@ -1378,14 +1412,15 @@ void autoCancelBasedOn(ObjectAnimator objectAnimator) {
 }
 ```
 
-This prevents the common bug of multiple conflicting animators competing
-to set the same property.
+Auto-cancellation stops multiple animators from writing conflicting values to
+the same property.
 
 ### 14.3.20 AnimatorSet Node and Event System
 
 AnimatorSet uses an internal `Node` class to represent each child animator
 in the dependency graph.  The `Builder` API constructs relationships between
 nodes:
+
 ```java
 // AnimatorSet internal structure
 class Node implements Cloneable {
@@ -1408,6 +1443,7 @@ class AnimationEvent {
 The `mEvents` list contains all start and end events sorted by time.
 During animation, AnimatorSet walks this list and triggers events as their
 times arrive.
+
 ```mermaid
 graph TD
     subgraph "AnimatorSet Internal Graph"
@@ -1489,6 +1525,7 @@ Source directory:
 `frameworks/base/core/java/android/transition/` (33 files)
 
 ### 14.4.2 Core Concepts
+
 ```mermaid
 graph TD
     A[Scene A - Start State] --> B[TransitionManager.go or beginDelayedTransition]
@@ -1508,7 +1545,8 @@ implement two abstract methods and normally overrides a third:
 
 1. `captureStartValues(TransitionValues)` (abstract) -- Record property values before the scene change
 2. `captureEndValues(TransitionValues)` (abstract) -- Record property values after the scene change
-3. `createAnimator(ViewGroup, TransitionValues, TransitionValues)` -- Return an `Animator` for the detected change. This one is a concrete method whose default body returns null. As a result, a transition that overrides nothing simply animates nothing
+3. `createAnimator(ViewGroup, TransitionValues, TransitionValues)` -- Return an `Animator` for the detected
+   change. Its default body returns null, so a transition that does not override it animates nothing.
 
 For Ravenwood host-side testing, Android 17 QPR2 annotates `Transition`
 (`Transition.java`) with `@RavenwoodKeepPartialClass` and
@@ -1522,6 +1560,7 @@ activity startup in host tests, while
 keeps `package android.transition throw` globally.
 
 `TransitionValues` is a simple holder:
+
 ```java
 public class TransitionValues {
     public View view;
@@ -1530,6 +1569,7 @@ public class TransitionValues {
 ```
 
 ### 14.4.4 Built-in Transitions
+
 ```mermaid
 classDiagram
     class Transition {
@@ -1592,6 +1632,7 @@ classDiagram
 
 `ChangeBounds` (the most complex built-in transition) captures five
 properties:
+
 ```
 // frameworks/base/core/java/android/transition/ChangeBounds.java, lines 61-65
 
@@ -1609,6 +1650,7 @@ which internally call `View.setLeft()`, `View.setTop()`, etc.
 ### 14.4.6 Fade
 
 `Fade` extends `Visibility` to animate alpha changes:
+
 ```
 // frameworks/base/core/java/android/transition/Fade.java, lines 63-90
 
@@ -1629,6 +1671,7 @@ removed).  For disappearing views, it uses
 
 `TransitionManager` is the entry point for running transitions.
 The most common API:
+
 ```java
 // In-place transition on current hierarchy
 TransitionManager.beginDelayedTransition(viewGroup, new AutoTransition());
@@ -1643,6 +1686,7 @@ containing `Fade(OUT)`, `ChangeBounds`, and `Fade(IN)` in sequence.
 
 `Scene` represents a snapshot of a view hierarchy.  It can be created from
 a layout resource or captured from the current state:
+
 ```java
 Scene scene = Scene.getSceneForLayout(sceneRoot, R.layout.scene_b, context);
 TransitionManager.go(scene, new ChangeBounds());
@@ -1653,6 +1697,7 @@ TransitionManager.go(scene, new ChangeBounds());
 A critical aspect of the Transition Framework is how it matches views between
 the start and end states.  The `Transition` class defines four match
 strategies, applied in a configurable order:
+
 ```
 // frameworks/base/core/java/android/transition/Transition.java, lines 135-169
 
@@ -1674,6 +1719,7 @@ item ID.  This order matters. This is because a view in the start state is match
 state. After that, both views are removed from the pool of unmatched views.
 
 #### Transition View Matching Flow
+
 ```mermaid
 flowchart TD
     A[Start: Collect all start views] --> B[End: Collect all end views]
@@ -1688,6 +1734,7 @@ flowchart TD
 ### 14.4.10 Transition Internal State
 
 The `Transition` base class maintains extensive internal state:
+
 ```
 // Transition.java, lines 183-256 (key fields)
 
@@ -1718,6 +1765,7 @@ Transition will they override the child animators.
 
 For each view, `captureStartValues()` and `captureEndValues()` populate a
 `TransitionValues` map.  The convention is to use fully-qualified keys:
+
 ```java
 // In ChangeBounds:
 private static final String PROPNAME_BOUNDS = "android:changeBounds:bounds";
@@ -1733,6 +1781,7 @@ values for the same view.
 ### 14.4.12 TransitionSet Ordering
 
 `TransitionSet` can run child transitions together or sequentially:
+
 ```java
 // Together (default) - all children run simultaneously
 TransitionSet set = new TransitionSet();
@@ -1750,6 +1799,7 @@ seq.addTransition(new Fade(Fade.IN));     // Finally: fade in
 ```
 
 `AutoTransition` is a pre-built sequential TransitionSet:
+
 ```java
 // AutoTransition = Fade(OUT) -> ChangeBounds -> Fade(IN) (sequential)
 public class AutoTransition extends TransitionSet {
@@ -1765,6 +1815,7 @@ public class AutoTransition extends TransitionSet {
 ### 14.4.13 Target Filtering
 
 Transitions can be targeted to specific views:
+
 ```java
 transition.addTarget(R.id.my_view);           // By ID
 transition.addTarget("hero_image");            // By transition name
@@ -1784,6 +1835,7 @@ the scene root.
 `Explode` extends `Visibility` and moves views outward from (or inward to)
 an epicenter point.  It uses `CircularPropagation` to stagger the animations
 so views further from the center start later:
+
 ```mermaid
 graph TD
     subgraph "Explode Transition"
@@ -1811,6 +1863,7 @@ a transition.  Built-in propagations:
 - `PatternPathMotion` -- Custom path pattern
 
 ### 14.4.16 Transition Framework Architecture
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -1853,6 +1906,7 @@ Key source files:
 ### 14.5.2 Transition Types
 
 An activity transition comprises up to four independent animations:
+
 ```mermaid
 graph LR
     subgraph "Calling Activity (Exit)"
@@ -1888,6 +1942,7 @@ The system transfers shared element state through a `Bundle` containing:
 2. Screen position and size
 3. Bitmap snapshot (for cross-process transfers)
 4. View-specific extras (e.g., `ImageView` scale type and matrix)
+
 ```mermaid
 sequenceDiagram
     participant CallingAct as Calling Activity
@@ -1911,6 +1966,7 @@ sequenceDiagram
 When the user presses back, the shared element return animation reverses
 the enter animation.  The system handles this automatically, but developers
 can customize it:
+
 ```java
 // Override default return shared element transition
 getWindow().setSharedElementReturnTransition(
@@ -1930,6 +1986,7 @@ destroyed), which is usually the case for standard back navigation.
 
 Fragments use the same shared element mechanism but with additional
 complexity for fragment-to-fragment transitions:
+
 ```java
 Fragment fragmentB = new DetailFragment();
 fragmentB.setSharedElementEnterTransition(new ChangeTransform());
@@ -1975,6 +2032,7 @@ complex handoff of shared element state between activities.  It handles:
 2. **State capture**: Recording position, size, visibility, and appearance
 3. **Thumbnail generation**: Creating bitmap snapshots for cross-process transfer
 4. **Animation orchestration**: Coordinating enter/exit/shared element timing
+
 ```mermaid
 classDiagram
     class ActivityTransitionCoordinator {
@@ -2005,6 +2063,7 @@ classDiagram
 ### 14.5.8 Postponed Enter Transition
 
 Activities can postpone their enter transition until data is loaded:
+
 ```java
 // In called Activity's onCreate:
 postponeEnterTransition();
@@ -2037,6 +2096,7 @@ When navigating back, the transitions can be reversed or customized:
 | Return shared | Shared Element Return (default: reverse of Enter) | |
 
 Setting explicit return transitions enables asymmetric animations:
+
 ```java
 // In the called Activity:
 getWindow().setReturnTransition(new Slide(Gravity.BOTTOM));
@@ -2049,10 +2109,9 @@ getWindow().setReturnTransition(new Slide(Gravity.BOTTOM));
 
 ### 14.6.1 Overview
 
-The Window Manager (WM) in system_server orchestrates animations for
-window-level operations: app launches, task switches, screen rotation,
-and more.  These run on dedicated animation threads, independent of the
-application's UI thread.
+The Window Manager (WM) in system_server drives animations for window-level
+operations such as app launches, task switches, and screen rotation. These run
+on dedicated animation threads, independent of the application's UI thread.
 
 Key source files in `frameworks/base/services/core/java/com/android/server/wm/`:
 
@@ -2073,6 +2132,7 @@ the **animation leash**.  Instead of directly animating a window's surface,
 it creates a temporary parent surface (the "leash").  It reparents the
 window's children onto the leash and hands the leash to the animation
 system:
+
 ```
 // frameworks/base/services/core/java/com/android/server/wm/SurfaceAnimator.java, lines 44-51
 
@@ -2084,6 +2144,7 @@ system:
  * handling the animation, which is specified by the AnimationAdapter.
  */
 ```
+
 ```mermaid
 graph TD
     subgraph "Before Animation"
@@ -2115,6 +2176,7 @@ reparented back to their original parent and the leash is destroyed.
 `SurfaceAnimationRunner` executes animations **without holding
 the WindowManager lock**.  This is critical for performance -- the WM lock
 is heavily contended, and holding it during animation would cause jank:
+
 ```
 // frameworks/base/services/core/java/com/android/server/wm/SurfaceAnimationRunner.java, lines 44-63
 
@@ -2129,10 +2191,9 @@ class SurfaceAnimationRunner {
 }
 ```
 
-It runs on `SurfaceAnimationThread` using `Choreographer.getInstance()`
-and a default `AnimationHandler` provider.  It posts
-`CALLBACK_TRAVERSAL` callbacks via `mChoreographer.postVsyncCallback()` to apply `SurfaceControl` transactions with the preferred frame timeline's
-VSYNC ID.
+It runs on `SurfaceAnimationThread` using `Choreographer.getInstance()` and a default `AnimationHandler`
+provider. It posts `CALLBACK_TRAVERSAL` callbacks via `mChoreographer.postVsyncCallback()` to apply
+`SurfaceControl` transactions with the preferred frame timeline's VSYNC ID.
 
 ### 14.6.4 WindowAnimator
 
@@ -2141,6 +2202,7 @@ schedules Choreographer callbacks and manages the overall animation state.
 In Android 17 a `Choreographer.VsyncCallback` (`mAnimationVsyncCallback`)
 drives the per-frame timing.  A boolean (`mAnimationFrameCallbackScheduled`)
 tracks the scheduling state, not a stored `FrameCallback`:
+
 ```
 // frameworks/base/services/core/java/com/android/server/wm/WindowAnimator.java, lines 47-72
 
@@ -2159,8 +2221,8 @@ tick at vsync-sf, so the work lands at the time the compositor expects it.
 
 ### 14.6.5 SurfaceAnimator.startAnimation() Flow
 
-The `startAnimation()` method orchestrates the leash creation
-and animation launch:
+`startAnimation()` creates the leash and starts the animation:
+
 ```
 // SurfaceAnimator.java, lines 167-200
 
@@ -2226,6 +2288,7 @@ priority handling:
 | `ANIMATION_TYPE_ALL` | Bitmask for all types |
 
 ### 14.6.8 WM Animation Architecture
+
 ```mermaid
 graph TD
     subgraph "System Server"
@@ -2273,6 +2336,7 @@ Source directory:
 (42 files, plus a `tracing/` subpackage)
 
 ### 14.7.2 Architecture
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2302,6 +2366,7 @@ sequenceDiagram
 process.  It receives transition callbacks from the WindowManager core through
 an inner `TransitionPlayerImpl extends ITransitionPlayer.Stub`; the outer class
 itself implements `RemoteCallable` and the Shell command handler interface:
+
 ```
 // frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/Transitions.java, line 158
 
@@ -2324,6 +2389,7 @@ also carries starting-window Binder callbacks (`addStartingWindow`,
 and `onImeDrawnOnTask`) moved from `ITaskOrganizer`.
 
 ### 14.7.4 Handler Dispatch Chain
+
 ```mermaid
 graph TD
     T[Transitions.java] --> A{MixedTransitionHandler?}
@@ -2342,6 +2408,7 @@ graph TD
 `DefaultTransitionHandler` handles the common cases: app
 launches, task switches, and activity closes.  It loads window animations
 from resources and applies them to `SurfaceControl` leashes:
+
 ```
 // DefaultTransitionHandler.java (imports, lines 19-25)
 
@@ -2412,6 +2479,7 @@ configuring transition animations:
   hidden behind a fullscreen opaque window (skip animation)
 
 ### 14.7.10 Shell Transition Lifecycle
+
 ```mermaid
 stateDiagram-v2
     [*] --> Collecting: requestTransition
@@ -2493,6 +2561,7 @@ Source directory:
 (16 files)
 
 ### 14.8.2 Architecture
+
 ```mermaid
 sequenceDiagram
     participant User as User Gesture
@@ -2528,6 +2597,7 @@ sequenceDiagram
 events from the system's back gesture detector.  It determines the
 navigation target (cross-activity, cross-task, or app callback).  Then it
 dispatches to the appropriate animation runner:
+
 ```
 // frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/back/BackAnimationController.java
 
@@ -2559,6 +2629,7 @@ The animation computes scale, translation, and corner radius as functions
 of progress, applying them through `SurfaceControl.Transaction` each frame.
 
 ### 14.8.6 BackAnimationController State Machine
+
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
@@ -2607,6 +2678,7 @@ scratch.
 
 The default cross-activity back animation applies these transforms as
 functions of gesture progress and finger position:
+
 ```
 // Simplified transform calculations, using the real constants from
 // CrossActivityBackAnimation.kt:
@@ -2643,7 +2715,7 @@ The visual effect is:
 ### 14.8.10 ProgressVelocityTracker
 
 `ProgressVelocityTracker.kt` tracks the velocity of the back gesture
-progress value.  This velocity is used to determine:
+progress value, which determines:
 
 - Whether the gesture was a quick fling (should commit immediately)
 - The initial velocity for any spring animations during commit/cancel
@@ -2684,6 +2756,7 @@ the framework's own UI uses internally.
 `DynamicAnimation` is the abstract base for all physics animations.  It
 registers with `AnimationHandler` (same as `ValueAnimator`) for frame
 callbacks:
+
 ```
 // frameworks/base/core/java/com/android/internal/dynamicanimation/animation/DynamicAnimation.java, lines 44-45
 
@@ -2693,6 +2766,7 @@ public abstract class DynamicAnimation<T extends DynamicAnimation<T>>
 ```
 
 It provides pre-defined `ViewProperty` constants for common View properties:
+
 ```
 // DynamicAnimation.java, lines 60-71
 
@@ -2720,6 +2794,7 @@ host-side Ravenwood testing.
 
 `SpringAnimation` drives motion using a `SpringForce` -- a damped harmonic
 oscillator:
+
 ```
 // frameworks/base/core/java/com/android/internal/dynamicanimation/animation/SpringAnimation.java, lines 59-64
 
@@ -2733,6 +2808,7 @@ public final class SpringAnimation extends DynamicAnimation<SpringAnimation> {
 ```
 
 Usage (from the class Javadoc):
+
 ```java
 // Create a spring animation targeting view's X property
 final SpringAnimation anim = new SpringAnimation(view, DynamicAnimation.X, 0)
@@ -2751,6 +2827,7 @@ anim2.start();
 ### 14.9.4 SpringForce
 
 `SpringForce` models a damped harmonic oscillator with two key parameters:
+
 ```
 // frameworks/base/core/java/com/android/internal/dynamicanimation/animation/SpringForce.java, lines 36-74
 
@@ -2769,6 +2846,7 @@ public final class SpringForce implements Force {
 ```
 
 The physics simulation uses the damped harmonic oscillator equation:
+
 ```
 m * x'' + c * x' + k * x = 0
 ```
@@ -2788,6 +2866,7 @@ damping ratio:
 | < 1 | Overshoots, oscillates | Under-damped |
 | = 1 | Fastest return, no overshoot | Critically damped |
 | > 1 | Slow return, no overshoot | Over-damped |
+
 ```mermaid
 graph LR
     subgraph "Spring Damping Behavior"
@@ -2806,6 +2885,7 @@ initial velocity and decelerates due to a friction force.  The animation ends
 when velocity drops below a threshold.
 
 The friction model uses exponential decay:
+
 ```
 velocity(t) = initialVelocity * e^(-friction * t)
 position(t) = initialPosition + initialVelocity/friction * (1 - e^(-friction * t))
@@ -2817,6 +2897,7 @@ The SpringForce class pre-computes intermediate values for efficient
 per-frame evaluation.  The initialization depends on the damping regime:
 
 **Under-damped** (damping ratio < 1):
+
 ```
 dampedFreq = naturalFreq * sqrt(1 - dampingRatio^2)
 ```
@@ -2828,12 +2909,14 @@ solution uses the real-valued sin/cos form (no complex gammas appear in
 the code).
 
 **Critically damped** (damping ratio = 1):
+
 ```
 position(t) = (c1 + c2 * t) * e^(-naturalFreq * t)
 velocity(t) = (c2 - naturalFreq * (c1 + c2 * t)) * e^(-naturalFreq * t)
 ```
 
 **Over-damped** (damping ratio > 1):
+
 ```
 gammaPlus  = -dampingRatio * naturalFreq + naturalFreq * sqrt(dampingRatio^2 - 1)
 gammaMinus = -dampingRatio * naturalFreq - naturalFreq * sqrt(dampingRatio^2 - 1)
@@ -2841,6 +2924,7 @@ gammaMinus = -dampingRatio * naturalFreq - naturalFreq * sqrt(dampingRatio^2 - 1
 
 The animation checks for convergence each frame by comparing both position
 and velocity against thresholds:
+
 ```
 valueThreshold    = minVisibleChange * THRESHOLD_MULTIPLIER (0.75)
 velocityThreshold = valueThreshold * VELOCITY_THRESHOLD_MULTIPLIER (62.5)
@@ -2854,6 +2938,7 @@ If it would take more than one frame (16ms) to move by the value
 threshold at the current velocity, the spring is considered at rest.
 
 ### 14.9.7 DynamicAnimation Lifecycle
+
 ```mermaid
 stateDiagram-v2
     [*] --> Created
@@ -2877,6 +2962,7 @@ stateDiagram-v2
 ### 14.9.8 FlingAnimation Detailed Behavior
 
 FlingAnimation uses an exponential decay model with configurable friction:
+
 ```
 position(t) = startPosition + startVelocity / friction * (1 - e^(-friction * t))
 velocity(t) = startVelocity * e^(-friction * t)
@@ -2907,6 +2993,7 @@ visible change.  This is the velocity at which it would take more than one
 FlingAnimation also supports min/max bounds.  When the value hits a bound,
 the animation stops immediately (no bounce).  To add bounce behavior,
 chain a `SpringAnimation` when the fling ends at a boundary:
+
 ```java
 FlingAnimation fling = new FlingAnimation(view, DynamicAnimation.TRANSLATION_X);
 fling.setMinValue(0f);
@@ -2926,6 +3013,7 @@ fling.addEndListener((anim, canceled, value, velocity) -> {
 
 The `ViewProperty` abstract class provides a type-safe, no-reflection
 mechanism for animating View properties:
+
 ```mermaid
 classDiagram
     class FloatProperty~View~ {
@@ -2970,6 +3058,7 @@ classDiagram
 
 Each property directly calls the corresponding View setter method, avoiding
 reflection overhead:
+
 ```java
 public static final ViewProperty ALPHA = new ViewProperty("alpha") {
     @Override
@@ -2987,6 +3076,7 @@ public static final ViewProperty ALPHA = new ViewProperty("alpha") {
 
 The `Force` interface abstracts the physics model, enabling custom force
 implementations:
+
 ```java
 interface Force {
     /**
@@ -3023,6 +3113,7 @@ views.
 offers a Scroller-like API plus elastic overscroll behavior at
 edges.  The overscroll effect uses a spring-like model where the
 displacement is proportional to the scroll velocity at the edge:
+
 ```mermaid
 graph LR
     subgraph "OverScroller States"
@@ -3088,6 +3179,7 @@ Source files in `frameworks/base/libs/hwui/`:
 
 The core native animation class manages a state machine that synchronizes
 between UI thread (staging) and RenderThread (actual animation):
+
 ```
 // frameworks/base/libs/hwui/Animator.cpp, lines 34-47
 
@@ -3111,6 +3203,7 @@ BaseRenderNodeAnimator::BaseRenderNodeAnimator(float finalValue)
 
 HWUI animations use a **staging pattern** to safely transfer animation state
 from the UI thread to the RenderThread:
+
 ```mermaid
 sequenceDiagram
     participant UI as UI Thread
@@ -3132,6 +3225,7 @@ sequenceDiagram
 ```
 
 ### 14.10.4 PlayState Machine
+
 ```
 // Animator.cpp, lines 118-151 (resolveStagingRequest)
 
@@ -3157,6 +3251,7 @@ switch (request) {
         break;
 }
 ```
+
 ```mermaid
 stateDiagram-v2
     [*] --> NotStarted
@@ -3174,6 +3269,7 @@ stateDiagram-v2
 
 `AnimatorManager` manages all animations attached to a single
 `RenderNode`:
+
 ```
 // frameworks/base/libs/hwui/AnimatorManager.cpp, lines 34-55
 
@@ -3210,6 +3306,7 @@ also animates on the RenderThread, but by a different route.  Its
 `nCreateAnimatorSet()`.  It registers the set on the target `RenderNode` with
 `registerVectorDrawableAnimator()`, and so bypasses `RenderNodeAnimator`
 entirely.)
+
 ```java
 // When a ripple (or reveal) animation starts:
 // 1. The client creates a RenderNodeAnimator for a RenderNode property
@@ -3225,6 +3322,7 @@ The `animate()` method on BaseRenderNodeAnimator computes the current
 value each RenderThread frame:
 
 #### HWUI animate() Evaluation Flow
+
 ```mermaid
 flowchart TD
     A[RenderThread frame] --> B[AnimatorManager.animate]
@@ -3291,11 +3389,10 @@ RenderThread.
 
 ### 14.10.10 PropertyValuesAnimatorSet (Native)
 
-For `AnimatedVectorDrawable`, the native `PropertyValuesAnimatorSet`
-(`frameworks/base/libs/hwui/PropertyValuesAnimatorSet.cpp`) provides a
-complete AnimatorSet implementation in C++ that runs on the RenderThread.
-This enables complex multi-property AVD animations to run without any
-Java callbacks.  In Android 17 QPR2, `PropertyValuesAnimatorSet::onFinished()`
+For `AnimatedVectorDrawable`, `PropertyValuesAnimatorSet`
+(`frameworks/base/libs/hwui/PropertyValuesAnimatorSet.cpp`) implements
+AnimatorSet in C++ on the RenderThread. Multi-property AVD animations therefore
+run without Java callbacks. In Android 17 QPR2, `PropertyValuesAnimatorSet::onFinished()`
 (`PropertyValuesAnimatorSet.cpp`) moves `mOneShotListener` into a local
 `sp<AnimationListener>` and clears the member before invoking
 `onAnimationFinished()`, avoiding a race with `mStagingOneShotListener`
@@ -3304,6 +3401,7 @@ Java callbacks.  In Android 17 QPR2, `PropertyValuesAnimatorSet::onFinished()`
 ### 14.10.11 AnimationContext and Frame Timing
 
 `AnimationContext` provides the frame timing context for native animations:
+
 ```cpp
 // AnimationContext provides frameTimeMs() used by animations
 // to calculate elapsed time and fraction
@@ -3330,6 +3428,7 @@ HWUI animations modify `RenderNode` properties, which are applied during
 display list replay.  The modification happens **in-place** without
 re-recording the display list, making property animations extremely
 efficient:
+
 ```mermaid
 graph TD
     subgraph "UI Thread"
@@ -3374,6 +3473,7 @@ stutter.  This includes `view.animate()`, which is backed by a plain
 individual properties of a `VectorDrawable` -- paths, groups, and fills.
 Starting from API 25, it runs on the **RenderThread** for jank-free
 performance:
+
 ```
 // frameworks/base/graphics/java/android/graphics/drawable/AnimatedVectorDrawable.java, lines 77-85
 
@@ -3386,6 +3486,7 @@ performance:
 ```
 
 ### 14.11.2 AVD Architecture
+
 ```mermaid
 graph TD
     subgraph "XML Resources"
@@ -3435,6 +3536,7 @@ properties:
 
 Starting from API 25, AVD animations execute natively on the RenderThread
 through this path:
+
 ```mermaid
 sequenceDiagram
     participant App as Application Code
@@ -3471,6 +3573,7 @@ transitioning between two SVG path shapes.  This requires:
 1. Both paths must have the same number and types of path commands
 2. The framework interpolates each control point independently
 3. The result is a smooth morph between shapes
+
 ```xml
 <objectAnimator
     android:propertyName="pathData"
@@ -3488,6 +3591,7 @@ each point between the start and end positions.
 
 The trim path properties (`trimPathStart`, `trimPathEnd`, `trimPathOffset`)
 enable "drawing" effects where a path appears to be drawn progressively:
+
 ```xml
 <!-- Animate trimPathEnd from 0 to 1 to "draw" the path -->
 <objectAnimator
@@ -3524,6 +3628,7 @@ Best practices for AVD performance:
    many simple shapes
 
 ### 14.11.8 VectorDrawable Rendering Pipeline
+
 ```mermaid
 flowchart TD
     A[XML/Code defines VectorDrawable] --> B[Parse groups, paths, clips]
@@ -3543,6 +3648,7 @@ flowchart TD
 `AnimationDrawable` provides simple frame-by-frame animation, displaying
 a sequence of drawables at fixed intervals.  Each frame is specified as a
 drawable with a duration in the XML:
+
 ```xml
 <animation-list android:oneshot="false">
     <item android:drawable="@drawable/frame1" android:duration="100"/>
@@ -3576,6 +3682,7 @@ Source:
 `frameworks/base/core/java/android/view/Choreographer.java`
 
 ### 14.12.2 Callback Types and Ordering
+
 ```
 // Choreographer.java, lines 336-377
 
@@ -3585,6 +3692,7 @@ CALLBACK_INSETS_ANIMATION = 2 // WindowInsetsAnimation updates
 CALLBACK_TRAVERSAL       = 3  // View measure/layout/draw
 CALLBACK_COMMIT          = 4  // Post-draw commit
 ```
+
 ```mermaid
 graph LR
     V[VSYNC Signal] --> I[INPUT]
@@ -3606,6 +3714,7 @@ The ordering ensures:
 ### 14.12.3 Per-Thread Singleton
 
 Each `Looper` thread gets its own Choreographer via `ThreadLocal`:
+
 ```
 // Choreographer.java, lines 134-148
 
@@ -3638,6 +3747,7 @@ instances` change dropped the `vsyncSource` parameter from both the
 Choreographer constructor and `FrameDisplayEventReceiver`.  A Choreographer is
 now distinguished only by an optional `layerHandle` (the default UI instance
 passes none; a SurfaceControl-attached instance passes its layer handle):
+
 ```
 // Choreographer.java, lines 385-406
 
@@ -3658,6 +3768,7 @@ private Choreographer(Looper looper, long layerHandle) {
 ```
 
 ### 14.12.5 Frame Callback Scheduling
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -3680,6 +3791,7 @@ sequenceDiagram
 
 Each callback type has its own `CallbackQueue` (a singly-linked list sorted
 by due time):
+
 ```
 // Choreographer.java, postCallbackDelayedInternal (lines 644-666)
 
@@ -3704,6 +3816,7 @@ private void postCallbackDelayedInternal(int callbackType,
 ### 14.12.7 Frame Time and Jank Detection
 
 Choreographer detects skipped frames and logs warnings:
+
 ```
 // Choreographer.java, lines 185-186
 private static final int SKIPPED_FRAME_WARNING_LIMIT = SystemProperties.getInt(
@@ -3721,6 +3834,7 @@ Modern Choreographer includes buffer stuffing detection and recovery
 (`BufferStuffingState`).  When the app is blocked waiting
 for buffer release (indicating too many queued frames), Choreographer adds
 timing offsets to recover:
+
 ```
 // Choreographer.java, lines 303-310
 public void onWaitForBufferRelease(long durationNanos) {
@@ -3734,6 +3848,7 @@ public void onWaitForBufferRelease(long durationNanos) {
 ```
 
 ### 14.12.9 FrameInfo for Jank Tracking
+
 ```
 // Choreographer.java, line 322
 FrameInfo mFrameInfo = new FrameInfo();
@@ -3746,6 +3861,7 @@ where time is spent in each frame.
 ### 14.12.10 The doFrame() Method
 
 The core frame dispatch method processes all callback types in order:
+
 ```mermaid
 sequenceDiagram
     participant DEV as DisplayEventReceiver
@@ -3797,6 +3913,7 @@ transactions with the preferred timeline's vsync ID via `postVsyncCallback()`
 
 When a callback is posted, Choreographer schedules the next VSYNC if one
 is not already scheduled:
+
 ```
 // Choreographer.java, scheduleFrameLocked (simplified)
 
@@ -3832,6 +3949,7 @@ is never delayed by other messages.
 
 The `FrameDisplayEventReceiver` is a private inner class that bridges
 between the native display event system and the Java Choreographer:
+
 ```java
 // Choreographer.java, lines 1831-1894 (simplified). In Android 17 the
 // constructor takes (Looper, long layerHandle) -- the vsyncSource argument
@@ -3867,6 +3985,7 @@ happens at the correct time relative to other messages in the queue.
 ### 14.12.14 FPS Divisor
 
 For low-FPS experiments, Choreographer supports an FPS divisor:
+
 ```java
 void setFPSDivisor(int divisor) {
     if (divisor <= 0) divisor = 1;
@@ -3889,6 +4008,7 @@ result in 60fps rendering.
 ### 14.12.16 VsyncCallback vs FrameCallback
 
 Choreographer offers two callback interfaces:
+
 ```java
 // Traditional callback - receives only frame time
 public interface FrameCallback {
@@ -3901,10 +4021,8 @@ public interface VsyncCallback {
 }
 ```
 
-`VsyncCallback` (API 33+) provides richer information including the
-VSYNC ID, preferred frame timeline, and expected presentation time.
-This enables more precise animation timing for variable refresh rate
-displays.
+`VsyncCallback` (API 33+) exposes the VSYNC ID, preferred frame timeline, and
+expected presentation time for variable refresh rate timing.
 
 ### 14.12.17 Expected Presentation Time
 
@@ -3914,6 +4032,7 @@ presentation time through `FrameData`, which carries the render start time
 and the set of candidate frame timelines.  The per-timeline values (VSYNC id,
 deadline, expected present time) live on the nested `FrameTimeline` class, and
 `getPreferredFrameTimeline()` returns the platform-preferred one:
+
 ```java
 public static class FrameData {
     public long getFrameTimeNanos();          // when the frame started rendering
@@ -3935,6 +4054,7 @@ actually appears on screen.  This is not the value at the animation callback
 time.
 
 ### 14.12.18 Choreographer and AnimationHandler Integration
+
 ```mermaid
 graph TD
     C[Choreographer] -->|CALLBACK_ANIMATION| AH[AnimationHandler.mFrameCallback]
@@ -3987,6 +4107,7 @@ The Shell process manages all system-level animations through a consistent
 infrastructure.  Each subsystem (PIP, unfold, back, desktop) provides
 animation handlers that integrate with the Shell's main thread and
 transaction pipeline:
+
 ```mermaid
 graph TD
     subgraph "Shell Animation Infrastructure"
@@ -4074,33 +4195,29 @@ dividers).
 
 ### 14.13.7 Split-Screen Divider Animations
 
-When entering or exiting split-screen mode, the divider bar animates
-between its hidden and visible states.  The show animation is a
-`ValueAnimator` alpha fade applied to the divider leash in
+When entering or exiting split-screen mode, the divider bar animates between its hidden and visible states.
+The show animation is a `ValueAnimator` alpha fade applied to the divider leash in
 `StageCoordinator.applyDividerVisibility()`
 (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/StageCoordinator.java`);
-hiding is applied immediately with no animation.  Spring physics does appear in the split package. It appears only for magnetic
-snapping while the divider is *dragged*
-(`common/split/MagneticDividerUtils.kt`), not for the enter/exit visibility
-animation.
+hiding is applied immediately with no animation. Spring physics does appear in the split package. It appears
+only for magnetic snapping while the divider is *dragged* (`common/split/MagneticDividerUtils.kt`), not for
+the enter/exit visibility animation.
 
 ### 14.13.8 Letterbox Animation Details
 
-Only one letterbox state change has a dedicated animation: reachability
-moves (the user double-taps to shift a letterboxed app toward one edge).
-These run as a `TRANSIT_MOVE_LETTERBOX_REACHABILITY` transition handled
-by `LetterboxAnimationHandler`
+Only one letterbox state change has a dedicated animation: reachability moves (the user double-taps to shift a
+letterboxed app toward one edge). These run as a `TRANSIT_MOVE_LETTERBOX_REACHABILITY` transition handled by
+`LetterboxAnimationHandler`
 (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/compatui/letterbox/animations/LetterboxAnimationHandler.kt`).
 It selects the Activity change (`isActivityChange()`) when
-`Flags.appCompatRefactoringUseActivityLeashForLetterboxing()` is active.  It
-then interpolates the letterbox surface bounds with a `RectEvaluator` over 500
-ms.  Other letterbox state changes -- entering or
-leaving letterbox, position changes, orientation changes -- are applied
-without a dedicated letterbox animation.
+`Flags.appCompatRefactoringUseActivityLeashForLetterboxing()` is active. It then interpolates the letterbox
+surface bounds with a `RectEvaluator` over 500 ms. Other letterbox state changes -- entering or leaving
+letterbox, position changes, orientation changes -- are applied without a dedicated letterbox animation.
 
 ### 14.13.9 App Launch Animation
 
 The default app launch animation in Shell typically follows this sequence:
+
 ```mermaid
 sequenceDiagram
     participant L as Launcher Surface
@@ -4132,6 +4249,7 @@ When switching between tasks (e.g., from Recents), the animation handles:
 
 The Recents animation (swipe-up gesture) is a special case that gives the
 Launcher temporary control of the entire surface hierarchy:
+
 ```mermaid
 sequenceDiagram
     participant User as User Gesture
@@ -4203,10 +4321,10 @@ is effectively continuous within a range, so the question is no longer "60 or
 barely-moving animation at 120Hz wastes power; running a fast swipe at 60Hz
 looks choppy.
 
-The platform already infers a frame rate "category" from view invalidations, but
-that heuristic cannot know how *fast* content is actually moving.  The Android 17 APIs close that gap. A view (or drawable) can tell the
-framework an explicit preferred rate, a coarse category, or a velocity that
-the system maps to a rate.
+The platform already infers a frame rate "category" from view invalidations, but that heuristic cannot know
+how *fast* content is actually moving. The Android 17 APIs close that gap. A view (or drawable) can tell the
+framework an explicit preferred rate, a coarse category, or a velocity that the system maps to a rate.
+
 ```mermaid
 graph TD
     subgraph "Inputs the framework can use"
@@ -4229,6 +4347,7 @@ graph TD
 
 `View` exposes a public preferred-frame-rate API
 (`frameworks/base/core/java/android/view/View.java`):
+
 ```java
 // Set an explicit rate, or one of the category constants
 public void setRequestedFrameRate(float frameRate);
@@ -4246,25 +4365,24 @@ category sentinels (defined) is passed:
 | `REQUESTED_FRAME_RATE_CATEGORY_NORMAL` | -3 | Standard UI motion |
 | `REQUESTED_FRAME_RATE_CATEGORY_HIGH` | -4 | Fast/high-smoothness motion |
 
-The preference is stored in `mPreferredFrameRate` and is only valid while the
-view keeps invalidating; it does **not** propagate to child views of a
-`ViewGroup`.  Internally, `votePreferredFrameRate()` and `calculateFrameRateCategory()` combine the explicit preference with the view's
-measured behavior. They forward the result to
-`ViewRootImpl.votePreferredFrameRate()`. That method ultimately influences the
-SurfaceControl frame rate vote.  These paths are guarded by the
-`toolkit_set_frame_rate_read_only` and related flags in
+The preference is stored in `mPreferredFrameRate` and is only valid while the view keeps invalidating; it does
+**not** propagate to child views of a `ViewGroup`. Internally, `votePreferredFrameRate()` and
+`calculateFrameRateCategory()` combine the explicit preference with the view's measured behavior. They forward
+the result to `ViewRootImpl.votePreferredFrameRate()`. That method ultimately influences the SurfaceControl
+frame rate vote. These paths are guarded by the `toolkit_set_frame_rate_read_only` and related flags in
 `frameworks/base/core/java/android/view/flags/refresh_rate_flags.aconfig`.
 
-A companion velocity API lets a view report how fast its content is scrolling.
-This lets the framework pick a rate from motion, not from invalidation counts (`setFrameContentVelocity(float pixelsPerSecond)` /
-`getFrameContentVelocity()`, gated by the
-`view_velocity_api` flag).
+A companion velocity API lets a view report how fast its content is scrolling
+(`setFrameContentVelocity(float pixelsPerSecond)` / `getFrameContentVelocity()`,
+gated by the `view_velocity_api` flag). The framework can then pick a rate from
+motion instead of invalidation counts.
 
 ### 14.14.3 Velocity-to-Rate Mapping on the Display
 
 The right rate for a given motion speed depends on the panel. Android 17
 therefore adds a per-`Display` query that exposes the device's
 velocity-to-rate curve (`frameworks/base/core/java/android/view/Display.java`):
+
 ```java
 @NonNull
 public List<FrameRateVelocityPoint> getFrameRateVelocityMapping();
@@ -4273,6 +4391,7 @@ public List<FrameRateVelocityPoint> getFrameRateVelocityMapping();
 Each `FrameRateVelocityPoint`
 (`frameworks/base/core/java/android/view/FrameRateVelocityPoint.java`) pairs a
 frame rate with the content velocity above which that rate becomes worthwhile:
+
 ```java
 public final class FrameRateVelocityPoint implements Parcelable {
     public float getFramePerSecond();   // the rate
@@ -4296,12 +4415,14 @@ above.
 
 ### 14.14.4 AnimatedImageDrawable Frame Rate Hints
 
-Animated images (GIF/WebP) decode at their own intrinsic frame rate, which the
-toolkit cannot infer from invalidations.  Android 17 lets `AnimatedImageDrawable` push that rate up to its host. The
-display can then run at the image's real cadence instead of a guessed one (`frameworks/base/graphics/java/android/graphics/drawable/AnimatedImageDrawable.java`).
+Animated images (GIF/WebP) decode at their own intrinsic frame rate, which the toolkit cannot infer from
+invalidations. Android 17 lets `AnimatedImageDrawable` push that rate up to its host. The display can then run
+at the image's real cadence instead of a guessed one
+(`frameworks/base/graphics/java/android/graphics/drawable/AnimatedImageDrawable.java`).
 
 When `start()` runs on a thread with a `Looper`, native code reports the decoded
 fps through a callback. The drawable forwards the callback to its `Callback`:
+
 ```java
 // AnimatedImageDrawable.java, lines 471-473 and 618-628
 if (Looper.myLooper() != null) {
@@ -4312,6 +4433,7 @@ if (Looper.myLooper() != null) {
 
 The receiving end is a new default method on `Drawable.Callback`
 (`frameworks/base/graphics/java/android/graphics/drawable/Drawable.java`):
+
 ```java
 default void onFrameRateHint(@NonNull Drawable source, float fps) {}
 ```
@@ -4371,6 +4493,7 @@ lite proto classes and generated Kotlin bindings into one `.srcjar`
 function.
 
 ### 14.15.2 Tunable Build and Runtime Architecture
+
 ```mermaid
 flowchart TD
     Proto["Component .proto + .defaults.txtpb"] --> Gen["definitions_generator.py + aprotoc"]
@@ -4431,6 +4554,7 @@ read in `OverscrollGestureTunable.kt` and `SwipeAnimation.kt`).
 ### 14.16.1 Property Animation: Bouncing Ball
 
 Create a simple property animation that bounces a view:
+
 ```java
 // In an Activity
 View ball = findViewById(R.id.ball);
@@ -4463,6 +4587,7 @@ ball.animate()
 ### 14.16.2 Shared Element Activity Transition
 
 In the calling Activity:
+
 ```java
 // Define shared element
 ImageView imageView = findViewById(R.id.shared_image);
@@ -4475,6 +4600,7 @@ startActivity(intent, options.toBundle());
 ```
 
 In the called Activity:
+
 ```java
 // In onCreate, before setContentView
 getWindow().requestFeature(Window.FEATURE_ACTIVITY_TRANSITIONS);
@@ -4487,6 +4613,7 @@ getWindow().setSharedElementEnterTransition(new ChangeImageTransform());
 ```
 
 ### 14.16.3 SpringAnimation for Natural Motion
+
 ```java
 View view = findViewById(R.id.springy_view);
 
@@ -4506,6 +4633,7 @@ springAnim.start();
 ```
 
 ### 14.16.4 Multi-Property AnimatorSet
+
 ```java
 View card = findViewById(R.id.card);
 
@@ -4522,6 +4650,7 @@ enterSet.start();
 ```
 
 ### 14.16.5 Transition Framework: Scene Change
+
 ```java
 ViewGroup sceneRoot = findViewById(R.id.scene_root);
 
@@ -4546,6 +4675,7 @@ viewToMove.setLayoutParams(params);
 ### 14.16.6 Tracing Animations with Perfetto
 
 To capture animation frame timing in Perfetto:
+
 ```bash
 # Record a Perfetto trace with animation-relevant categories
 adb shell perfetto \
@@ -4606,6 +4736,7 @@ Things to look for in the trace:
 ### 14.16.7 Debugging Animation Issues
 
 Common diagnostic tools and techniques:
+
 ```bash
 # Enable animation duration scale via adb
 adb shell settings put global animator_duration_scale 10.0  # 10x slowdown
@@ -4630,6 +4761,7 @@ adb shell setprop debug.hwui.show_dirty_regions true
 Create an animated checkmark that draws itself:
 
 **res/drawable/ic_check.xml** (VectorDrawable):
+
 ```xml
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
@@ -4645,6 +4777,7 @@ Create an animated checkmark that draws itself:
 ```
 
 **res/drawable/avd_check.xml** (AnimatedVectorDrawable):
+
 ```xml
 <animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:drawable="@drawable/ic_check">
@@ -4655,6 +4788,7 @@ Create an animated checkmark that draws itself:
 ```
 
 **res/animator/draw_check.xml**:
+
 ```xml
 <objectAnimator xmlns:android="http://schemas.android.com/apk/res/android"
     android:propertyName="trimPathEnd"
@@ -4665,6 +4799,7 @@ Create an animated checkmark that draws itself:
 ```
 
 In code:
+
 ```java
 ImageView imageView = findViewById(R.id.check_image);
 imageView.setImageResource(R.drawable.avd_check);
@@ -4675,6 +4810,7 @@ avd.start();
 ### 14.16.9 Custom TypeEvaluator for Complex Types
 
 For custom types, implement `TypeEvaluator`:
+
 ```java
 public class PointEvaluator implements TypeEvaluator<Point> {
     @Override
@@ -4703,6 +4839,7 @@ animator.start();
 ### 14.16.10 Keyframe Animation for Complex Timing
 
 Create multi-segment animations with different timing per segment:
+
 ```java
 Keyframe kf0 = Keyframe.ofFloat(0f, 0f);
 Keyframe kf1 = Keyframe.ofFloat(0.3f, 200f);  // 30% of duration
@@ -4721,6 +4858,7 @@ animator.start();
 ### 14.16.11 Reading Animation State from Dumpsys
 
 The WindowManager dumpsys provides animation state information:
+
 ```bash
 # Dump WindowAnimator / animation state
 adb shell dumpsys window animator
@@ -4770,6 +4908,7 @@ no reflection. This gives the lowest per-frame overhead of the Java animators
 
 `ViewPropertyAnimator` provides the most concise API for common View
 animations.  It is accessed through `view.animate()` and returns a builder:
+
 ```java
 view.animate()
     .translationX(100f)
@@ -4786,14 +4925,14 @@ view.animate()
     .start();
 ```
 
-Under the hood, `ViewPropertyAnimator` drives a single `ValueAnimator` on the
-UI thread. That animator batches all the requested properties into one
-animator (not one animator per property). This keeps per-frame overhead low
-for view property animations.
+`ViewPropertyAnimator` drives a single `ValueAnimator` on the UI thread.
+It batches all requested properties into one animator rather than one per
+property, keeping per-frame overhead low.
 
 ### 14.16.14 Gesture-Driven Animation with SpringAnimation
 
 Implement a draggable view that springs back to its original position:
+
 ```java
 View draggable = findViewById(R.id.draggable);
 float startX = draggable.getX();
@@ -4836,6 +4975,7 @@ draggable.setOnTouchListener((v, event) -> {
 Build a two-scene transition with XML scenes:
 
 **res/layout/scene_a.xml**:
+
 ```xml
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/scene_root"
@@ -4853,6 +4993,7 @@ Build a two-scene transition with XML scenes:
 ```
 
 **res/layout/scene_b.xml**:
+
 ```xml
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/scene_root"
@@ -4870,6 +5011,7 @@ Build a two-scene transition with XML scenes:
 ```
 
 In code:
+
 ```java
 ViewGroup sceneRoot = findViewById(R.id.scene_root);
 Scene sceneA = Scene.getSceneForLayout(sceneRoot, R.layout.scene_a, this);
@@ -4895,6 +5037,7 @@ This produces a smooth animation where the box follows an arc path from
 top-left to bottom-right while simultaneously changing color and size.
 
 ### 14.16.16 FlingAnimation for Scroll-Like Motion
+
 ```java
 View card = findViewById(R.id.card);
 
@@ -4929,6 +5072,7 @@ fling.addEndListener((animation, canceled, value, velocity) -> {
 ### 14.16.17 Custom Interpolator
 
 Build a custom interpolator that combines ease-in with a bounce:
+
 ```java
 public class EaseInBounceInterpolator extends BaseInterpolator
         implements NativeInterpolator {
@@ -4960,6 +5104,7 @@ public class EaseInBounceInterpolator extends BaseInterpolator
 ### 14.16.18 Window Insets Animation
 
 Animate keyboard appearance with WindowInsetsAnimation (API 30+):
+
 ```java
 // In Activity or Fragment
 view.setWindowInsetsAnimationCallback(
@@ -4996,6 +5141,7 @@ view.setWindowInsetsAnimationCallback(
 ### 14.16.19 Multi-Property Physics Animation
 
 Chain spring animations for a natural "rubber band" effect:
+
 ```java
 View bubble = findViewById(R.id.bubble);
 
@@ -5049,6 +5195,7 @@ After capturing a trace with animation categories, open it in
 ui.perfetto.dev and look for these patterns:
 
 **Healthy Animation Frame**:
+
 ```
 |--- Choreographer#doFrame (16.6ms) ---|
 |-- INPUT (0.5ms) --|
@@ -5058,6 +5205,7 @@ ui.perfetto.dev and look for these patterns:
 ```
 
 **Janky Animation Frame**:
+
 ```
 |--- Choreographer#doFrame (45ms) ---|
 |-- INPUT (0.5ms) --|
@@ -5067,6 +5215,7 @@ ui.perfetto.dev and look for these patterns:
 ```
 
 **RenderThread Animation (no UI thread involvement)**:
+
 ```
 UI Thread: (idle)
 RenderThread:
@@ -5109,6 +5258,7 @@ foldable, desktop-class computing.  Understanding each layer's role and limitati
 building smooth, responsive Android applications.
 
 ### Historical Evolution Timeline
+
 ```mermaid
 flowchart TB
     subgraph E1["API 1-10: Legacy View & Frame Animations"]
@@ -5150,6 +5300,7 @@ flowchart TB
 ```
 
 ### Decision Guide: Which Animation API to Use
+
 ```mermaid
 flowchart TD
     A[Need to animate] --> B{What are you animating?}
@@ -5196,6 +5347,7 @@ several important ways:
    announcements.
 
 Best practice:
+
 ```java
 if (!ValueAnimator.areAnimatorsEnabled()) {
     // Skip to final state immediately
@@ -5222,6 +5374,7 @@ The animation system has specific threading requirements:
 | SpringAnimation | Must be called on a Looper thread |
 
 Attempting to start an animator from a non-Looper thread throws:
+
 ```
 AndroidRuntimeException: Animators may only be run on Looper threads
 ```
@@ -5249,6 +5402,7 @@ Animation objects can hold references that prevent garbage collection:
 ### Animation Testing
 
 The animation system provides several testing hooks:
+
 ```java
 // Speed up all animations for faster test execution
 ValueAnimator.setDurationScale(0f);  // Instant completion
@@ -5269,6 +5423,7 @@ capturedVsyncCallback.onVsync(new Choreographer.FrameData(targetTimeNanos));
 ```
 
 For Espresso UI tests:
+
 ```java
 // In test setup
 @Before
@@ -5350,7 +5505,7 @@ crash after rotation if not canceled in `onPause()` or similar.
 | **Animator** | Abstract base class for all property animations |
 | **Animation** | Abstract base class for view animations (legacy) |
 | **AnimationHandler** | Per-thread manager for animation frame callbacks |
-| **AnimatorSet** | Orchestrates multiple animators with timing dependencies |
+| **AnimatorSet** | Coordinates multiple animators with timing dependencies |
 | **Choreographer** | VSYNC-driven callback dispatcher for frame-synchronized work |
 | **DynamicAnimation** | Base class for physics-based animations |
 | **Evaluator** | Computes intermediate values between keyframes |
@@ -5408,10 +5563,10 @@ source files:
   WM server-side transition state machine
 - `frameworks/base/services/core/java/com/android/server/wm/TransitionController.java` --
   WM transition lifecycle manager
-- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/TransitionAnimationHelper.java` --
-  Animation resource loading
-- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultSurfaceAnimator.java` --
-  Surface animation builder
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/TransitionAnimationHelper.java`
+  -- Animation resource loading
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultSurfaceAnimator.java`
+  -- Surface animation builder
 - `frameworks/base/core/java/android/app/ActivityTransitionCoordinator.java` --
   Cross-activity shared element coordination
 - `frameworks/base/core/java/android/app/ActivityOptions.java` --
@@ -5442,19 +5597,18 @@ source files:
   Wraps view Animation for SurfaceControl
 - `frameworks/base/services/core/java/com/android/server/wm/LocalAnimationAdapter.java` --
   Adapter for WM-local animations
-- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/MixedTransitionHandler.java` --
-  Handles overlapping transitions
-- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/RemoteTransitionHandler.java` --
-  Delegates transitions to external apps
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/MixedTransitionHandler.java`
+  -- Handles overlapping transitions
+- `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/RemoteTransitionHandler.java`
+  -- Delegates transitions to external apps
 
 ### Relationship to Other Chapters
 
-This chapter connects to several other topics covered in this book:
+Related chapters in this book:
 
 - **Chapter 13 (Graphics Render Pipeline)**: HWUI animations run on the
-  RenderThread described in the graphics chapter.  Understanding display
-  lists, RenderNodes, and the GPU pipeline is essential for understanding
-  why RenderThread animations are jank-free.
+  RenderThread described in the graphics chapter. Display lists, RenderNodes,
+  and the GPU pipeline explain how RenderThread animations avoid UI-thread jank.
 
 - **Chapter 9 (Binder IPC)**: Shell transitions use Binder to communicate
   between the system_server (WindowManager) and the Shell process.  The
@@ -5469,7 +5623,3 @@ This chapter connects to several other topics covered in this book:
 - **Chapter 5 (Kernel)**: VSYNC signals originate from the display hardware
   driver and are delivered through the kernel to userspace via the
   `DisplayEventReceiver` -> `Choreographer` pipeline.
-
-The animation system sits at the intersection of application framework,
-system services, and graphics pipeline, making it one of the most
-cross-cutting subsystems in AOSP.

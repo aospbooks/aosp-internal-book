@@ -18,8 +18,8 @@ domain interactor -> UI view-model, broadly an MVVM/MVI shape). The new
 architecture uses Dagger dependency injection, Kotlin coroutines, and Jetpack
 Compose.
 
-Android 17 (including QPR2, SDK 37.2) carries this migration further than any
-prior release.  Two structural shifts dominate this chapter:
+Android 17 (including QPR2, SDK 37.2) advances this migration through two
+structural shifts:
 
 - **The Scene framework ("flexiglass")** -- a Compose `SceneTransitionLayout`
   that replaces the hand-rolled `NotificationPanelViewController` /
@@ -38,10 +38,6 @@ prior release.  Two structural shifts dominate this chapter:
   `strict_deps: "error"` on `SystemUI-core` and adds the standalone
   `packages/apps/SystemUIAuxiliary` repository.
 
-This chapter examines every major subsystem in detail. It traces the code from
-process startup through each visible surface. It also includes the Android 17
-and QPR2 changes in each section.
-
 ---
 
 ## 48.1  SystemUI Architecture
@@ -50,6 +46,7 @@ and QPR2 changes in each section.
 
 SystemUI is declared in its manifest with `android:sharedUserId="android.uid.systemui"`
 and `coreApp="true"`:
+
 ```xml
 <!-- frameworks/base/packages/SystemUI/AndroidManifest.xml -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -65,6 +62,7 @@ which builds an `Intent` for the SystemUI service component and calls
 it is what SystemUI later invokes *into* `system_server` to register its
 `IStatusBar` callback.)  The entry point is `SystemUIService`, a plain
 Android `Service`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/SystemUIService.java
 public class SystemUIService extends Service {
@@ -92,6 +90,7 @@ public class SystemUIService extends Service {
 
 The `Application` subclass is `SystemUIApplicationImpl`.  Its `onCreate`
 initializes the Dagger graph and registers for `BOOT_COMPLETED`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/application/impl/
 //   SystemUIApplicationImpl.java
@@ -116,6 +115,7 @@ public class SystemUIApplicationImpl extends SystemUIApplication
 ### 48.1.2  Dagger Dependency Injection
 
 SystemUI uses a three-level Dagger component hierarchy:
+
 ```mermaid
 graph TD
     A["GlobalRootComponent<br/>(process-scoped)"] --> B["SysUIComponent<br/>(@SysUISingleton)"]
@@ -129,6 +129,7 @@ graph TD
 
 **GlobalRootComponent** is the top-level component.  It is bound to the
 `Context` of the application and exposes the `SysUIComponent.Builder`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/dagger/
 //   GlobalRootComponent.java
@@ -148,6 +149,7 @@ public interface GlobalRootComponent {
 
 **SysUIComponent** is the main subcomponent where most of SystemUI's singletons
 live.  It installs a large number of Dagger modules:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/dagger/
 //   SysUIComponent.java
@@ -175,7 +177,8 @@ The builder accepts shell interfaces from WMComponent, such as `Pip`,
 `SplitScreen`, `Bubbles`, and `ShellTransitions`.  This is how SystemUI
 integrates with the window manager shell process.
 
-**SystemUIInitializer** orchestrates the Dagger graph construction:
+**SystemUIInitializer** builds the Dagger graph:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/SystemUIInitializer.java
 public abstract class SystemUIInitializer {
@@ -208,6 +211,7 @@ public abstract class SystemUIInitializer {
 
 Every major SystemUI feature is implemented as a `CoreStartable`.  This
 interface defines the lifecycle that the application drives:
+
 ```
 CoreStartable
   +-- start()          // Called once, in topological order
@@ -217,6 +221,7 @@ CoreStartable
 ```
 
 CoreStartables are registered in Dagger modules using multibinding:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/dagger/
 //   SystemUICoreStartableModule.kt
@@ -237,6 +242,7 @@ abstract class SystemUICoreStartableModule {
 
 The application starts them with a topological sort that respects declared
 dependencies:
+
 ```java
 // SystemUIApplicationImpl.java -- topological start loop
 boolean startedAny = false;
@@ -271,6 +277,7 @@ If any startable's dependencies cannot be resolved, the process throws a
 
 SystemUI supports runtime extensibility through a plugin architecture.
 Plugins are APKs that implement interfaces from the `plugin` source set:
+
 ```
 frameworks/base/packages/SystemUI/plugin/src/com/android/systemui/plugins/
   qs/QSTile.java
@@ -283,6 +290,7 @@ frameworks/base/packages/SystemUI/plugin/src/com/android/systemui/plugins/
 
 The `ExtensionController` discovers and loads plugins, with the
 `GlobalActionsComponent` being a canonical example:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/globalactions/
 //   GlobalActionsComponent.java
@@ -304,11 +312,13 @@ QS tiles by shipping a plugin APK signed with the platform key.
 
 SystemUI uses Android's aconfig flag system for feature gating.  Flags are
 defined in:
+
 ```
 frameworks/base/packages/SystemUI/aconfig/
 ```
 
 Code checks flags via generated accessors:
+
 ```java
 import com.android.systemui.Flags;
 
@@ -318,6 +328,7 @@ if (Flags.predictiveBackAnimateShade()) {
 ```
 
 The QS pipeline has its own flag repository:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/qs/pipeline/shared/
 //   QSPipelineFlagsRepository.kt
@@ -332,6 +343,7 @@ class QSPipelineFlagsRepository @Inject constructor() {
 
 The following is an abbreviated listing of the 180+ sub-packages under
 `frameworks/base/packages/SystemUI/src/com/android/systemui/`:
+
 ```
 accessibility/    -- Magnification, floating menu
 activity/         -- Activity lifecycle helpers
@@ -404,6 +416,7 @@ pre-staged for Compose multi-column text flow, with visibility restricted to
 `//frameworks/base/packages/SystemUI/pods/notifications/content/ui`.  The target
 `com.android.systemui.notifications.content.ui_main`
 (`pods/notifications/content/ui/Android.bp`) does not yet link it.
+
 ```mermaid
 graph LR
     subgraph "SystemUI Process"
@@ -436,6 +449,7 @@ icons.  It is one of the first visual elements created during SystemUI startup.
 class that is shrinking as logic continues to be extracted.  It historically
 served as the central coordinator for the status bar, notification shade,
 keyguard, and more:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/phone/
 //   CentralSurfaces.java
@@ -467,6 +481,7 @@ narrower interfaces (e.g., `ShadeController`, `ShadeViewController`,
 The status bar occupies a system window of type
 `WindowManager.LayoutParams.TYPE_STATUS_BAR`.  Its window management is
 encapsulated in `StatusBarWindowControllerImpl`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/window/
 //   StatusBarWindowControllerImpl.java
@@ -500,6 +515,7 @@ directly.  Android 17 has finished decomposing that god-fragment into a *home
 status bar* MVVM pipeline.  There is no longer any `Fragment` subclass driving
 the status bar; the `R.layout.status_bar` root (`PhoneStatusBarView`) is bound
 to a view-model by a binder:
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/
   viewmodel/HomeStatusBarViewModel.kt   -- observable status bar state
@@ -510,6 +526,7 @@ frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/sh
 The per-display window scope is provided by `HomeStatusBarComponent`, a Dagger
 `@Subcomponent`.  It is re-created each time a new `PhoneStatusBarView` is
 created.  This component used to be called `StatusBarFragmentComponent`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/phone/
 //   fragment/dagger/HomeStatusBarComponent.java
@@ -541,6 +558,7 @@ replaces the inflated View hierarchy.
 ### 48.2.4  PhoneStatusBarView
 
 `PhoneStatusBarView` is the root `View` of the collapsed status bar:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/phone/
 //   PhoneStatusBarView.java
@@ -559,6 +577,7 @@ not sample screen content itself.
 ### 48.2.5  Status Bar Icon Pipeline
 
 Icons in the status bar flow through a multi-stage pipeline:
+
 ```mermaid
 graph LR
     A["StatusBarManager<br/>setIcon()"] --> B["CommandQueue"]
@@ -574,14 +593,13 @@ icons over light backgrounds.  The tinting boundary comes from the
 `AppearanceRegion` list (window bounds plus the
 `APPEARANCE_LIGHT_STATUS_BARS` bit) that WindowManager reports to SystemUI.
 
-Under `StatusBarSettings` (`android.app.status_bar_settings`, enabled read-only
-in `cp4a`), status bar notification icons move from a boolean silent toggle to
-a three-state model.  `NotificationListenerSettingsRepository`
+Under `StatusBarSettings` (`android.app.status_bar_settings`, enabled read-only in `cp4a`), status bar
+notification icons move from a boolean silent toggle to a three-state model.
+`NotificationListenerSettingsRepository`
 (`frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/data/repository/NotificationListenerSettingsRepository.kt`)
-maps `Settings.Secure.NOTIFICATION_ICONS_STATUS` to `NotificationClutterModel`
-(`ShowAll`, `HideSilent`, or `ShowNone`).  `StatusBarNotificationIconsInteractor`
-(`NotificationIconsInteractor.kt`) filters `statusBarNotifs` from that
-state, defaulting to `HideSilent`.
+maps `Settings.Secure.NOTIFICATION_ICONS_STATUS` to `NotificationClutterModel` (`ShowAll`, `HideSilent`, or
+`ShowNone`). `StatusBarNotificationIconsInteractor` (`NotificationIconsInteractor.kt`) filters
+`statusBarNotifs` from that state, defaulting to `HideSilent`.
 
 Separately, `pods/agenticon/` adds the `AgentIcon` surface across
 `AgentIconLocation` (`STATUS_BAR`, `SHADE`, `QUICK_SETTINGS`, and
@@ -603,6 +621,7 @@ skips legacy status-icon updates.
 
 The status bar operates in several logical states managed by
 `StatusBarStateControllerImpl`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/
 //   StatusBarState.java
@@ -615,6 +634,7 @@ public class StatusBarState {
 
 Transitions between states drive animations throughout SystemUI.  The state
 controller broadcasts changes to all registered `StateListener` instances.
+
 ```mermaid
 stateDiagram-v2
     [*] --> SHADE : Device unlocked
@@ -661,8 +681,8 @@ the filled background used for camera and microphone.
 The flag also changes how long a location chip lingers.
 `PrivacyItemController.processNewList()` holds a location-only set for
 `TIME_TO_HOLD_INDICATORS_FOR_LOCATION` (10 seconds) rather than the
-`TIME_TO_HOLD_INDICATORS` (5 seconds) used for other accesses.  As a result, a brief
-location read stays visible long enough for the user to notice. Tapping any of
+`TIME_TO_HOLD_INDICATORS` (5 seconds) used for other accesses.  That longer
+window keeps a brief location read visible for the user to notice. Tapping any of
 these chips still opens the privacy dialog (`PrivacyDialogControllerV2`) listing
 which apps used which sources.
 
@@ -679,6 +699,7 @@ complex UI components in Android.
 The notification shade occupies a separate window from the status bar.  Its
 window type is `TYPE_NOTIFICATION_SHADE` (a special type that allows it to
 receive input above other system windows):
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/shade/
 //   NotificationShadeWindowControllerImpl.java
@@ -711,6 +732,7 @@ current state:
 - Keyguard-specific behavior (clock, notifications on lock screen)
 - Split shade on large screens (notifications left, QS right)
 - Blur effects during expansion
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/shade/
 //   NotificationPanelViewController.java
@@ -726,6 +748,7 @@ framework is built to retire.  When `SceneContainerFlag` is enabled (section
 `SceneTransitionLayout`, and `NotificationPanelViewController` is bypassed.
 
 Key touch handling flow:
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -755,6 +778,7 @@ sequenceDiagram
 
 `ShadeController` is the interface that abstracts shade operations.  It extends
 `CoreStartable`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/shade/
 //   ShadeController.java
@@ -802,6 +826,7 @@ inflated notification views (contracted, expanded, heads-up variants).
 
 The scrim (dimming overlay) behind the shade is managed by `ScrimController`,
 which handles multiple scrim layers:
+
 ```mermaid
 graph TD
     A["ScrimController"] --> B["ScrimBehind<br/>(behind shade)"]
@@ -849,6 +874,7 @@ notification shade.  The first pull shows a "Quick QS" strip of a few tiles;
 a second pull expands to the full QS panel.
 
 ### 48.4.1  Architecture Overview
+
 ```mermaid
 graph TD
     subgraph "Quick Settings"
@@ -869,6 +895,7 @@ graph TD
 ### 48.4.2  QSHost -- Tile Management
 
 `QSHost` is the interface that manages the set of active QS tiles:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/qs/QSHost.java
 public interface QSHost {
@@ -901,6 +928,7 @@ The default set is defined in a string resource, which OEMs commonly overlay.
 ### 48.4.3  QSTile Interface
 
 Every QS tile implements the `QSTile` plugin interface:
+
 ```java
 // frameworks/base/packages/SystemUI/plugin/src/com/android/systemui/plugins/qs/
 //   QSTile.java
@@ -935,6 +963,7 @@ The `State` inner class carries all visual state:
 ### 48.4.4  QSTileImpl -- Base Implementation
 
 `QSTileImpl` is the abstract base class for built-in tiles:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tileimpl/
 //   QSTileImpl.java
@@ -954,6 +983,7 @@ public abstract class QSTileImpl<TState extends State>
 ```
 
 State management runs on a background looper.  The flow is:
+
 ```mermaid
 sequenceDiagram
     participant System as System Event
@@ -993,6 +1023,7 @@ Android 17 QPR2 adds three new tile implementations:
   pipeline (`QSTileViewModelFactory.Static`) instead of a `QSTileImpl` subclass.
   It is gated by `com.android.systemui.wireless_connected_displays` (off by
   default in `cp4a`, section 48.10.6).
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/
   AirplaneModeTile.java        ModesDndTile.kt
@@ -1019,6 +1050,7 @@ frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/
 
 Each tile follows the same pattern.  Here is `FlashlightTile` as a
 representative example:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/
 //   FlashlightTile.java
@@ -1051,6 +1083,7 @@ public class FlashlightTile extends QSTileImpl<BooleanState>
 
 Modern tiles like `WifiTile` use a layered architecture with domain
 interactors:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/
 //   WifiTile.kt
@@ -1070,6 +1103,7 @@ class WifiTile @Inject constructor(
 Third-party apps can add QS tiles by implementing
 `android.service.quicksettings.TileService`.  SystemUI manages these through
 `CustomTile`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/qs/external/
 //   CustomTile.java
@@ -1084,6 +1118,7 @@ The lifecycle of a custom tile is managed by `TileLifecycleManager`, which
 binds to the third-party `TileService` and manages the `IQSTileService`
 interface.  `TileServiceManager` throttles bindings to prevent resource
 exhaustion.
+
 ```mermaid
 graph LR
     subgraph "SystemUI Process"
@@ -1107,6 +1142,7 @@ graph LR
 Some tiles are automatically added when certain conditions are met (e.g., the
 Work Profile tile appears when a managed profile is created).  This logic is
 implemented in the QS pipeline's data layer:
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/qs/pipeline/
   data/    -- Repositories for tile data and auto-add rules
@@ -1130,6 +1166,7 @@ Compose-backed entry point, `QSFragmentCompose`
 (`compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsContent.kt`),
 and the tile grid lives in the `pods/qs/panels/` module.  There is no View
 fallback.
+
 ```mermaid
 graph TD
     QSFragment["QSFragmentCompose<br/>(Compose entry)"]
@@ -1155,6 +1192,7 @@ before any user content is visible and must correctly manage authentication
 `KeyguardViewMediator` is one of the largest `CoreStartable` classes in
 SystemUI.  It mediates between the `KeyguardService` (which receives lock/unlock
 commands from the framework) and the keyguard UI:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/keyguard/
 //   KeyguardViewMediator.java
@@ -1177,6 +1215,7 @@ Key responsibilities:
 
 The mediator receives callbacks from `system_server` through
 `ViewMediatorCallback`:
+
 ```mermaid
 sequenceDiagram
     participant SS as system_server
@@ -1197,6 +1236,7 @@ sequenceDiagram
 `StatusBarKeyguardViewManager` bridges the mediator and the actual keyguard
 views.  It manages the primary bouncer (PIN/pattern/password input), the
 alternate bouncer (biometric prompt), and the keyguard-to-shade transitions:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/phone/
 //   StatusBarKeyguardViewManager.java
@@ -1221,6 +1261,7 @@ It interacts with several domain interactors from the new MVI architecture:
 
 The bouncer is the security challenge (PIN, pattern, or password).  Its
 implementation lives in:
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/bouncer/
   data/repository/BouncerRepositoryModule.kt
@@ -1232,6 +1273,7 @@ frameworks/base/packages/SystemUI/src/com/android/systemui/bouncer/
 ```
 
 The bouncer follows the MVI pattern:
+
 ```mermaid
 graph LR
     A["BouncerRepository<br/>(data)"] --> B["BouncerInteractor<br/>(domain)"]
@@ -1250,6 +1292,7 @@ mode.  This is coordinated by:
 - **DozeParameters** -- configuration (pulse on notification, tap-to-check)
 
 The keyguard state machine includes AOD-specific transitions:
+
 ```mermaid
 stateDiagram-v2
     [*] --> OFF
@@ -1309,9 +1352,8 @@ into per-user storage alongside `clock_description.xml` and notifies registered
 On the SystemUI side, `ClockAssetManager`
 (`frameworks/base/packages/SystemUI/customization/src/com/android/systemui/shared/clocks/ClockAssetManager.kt`)
 defines `getClockAssets(request: Bundle): ClockAssets?`. `SystemUIModule.optionalClockAssetManager()`
-(`SystemUIModule.java`) binds it as an `Optional<ClockAssetManager>`, which
-`KeyguardPreviewRepository` (`KeyguardPreviewRepository.kt`) queries when
-constructing lock-screen clock previews.
+(`SystemUIModule.java`) binds it as an `Optional<ClockAssetManager>`, which `KeyguardPreviewRepository`
+(`KeyguardPreviewRepository.kt`) queries when constructing lock-screen clock previews.
 
 ---
 
@@ -1322,6 +1364,7 @@ to Launcher3 (or a Launcher-based quickstep implementation) through the
 `OverviewProxy` pattern.
 
 ### 48.6.1  Recents Architecture
+
 ```mermaid
 graph LR
     subgraph "SystemUI"
@@ -1344,6 +1387,7 @@ graph LR
 ### 48.6.2  OverviewProxyRecentsImpl
 
 The default `RecentsImplementation` proxies all calls to Launcher:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/recents/
 //   OverviewProxyRecentsImpl.java
@@ -1395,6 +1439,7 @@ handles task switching.
 ### 48.6.4  RecentsModule
 
 The Dagger module binds the implementation:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/recents/
 //   RecentsModule.java
@@ -1417,6 +1462,7 @@ system volume changes programmatically.
 
 The controller is the source of truth for volume state.  It runs on a dedicated
 background thread:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/volume/
 //   VolumeDialogControllerImpl.java
@@ -1441,6 +1487,7 @@ Earlier releases implemented the dialog as a single large
 `VolumeDialogImpl` class.  Android 17 has replaced it with a fully layered
 package under `frameworks/base/packages/SystemUI/src/com/android/systemui/volume/dialog/`,
 following the same data/domain/ui split as the rest of modern SystemUI:
+
 ```
 volume/dialog/
   VolumeDialog.kt              -- the dialog shell (replaces VolumeDialogImpl)
@@ -1460,6 +1507,7 @@ point that observes `VolumeDialogVisibilityRepository` and shows or hides the
 dialog.  Each audio stream gets its own `VolumeDialogSliderComponent`
 (Dagger-scoped) rather than the rows being managed inline.  The dialog still
 uses a vertical layout with one slider per active stream:
+
 ```mermaid
 graph TD
     subgraph "Volume Dialog"
@@ -1487,6 +1535,7 @@ Key features:
 
 `VolumeDialogComponent` wires the controller and dialog together as a
 `CoreStartable`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/volume/
 //   VolumeDialogComponent.java
@@ -1505,6 +1554,7 @@ and per-app volume controls.
 ### 48.7.4  Volume Events
 
 The `Events` class defines all volume-related telemetry events:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/volume/Events.java
 public class Events {
@@ -1534,6 +1584,7 @@ optionally lockdown.
 
 `GlobalActionsComponent` is the CoreStartable entry point.  It uses the plugin
 extension pattern to allow OEM replacement:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/globalactions/
 //   GlobalActionsComponent.java
@@ -1580,6 +1631,7 @@ public class GlobalActionsComponent
 ### 48.8.2  GlobalActionsImpl
 
 The default plugin implementation:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/globalactions/
 //   GlobalActionsImpl.java
@@ -1616,6 +1668,7 @@ public class GlobalActionsImpl implements GlobalActions, CommandQueue.Callbacks 
 ### 48.8.3  GlobalActionsDialogLite
 
 `GlobalActionsDialogLite` implements the actual power menu dialog:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/globalactions/
 //   GlobalActionsDialogLite.java
@@ -1624,6 +1677,7 @@ public class GlobalActionsImpl implements GlobalActions, CommandQueue.Callbacks 
 ```
 
 The dialog dynamically builds its action list based on device capabilities:
+
 ```mermaid
 graph TD
     subgraph "Power Menu Actions"
@@ -1656,6 +1710,7 @@ collapsed to prevent interaction during the shutdown sequence.
 ### 48.8.5  Power Menu Layouts
 
 Multiple layout classes support different screen configurations:
+
 ```
 GlobalActionsColumnLayout.java   -- Vertical column (phones, portrait)
 GlobalActionsFlatLayout.java     -- Horizontal row
@@ -1675,6 +1730,7 @@ provides editing/sharing actions.
 
 Screenshot requests arrive from `system_server` via `TakeScreenshotService`,
 a bound service:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/screenshot/
 //   TakeScreenshotService.java
@@ -1688,6 +1744,7 @@ public class TakeScreenshotService extends Service {
 
 `ScreenshotController` (Kotlin, using `@AssistedInject`) manages the entire
 screenshot flow:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/screenshot/
 //   ScreenshotController.kt
@@ -1718,6 +1775,7 @@ forwards saved screenshot URIs to `ScreenshotListenerManager.onScreenshotSaved()
 `onScreenshotSaved(uri, userHandle, packageNameString)` if the build supplies a listener.
 
 ### 48.9.3  Screenshot Flow
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -1797,6 +1855,7 @@ also exports `MarkupService` (`android:foregroundServiceType="systemExempted"`)
 guarded by `USE_MARKUP`.
 
 #### SystemUI-to-ScreenRecordingMarkup Cross-Process Architecture
+
 ```mermaid
 flowchart LR
     SYSUI["SystemUI<br/>(MarkupServiceRepositoryImpl)"] -->|"bindServiceAsUser<br/>(IMarkupService, USE_MARKUP)"| SVC["SystemUIAuxiliary<br/>(MarkupService)"]
@@ -1895,6 +1954,7 @@ UI on each display.
 
 The `PerDisplayRepository<T>` pattern (from `com.android.app.displaylib`)
 maintains per-display instances of components:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/dagger/
 //   PerDisplayRepositoriesModule.kt
@@ -1930,6 +1990,7 @@ not behind a feature flag.
 
 The status bar window controller uses `StatusBarWindowControllerStore` to
 manage per-display instances:
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/window/
   StatusBarWindowControllerStore.kt    -- Store for per-display controllers
@@ -1943,6 +2004,7 @@ cutout handling.
 ### 48.10.3  Per-Display Navigation Bar
 
 `NavigationBarControllerImpl` manages navigation bars on all displays:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/
 //   NavigationBarControllerImpl.java
@@ -1965,6 +2027,7 @@ When a new display is added, `createNavigationBar()` is called.  When removed,
 The `SystemUIDisplaySubcomponent` (Kotlin) provides display-scoped dependencies
 through a custom `@PerDisplaySingleton` scope; the reference build supplies it
 via `ReferenceSysUIDisplaySubcomponent`:
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/display/
   dagger/SystemUIDisplaySubcomponent.kt
@@ -1974,6 +2037,7 @@ frameworks/base/packages/SystemUI/src/com/android/systemui/display/
 
 Each display gets its own coroutine scope, configuration controller, and
 set of display-aware UI components.
+
 ```mermaid
 graph TD
     subgraph "SysUIComponent (process-wide)"
@@ -2008,18 +2072,16 @@ The real aconfig flag
 `status_bar_is_connected_display_chip_controlled_by_config` still gates the
 connected-display *chip*.)
 
-Around this sits a small connected-display UI stack.  `ConnectedDisplayInteractor`
-(`src/com/android/systemui/display/domain/interactor/ConnectedDisplayInteractor.kt`)
-exposes a `connectedDisplayState` flow that reports `CONNECTED` when an external
-display is attached and `CONNECTED_SECURE` when that display also has
-`FLAG_SECURE`.  `ConnectedDisplayIconViewModel`
+Around this sits a small connected-display UI stack. `ConnectedDisplayInteractor`
+(`src/com/android/systemui/display/domain/interactor/ConnectedDisplayInteractor.kt`) exposes a
+`connectedDisplayState` flow that reports `CONNECTED` when an external display is attached and
+`CONNECTED_SECURE` when that display also has `FLAG_SECURE`. `ConnectedDisplayIconViewModel`
 (`src/com/android/systemui/statusbar/systemstatusicons/connecteddisplay/ui/viewmodel/ConnectedDisplayIconViewModel.kt`)
-maps that state to the status-bar connected-display icon, with the chip itself
-gated by `status_bar_is_connected_display_chip_controlled_by_config`.  When a
-display is first plugged in, `ExternalDisplayConnectionDialog`
-(`src/com/android/systemui/display/ui/view/ExternalDisplayConnectionDialog.kt`,
-with the Compose path behind `enable_compose_external_display_dialog`) asks the
-user whether to mirror or extend.
+maps that state to the status-bar connected-display icon, with the chip itself gated by
+`status_bar_is_connected_display_chip_controlled_by_config`. When a display is first plugged in,
+`ExternalDisplayConnectionDialog`
+(`src/com/android/systemui/display/ui/view/ExternalDisplayConnectionDialog.kt`, with the Compose path behind
+`enable_compose_external_display_dialog`) asks the user whether to mirror or extend.
 
 The per-display classes are built by the
 `SystemUIDisplaySubcomponent` and `PerDisplaySystemUIModule`
@@ -2047,13 +2109,11 @@ and SystemUI behind `com.android.systemui.wireless_connected_displays`
   `WirelessDisplaysTileUserActionInteractor`, and `WirelessDisplaysTileMapper`
   under tile spec `"wireless_connected_displays"`.
 
-On low-RAM Go devices, `packages/apps/SystemUIGo` now includes
-`PerDisplaySystemDecorationsReferenceModule`
+On low-RAM Go devices, `packages/apps/SystemUIGo` now includes `PerDisplaySystemDecorationsReferenceModule`
 (`frameworks/base/packages/SystemUI/src/com/android/systemui/decor/dagger/PerDisplaySystemDecorationsReferenceModule.kt`)
 inside `PerDisplaySystemUIGoModule`
-(`packages/apps/SystemUIGo/src/com/android/systemui/go/PerDisplaySystemUIGoModule.java`).
-That binds `ReferenceSystemDecorationsSubcomponent` per display alongside
-`PerDisplayStatusBarReferenceModule`.
+(`packages/apps/SystemUIGo/src/com/android/systemui/go/PerDisplaySystemUIGoModule.java`). That binds
+`ReferenceSystemDecorationsSubcomponent` per display alongside `PerDisplayStatusBarReferenceModule`.
 
 ---
 
@@ -2067,6 +2127,7 @@ gestural.
 
 `NavigationModeController` tracks the current navigation mode, which is
 determined by an overlay package:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/
 //   NavigationModeController.java
@@ -2091,6 +2152,7 @@ The three modes are defined in `WindowManagerPolicyConstants`:
 ### 48.11.2  NavigationBarView
 
 `NavigationBarView` is the root view for the navigation bar:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/views/
 //   NavigationBarView.java
@@ -2102,6 +2164,7 @@ public class NavigationBarView extends FrameLayout {
 
 The view uses `ButtonDispatcher` to abstract button behavior across different
 button implementations (physical, software, or gesture targets):
+
 ```mermaid
 graph TD
     NBV["NavigationBarView"]
@@ -2118,6 +2181,7 @@ graph TD
 
 The button layout is defined by a string spec that
 `NavigationBarInflaterView` parses:
+
 ```xml
 <!-- frameworks/base/packages/SystemUI/res/values/config.xml -->
 <!-- Default 3-button layout (config_navBarLayout): -->
@@ -2135,12 +2199,13 @@ and `AC` (absolute dp, centred); `NavigationBarInflaterView` picks the spec
 matching the current navigation mode.  Note that even the gestural spec still
 declares `back` and `ime_switcher` slots around the `home_handle`.
 
-This allows OEMs to customize button order and sizes through overlays.
+OEMs can customize button order and sizes through overlays.
 
 ### 48.11.4  Gesture Navigation
 
 In gestural mode, the navigation bar is replaced by a thin home indicator
 handle.  Navigation gestures are handled by `EdgeBackGestureHandler`:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/
 //   gestural/EdgeBackGestureHandler.java
@@ -2152,6 +2217,7 @@ public class EdgeBackGestureHandler {
 ```
 
 The gesture system:
+
 ```mermaid
 graph TD
     subgraph "Gesture Navigation"
@@ -2173,13 +2239,11 @@ Edge back gesture detection:
 5. The gesture is dispatched as a `BackEvent` to the focused window
 6. If predictive back is enabled, the app can animate in response
 
-For Circle to Search gesture invocation, SystemUI forwards home-button overrides
-and keyboard shortcuts through `LauncherProxyService`. `AssistManager.startAssist()`
-(`AssistManager.java`) delegates overridden home long-presses, and
-`SysUIKeyGestureEventInitializer` (`SysUIKeyGestureEventInitializer.kt`)
-calls `invokeContextualSearch()`. On the Launcher3 side,
-`NavHandleLongPressHandler` (`NavHandleLongPressHandler.java`) routes
-nav-handle long-presses through `ContextualSearchInvoker`
+For Circle to Search gesture invocation, SystemUI forwards home-button overrides and keyboard shortcuts
+through `LauncherProxyService`. `AssistManager.startAssist()` (`AssistManager.java`) delegates overridden home
+long-presses, and `SysUIKeyGestureEventInitializer` (`SysUIKeyGestureEventInitializer.kt`) calls
+`invokeContextualSearch()`. On the Launcher3 side, `NavHandleLongPressHandler`
+(`NavHandleLongPressHandler.java`) routes nav-handle long-presses through `ContextualSearchInvoker`
 (`ContextualSearchInvoker.kt`) to `ContextualSearchManagerService`
 (`frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerService.java`,
 Chapter 51).
@@ -2188,6 +2252,7 @@ Chapter 51).
 
 For multi-display support, `DisplayBackGestureHandler` wraps the per-display
 gesture handling:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/
 //   gestural/DisplayBackGestureHandler.kt
@@ -2198,6 +2263,7 @@ gesture handling:
 
 `NavigationBarTransitions` manages the visual transitions of the navigation
 bar between modes:
+
 ```
 // Transition modes (shared/.../statusbar/phone/BarTransitions.java):
 MODE_TRANSPARENT           -- Fully transparent
@@ -2215,6 +2281,7 @@ MODE_OPAQUE_LIGHT          -- Solid light background
 On large screens (tablets, foldables), the traditional navigation bar may be
 replaced by a taskbar provided by Launcher.  `TaskbarDelegate` in SystemUI
 coordinates with the Launcher-provided taskbar:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/navigationbar/
 //   TaskbarDelegate.java
@@ -2238,6 +2305,7 @@ through the Material Color Utilities library. Then it applies the resulting
 colors as fabricated resource overlays across every package.
 
 ### 48.12.1  End-to-End Pipeline
+
 ```mermaid
 graph TB
     subgraph "Wallpaper Stack"
@@ -2300,6 +2368,7 @@ data), it:
    distance from 90 degrees down to 15, picking up to 4 seeds.
 5. **Falls back to `GOOGLE_BLUE` (0xFF1b6ef3)** if no suitable color
    exists.
+
 ```java
 // frameworks/libs/systemui/monet/src/com/android/systemui/monet/ColorScheme.java
 public static List<Integer> getSeedColors(WallpaperColors wallpaperColors, boolean filter) {
@@ -2318,6 +2387,7 @@ chroma.
 
 `ColorScheme` wraps the Material Color Utilities `DynamicScheme` and exposes
 six `TonalPalette` instances:
+
 ```java
 // frameworks/libs/systemui/monet/src/com/android/systemui/monet/ColorScheme.java
 @Deprecated  // migrating to MaterialDynamicColors
@@ -2331,9 +2401,8 @@ public class ColorScheme {
 }
 ```
 
-Each palette is constructed from `Hct`
-(Hue-Chroma-Tone) color space via the Material library's `TonalPalette`.  The class delegates to a style-specific
-`DynamicScheme` based on `ThemeStyle`:
+Each palette is constructed from `Hct` (Hue-Chroma-Tone) color space via the Material library's
+`TonalPalette`. The class delegates to a style-specific `DynamicScheme` based on `ThemeStyle`:
 
 | ThemeStyle | DynamicScheme | Character |
 |---|---|---|
@@ -2357,6 +2426,7 @@ used a single seed.
 ### 48.12.4  TonalPalette and Shade Stops
 
 Each `TonalPalette` contains 13 tonal stops:
+
 ```java
 // frameworks/libs/systemui/monet/host/src/com/android/systemui/monet/TonalPalette.java
 public static final List<Integer> SHADE_KEYS =
@@ -2372,6 +2442,7 @@ the 0-1000 range to the Material library's 0-100 tone scale via
 
 `ThemeOverlayController` is a `CoreStartable` that wires together wallpaper
 change detection, color scheme generation, and overlay application:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/theme/
 //   ThemeOverlayController.java
@@ -2405,6 +2476,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
 The controller uses a deferral mechanism to avoid jarring
 mid-use color changes.  When the user is looking at the screen, the
 controller suppresses color events until the display goes off:
+
 ```mermaid
 sequenceDiagram
     participant WM as WallpaperManager
@@ -2435,6 +2507,7 @@ The wallpaper picker sets `EXTRA_FROM_FOREGROUND_APP=true` on the
 ### 48.12.7  Overlay Creation and Application
 
 The `createOverlays()` method produces three fabricated overlays:
+
 ```java
 private void createOverlays(int color) {
     mDarkColorScheme = new ColorScheme(color, true /* isDark */, mThemeStyle, mContrast);
@@ -2456,6 +2529,7 @@ private void createOverlays(int color) {
 ```
 
 Every color token gets `_light` and `_dark` resource variants:
+
 ```java
 overlay.setResourceValue(prefix + "_light", TYPE_INT_COLOR_ARGB8,
     color.getArgb(mLightColorScheme.getMaterialScheme()), null);
@@ -2471,6 +2545,7 @@ colors simply resolve to the same value in both schemes.
 
 The `DynamicColors` class lives in `monet-host` so both SystemUI and build-time
 host tools can share its cached token maps:
+
 ```java
 // frameworks/libs/systemui/monet/host/src/com/android/systemui/monet/DynamicColors.java
 public class DynamicColors {
@@ -2495,6 +2570,7 @@ The token names map to Android resource names with the prefix
 
 `ThemeOverlayApplier` takes the fabricated overlays and applies them via
 `OverlayManager` in a single atomic transaction:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/theme/
 //   ThemeOverlayApplier.java
@@ -2529,6 +2605,7 @@ framework processes see the correct colors.
 
 Theme customization is persisted in
 `Settings.Secure.THEME_CUSTOMIZATION_OVERLAY_PACKAGES` as a JSON object:
+
 ```json
 {
   "android.theme.customization.system_palette": "1b6ef3",
@@ -2558,6 +2635,7 @@ setting.
 apply Material Design contrast levels.  When the user changes the display
 contrast in Accessibility settings, the controller receives a callback,
 passes the new contrast value to `ColorScheme`, and regenerates overlays:
+
 ```java
 // In ColorScheme constructor:
 new ColorScheme(seed, isDark, mThemeStyle, mContrast)
@@ -2569,17 +2647,14 @@ maintain the selected contrast ratio.
 
 ### 48.12.13  Build-Time Dynamic Color Generation and Picker Updates
 
-Android 17 QPR2 moves `DynamicColors.java`, `CustomDynamicColors.java`, and
-`TonalPalette.java` into the `monet-host` library under
-`frameworks/libs/systemui/monet/host/`.  A new host binary,
+Android 17 QPR2 moves `DynamicColors.java`, `CustomDynamicColors.java`, and `TonalPalette.java` into the
+`monet-host` library under `frameworks/libs/systemui/monet/host/`. A new host binary,
 `monet_dynamiccolors_generator`
 (`frameworks/libs/systemui/monet/generator/src/main/com/android/systemui/monet/generator/MonetColorsGenerator.kt`),
-generates `values/colors.xml` and `values-night/colors.xml` directly from
-`DynamicColors` during the Soong build (`dynamiccolors_generated_res_zip` in
-`frameworks/libs/systemui/dynamiccolors/Android.bp`).  `CustomDynamicColors`
-also adds `surface_effect_4` and `gen_widget` tokens
-(`CustomDynamicColors.java`), and `dynamiccolors` declares the
-`android.systemserver.flags-aconfig` package (`dynamiccolors/Android.bp`).
+generates `values/colors.xml` and `values-night/colors.xml` directly from `DynamicColors` during the Soong
+build (`dynamiccolors_generated_res_zip` in `frameworks/libs/systemui/dynamiccolors/Android.bp`).
+`CustomDynamicColors` also adds `surface_effect_4` and `gen_widget` tokens (`CustomDynamicColors.java`), and
+`dynamiccolors` declares the `android.systemserver.flags-aconfig` package (`dynamiccolors/Android.bp`).
 
 The companion customization apps (`packages/apps/WallpaperPicker2` and
 `packages/apps/ThemePicker`) receive several QPR2 updates:
@@ -2607,17 +2682,15 @@ builds `ThemePickerLib` on top of `WallpaperPicker2Lib` and sets
 `overrides: ["WallpaperPicker", "WallpaperPicker2"]`
 (`ThemePicker/Android.bp`).
 
-Both apps split product-specific Hilt modules and flags into `src_override/`
-libraries (`WallpaperPicker2OverridesLib` and `ThemePickerOverridesLib`).
-`WallpaperPicker2AppModule`
+Both apps split product-specific Hilt modules and flags into `src_override/` libraries
+(`WallpaperPicker2OverridesLib` and `ThemePickerOverridesLib`). `WallpaperPicker2AppModule`
 (`packages/apps/WallpaperPicker2/src_override/com/android/wallpaper/modules/WallpaperPicker2AppModule.kt`)
 binds default implementations, while `ThemePickerAppModule`
-(`packages/apps/ThemePicker/src_override/com/android/wallpaper/modules/ThemePickerAppModule.kt`)
-swaps in theme-aware binders such as `ThemePickerWorkspaceCallbackBinder`. For AI
-wallpaper effects, `WallpaperPicker2` defines `DefaultEffectsController`
-(`DefaultEffectsController.kt`) and `ExtendedWallpaperEffectsUtils`
-(`ExtendedWallpaperEffectsUtils.kt`). Platform-side cinematic effect
-generation runs in `WallpaperEffectsGenerationManagerService`
+(`packages/apps/ThemePicker/src_override/com/android/wallpaper/modules/ThemePickerAppModule.kt`) swaps in
+theme-aware binders such as `ThemePickerWorkspaceCallbackBinder`. For AI wallpaper effects, `WallpaperPicker2`
+defines `DefaultEffectsController` (`DefaultEffectsController.kt`) and `ExtendedWallpaperEffectsUtils`
+(`ExtendedWallpaperEffectsUtils.kt`). Platform-side cinematic effect generation runs in
+`WallpaperEffectsGenerationManagerService`
 (`frameworks/base/services/wallpapereffectsgeneration/java/com/android/server/wallpapereffectsgeneration/WallpaperEffectsGenerationManagerService.java`),
 which Chapter 51 catalogs.
 
@@ -2706,9 +2779,8 @@ Section 48.1.2 mentioned that SystemUI receives "shell interfaces" — `Pip`,
 subcomponent called `WMComponent`. That subcomponent and the code behind
 those interfaces live in their own AOSP library at `frameworks/base/libs/WindowManager/Shell`,
 called *WM Shell* throughout the codebase (Java package
-`com.android.wm.shell`). This section walks through what WM Shell is, how it
-integrates with SystemUI, and how its per-feature subpackages map to the
-multi-window experiences. A user sees these experiences on screen.
+`com.android.wm.shell`). WM Shell integrates with SystemUI and maps per-feature
+subpackages to multi-window experiences on screen.
 
 ### 48.13.1  Shell Is a Library, Not a Process
 
@@ -2730,6 +2802,7 @@ TV, or Auto, a different SystemUI variant links a different form-factor
 Shell module (see 48.13.7). The loading mechanism is the same.
 
 #### WM Shell and SystemUI Process Boundary
+
 ```mermaid
 flowchart LR
     subgraph SystemServer["system_server process"]
@@ -2763,6 +2836,7 @@ event listeners.
 
 WM Shell exposes a strict surface to SystemUI through the `WMComponent`
 Dagger subcomponent:
+
 ```java
 // Source: frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/
 //   dagger/WMComponent.java:56
@@ -2817,6 +2891,7 @@ without colliding.
 
 Most features live behind their own type, but the Shell as a whole is
 exposed through a single facade called `ShellInterface`:
+
 ```java
 // Source: frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/
 //   sysui/ShellInterface.java:34
@@ -2852,6 +2927,7 @@ come from `KeyguardStateController`, `WakefulnessLifecycle`,
 A library injected by Dagger has a known *construction* order (driven by
 the dependency graph), but Dagger does not guarantee a known
 *initialization* order. `ShellInit` adds that guarantee:
+
 ```java
 // Source: frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/
 //   sysui/ShellInit.java:62
@@ -2908,6 +2984,7 @@ to inspect what just appeared. `system_server`'s
 `ActivityTaskManagerService` exposes that observation surface through the
 `TaskOrganizer` API. `ShellTaskOrganizer` is the Shell's single
 implementation of it:
+
 ```java
 // Source: frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/
 //   ShellTaskOrganizer.java:90
@@ -2985,6 +3062,7 @@ overrides two providers with TV implementations: the starting-window type
 algorithm (`TvStartingWindowTypeAlgorithm`) and the split-screen controller
 (`TvSplitScreenController`). It substitutes TV variants rather than
 disabling features. The TV variant is selected through `TvWMComponent`:
+
 ```blueprint
 // Conceptually:
 //   WMComponent       includes WMShellModule
@@ -3063,6 +3141,7 @@ Instead, every log call goes through `ProtoLog`, and a build-time tool
 (`protologtool`, defined in `Android.bp`) rewrites the calls into a
 compact binary form. The rewrite is driven by `ShellProtoLogGroup` and
 the `wm_shell_protolog-groups` Java library.
+
 ```blueprint
 // Source: frameworks/base/libs/WindowManager/Shell/Android.bp
 java_genrule {
@@ -3099,9 +3178,8 @@ The build emits two artifacts:
 This split keeps Shell log statements cheap (one ID + args, no string
 work in the hot path). It still lets `dumpsys` and trace tools
 reconstruct human-readable lines on demand. Chapter 58's tracing section
-covers ProtoLog in detail. For Shell purposes, the key point is this: `grep`
-of the Shell source for human log text returns the
-*pre-transform* code. This is the code that developers read and review.
+covers ProtoLog in detail. Searching the Shell source with `grep` for log text
+matches the *pre-transform* code that developers read and review.
 
 ### 48.13.11  The Jetpack Half (libs/WindowManager/Jetpack)
 
@@ -3127,6 +3205,7 @@ extensions discovery API.
 
 The SystemUI side has a single adapter that wires SystemUI's state into
 Shell's listeners:
+
 ```java
 // Source: frameworks/base/packages/SystemUI/src/com/android/systemui/wmshell/
 //   WMShell.java:99
@@ -3141,12 +3220,14 @@ public final class WMShell implements CoreStartable, CommandQueue.Callbacks {
 
 The class JavaDoc states the explicit ordering rule:
 
-> SysUI application starts
->  → SystemUIFactory is initialized
->    → WMComponent is created
->    → SysUIComponent is created (with WMComponents injected)
->  → SysUI services are started
->    → WMShell starts and binds SysUI with Shell components via exported Shell interfaces
+```text
+SysUI application starts
+  → SystemUIFactory is initialized
+    → WMComponent is created
+    → SysUIComponent is created (with WMComponents injected)
+  → SysUI services are started
+    → WMShell starts and binds SysUI with Shell components via exported Shell interfaces
+```
 
 In other words: the entire Shell graph is built and initialized *before*
 any SysUI `CoreStartable` runs. By the time `WMShell.start()` fires,
@@ -3190,8 +3271,8 @@ factors, a small library mediates the choice. The library is at
 `frameworks/base/libs/dream/lowlight/`, packaged as
 `LowLightDreamLib`. It is linked into SystemUI variants that need it.
 
-This section walks through the library's surface, the state machine it
-implements, and how SystemUI consumes it from its `lowlight/` package.
+The library exposes an ambient-light state machine that SystemUI consumes from
+its `lowlight/` package.
 
 ### 48.14.1  What the Library Owns and What It Does Not
 
@@ -3214,6 +3295,7 @@ It does **not** own:
   only overrides via `setSystemDreamComponent`.
 
 Source layout (~8 source files):
+
 ```
 frameworks/base/libs/dream/lowlight/
   src/com/android/dream/lowlight/
@@ -3232,6 +3314,7 @@ frameworks/base/libs/dream/lowlight/
 `LowLightDreamManager` is the only public class with side effects. Its
 state is a single `@AmbientLightMode` int plus an in-flight transition
 `Job`:
+
 ```kotlin
 // Source: frameworks/base/libs/dream/lowlight/src/com/android/dream/lowlight/
 //   LowLightDreamManager.kt:42
@@ -3277,7 +3360,7 @@ class LowLightDreamManager @Inject constructor(
 }
 ```
 
-Three details worth noting:
+Three implementation details govern how this works:
 
 - **`lowLightDreamComponent == null` is the opt-out.** Hosts that do not
   want this feature bind the qualified `ComponentName?` to `null`. The
@@ -3310,6 +3393,7 @@ dream (or the lock screen wallpaper) to the low-light dream with no
 fade. `LowLightTransitionCoordinator` lets the host register *one*
 enter listener and *one* exit listener, each of which returns an
 `Animator?`:
+
 ```kotlin
 // Source: frameworks/base/libs/dream/lowlight/src/com/android/dream/lowlight/
 //   LowLightTransitionCoordinator.kt:30
@@ -3337,8 +3421,7 @@ Two design choices stand out:
   multiple subsystems would race in ways the dream swap can't recover
   from. The host picks one orchestrator (usually a
   `lowlightclock` UI controller in the SystemUI variant that owns the
-  low-light surface). That orchestrator is responsible for fanning
-  out internally.
+  low-light surface). That controller fans out internally.
 - **Returning `null` means "no animation, swap immediately."** The
   helper resumes the continuation synchronously when the listener
   returns null, so a no-op host still gets the dream cut without an
@@ -3354,6 +3437,7 @@ A SystemUI variant that wants the library injects a
 `LowLightDreamComponent.Factory` from its top-level component. The variant
 also provides the two values the library cannot know: the system
 `DreamManager` and the dream `ComponentName?`.
+
 ```kotlin
 // Source: frameworks/base/libs/dream/lowlight/src/com/android/dream/lowlight/
 //   dagger/LowLightDreamComponent.kt:25
@@ -3371,6 +3455,7 @@ interface LowLightDreamComponent {
 ```
 
 `LowLightDreamModule` then provides the rest from `Context` resources:
+
 ```kotlin
 // Source: frameworks/base/libs/dream/lowlight/src/com/android/dream/lowlight/
 //   dagger/LowLightDreamModule.kt:35
@@ -3410,6 +3495,7 @@ behavior calls for the low-light dream, `LowLightClockDreamAction`
 the rest.
 
 #### Low-Light Dream Trigger and Transition Flow
+
 ```mermaid
 flowchart LR
     Sensor["Light sensor<br/>(AmbientLightModeMonitor)"]
@@ -3474,9 +3560,9 @@ On the SystemUI side, `SysUiDreamOverlayService`
 (`src/com/android/systemui/dreams/SysUiDreamOverlayService.kt`) introduces a
 Unidirectional Data Flow (UDF) `DreamOverlayService` entry point. When `dream_overlay_udf`
 is enabled, `DreamModule.providesDreamOverlayService()` (`DreamModule.java`) binds
-`SysUiDreamOverlayService` instead of `DreamOverlayServiceLegacy`. The service acts as a
-thin framework adapter that forwards lifecycle, wake, and `triggerDreamSwitcherDialog()`
-calls to `SysUiDreamOverlayDelegate` (`SysUiDreamOverlayDelegate.kt`).
+`SysUiDreamOverlayService` instead of `DreamOverlayServiceLegacy`. The service
+forwards lifecycle, wake, and `triggerDreamSwitcherDialog()` calls
+to `SysUiDreamOverlayDelegate` (`SysUiDreamOverlayDelegate.kt`).
 
 ### 48.14.7  Key Source Files Reference (LowLightDreamLib)
 
@@ -3495,15 +3581,15 @@ calls to `SysUiDreamOverlayDelegate` (`SysUiDreamOverlayDelegate.kt`).
 
 ## 48.15  Keyguard Deep Dive
 
-Section 48.5 introduced the lock screen architecture.  This section explores
-the internal state machine, biometric unlock modes, bouncer flow, AOD
-transitions, and the MVI modernization in much greater detail.  It uses the
-full keyguard source tree.
+Section 48.5 introduced the lock screen architecture.  Below are the internal
+state machine, biometric unlock modes, bouncer flow, AOD transitions, and the
+MVI keyguard implementation.
 
 ### 48.15.1  Keyguard State Machine
 
 The keyguard subsystem is fundamentally a state machine.  The
 `KeyguardState` enum defines all possible states:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/keyguard/shared/model/
 //   KeyguardState.kt
@@ -3523,6 +3609,7 @@ enum class KeyguardState {
 ```
 
 The full state transition graph:
+
 ```mermaid
 stateDiagram-v2
     [*] --> OFF
@@ -3598,6 +3685,7 @@ logic (section 48.12.6) and various power-dependent behaviors.
 
 `KeyguardTransitionInteractor` is the primary API for observing and driving
 transitions between keyguard states:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/
 //   KeyguardTransitionInteractor.kt
@@ -3626,6 +3714,7 @@ Each `TransitionStep` contains:
 
 Per-edge flows allow specific interactors to observe only the transitions
 they care about:
+
 ```kotlin
 // Observe only LOCKSCREEN -> AOD transitions
 keyguardTransitionInteractor.transition(Edge.create(from = LOCKSCREEN, to = AOD))
@@ -3635,6 +3724,7 @@ keyguardTransitionInteractor.transition(Edge.create(from = LOCKSCREEN, to = AOD)
 ### 48.15.4  Transition Interactor Hierarchy
 
 Each state-to-state transition has a dedicated interactor:
+
 ```
 FromAodTransitionInteractor
 FromAlternateBouncerTransitionInteractor
@@ -3687,6 +3777,7 @@ views.
 
 The `BiometricUnlockInteractor` translates integer mode constants from
 `BiometricUnlockController` into the typed `BiometricUnlockMode` enum:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/keyguard/shared/model/
 //   BiometricUnlockModel.kt
@@ -3706,8 +3797,9 @@ enum class BiometricUnlockMode {
 
 Android 17 renamed the older `WAKE_AND_UNLOCK*` / `UNLOCK_COLLAPSING` constants
 to the `WAKE_AND_DISMISS*` / `DISMISS` family.  It also split the no-auth-needed
-cases into `*_UNLOCKED` variants.  As a result, the enum now has ten values rather than the
-earlier eight.  The mode determines the keyguard state transition:
+cases into `*_UNLOCKED` variants, bringing the enum from eight values to ten.
+The mode determines the keyguard state transition:
+
 ```mermaid
 graph TD
     FP["Fingerprint<br/>Acquired"]
@@ -3732,6 +3824,7 @@ The `BiometricUnlockModel` pairs the mode with a `BiometricUnlockSource`
 
 The bouncer subsystem uses the MVI pattern with a clear data/domain/UI
 separation:
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/bouncer/
   data/repository/
@@ -3752,6 +3845,7 @@ The Compose bouncer UI itself lives under
 (`BouncerContent.kt`, `PinBouncer.kt`, ...).
 
 **Primary Bouncer Lifecycle:**
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -3799,6 +3893,7 @@ bouncer presents a fingerprint icon overlay:
 ### 48.15.8  AOD Transition Pipeline
 
 The Always-On Display transition involves multiple coordinated subsystems:
+
 ```mermaid
 sequenceDiagram
     participant PM as PowerManager
@@ -3836,6 +3931,7 @@ Doze parameters control AOD behavior:
 ### 48.15.9  KeyguardRepository -- The Data Layer
 
 The `KeyguardRepository` interface centralizes all keyguard state:
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/keyguard/data/repository/
   KeyguardRepository.kt               -- Core keyguard state
@@ -3866,6 +3962,7 @@ Key flows exposed by `KeyguardRepository`:
 
 The keyguard is undergoing a major migration to the Scene Container
 architecture.  Under this model:
+
 ```mermaid
 graph TB
     subgraph "Legacy (being replaced)"
@@ -3958,10 +4055,9 @@ waits for attachment and posts the event onto `mMainHandler`.
 
 ## 48.16  The Scene Framework (Flexiglass)
 
-Several earlier sections referred to a "Scene Container" or "scene" path that
-replaces a legacy controller.  This section pulls those threads together.  The
-Scene framework -- known internally by its codename **flexiglass** -- is the
-single largest architectural change in Android 17 SystemUI.  It replaces the
+Earlier sections referenced the "Scene Container" path that replaces legacy
+controllers.  The Scene framework (codenamed **flexiglass**) is the largest
+architectural change in Android 17 SystemUI.  It replaces the
 hand-written swipe, expansion, and state-machine code in
 `NotificationPanelViewController`, `CentralSurfacesImpl`, and
 `StatusBarKeyguardViewManager` with a declarative Compose model.  In this
@@ -3974,6 +4070,7 @@ The framework distinguishes two kinds of content.  A **scene** fills the
 container and is mutually exclusive with other scenes; an **overlay** is shown
 *on top of* the current scene.  Both are identified by string keys defined in
 the scene pod:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/pods/scene/src/api/shared/model/Scenes.kt
 object Scenes {
@@ -3988,6 +4085,7 @@ object Scenes {
     val UserSelection: SceneKey  // HSUM signed-out OS user picker scene
 }
 ```
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/scene/shared/model/
 //   Overlays.kt
@@ -4019,6 +4117,7 @@ resolver maps to a concrete scene depending on device state.
 A `SceneContainerConfig` declares which scenes and overlays a container
 supports, its initial scene, and the navigation distances used for swipe
 gestures:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/scene/shared/model/
 //   SceneContainerConfig.kt
@@ -4061,6 +4160,7 @@ The rendering engine lives in a standalone Compose library at
 `frameworks/base/packages/SystemUI/compose/scene/` (Java package
 `com.android.compose.animation.scene`).  Its public entry point is the
 `SceneTransitionLayout` composable:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/compose/scene/src/com/android/compose/
 //   animation/scene/SceneTransitionLayout.kt
@@ -4080,6 +4180,7 @@ scenes (`SharedElement`, `MovableElement`) and the transition DSL
 (`TransitionDsl`) that describes how to animate from one scene to another.  SystemUI's own scene
 composables (`SceneContainer`, `GoneScene`, `Overlay`, `SceneContainerTransitions`)
 live in `compose/features/src/com/android/systemui/scene/ui/composable/`.
+
 ```mermaid
 graph TD
     subgraph "compose/scene library (com.android.compose.animation.scene)"
@@ -4113,6 +4214,7 @@ graph TD
 
 `SceneInteractor` is the `@SysUISingleton` source of truth for the current scene
 and the live transition state:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/scene/domain/interactor/
 //   SceneInteractor.kt
@@ -4144,6 +4246,7 @@ recompose as the scene changes.
 The scene framework cannot replace everything at once.  `SceneContainerStartable`
 is the `CoreStartable` that keeps the legacy world and the scene world in sync
 while the migration proceeds:
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/scene/domain/startable/
 //   SceneContainerStartable.kt
@@ -4185,6 +4288,7 @@ their output onto the scene container.
 
 The whole framework is gated by `SceneContainerFlag`, backed by the
 `scene_container` aconfig flag (`aconfig/systemui.aconfig`):
+
 ```kotlin
 // frameworks/base/packages/SystemUI/src/com/android/systemui/scene/shared/flag/
 //   SceneContainerFlag.kt
@@ -4378,10 +4482,12 @@ tile to SystemUI.  We will create a "Caffeine" tile that keeps the screen awake.
 ### 48.19.1  Step 1: Create the Tile Class
 
 Create a new file in the tiles directory:
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/
   CaffeineTile.java
 ```
+
 ```java
 package com.android.systemui.qs.tiles;
 
@@ -4504,6 +4610,7 @@ public class CaffeineTile extends QSTileImpl<BooleanState> {
 
 `QSFactoryImpl` no longer uses a `switch` over tile specs.  Instead it holds a
 `Map<String, Provider<QSTileImpl<?>>> mTileMap` and looks up the spec:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tileimpl/
 //   QSFactoryImpl.java
@@ -4518,6 +4625,7 @@ protected QSTileImpl createTileInternal(String tileSpec) {
 To register your tile you just contribute it to that map via Dagger
 multibinding.  In the relevant tile Dagger module (e.g. `QSModule` /
 `QSHostModule`):
+
 ```java
 @Binds
 @IntoMap
@@ -4531,6 +4639,7 @@ binding.
 ### 48.19.3  Step 3: Add Drawable Resources
 
 Add icon resources to the SystemUI `res/` directory:
+
 ```
 frameworks/base/packages/SystemUI/res/drawable/
   ic_caffeine_on.xml    -- Filled coffee cup icon (active state)
@@ -4542,6 +4651,7 @@ For vector drawables, use 24x24dp with the appropriate tint.
 ### 48.19.4  Step 4: Add to Default Tile List (Optional)
 
 To include the tile in the default QS panel, modify the string resource:
+
 ```xml
 <!-- frameworks/base/packages/SystemUI/res/values/config.xml -->
 <string name="quick_settings_tiles_default" translatable="false">
@@ -4550,6 +4660,7 @@ To include the tile in the default QS panel, modify the string resource:
 ```
 
 ### 48.19.5  Step 5: Build and Test
+
 ```bash
 # Build SystemUI
 m SystemUI
@@ -4570,6 +4681,7 @@ the QS edit mode (pencil icon) and drag the "Caffeine" tile into the active
 area.
 
 ### 48.19.6  Step 6: Verify Functionality
+
 ```bash
 # Check wake lock state
 adb shell dumpsys power | grep -i "wake lock"
@@ -4579,6 +4691,7 @@ adb shell dumpsys power | grep -i "wake lock"
 ```
 
 ### 48.19.7  Architecture Summary of a QS Tile
+
 ```mermaid
 graph TD
     subgraph "Your Tile"
@@ -4605,6 +4718,7 @@ graph TD
 ### 48.19.8  Testing the Tile
 
 For unit testing, follow the existing pattern in the SystemUI test directory:
+
 ```
 frameworks/base/packages/SystemUI/multivalentTests/
 ```
@@ -4615,6 +4729,7 @@ Create a test class that:
 2. Calls `handleClick()` and verifies wake lock acquisition
 3. Calls `handleClick()` again and verifies wake lock release
 4. Calls `handleDestroy()` and verifies cleanup
+
 ```java
 @SmallTest
 @RunWith(AndroidTestingRunner.class)
@@ -4659,8 +4774,8 @@ public class CaffeineTileTest extends SysuiTestCase {
 
 ## Summary
 
-SystemUI is a massive, continuously evolving codebase that implements nearly
-every system-level UI surface on Android.  This chapter covered:
+SystemUI implements nearly every system-level UI surface outside the focused
+app:
 
 | Section | Key Classes |
 |---|---|

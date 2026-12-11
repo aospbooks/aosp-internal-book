@@ -1,10 +1,8 @@
 # Chapter 65: Custom ROM Guide
 
-This chapter is the capstone of the book. We take everything covered in the
-preceding 62 chapters. This includes the build system, init, HALs, system
-services, SystemUI, the emulator, security, and signing. We combine it into a
-single, end-to-end walkthrough. The walkthrough shows how to build, customize,
-sign, and distribute a fully functional custom ROM.
+This chapter combines the build system, init, HALs, system services, SystemUI,
+the emulator, security, and signing into one end-to-end walkthrough. You will
+build, customize, sign, and distribute a working custom ROM.
 
 Our target device is the AOSP Goldfish emulator (`sdk_phone64_x86_64`). This is
 a deliberate choice: every reader of this book has access to a laptop or
@@ -40,9 +38,9 @@ following layers:
 | HAL | Custom hardware abstraction layers | High |
 | Signing and distribution | Release keys, OTA packages | Medium |
 
-The popular community ROMs (LineageOS, /e/OS, GrapheneOS, CalyxOS, PixelExperience)
-each combine customizations across all of these layers. In this chapter we will
-touch every layer.
+Community ROMs (LineageOS, /e/OS, GrapheneOS, CalyxOS, PixelExperience) combine
+customizations across all of these layers. This chapter covers each layer in
+sequence.
 
 ### 65.1.2 Defining Your ROM's Goals
 
@@ -88,6 +86,7 @@ includes:
 - A custom HAL implementation
 
 ### 65.1.4 Architecture Overview
+
 ```mermaid
 graph TD
     subgraph "AospBook ROM Architecture"
@@ -119,7 +118,8 @@ graph TD
 
 ### 65.1.5 Directory Layout
 
-Here is the directory tree we will create over the course of this chapter:
+This chapter creates the following directory tree:
+
 ```
 device/AospBook/bookphone/
     AndroidProducts.mk
@@ -211,6 +211,7 @@ build scripts shell out to.
 
 The AOSP build system depends on a specific set of host packages. Install
 them all with:
+
 ```bash
 # Update package lists
 sudo apt-get update
@@ -244,7 +245,8 @@ sudo apt-get install -y \
 
 ### 65.2.3 Installing the `repo` Tool
 
-The `repo` tool orchestrates Git across the hundreds of AOSP repositories:
+The `repo` tool manages Git across hundreds of AOSP repositories:
+
 ```bash
 # Create a bin directory in your home directory
 mkdir -p ~/bin
@@ -266,6 +268,7 @@ The `repo` launcher is a Python script that bootstraps the full `repo` tool
 from Google's repository. It requires Python 3.6+.
 
 ### 65.2.4 Initializing the AOSP Tree
+
 ```bash
 # Create your working directory
 mkdir -p ~/aosp && cd ~/aosp
@@ -296,6 +299,7 @@ Key flags explained:
 
 Here is a complete, idempotent setup script you can run on a fresh Ubuntu 22.04
 machine:
+
 ```bash
 #!/bin/bash
 # setup_aosp_build_env.sh -- Complete AOSP build environment setup
@@ -373,6 +377,7 @@ echo "  6. m"
 The compiler cache `ccache` dramatically reduces rebuild times. After the
 initial full build (~2-4 hours), incremental builds that only change a few files
 can complete in minutes.
+
 ```bash
 # Set cache size (50 GB is reasonable for AOSP)
 export USE_CCACHE=1
@@ -389,6 +394,7 @@ EOF
 ```
 
 Check cache statistics after a build:
+
 ```bash
 ccache -s
 # Example output:
@@ -401,6 +407,7 @@ ccache -s
 ### 65.2.7 Initializing the Build Environment
 
 Every time you open a new shell, initialize the build environment:
+
 ```bash
 cd ~/aosp
 
@@ -423,6 +430,7 @@ all `device/*/` and `vendor/*/` directories for `vendorsetup.sh` files and
 sources them, which registers additional lunch targets.
 
 ### 65.2.8 Understanding Lunch Targets
+
 ```bash
 # Run lunch with no arguments for an interactive menu, or list the pieces
 # of a target with the envsetup helpers:
@@ -459,6 +467,7 @@ For our custom ROM, we will create our own lunch target that replaces
 `sdk_phone64_x86_64`.
 
 ### 65.2.9 Build Process Overview
+
 ```mermaid
 flowchart TD
     A["source build/envsetup.sh"] --> B["lunch product-release-variant"]
@@ -536,11 +545,13 @@ partition.
 
 Before creating our own, let us understand the existing emulator device tree.
 The Goldfish emulator configuration lives at:
+
 ```
 device/generic/goldfish/
 ```
 
 Its structure is:
+
 ```
 device/generic/goldfish/
     AndroidProducts.mk              # Lists all product makefiles
@@ -574,6 +585,7 @@ device/generic/goldfish/
 ```
 
 The product definition chain for `sdk_phone64_x86_64` is:
+
 ```mermaid
 graph TD
     A["sdk_phone64_x86_64.mk"] -->|inherits| B["phone.mk"]
@@ -596,10 +608,11 @@ graph TD
     style A2 fill:#e1f5fe
 ```
 
-Let us examine the key files in this chain.
+These files define the inheritance chain:
 
 **`device/generic/goldfish/AndroidProducts.mk`** -- lists every product
 makefile:
+
 ```makefile
 # device/generic/goldfish/AndroidProducts.mk
 PRODUCT_MAKEFILES := \
@@ -610,6 +623,7 @@ PRODUCT_MAKEFILES := \
 
 **`device/generic/goldfish/64bitonly/product/sdk_phone64_x86_64.mk`** -- the
 top-level product definition:
+
 ```makefile
 # device/generic/goldfish/64bitonly/product/sdk_phone64_x86_64.mk
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
@@ -637,6 +651,7 @@ These four `PRODUCT_*` variables are the identity of a build target:
 
 **`device/generic/goldfish/board/BoardConfigCommon.mk`** -- hardware-level
 configuration that all Goldfish targets share:
+
 ```makefile
 # device/generic/goldfish/board/BoardConfigCommon.mk (key excerpts)
 include build/make/target/board/BoardConfigGsiCommon.mk
@@ -673,6 +688,7 @@ BOARD_EMULATOR_DYNAMIC_PARTITIONS_PARTITION_LIST := \
 
 Now we create our own device configuration. The convention is
 `device/<vendor>/<device>`:
+
 ```bash
 # Create the directory structure
 mkdir -p device/AospBook/bookphone
@@ -681,6 +697,7 @@ mkdir -p device/AospBook/bookphone
 ### 65.3.3 AndroidProducts.mk
 
 This file registers our product with the build system:
+
 ```makefile
 # device/AospBook/bookphone/AndroidProducts.mk
 #
@@ -699,6 +716,7 @@ lunch target whose name is the `PRODUCT_NAME` set inside that makefile.
 
 This is the top-level product definition. It inherits from Goldfish to get all
 the emulator infrastructure, then overlays our customizations:
+
 ```makefile
 # device/AospBook/bookphone/bookphone.mk
 #
@@ -755,6 +773,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
 ### 65.3.5 The Device Makefile: device.mk
 
 This file contains device-specific packages, copy files, and properties:
+
 ```makefile
 # device/AospBook/bookphone/device.mk
 #
@@ -798,6 +817,7 @@ PRODUCT_SOONG_NAMESPACES += device/AospBook/bookphone
 
 The board configuration defines hardware-level parameters. Since we are
 targeting the emulator, we inherit from Goldfish's board config:
+
 ```makefile
 # device/AospBook/bookphone/BoardConfig.mk
 #
@@ -846,6 +866,7 @@ BOARD_AVB_ENABLE := true
 ### 65.3.7 How the Build System Discovers Our Product
 
 When you run `lunch bookphone-trunk_staging-userdebug`, the build system:
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -873,6 +894,7 @@ sequenceDiagram
 
 After creating these files, verify that the build system recognizes your
 product:
+
 ```bash
 # Source the environment
 source build/envsetup.sh
@@ -914,9 +936,9 @@ important ones for ROM building:
 
 ### 65.3.10 The Inheritance Mechanism
 
-The `$(call inherit-product, ...)` function is the cornerstone of product
-configuration. It works by appending the included makefile's variable values to
-the including makefile's variables:
+Product configuration relies on `$(call inherit-product, ...)`. It works by appending the included makefile's
+variable values to the including makefile's variables:
+
 ```makefile
 # In parent.mk:
 PRODUCT_PACKAGES += ParentApp
@@ -945,6 +967,7 @@ against pure AOSP. The Compatibility Test Suite on GSI (CTS-on-GSI) and the
 Vendor Test Suite also use it to validate the vendor/system split.
 
 The GSI products live in `build/make/target/product/`:
+
 ```bash
 lunch aosp_arm64-trunk_staging-userdebug   # arm64 GSI
 lunch aosp_x86_64-trunk_staging-userdebug  # x86_64 GSI
@@ -958,6 +981,7 @@ of aosp_arm64-userdebug is a GSI" and pulls in `generic_system.mk` plus
 forced on for heap-corruption testing.
 
 The bring-up flow for a real device using a GSI is:
+
 ```mermaid
 graph TD
     A["Vendor partition (vendor.img) from the OEM"] --> D["Boot a Treble device"]
@@ -972,6 +996,7 @@ graph TD
 
 Flashing a GSI typically uses `fastbootd` (userspace fastboot) because `system`
 is a dynamic partition:
+
 ```bash
 fastboot reboot fastboot          # enter fastbootd
 fastboot flash system system.img  # the GSI
@@ -995,6 +1020,7 @@ appropriate partition image. The module name maps to a build rule defined in
 either an `Android.bp` (Soong) or `Android.mk` (Make) file.
 
 The base system packages are defined in `build/make/target/product/base_system.mk`:
+
 ```makefile
 # build/make/target/product/base_system.mk (excerpt)
 PRODUCT_PACKAGES += \
@@ -1016,6 +1042,7 @@ inherits them through the Goldfish phone configuration chain.
 
 Suppose you have a third-party APK (e.g., a PDF reader) that you want to
 include in your ROM. Create a prebuilt module:
+
 ```
 device/AospBook/bookphone/apps/prebuilt/BookReader/
     Android.bp
@@ -1023,6 +1050,7 @@ device/AospBook/bookphone/apps/prebuilt/BookReader/
 ```
 
 The `Android.bp` file defines a prebuilt app:
+
 ```json
 // device/AospBook/bookphone/apps/prebuilt/BookReader/Android.bp
 //
@@ -1068,6 +1096,7 @@ Key `android_app_import` properties:
 
 If your APK is not already signed with the correct key, use `certificate`
 instead of `presigned`:
+
 ```json
 android_app_import {
     name: "BookReader",
@@ -1095,6 +1124,7 @@ Now let us create a custom app from source. This app will be built as part of
 the AOSP build, compiled, signed, and placed into the system image.
 
 Create the app directory:
+
 ```
 device/AospBook/bookphone/apps/BookSampleApp/
     Android.bp
@@ -1114,6 +1144,7 @@ device/AospBook/bookphone/apps/BookSampleApp/
 ```
 
 **Android.bp** -- the Soong build definition:
+
 ```json
 // device/AospBook/bookphone/apps/BookSampleApp/Android.bp
 //
@@ -1159,6 +1190,7 @@ android_app {
 ```
 
 **AndroidManifest.xml**:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <!-- device/AospBook/bookphone/apps/BookSampleApp/AndroidManifest.xml -->
@@ -1184,6 +1216,7 @@ android_app {
 ```
 
 **MainActivity.java**:
+
 ```java
 // device/AospBook/bookphone/apps/BookSampleApp/src/com/aospbook/sample/MainActivity.java
 package com.aospbook.sample;
@@ -1236,6 +1269,7 @@ public class MainActivity extends Activity {
 ```
 
 **res/values/strings.xml**:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -1244,6 +1278,7 @@ public class MainActivity extends Activity {
 ```
 
 **res/layout/activity_main.xml**:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout
@@ -1278,6 +1313,7 @@ a default app:
    `overrides: ["Browser2"]` in Soong (or `LOCAL_OVERRIDES_PACKAGES` in
    Make) removes the named module from `PRODUCT_PACKAGES`. This happens
    when both modules would be installed:
+
 ```json
 // In your replacement app's Android.bp
 android_app {
@@ -1294,6 +1330,7 @@ of other modules), but it is not installed into the image.
 The first approach — excluding entire AOSP app categories by not inheriting
 certain makefiles — looks like this. For example, if you do not want
 telephony apps:
+
 ```makefile
 # Instead of inheriting full_base_telephony.mk, inherit full_base.mk
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base.mk)
@@ -1304,6 +1341,7 @@ $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base.mk)
 Apps installed to `/system/priv-app/` or `/product/priv-app/` can request
 privileged permissions not available to regular apps. To make an app
 privileged:
+
 ```json
 // In Android.bp
 android_app {
@@ -1316,6 +1354,7 @@ android_app {
 ```
 
 Privileged apps need a permissions allowlist. Create:
+
 ```xml
 <!-- device/AospBook/bookphone/permissions/privapp-permissions-bookphone.xml -->
 <?xml version="1.0" encoding="utf-8"?>
@@ -1328,6 +1367,7 @@ Privileged apps need a permissions allowlist. Create:
 ```
 
 And copy it into the image:
+
 ```makefile
 # In device.mk
 PRODUCT_COPY_FILES += \
@@ -1335,6 +1375,7 @@ PRODUCT_COPY_FILES += \
 ```
 
 ### 65.4.6 App Installation Locations
+
 ```mermaid
 graph TD
     subgraph "Partition Layout"
@@ -1372,6 +1413,7 @@ behavior without modifying framework source code. An RRO is a small APK
 containing only resources that override the default values in a target package.
 
 The framework's configurable behavior is defined in:
+
 ```
 frameworks/base/core/res/res/values/config.xml
 ```
@@ -1380,6 +1422,7 @@ This file contains hundreds of configuration values.
 RROs can override any of them.
 
 **How RROs work:**
+
 ```mermaid
 sequenceDiagram
     participant PMS as PackageManagerService
@@ -1410,6 +1453,7 @@ no IPC to system_server on the resource-read path.
 **Creating a Framework RRO:**
 
 Create the overlay directory structure:
+
 ```
 device/AospBook/bookphone/overlay/BookFrameworkOverlay/
     Android.bp
@@ -1421,6 +1465,7 @@ device/AospBook/bookphone/overlay/BookFrameworkOverlay/
 ```
 
 **Android.bp**:
+
 ```json
 // device/AospBook/bookphone/overlay/BookFrameworkOverlay/Android.bp
 //
@@ -1440,6 +1485,7 @@ runtime_resource_overlay {
 ```
 
 **AndroidManifest.xml**:
+
 ```xml
 <!-- device/AospBook/bookphone/overlay/BookFrameworkOverlay/AndroidManifest.xml -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -1464,6 +1510,7 @@ Key manifest attributes:
 | `priority` | `"10"` | Higher priority wins when multiple overlays exist |
 
 **res/values/config.xml** -- override framework defaults:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Override framework configuration values -->
@@ -1499,6 +1546,7 @@ Key manifest attributes:
 ```
 
 To see all overridable framework config values, examine:
+
 ```
 frameworks/base/core/res/res/values/config.xml
 ```
@@ -1518,6 +1566,7 @@ Some commonly overridden values for custom ROMs:
 ### 65.5.2 Verifying RRO Installation
 
 After building, you can verify that your overlay is active:
+
 ```bash
 # On the running device/emulator:
 adb shell cmd overlay list
@@ -1544,11 +1593,13 @@ Suppose we want to expose our ROM version in the Settings app. The About Phone
 screen reads build properties from `android.os.Build`.
 
 The Build class is defined at:
+
 ```
 frameworks/base/core/java/android/os/Build.java
 ```
 
 We can add a new field:
+
 ```java
 // Add to frameworks/base/core/java/android/os/Build.java
 // (inside the class body)
@@ -1562,6 +1613,7 @@ public static final String AOSPBOOK_VERSION =
 ```
 
 This property is set by our product configuration:
+
 ```makefile
 # In device.mk or bookphone.mk
 PRODUCT_PROPERTY_OVERRIDES += ro.aospbook.version=1.0.0
@@ -1574,6 +1626,7 @@ that apps can call via Binder IPC. This is the most powerful form of framework
 customization.
 
 **Architecture of a system service:**
+
 ```mermaid
 graph TD
     subgraph "App Process"
@@ -1601,6 +1654,7 @@ graph TD
 **Step 1: Define the AIDL Interface**
 
 Create the directory structure:
+
 ```
 device/AospBook/bookphone/services/BookService/
     Android.bp
@@ -1614,6 +1668,7 @@ device/AospBook/bookphone/services/BookService/
 ```
 
 **IBookService.aidl**:
+
 ```java
 // device/AospBook/bookphone/services/BookService/aidl/com/aospbook/service/IBookService.aidl
 package com.aospbook.service;
@@ -1658,6 +1713,7 @@ interface IBookService {
 **Step 2: Implement the Service**
 
 **BookService.java**:
+
 ```java
 // device/AospBook/bookphone/services/BookService/src/com/aospbook/service/BookService.java
 package com.aospbook.service;
@@ -1760,6 +1816,7 @@ public class BookService extends IBookService.Stub {
 ```
 
 **Step 3: Android.bp**
+
 ```json
 // device/AospBook/bookphone/services/BookService/Android.bp
 
@@ -1792,6 +1849,7 @@ The `SystemServer` (located at
 `frameworks/base/services/java/com/android/server/SystemServer.java`) is where
 all system services are started. To add our service, we modify the
 `startOtherServices()` method:
+
 ```java
 // In frameworks/base/services/java/com/android/server/SystemServer.java
 // Add to the startOtherServices(TimingsTraceAndSlog t) method, near the end.
@@ -1810,6 +1868,7 @@ t.traceEnd();
 
 Alternatively, for a less invasive approach, you can use a `SystemService`
 subclass and register it through the `SystemServiceManager`:
+
 ```java
 // Alternative: device/AospBook/bookphone/services/BookService/src/.../BookSystemService.java
 package com.aospbook.service;
@@ -1848,6 +1907,7 @@ public class BookSystemService extends SystemService {
 **Step 5: Create a Client Manager Class**
 
 Apps use a manager class to interact with the service:
+
 ```java
 // device/AospBook/bookphone/services/BookService/src/com/aospbook/service/BookServiceManager.java
 package com.aospbook.service;
@@ -1950,6 +2010,7 @@ is enforcing on all modern Android builds) will deny the service from
 operating.
 
 Create the policy file:
+
 ```
 # device/AospBook/bookphone/sepolicy/vendor/bookservice.te
 
@@ -1970,18 +2031,21 @@ get_prop(bookservice, system_prop)
 ```
 
 And register the service in `service_contexts`:
+
 ```
 # device/AospBook/bookphone/sepolicy/vendor/service_contexts
 aospbook                            u:object_r:bookservice_service:s0
 ```
 
 Define the service type in `service.te`:
+
 ```
 # device/AospBook/bookphone/sepolicy/vendor/service.te
 type bookservice_service, service_manager_type;
 ```
 
 Add file contexts:
+
 ```
 # device/AospBook/bookphone/sepolicy/vendor/file_contexts
 /product/framework/BookService\.jar          u:object_r:system_file:s0
@@ -1991,6 +2055,7 @@ Add file contexts:
 
 Understanding when your service starts relative to other services is
 important:
+
 ```mermaid
 graph TD
     A["system_server starts"] --> B["Phase: PHASE_WAIT_FOR_DEFAULT_DISPLAY"]
@@ -2027,6 +2092,7 @@ The format is defined in detail in `frameworks/base/cmds/bootanimation/FORMAT.md
 what the code implements).
 
 The ZIP contains:
+
 ```
 bootanimation.zip (store compression, no deflate)
     desc.txt          # Animation descriptor
@@ -2044,11 +2110,13 @@ bootanimation.zip (store compression, no deflate)
 ### 65.6.2 The desc.txt File
 
 The first line defines global parameters:
+
 ```
 WIDTH HEIGHT FPS [PROGRESS]
 ```
 
 Subsequent lines define animation parts:
+
 ```
 TYPE COUNT PAUSE PATH [FADE [#RGBHEX [CLOCK1 [CLOCK2]]]]
 ```
@@ -2062,6 +2130,7 @@ TYPE COUNT PAUSE PATH [FADE [#RGBHEX [CLOCK1 [CLOCK2]]]]
 | `f` | Like `p` but with fade-out when interrupted |
 
 **Example desc.txt:**
+
 ```
 1080 1920 30
 c 1 0 part0
@@ -2083,6 +2152,7 @@ Let us create a simple but professional boot animation for AospBook ROM.
 You can create frames using any image editor (GIMP, Photoshop, Inkscape) or
 generate them programmatically. Each frame must be a PNG at the resolution
 specified in `desc.txt`.
+
 ```bash
 # Create the directory structure
 mkdir -p device/AospBook/bookphone/bootanimation/part0
@@ -2111,6 +2181,7 @@ done
 ```
 
 **Step 2: Write desc.txt**
+
 ```
 # device/AospBook/bookphone/bootanimation/desc.txt
 1080 1920 30
@@ -2128,6 +2199,7 @@ Explanation:
 
 The ZIP must use **store** compression (no deflation), since the PNG files are
 already compressed:
+
 ```bash
 cd device/AospBook/bookphone/bootanimation
 
@@ -2144,6 +2216,7 @@ player will fail to read the frames efficiently, causing stuttering or failure.
 **Step 4: Include in the build**
 
 In `device.mk`:
+
 ```makefile
 PRODUCT_COPY_FILES += \
     device/AospBook/bookphone/bootanimation/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip
@@ -2152,6 +2225,7 @@ PRODUCT_COPY_FILES += \
 ### 65.6.4 Testing the Boot Animation
 
 You can test the boot animation without a full rebuild:
+
 ```bash
 # Push directly to a running emulator
 adb root
@@ -2170,6 +2244,7 @@ adb shell setprop service.bootanim.exit 1
 
 Each part directory can contain an `audio.wav` file that plays when that part
 starts:
+
 ```
 bootanimation.zip
     desc.txt
@@ -2193,6 +2268,7 @@ The WAV file must be:
 
 Android 12+ supports dynamic coloring in boot animations. Add a special line
 after the resolution line in `desc.txt`:
+
 ```
 1080 1920 30
 dynamic_colors part1 #1A73E8 #34A853 #FBBC04 #EA4335
@@ -2212,6 +2288,7 @@ system properties:
 ### 65.6.7 Boot Animation Source Code
 
 The boot animation player is implemented at:
+
 ```
 frameworks/base/cmds/bootanimation/
     BootAnimation.cpp          # Main animation player
@@ -2223,6 +2300,7 @@ frameworks/base/cmds/bootanimation/
 ```
 
 The `bootanim.rc` file defines the init service:
+
 ```
 # frameworks/base/cmds/bootanimation/bootanim.rc
 service bootanim /system/bin/bootanimation
@@ -2242,11 +2320,13 @@ quick settings, lock screen, and navigation bar. Customizing it is one of the
 most visible changes in a custom ROM.
 
 The source lives at:
+
 ```
 frameworks/base/packages/SystemUI/
 ```
 
 ### 65.7.1 SystemUI Architecture Overview
+
 ```mermaid
 graph TD
     subgraph "SystemUI Process"
@@ -2273,11 +2353,13 @@ graph TD
 
 The simplest way to customize SystemUI is through an RRO. SystemUI exposes
 many configuration values in its own `config.xml`:
+
 ```
 frameworks/base/packages/SystemUI/res/values/config.xml
 ```
 
 Create a SystemUI overlay:
+
 ```
 device/AospBook/bookphone/overlay/BookSystemUIOverlay/
     Android.bp
@@ -2290,6 +2372,7 @@ device/AospBook/bookphone/overlay/BookSystemUIOverlay/
 ```
 
 **Android.bp**:
+
 ```json
 // device/AospBook/bookphone/overlay/BookSystemUIOverlay/Android.bp
 
@@ -2301,6 +2384,7 @@ runtime_resource_overlay {
 ```
 
 **AndroidManifest.xml**:
+
 ```xml
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.aospbook.overlay.systemui">
@@ -2316,6 +2400,7 @@ runtime_resource_overlay {
 ```
 
 **res/values/config.xml** -- SystemUI configuration overrides:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -2337,6 +2422,7 @@ runtime_resource_overlay {
 ```
 
 **res/values/dimens.xml** -- dimension overrides:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -2357,6 +2443,7 @@ runtime_resource_overlay {
 ```
 
 **res/values/colors.xml** -- color overrides:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -2377,11 +2464,13 @@ defined in `frameworks/base/packages/SettingsLib/res/values/colors.xml`
 ### 65.7.3 Customizing the Status Bar Layout
 
 The status bar layout is defined in:
+
 ```
 frameworks/base/packages/SystemUI/res/layout/status_bar.xml
 ```
 
 The root view is `PhoneStatusBarView` which contains:
+
 ```xml
 <!-- frameworks/base/packages/SystemUI/res/layout/status_bar.xml (structure) -->
 <PhoneStatusBarView>
@@ -2413,6 +2502,7 @@ Quick Settings tiles are registered in SystemUI's Dagger dependency injection
 graph. To add a custom tile:
 
 **Step 1: Create the tile class**
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/qs/tiles/BookModeTile.java
 package com.android.systemui.qs.tiles;
@@ -2521,6 +2611,7 @@ is defined in framework resources
 `android`), so these overrides belong in the framework RRO
 (`BookFrameworkOverlay`, with `android:targetPackage="android"`). An
 overlay that targets `com.android.systemui` cannot override them:
+
 ```xml
 <!-- device/AospBook/bookphone/overlay/BookFrameworkOverlay/res/values/colors.xml -->
 <resources>
@@ -2536,6 +2627,7 @@ overlay that targets `com.android.systemui` cannot override them:
 
 The navigation bar configuration is controlled by system properties and
 framework configs:
+
 ```makefile
 # In device.mk -- force gesture navigation as default
 PRODUCT_PRODUCT_PROPERTIES += \
@@ -2547,6 +2639,7 @@ PRODUCT_PRODUCT_PROPERTIES += \
 
 To customize navigation bar button icons, overlay the drawables in the
 navigation bar overlay packages:
+
 ```
 frameworks/base/packages/overlays/NavigationBarMode*/
 ```
@@ -2554,6 +2647,7 @@ frameworks/base/packages/overlays/NavigationBarMode*/
 ### 65.7.7 SystemUI Build Integration
 
 SystemUI is built as a system app via:
+
 ```
 frameworks/base/packages/SystemUI/Android.bp
 ```
@@ -2569,6 +2663,7 @@ includes is also correct.
 ### 65.8.1 The Build Command
 
 With our device configuration in place, build the ROM:
+
 ```bash
 # Source the environment (if not already done)
 source build/envsetup.sh
@@ -2595,6 +2690,7 @@ The `m` command:
 ### 65.8.2 Build Output Structure
 
 After a successful build, the output lives in `out/target/product/bookdevice/`:
+
 ```
 out/target/product/bookdevice/
     android-info.txt            # Build info for fastboot
@@ -2617,6 +2713,7 @@ out/target/product/bookdevice/
 ```
 
 ### 65.8.3 Understanding Partition Images
+
 ```mermaid
 graph TD
     subgraph "super.img (Dynamic Partitions)"
@@ -2638,6 +2735,7 @@ graph TD
 
 The AOSP build system includes an `emulator` command that launches the
 Android Emulator with the just-built images:
+
 ```bash
 # Launch the emulator with our custom ROM
 emulator
@@ -2672,6 +2770,7 @@ Key emulator flags:
 ### 65.8.5 Flashing to a Physical Device
 
 For physical devices, use `fastboot`:
+
 ```bash
 # Reboot device into bootloader
 adb reboot bootloader
@@ -2691,6 +2790,7 @@ fastboot reboot
 
 For devices using dynamic partitions (Android 10+), you may need to use
 `fastboot flash` with the `super` image or use `fastbootd` mode:
+
 ```bash
 # Enter fastbootd (userspace fastboot)
 fastboot reboot fastboot
@@ -2709,6 +2809,7 @@ fastboot reboot
 
 After the initial full build, incremental builds only rebuild changed modules.
 This is dramatically faster:
+
 ```bash
 # Rebuild only changed modules
 m
@@ -2756,6 +2857,7 @@ The build variant affects:
 - Proguard/R8 optimization levels
 - Inclusion of debugging tools (strace, valgrind, etc.)
 - SELinux mode (eng sometimes starts permissive)
+
 ```bash
 # Build a release (user) image
 lunch bookphone-trunk_staging-user
@@ -2790,6 +2892,7 @@ must be laid out so that loadable segments are 16 KB aligned.
 The build system already defaults to this on 64-bit targets.
 `build/make/core/config.mk` sets the maximum supported page size for arm64 and
 x86_64 to 16384:
+
 ```makefile
 # build/make/core/config.mk (key excerpt)
 else ifeq (,$(filter arm64 x86_64,$(TARGET_ARCH)))
@@ -2820,6 +2923,7 @@ real hardware. `device/generic/goldfish/64bitonly/product/sdk_phone16k_x86_64.mk
 (`device/generic/goldfish/board/emu64x16k/details.mk`) and a 16 KB-cmdline
 kernel (`device/generic/goldfish/board/kernel/x86_64_16k.mk`). Build and boot
 one of those targets to confirm your prebuilts map cleanly:
+
 ```bash
 lunch sdk_phone16k_x86_64-trunk_staging-userdebug
 m
@@ -2848,6 +2952,7 @@ when bringing a ROM forward to Android 17.
 
 `logcat` is the universal debugging tool for Android. It reads the kernel
 ring buffer and the Android logging daemon.
+
 ```bash
 # Basic logcat (all messages)
 adb logcat
@@ -2881,6 +2986,7 @@ adb logcat -b kernel
 
 `dumpsys` prints the internal state of system services. Essential for debugging
 service issues:
+
 ```bash
 # List all available services
 adb shell dumpsys -l
@@ -2911,6 +3017,7 @@ adb shell dumpsys notification         # Notification state
 ### 65.9.3 bugreport -- Comprehensive System Snapshot
 
 A bugreport captures the entire system state at a point in time:
+
 ```bash
 # Generate a bugreport (saves to device, then pulls)
 adb bugreport bugreport.zip
@@ -2930,6 +3037,7 @@ for bug investigation.
 
 Perfetto is AOSP's modern tracing system. It replaces the older `systrace`
 tool.
+
 ```bash
 # Record a 10-second trace with common categories
 adb shell perfetto \
@@ -2987,6 +3095,7 @@ ignored. Any type of action should be performed through perfetto."
 (`frameworks/base/services/core/java/com/android/server/wm/WindowTracingPerfetto.java`),
 and the SurfaceFlinger `service call SurfaceFlinger 1025` layer-trace toggle
 returns `NAME_NOT_FOUND` (`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`).
+
 ```bash
 # Write a Perfetto config enabling the WM and SF data sources:
 cat > winscope.cfg <<'EOF'
@@ -3014,6 +3123,7 @@ adb pull /data/misc/perfetto-traces/winscope.perfetto-trace .
 ### 65.9.6 Debugging Boot Issues
 
 When your custom ROM fails to boot:
+
 ```mermaid
 flowchart TD
     A["ROM doesn't boot"] --> B{Shows boot animation?}
@@ -3049,6 +3159,7 @@ flowchart TD
 **Common boot issues and solutions:**
 
 1. **Boot loop (animation never ends)**
+
 ```bash
 # Check system_server logs:
 adb logcat -b all | grep -E "FATAL|System.err|AndroidRuntime" | head -50
@@ -3061,6 +3172,7 @@ adb logcat | grep "avc: denied"
 ```
 
 2. **Crash in custom service**
+
 ```bash
 # Check if system_server is restarting:
 adb logcat -s ActivityManager | grep "Start proc"
@@ -3073,6 +3185,7 @@ adb logcat -s AndroidRuntime
 ```
 
 3. **Missing module / library**
+
 ```bash
 # Check if the module was installed:
 adb shell ls /product/app/BookSampleApp/
@@ -3085,6 +3198,7 @@ ls out/target/product/bookdevice/product/app/BookSampleApp/
 ### 65.9.7 SELinux Debugging
 
 SELinux denials are the most common cause of issues in custom ROMs:
+
 ```bash
 # Check SELinux mode
 adb shell getenforce
@@ -3107,6 +3221,7 @@ adb logcat -d | grep "avc: denied" | audit2allow -p out/target/product/bookdevic
 ```
 
 ### 65.9.8 The Debug Toolchain
+
 ```mermaid
 graph LR
     A["Issue Reported"] --> B["logcat"]
@@ -3129,6 +3244,7 @@ graph LR
 ```
 
 ### 65.9.9 Useful adb Commands for ROM Development
+
 ```bash
 # ============================================================
 # System Properties
@@ -3197,6 +3313,7 @@ APK and system image. There are four key types used in AOSP:
 | **media** | `media.pk8` / `media.x509.pem` | Media/download apps |
 
 These default keys live at:
+
 ```
 build/make/target/product/security/
 ```
@@ -3213,6 +3330,7 @@ The `README` at `build/make/target/product/security/README` explicitly warns:
 ### 65.10.2 Generating Release Keys
 
 Generate your own unique keys:
+
 ```bash
 # Create a directory for your keys
 mkdir -p device/AospBook/bookphone/keys
@@ -3256,6 +3374,7 @@ pair is consumed the same way by the signing tools below.
 ### 65.10.3 Configuring the Build to Use Release Keys
 
 Tell the build system to use your keys instead of the test keys:
+
 ```makefile
 # In device/AospBook/bookphone/bookphone.mk (or device.mk)
 
@@ -3282,6 +3401,7 @@ during the build. This is the simplest approach.
 **Approach 2: Sign after build (release)**
 
 For production releases, build first, then sign separately:
+
 ```bash
 # Step 1: Build target-files package
 m dist
@@ -3312,6 +3432,7 @@ python3 build/make/tools/releasetools/img_from_target_files.py \
 OTA (Over The Air) packages allow you to distribute updates to existing users.
 
 **Full OTA package** (contains the complete image):
+
 ```bash
 # Generate from target-files
 python3 build/make/tools/releasetools/ota_from_target_files.py \
@@ -3321,6 +3442,7 @@ python3 build/make/tools/releasetools/ota_from_target_files.py \
 ```
 
 **Incremental OTA package** (contains only the diff from a previous build):
+
 ```bash
 # Generate incremental OTA (from v1 to v2)
 python3 build/make/tools/releasetools/ota_from_target_files.py \
@@ -3345,6 +3467,7 @@ These supplement, rather than replace, the `ota_from_target_files.py` path that
 the rest of this section uses.
 
 **OTA generation workflow:**
+
 ```mermaid
 graph TD
     A["m dist"] --> B["target_files.zip"]
@@ -3368,6 +3491,7 @@ graph TD
 ### 65.10.6 OTA Package Structure
 
 An OTA package is a signed ZIP file containing:
+
 ```
 ota_package.zip
     META-INF/
@@ -3388,6 +3512,7 @@ ota_package.zip
 
 Android Verified Boot (AVB) ensures that boot images and partitions have not
 been tampered with. For custom ROMs targeting real devices:
+
 ```bash
 # Generate AVB signing key
 openssl genrsa -out avb_custom_key.pem 4096
@@ -3397,6 +3522,7 @@ avbtool extract_public_key --key avb_custom_key.pem --output avb_custom_key.bin
 ```
 
 Configure in `BoardConfig.mk`:
+
 ```makefile
 # Use custom AVB key
 BOARD_AVB_KEY_PATH := device/AospBook/bookphone/keys/avb_custom_key.pem
@@ -3407,16 +3533,19 @@ BOARD_AVB_ALGORITHM := SHA256_RSA4096
 
 The build fingerprint is the unique identifier for your ROM build. It follows
 the format:
+
 ```
 BRAND/PRODUCT/DEVICE:VERSION/BUILD_ID/BUILD_NUMBER:VARIANT/KEYS
 ```
 
 Example:
+
 ```
 AospBook/bookphone/bookdevice:17/CP4A.261205.010/eng.builder.20261205:userdebug/release-keys
 ```
 
 Set it in your product makefile:
+
 ```makefile
 # Custom build properties
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -3435,6 +3564,7 @@ build environment rather than a product makefile.)
 ### 65.10.9 Distribution Checklist
 
 Before releasing your custom ROM publicly:
+
 ```
 [ ] Generate unique signing keys (NEVER use test keys)
 [ ] Sign all APKs with release keys
@@ -3451,6 +3581,7 @@ Before releasing your custom ROM publicly:
 ```
 
 ### 65.10.10 Publishing Checksums
+
 ```bash
 # Generate checksums for distribution files
 sha256sum out/dist/bookphone-ota-full.zip > checksums.txt
@@ -3468,11 +3599,13 @@ gpg --sign --armor checksums.txt
 
 The AOSP emulator uses prebuilt Generic Kernel Image (GKI) kernels. The
 kernel configuration for the x86_64 emulator is defined at:
+
 ```
 device/generic/goldfish/board/kernel/x86_64.mk
 ```
 
 This file shows:
+
 ```makefile
 # device/generic/goldfish/board/kernel/x86_64.mk (key excerpts)
 TARGET_KERNEL_USE ?= 6.12
@@ -3481,6 +3614,7 @@ EMULATOR_KERNEL_FILE := $(KERNEL_ARTIFACTS_PATH)/kernel-$(TARGET_KERNEL_USE)
 ```
 
 The prebuilt kernels live at:
+
 ```
 prebuilts/qemu-kernel/x86_64/6.12/
     kernel-6.12              # The kernel binary
@@ -3491,6 +3625,7 @@ prebuilts/qemu-kernel/x86_64/6.12/
 ### 65.11.2 GKI Architecture
 
 Android's Generic Kernel Image (GKI) separates the kernel into:
+
 ```mermaid
 graph TD
     subgraph "GKI Architecture"
@@ -3519,6 +3654,7 @@ vendor modules, allowing them to be updated independently.
 ### 65.11.3 Building a Custom Kernel
 
 To build a custom kernel for the emulator:
+
 ```bash
 # Clone the kernel source
 mkdir -p ~/kernel && cd ~/kernel
@@ -3543,6 +3679,7 @@ launcher. The `*_dist` targets stage the kernel image plus modules into the
 kernel tree.
 
 The kernel build stages its outputs into the `--dist_dir` you passed:
+
 ```
 out/x86_64/dist/
     bzImage                  # Kernel binary (x86_64)
@@ -3552,6 +3689,7 @@ out/x86_64/dist/
 ```
 
 ### 65.11.4 Using a Custom Kernel with the Emulator
+
 ```bash
 # Option 1: Copy into the goldfish kernel prebuilts the build consumes
 cp out/x86_64/dist/bzImage \
@@ -3572,6 +3710,7 @@ kernel. For the emulator, vendor-specific modules are loaded from the vendor
 ramdisk.
 
 **Creating a simple kernel module:**
+
 ```c
 // device/AospBook/bookphone/kernel_modules/bookmodule/bookmodule.c
 #include <linux/init.h>
@@ -3599,6 +3738,7 @@ module_exit(bookmodule_exit);
 ```
 
 **Makefile for out-of-tree module:**
+
 ```makefile
 # device/AospBook/bookphone/kernel_modules/bookmodule/Makefile
 obj-m += bookmodule.o
@@ -3613,6 +3753,7 @@ clean:
 ```
 
 **Build and install:**
+
 ```bash
 # Build the module against the emulator kernel
 cd device/AospBook/bookphone/kernel_modules/bookmodule
@@ -3635,6 +3776,7 @@ adb shell rmmod bookmodule
 ### 65.11.6 Including Kernel Modules in the Build
 
 To include your module in the build automatically:
+
 ```makefile
 # In device.mk
 PRODUCT_COPY_FILES += \
@@ -3646,6 +3788,7 @@ BOARD_VENDOR_RAMDISK_KERNEL_MODULES += \
 ```
 
 For automatic loading at boot, add to an init script:
+
 ```
 # device/AospBook/bookphone/init/init.bookphone.rc
 on boot
@@ -3656,6 +3799,7 @@ on boot
 
 The kernel configuration (`defconfig`) controls which features are compiled
 into the kernel. For the emulator:
+
 ```bash
 # View current kernel config on a running device
 adb shell cat /proc/config.gz | gunzip > current_config.txt
@@ -3676,6 +3820,7 @@ Common kernel configuration tweaks for custom ROMs:
 | `CONFIG_TRANSPARENT_HUGEPAGE` | n | y | Transparent huge pages |
 
 ### 65.11.8 Kernel Module Lifecycle
+
 ```mermaid
 graph TD
     A["Board-level ramdisk modules"] -->|"BOARD_VENDOR_RAMDISK_KERNEL_MODULES"| B["Loaded in first_stage_init"]
@@ -3694,6 +3839,7 @@ graph TD
 
 The Goldfish emulator defines specific ramdisk modules that are essential for
 early boot in `device/generic/goldfish/board/kernel/x86_64.mk`:
+
 ```makefile
 RAMDISK_KERNEL_MODULES := \
     virtio_dma_buf.ko \
@@ -3720,6 +3866,7 @@ needed to access the disk.
 
 The Hardware Abstraction Layer (HAL) sits between the Android framework and the
 Linux kernel, providing a stable interface for hardware access:
+
 ```mermaid
 graph TD
     subgraph "Application Framework"
@@ -3744,6 +3891,7 @@ graph TD
 
 Modern Android uses AIDL HALs (replacing the older HIDL HALs). The HAL
 interfaces are defined at:
+
 ```
 hardware/interfaces/
 ```
@@ -3752,6 +3900,7 @@ This directory contains AIDL definitions for audio, camera, sensors, health,
 graphics, and dozens of other hardware subsystems.
 
 The Goldfish emulator provides its own HAL implementations at:
+
 ```
 device/generic/goldfish/hals/
     audio/        # Audio HAL
@@ -3771,6 +3920,7 @@ This demonstrates the full HAL lifecycle: interface definition, default
 implementation, init service, SELinux policy, and VINTF manifest entry.
 
 **Directory structure:**
+
 ```
 device/AospBook/bookphone/hal/booklight/
     Android.bp
@@ -3789,6 +3939,7 @@ device/AospBook/bookphone/hal/booklight/
 ### 65.12.3 Defining the AIDL Interface
 
 **IBookLight.aidl**:
+
 ```java
 // device/AospBook/bookphone/hal/booklight/aidl/com/aospbook/hardware/light/IBookLight.aidl
 package com.aospbook.hardware.light;
@@ -3832,6 +3983,7 @@ interface IBookLight {
 ```
 
 **BookLightState.aidl**:
+
 ```java
 // device/AospBook/bookphone/hal/booklight/aidl/com/aospbook/hardware/light/BookLightState.aidl
 package com.aospbook.hardware.light;
@@ -3848,6 +4000,7 @@ parcelable BookLightState {
 ```
 
 **Android.bp for the AIDL library:**
+
 ```json
 // device/AospBook/bookphone/hal/booklight/Android.bp
 
@@ -3875,6 +4028,7 @@ aidl_interface {
 ### 65.12.4 Implementing the Default HAL
 
 **BookLight.h**:
+
 ```cpp
 // device/AospBook/bookphone/hal/booklight/default/BookLight.h
 #pragma once
@@ -3916,6 +4070,7 @@ private:
 ```
 
 **BookLight.cpp**:
+
 ```cpp
 // device/AospBook/bookphone/hal/booklight/default/BookLight.cpp
 #include "BookLight.h"
@@ -3992,6 +4147,7 @@ ndk::ScopedAStatus BookLight::getSupportedTemperatureRange(
 ```
 
 **Service main (entry point):**
+
 ```cpp
 // device/AospBook/bookphone/hal/booklight/default/service.cpp
 #include "BookLight.h"
@@ -4037,6 +4193,7 @@ int main() {
 ```
 
 **Android.bp for the default implementation:**
+
 ```json
 // device/AospBook/bookphone/hal/booklight/default/Android.bp
 
@@ -4065,6 +4222,7 @@ cc_binary {
 ### 65.12.5 Init Service Configuration
 
 **booklight-default.rc**:
+
 ```
 # device/AospBook/bookphone/hal/booklight/default/booklight-default.rc
 service vendor.booklight-default /vendor/bin/hw/com.aospbook.hardware.light-service
@@ -4080,6 +4238,7 @@ The VINTF (Vendor Interface) manifest declares which HAL interfaces are
 provided by this device:
 
 **booklight-default.xml**:
+
 ```xml
 <!-- device/AospBook/bookphone/hal/booklight/default/booklight-default.xml -->
 <manifest version="1.0" type="device">
@@ -4095,6 +4254,7 @@ provided by this device:
 ```
 
 ### 65.12.7 SELinux Policy for the HAL
+
 ```
 # device/AospBook/bookphone/sepolicy/vendor/booklight.te
 
@@ -4120,12 +4280,14 @@ hwbinder_use(hal_booklight_default)
 ```
 
 Add file contexts:
+
 ```
 # device/AospBook/bookphone/sepolicy/vendor/file_contexts
 /vendor/bin/hw/com\.aospbook\.hardware\.light-service    u:object_r:hal_booklight_default_exec:s0
 ```
 
 ### 65.12.8 Including the HAL in the Build
+
 ```makefile
 # In device.mk
 PRODUCT_PACKAGES += \
@@ -4133,6 +4295,7 @@ PRODUCT_PACKAGES += \
 ```
 
 ### 65.12.9 Testing the HAL
+
 ```bash
 # After booting, verify the HAL service is running:
 adb shell ps -A | grep booklight
@@ -4157,6 +4320,7 @@ Instead of creating a new HAL from scratch, you may want to modify an existing
 one. For example, to customize the sensors HAL for the emulator:
 
 The existing sensors HAL is at:
+
 ```
 device/generic/goldfish/hals/sensors/
     Android.bp
@@ -4169,6 +4333,7 @@ device/generic/goldfish/hals/sensors/
 ```
 
 To add a custom sensor (e.g., a "reading posture" sensor):
+
 ```cpp
 // Add to device/generic/goldfish/hals/sensors/sensor_list.cpp
 // (or create a new file for your custom sensor)
@@ -4207,6 +4372,7 @@ constexpr SensorInfo kCustomSensors[] = {
 
 The Vendor Test Suite (VTS) validates that HAL implementations conform to
 their interface contracts:
+
 ```bash
 # Build VTS tests
 m VtsHalBookLightTargetTest
@@ -4218,6 +4384,7 @@ adb shell /data/local/tmp/VtsHalBookLightTargetTest
 ```
 
 ### 65.12.12 Complete HAL Architecture
+
 ```mermaid
 graph TD
     subgraph "Framework (Java)"
@@ -4266,7 +4433,8 @@ graph TD
 
 ### 65.13.1 Complete Build Walkthrough
 
-Here is the complete sequence to build, test, and package AospBook ROM:
+This sequence builds, tests, and packages AospBook ROM:
+
 ```bash
 #!/bin/bash
 # build_aospbook.sh -- Complete build script for AospBook ROM
@@ -4350,6 +4518,7 @@ echo "  m dist"
 ### 65.13.2 Testing Checklist
 
 After building, systematically verify each customization:
+
 ```bash
 #!/bin/bash
 # test_aospbook.sh -- Verify AospBook ROM on running emulator
@@ -4415,6 +4584,7 @@ echo "=== Verification Complete ==="
 ```
 
 ### 65.13.3 Release Build Pipeline
+
 ```mermaid
 graph TD
     A["Source Code"] --> B["lunch bookphone-...-user"]
@@ -4467,6 +4637,7 @@ upstream AOSP changes. Here are strategies:
 
 3. **Use `repo` topic branches.** For framework changes, maintain a topic
    branch per feature:
+
     ```bash
     # Create a topic branch for your framework change
     cd frameworks/base
@@ -4477,6 +4648,7 @@ upstream AOSP changes. Here are strategies:
 
 4. **Rebase regularly.** Sync to the latest AOSP and rebase your topic
    branches:
+
     ```bash
     repo sync -j$(nproc)
     repo rebase
@@ -4489,7 +4661,8 @@ upstream AOSP changes. Here are strategies:
 
 ### 65.13.6 Final Directory Listing
 
-Here is the complete directory tree for the AospBook ROM device configuration:
+The finished AospBook ROM device configuration has this directory tree:
+
 ```
 device/AospBook/bookphone/
 |-- AndroidProducts.mk
@@ -4582,7 +4755,8 @@ Debian GNU/Linux desktop session then comes up on the external display. At
 the same time, the phone screen keeps running stock Android. Same kernel,
 same device, two simultaneous user-facing operating systems.
 
-![MaruOS: a single phone driving both a mobile Android UI and a Debian desktop on an attached monitor](https://maruos.com/assets/img/hero.598c5250.jpg)
+![MaruOS: a single phone driving both a mobile Android UI and a Debian desktop on an attached
+monitor](https://maruos.com/assets/img/hero.598c5250.jpg)
 
 MaruOS is not a typical custom ROM. It is interesting precisely because it
 departs from the template that the rest of this chapter laid out. It is a
@@ -4612,8 +4786,8 @@ vendor blobs, branded apps), MaruOS ships:
 
 - An LXC container management daemon and supporting Android-side services.
 - A "Perspective" layer that bridges Android's display, input, and audio
-  pipelines to the container. This lets the container present a coherent
-  desktop on the external screen.
+  pipelines to the container so it can render a desktop on the external
+  screen.
 - A build pipeline for the Debian container image, separate from the AOSP
   build.
 - A device-attach hook that decides when to start the container and which
@@ -4636,6 +4810,7 @@ case study. Both environments share the Linux kernel; everything above is
 duplicated.
 
 MaruOS two-environment runtime architecture.
+
 ```mermaid
 flowchart TB
     subgraph Kernel["Single Linux kernel (Android-flavoured)"]
@@ -4764,6 +4939,7 @@ Understanding the topology helps a reader navigate the source without
 guessing.
 
 MaruOS repository dependency graph at the `maru-0.7` line.
+
 ```mermaid
 graph LR
     subgraph Org["github.com/maruos"]
@@ -4815,6 +4991,7 @@ repos. Each layer can evolve at its own cadence.
 
 The `vendor_maruos` tree is where MaruOS's design choices are most legible.
 The top-level layout (visible on the `maru-0.7` branch of the GitHub repo):
+
 ```
 vendor_maruos/
 ├── Android.bp
@@ -4843,9 +5020,8 @@ in dependency order makes the overall design clearer than alphabetical:
 **`perspective/`** is the conceptual center. The name signals the
 abstraction: the device has multiple "perspectives" (phone screen, desktop
 screen, perhaps headphones-only) and Maru's job is to switch between them.
-The C++ + Java mix in this directory is the daemon that watches for
-display events. It decides when the user's "desktop perspective" is active,
-and it orchestrates everything below.
+The C++ and Java code in this directory watches for display events, decides
+when the "desktop perspective" is active, and drives the lower layers.
 
 **`container/`** holds the LXC integration. It has the lifecycle wrapper
 around `lxc-start` and the rootfs mount logic. It also has the cgroup setup,
@@ -4930,9 +5106,9 @@ responsible for at least the following:
    container on first desktop attach and to stop it on the last desktop
    detach. It also quiesces the container on screen-off if Maru policy
    says so.
-3. **Input routing.** It forwards keyboard, mouse, and possibly touch
-   events from Android's input system into the container. This lets a user who uses
-   an external keyboard see the keystrokes land in Debian.
+3. **Input routing.** It forwards keyboard, mouse, and touch events from
+   Android's input system into the container so external keyboard input reaches
+   Debian.
 4. **Audio routing.** It negotiates audio output between the phone's
    speakers and any audio device that the desktop monitor provides over
    HDMI.
@@ -4955,8 +5131,7 @@ different mount namespace, a different `/dev`, and a different view of GPU
 memory. Android's
 `SurfaceFlinger`, which owns presentation on the external display, knows
 nothing about that buffer. Some piece of software has to bridge the two.
-The design Maru uses for this bridge is unusually elegant: it makes
-the LXC namespace boundary effectively invisible to the GPU.
+Maru's bridge shares GPU buffers directly across the LXC namespace boundary.
 
 mflinger lives in its own repository at <https://github.com/maruos/mflinger>,
 separate from `vendor_maruos`. The README is one line: *"Graphics buffer
@@ -4992,8 +5167,8 @@ The mflinger architecture is split into two halves:
   the resulting memory region to X.org as the root window's backing
   store.
 
-The pivotal fact: **X.org renders directly into the same physical GPU
-memory that SurfaceFlinger will present.** When the X server commits a
+**X.org renders directly into the same physical GPU memory that SurfaceFlinger
+presents.** When the X server commits a
 frame, mclient tells mflinger that the buffer is ready, and mflinger calls
 `queueBuffer` on the `ANativeWindow`. SurfaceFlinger picks the buffer up and
 includes it in its next composition pass on the external display. Then the
@@ -5007,6 +5182,7 @@ the producer end to a process that lives in a different mount
 namespace.
 
 The graphics bridge per frame.
+
 ```mermaid
 sequenceDiagram
     participant SF as SurfaceFlinger
@@ -5145,6 +5321,7 @@ conceptually contains:
 The boot/launch flow looks like this:
 
 MaruOS desktop launch from cold boot to first X11 window.
+
 ```mermaid
 sequenceDiagram
     participant Init as Android init (PID 1)
@@ -5181,8 +5358,8 @@ launch an LXC container or mount a rootfs. It also assumes that none needs
 to manipulate cgroups outside the ones Android's lmkd/freezer already own.
 Maru's `sepolicy/` directory carries the delta:
 
-- A new domain — call it `maru_perspective` and `maru_container` — for
-  the daemon and any helper processes.
+- New `maru_perspective` and `maru_container` domains for the daemon and helper
+  processes.
 - Rules permitting that domain to `execute` the LXC toolchain, `mount`
   the container rootfs at a Maru-specific path, and write to the
   cgroups the container uses.
@@ -5211,6 +5388,7 @@ is the user-facing UI that confirms desktop access, manages container
 settings, and surfaces the "desktop is active" notification.
 
 The shape is a familiar one for ROM authors:
+
 ```xml
 <permissions>
     <privapp-permissions package="com.maruos.perspective">
@@ -5231,6 +5409,7 @@ during boot is almost always traceable to a missing entry here.
 
 Putting the pieces together, building MaruOS from source for a supported
 device looks like this:
+
 ```bash
 # 1. Set up the AOSP-style tree using Maru's manifest
 mkdir maru && cd maru
@@ -5253,8 +5432,8 @@ m
 Three things stand out compared to the build flow in section 65.8:
 
 - **Two build systems.** The Soong/Make pipeline does not run the
-  blueprints pipeline. The custom-ROM author orchestrates them by hand
-  or via a wrapper script.
+  blueprints pipeline. The custom-ROM author runs them by hand or through a
+  wrapper script.
 - **The container image is a build artifact, not source.** The Debian
   rootfs is produced once per release, signed, and shipped inside the
   Maru system image. Devices do not run `debootstrap` at install time.
@@ -5368,7 +5547,7 @@ Soong adds matching partition plumbing in `build/soong/`:
 `device/google/cuttlefish/shared/BoardConfig.mk` sets
 `BOARD_ANDROID_ESPIMAGE_PARTITION_SIZE := 16777216` and
 `BOARD_ANDROID_ESPIMAGE_FILE_SYSTEM_TYPE := vfat:16`.
-However, Make-side `android_esp` wiring in `build/make` was reverted prior to
+However, Make-side `android_esp` wiring in `build/make` was reverted before
 `android-17.0.0_r2`, so `build/make/core/soong_config.mk` does not forward
 `ANDROID_ESP` into `PartitionQualifiedVariables`.
 Goldfish does not use `android_esp`.
@@ -5542,8 +5721,7 @@ backs each step.
 
 ## 65.17 Summary
 
-This chapter walked through the entire process of building a custom Android
-ROM from the ground up:
+This chapter covered the end-to-end process of building a custom Android ROM:
 
 | Section | Topic | Key Outcome |
 |---------|-------|-------------|
@@ -5583,8 +5761,5 @@ ROM from the ground up:
 5. **The emulator is your best friend.** You can develop and test 95% of ROM
    customizations on the emulator before ever touching real hardware.
 
-The techniques in this chapter form the foundation used by every major custom
-ROM project. You can build a privacy-focused ROM, an enterprise management
-solution, or simply learn how Android works from the inside out. In each case,
-the ability to build, customize, sign, and distribute a complete Android
-system image is the ultimate expression of AOSP mastery.
+Major custom ROM projects rely on these same layers: device trees, overlays,
+system services, SELinux policy, signing keys, and OTA packaging.

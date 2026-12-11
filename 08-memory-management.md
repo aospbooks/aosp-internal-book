@@ -1,16 +1,12 @@
 # Chapter 8: Memory Management
 
-Memory management is arguably the single most critical subsystem in a mobile operating system.
-Android devices operate under severe physical constraints. A flagship phone may have 8--16 GB of
-RAM, yet users routinely have dozens of apps installed and expect instant switching between them.
-This chapter dissects how AOSP orchestrates memory from the hardware page tables all the way up to
-the Java `onTrimMemory()` callbacks that developers interact with.
+Android phones have 8--16 GB of RAM while keeping dozens of apps resident for fast switching.
+This chapter covers AOSP memory management from hardware page tables to Java `onTrimMemory()`
+callbacks.
 
-We trace the path through these parts: the
-Linux kernel's virtual memory subsystem, the userspace Low Memory Killer Daemon (lmkd), and
-cgroup accounting. The path also covers compressed swap (zRAM), graphics buffer allocation
-(ION/DMA-BUF), anonymous shared memory (ashmem/memfd), and profiling tools. Last, we look at the
-security-oriented memory hardening features that protect against exploitation.
+Topics include Linux virtual memory, the Low Memory Killer Daemon (lmkd), cgroup accounting, and
+compressed swap (zRAM). Later sections examine graphics buffers (ION/DMA-BUF), shared memory
+(ashmem/memfd), profiling tools, and memory hardening.
 
 Android 17 reshapes the lower half of this stack. ZRAM management moves out of `system_server` and
 the boot-time `swapon_all` path into a dedicated native Rust daemon, the Memory Management Daemon
@@ -41,6 +37,7 @@ On a 64-bit ARM device (AArch64), the kernel typically uses a 39-bit or 48-bit v
 space. This gives each process up to 256 TB of addressable memory, vastly more than any physical
 device will ever contain. The Memory Management Unit (MMU) in the CPU translates virtual addresses
 to physical frame numbers through multi-level page tables.
+
 ```
 Virtual Address (48-bit example)
 +--------+--------+--------+--------+-----------+
@@ -70,6 +67,7 @@ Key concepts for Android developers and platform engineers:
 
 Every Android process inherits its initial address space from Zygote via `fork()`. The general
 layout on a 64-bit device follows this pattern:
+
 ```mermaid
 graph TD
     subgraph "Process Virtual Address Space (64-bit)"
@@ -122,6 +120,7 @@ The kernel's memory is divided into:
 | **PCI I/O space** | Memory-mapped I/O for peripheral devices |
 
 Android's kernel configuration adds several important memory-related features:
+
 ```
 # Typical Android kernel config excerpts
 CONFIG_ZRAM=y                    # Compressed swap in RAM
@@ -136,6 +135,7 @@ CONFIG_ARM64_MTE=y               # Memory Tagging Extension (ARMv8.5+)
 ### 8.1.4 Memory Zones and NUMA
 
 The Linux kernel organizes physical memory into zones:
+
 ```mermaid
 graph LR
     subgraph "Physical Memory Zones"
@@ -150,6 +150,7 @@ graph LR
 
 The lmkd daemon parses `/proc/zoneinfo` to understand memory pressure at the zone level. The
 parsing code in `system/memory/lmkd/lmkd.cpp` defines these structures:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (from line 300)
 
@@ -189,6 +190,7 @@ The Zygote process is central to Android's memory efficiency. Every app process 
 Zygote, which pre-loads the entire Android framework (approximately 100+ MB of class libraries,
 resources, and native code). Thanks to copy-on-write (CoW), all these pages are physically shared
 between Zygote and every forked app process until they are modified.
+
 ```mermaid
 graph TD
     subgraph "Zygote Fork and CoW"
@@ -240,6 +242,7 @@ This difference is multiplied across the 20-40 processes typically running on an
 The kernel employs several mechanisms to reclaim memory when pressure increases:
 
 #### Kernel memory reclaim flow
+
 ```mermaid
 flowchart TD
     Pressure["Memory Pressure<br/>Detected"] --> Watermark{"Below which<br/>watermark?"}
@@ -284,6 +287,7 @@ important because:
    is why the file cache size factors into lmkd's killing decisions.
 3. **Active vs. Inactive lists** -- the kernel maintains LRU lists to decide which pages to evict
    first. lmkd reads these via `/proc/meminfo`:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (enum meminfo_field, from line 391)
 enum meminfo_field {
@@ -353,6 +357,7 @@ daemon exclusively.
 ### 8.2.2 lmkd Service Configuration
 
 The daemon is started by Android's init system via its `.rc` file:
+
 ```
 # system/memory/lmkd/lmkd.rc (lines 1-8)
 service lmkd /system/bin/lmkd
@@ -380,6 +385,7 @@ Key aspects of this configuration:
 
 lmkd communicates with the framework (primarily `ProcessList.java` in ActivityManagerService) over
 a Unix domain socket. The protocol is defined in `include/lmkd.h`:
+
 ```c
 // system/memory/lmkd/include/lmkd.h (lines 29-42)
 enum lmk_cmd {
@@ -399,6 +405,7 @@ enum lmk_cmd {
 ```
 
 The message flow during normal operation:
+
 ```mermaid
 sequenceDiagram
     participant AMS as ActivityManagerService (ProcessList.java)
@@ -423,6 +430,7 @@ sequenceDiagram
 
 Each packet starts with an `int` command code in network byte order, followed by command-specific
 fields. For example, the `LMK_PROCPRIO` packet carries:
+
 ```c
 // system/memory/lmkd/include/lmkd.h (lines 116-124)
 struct lmk_procprio {
@@ -469,6 +477,7 @@ The score ranges are defined in
 | `CACHED_APP_MIN_ADJ` | 900 | Minimum cached (empty) process score |
 | `CACHED_APP_LMK_FIRST_ADJ` | 950 | First cached process to kill |
 | `CACHED_APP_MAX_ADJ` | 999 | Maximum cached process score |
+
 ```mermaid
 graph LR
     subgraph "OOM Adjustment Score Spectrum"
@@ -486,6 +495,7 @@ graph LR
 
 lmkd maintains a doubly-linked list sorted by OOM score to quickly find the highest-score
 (least important) process:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (struct proc line 522; pidhash/procadjslot_list line 539+)
 struct proc {
@@ -509,9 +519,9 @@ static struct proc *pidhash[PIDHASH_SZ];
 static struct adjslot_list procadjslot_list[ADJTOSLOT_COUNT];
 ```
 
-The `procadjslot_list` is an array of 2001 slots (from -1000 to +1000), where each slot is a
-linked list of processes with that OOM score. This allows O(1) lookup of the highest-score
-process by scanning backwards from slot 2000.
+The `procadjslot_list` array has 2001 slots (-1000 to +1000), each holding a linked list of
+processes at that OOM score. Scanning backward from slot 2000 finds the highest-score process in
+O(1) time.
 
 ### 8.2.5 PSI-Based Kill Triggers
 
@@ -520,6 +530,7 @@ for kill decisions. PSI measures the percentage of time that tasks are stalled w
 resources.
 
 The PSI interface is accessed through `/proc/pressure/memory`, which reports:
+
 ```
 some avg10=0.00 avg60=0.00 avg300=0.00 total=0
 full avg10=0.00 avg60=0.00 avg300=0.00 total=0
@@ -529,6 +540,7 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=0
 - **`full`**: All non-idle tasks are stalled on memory simultaneously.
 
 lmkd defines three pressure levels, with compile-time default thresholds:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (enum vmpressure_level line 158; psi_thresholds line 223)
 enum vmpressure_level {
@@ -556,6 +568,7 @@ low-RAM devices). CRITICAL becomes `psi_complete_stall_ms` (`full`, 700 ms/1 s).
 only two PSI monitors are registered.
 
 The PSI monitor library (`system/memory/lmkd/libpsi/psi.cpp`) registers triggers with the kernel:
+
 ```c
 // system/memory/lmkd/libpsi/psi.cpp (lines 36-83)
 int init_psi_monitor(enum psi_stall_type stall_type, int threshold_us,
@@ -588,6 +601,7 @@ stall time exceeds the threshold within the window, it triggers an `EPOLLPRI` ev
 When a PSI event fires, lmkd enters its kill decision loop. The logic considers multiple factors:
 
 #### lmkd PSI kill decision loop
+
 ```mermaid
 flowchart TD
     A[PSI Event Received] --> B["Parse /proc/meminfo<br/>/proc/zoneinfo<br/>/proc/vmstat"]
@@ -617,6 +631,7 @@ flowchart TD
 ```
 
 The kill reasons are enumerated in the code:
+
 ```c
 // system/memory/lmkd/statslog.h (lines 71-87)
 enum kill_reasons {
@@ -638,8 +653,9 @@ enum kill_reasons {
 };
 ```
 
-The memory available calculation is nuanced. lmkd computes "easy available" memory that accounts
-for file cache evictability and swap compression:
+To estimate available memory, lmkd computes "easy available" memory, accounting for file cache
+evictability and swap compression:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (inside meminfo_parse, from line 1849; this block at line 1875)
 mi->field.easy_available = mi->field.nr_free_pages;
@@ -669,6 +685,7 @@ This calculation recognizes that:
 
 The complete PSI event handler (`__mp_event_psi`) in `lmkd.cpp` implements a sophisticated
 state machine that evaluates multiple memory conditions before deciding whether to kill:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (__mp_event_psi, from line 2683, abbreviated)
 static void __mp_event_psi(enum event_source source,
@@ -740,6 +757,7 @@ In Android 17 QPR2, lmkd guards the `VMPRESS_LEVEL_CRITICAL` branch on `wmark <=
 `NOT_RESPONDING` kill when the device is not actually low on memory.
 
 #### lmkd full kill decision tree
+
 ```mermaid
 flowchart TB
     subgraph Prep["1. Event & State"]
@@ -811,6 +829,7 @@ flowchart TB
 ### 8.2.8 Watermark Calculation
 
 lmkd calculates zone watermarks to understand how close the system is to OOM:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (get_lowest_watermark / calc_zone_watermarks, from line 2623)
 enum zone_watermark {
@@ -859,6 +878,7 @@ static enum zone_watermark get_lowest_watermark(
 ```
 
 The watermark hierarchy visualized:
+
 ```mermaid
 graph TD
     subgraph "Memory Watermark Levels"
@@ -885,6 +905,7 @@ graph TD
 ### 8.2.9 Victim Selection: find_and_kill_process
 
 The victim selection algorithm iterates from the highest OOM score downward:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (find_and_kill_process, from line 2492)
 static int find_and_kill_process(int min_score_adj,
@@ -936,6 +957,7 @@ The dual selection strategy is important:
    number of visible-to-user processes that must die.
 
 The `proc_get_heaviest` function:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (proc_get_heaviest, from line 2167)
 static struct proc *proc_get_heaviest(int oomadj) {
@@ -972,6 +994,7 @@ static struct proc *proc_get_heaviest(int oomadj) {
 ### 8.2.10 The Kill Execution: kill_one_process
 
 Once a victim is selected, the kill is performed with extensive safety checks:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (kill_one_process, from line 2355, abbreviated)
 static int kill_one_process(struct proc* procp, int min_oom_score,
@@ -1055,6 +1078,7 @@ a process. If the hook frees enough memory, the kill is skipped entirely.
 
 When lmkd's main event loop hangs (detected by the watchdog timer), the watchdog thread
 performs its own emergency kill:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (watchdog_callback, from line 2243)
 static void watchdog_callback() {
@@ -1092,6 +1116,7 @@ be called from the main thread safely.
 ### 8.2.12 Thrashing Detection
 
 lmkd detects memory thrashing by monitoring `workingset_refault` counters from `/proc/vmstat`:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (enum vmstat_field, from line 471)
 enum vmstat_field {
@@ -1127,6 +1152,7 @@ This design decouples the kill decision from the potentially slow process of rec
 from the killed process.
 
 The `Reaper` class (`system/memory/lmkd/reaper.h` and `reaper.cpp`) manages a thread pool:
+
 ```c
 // system/memory/lmkd/reaper.h (lines 37-71)
 class Reaper {
@@ -1163,6 +1189,7 @@ The reaper thread's main loop:
    so its teardown can use the big cores.
 4. **Call `process_mrelease()`** -- a Linux syscall (number 448) that triggers synchronous memory
    reclamation from the dying process.
+
 ```c
 // system/memory/lmkd/reaper.cpp (lines 55-57, 166-209, abbreviated)
 static int process_mrelease(int pidfd, unsigned int flags) {
@@ -1204,6 +1231,7 @@ and actual memory availability.
 
 lmkd includes a watchdog timer (`system/memory/lmkd/watchdog.cpp`) to detect when the daemon
 hangs -- which could be catastrophic since no processes would be killed during memory pressure:
+
 ```c
 // system/memory/lmkd/watchdog.h (lines 23-39)
 class Watchdog {
@@ -1231,6 +1259,7 @@ It does not abort the daemon.
 ### 8.2.15 Configurable Properties
 
 lmkd reads configuration from system properties, with experiment overrides available:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (lines 108-110)
 #define GET_LMK_PROPERTY(type, name, def) \
@@ -1258,6 +1287,7 @@ Key properties:
 ### 8.2.16 Event Loop Architecture
 
 The lmkd main event loop uses `epoll` to multiplex between multiple event sources:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (MAX_EPOLL_EVENTS, from line 281)
 /*
@@ -1268,6 +1298,7 @@ The lmkd main event loop uses `epoll` to multiplex between multiple event source
 #define MAX_EPOLL_EVENTS (1 + MAX_DATA_CONN + VMPRESS_LEVEL_COUNT \
                           + 1 + 1 + 1)
 ```
+
 ```mermaid
 graph TD
     subgraph "lmkd Event Loop (epoll)"
@@ -1323,6 +1354,7 @@ memory conditions can change rapidly within a window.
 
 Modern lmkd integrates with the kernel's BPF (Berkeley Packet Filter) subsystem to receive
 more granular memory events. The `memevent_listener` tracks direct reclaim and kswapd activity:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (line 182)
 static std::unique_ptr<android::bpf::memevents::MemEventListener>
@@ -1332,6 +1364,7 @@ static struct timespec kswapd_start_tm;
 ```
 
 The BPF programs are loaded after boot completion:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (LMK_BOOT_COMPLETED handler)
 case LMK_BOOT_COMPLETED:
@@ -1348,6 +1381,7 @@ counters, which can miss short bursts of reclaim activity between polling interv
 ### 8.2.18 Swap Utilization Calculation
 
 lmkd calculates swap utilization to detect when the swap subsystem is becoming saturated:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (calc_swap_utilization, from line 2666)
 static int calc_swap_utilization(union meminfo *mi) {
@@ -1374,6 +1408,7 @@ tracking per-app memory usage and enforcing soft limits.
 ### 8.3.1 Cgroup Versions
 
 Android supports both cgroup v1 and cgroup v2. The lmkd code detects which version is in use:
+
 ```c
 // system/memory/lmkd/statslog.h (lines 33-37)
 enum class MemcgVersion {
@@ -1387,6 +1422,7 @@ MemcgVersion memcg_version();
 
 On modern Android (Android 12+), cgroup v2 is preferred. The cgroup hierarchy is configured
 during boot by init:
+
 ```
 /dev/memcg/                          # cgroup v1 memory controller mount
 /dev/memcg/apps/                     # All app processes
@@ -1405,6 +1441,7 @@ process's `/proc/[pid]/oom_score_adj`. It also sets a memory soft limit on the c
 process already belongs to. lmkd never moves a process between cgroups: membership is assigned by
 ActivityManagerService through libprocessgroup, and lmkd only looks up the resulting attribute
 paths.
+
 ```c
 // system/memory/lmkd/lmkd.cpp (register_oom_adj_proc, from line 1070)
 static void register_oom_adj_proc(const struct lmk_procprio& proc,
@@ -1480,6 +1517,7 @@ ranges get no soft limit at all.
 
 Android extends cgroup management with the task profiles framework, which provides a higher-level
 API for assigning processes to cgroups:
+
 ```c
 // Used in reaper.cpp (lines 106-108, in the lmkd_setprio thread)
 set_process_group_and_prio(uid, pid,
@@ -1491,6 +1529,7 @@ SetTaskProfiles(tid, {"CPUSET_SP_FOREGROUND"}, true);
 ```
 
 Task profiles are defined in JSON configuration files:
+
 ```
 /etc/task_profiles.json          # Profile definitions
 /etc/cgroups.json                # Cgroup controller configuration
@@ -1511,6 +1550,7 @@ Common task profiles used by the memory subsystem:
 ### 8.3.4 Memory Cgroup Accounting
 
 Memory cgroups track several counters for each group:
+
 ```
 # Per-cgroup memory accounting files (cgroup v1)
 memory.usage_in_bytes         # Current memory usage
@@ -1529,6 +1569,7 @@ memory.events                 # OOM and other events
 ```
 
 The `memory.stat` file provides granular breakdowns:
+
 ```mermaid
 graph TD
     subgraph "memory.stat Breakdown"
@@ -1555,6 +1596,7 @@ background apps instead of killing them. Frozen apps consume zero CPU but retain
 Android mounts the freezer as a cgroup v2 controller (`system/core/libprocessgroup/profiles/cgroups.json`),
 so freezing is controlled through each process's own cgroup directory. There is no separate v1 `freezer/`
 hierarchy:
+
 ```
 /sys/fs/cgroup/uid_<uid>/pid_<pid>/               # Per-process cgroup directory
 /sys/fs/cgroup/uid_<uid>/pid_<pid>/cgroup.freeze  # Write 1 to freeze, 0 to thaw
@@ -1589,6 +1631,7 @@ mechanism `mmd` now drives. Section 8.10 documents the `mmd` ownership model, it
 properties, and per-process writeback.
 
 ### 8.4.1 zRAM Architecture
+
 ```mermaid
 graph TD
     subgraph "Physical RAM"
@@ -1627,6 +1670,7 @@ Key characteristics of zRAM on Android:
 ### 8.4.2 zRAM Configuration
 
 Historically, zRAM was configured during boot through init scripts and the `swapon_all` builtin:
+
 ```shell
 # Legacy init.rc zram configuration (pre-mmd path)
 write /sys/block/zram0/comp_algorithm lz4
@@ -1671,6 +1715,7 @@ zsmalloc features:
 - **Compaction**: Can compact partially-filled pages to reduce fragmentation.
 - **No per-object metadata**: The allocator stores metadata separately from the data pages.
 - **Page spanning**: A single zsmalloc object can span multiple physical pages.
+
 ```mermaid
 graph TD
     subgraph "zsmalloc Internals"
@@ -1694,6 +1739,7 @@ graph TD
 
 lmkd is acutely aware of zRAM's behavior. Several lmkd properties directly affect how swap
 is considered in kill decisions:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (get_free_swap, around line 1901)
 // In the case of ZRAM, mi->field.free_swap can't be used directly
@@ -1721,6 +1767,7 @@ calculation.
 Android 10+ supports zRAM writeback, where cold compressed pages are written to a backing
 device (typically a loop device over a file on `/data`). The underlying kernel interface is the
 zRAM sysfs node set:
+
 ```
 # Kernel sysfs interface (driven by mmd on Android 17)
 write /sys/block/zram0/backing_dev /dev/block/loopX
@@ -1743,6 +1790,7 @@ also adds *per-process* writeback and prefetch on top of this whole-device path,
 Section 8.10.3. Section 8.10 documents the full set of writeback and recompression policy knobs.
 
 ### 8.4.6 Monitoring zRAM Performance
+
 ```shell
 # Check zRAM status
 adb shell cat /sys/block/zram0/mm_stat
@@ -1764,6 +1812,7 @@ adb shell cat /sys/block/zram0/stat
 The relationship between zRAM and lmkd's kill decisions is summarized in this diagram:
 
 #### zRAM and lmkd memory pressure response
+
 ```mermaid
 flowchart TD
     subgraph "Memory Pressure Response"
@@ -1822,6 +1871,7 @@ Different device classes require different zRAM configurations:
 
 The `ro.lmk.swap_compression_ratio` property should be set to match the observed compression
 ratio on each device:
+
 ```shell
 # Measure actual compression ratio
 adb shell "mm_stat=$(cat /sys/block/zram0/mm_stat); \
@@ -1847,6 +1897,7 @@ mechanisms. These mechanisms can provide memory that both the CPU and various ha
 ### 8.5.1 Evolution: ION to DMA-BUF Heaps
 
 Android's graphics buffer allocation has evolved through several generations:
+
 ```mermaid
 timeline
     title Graphics Buffer Allocation Evolution
@@ -1881,6 +1932,7 @@ Android 17.
 
 ION provided heap-based memory allocation through the `/dev/ion` device. As libion looked before
 Android 17 (this implementation no longer exists in the tree):
+
 ```c
 // Historical libion implementation (pre-Android-17); removed from
 // the current system/memory/libion/ion.c
@@ -1907,6 +1959,7 @@ ION historically supported two kernel ABI versions (a "legacy" pre-4.12 interfac
 one), and libion used to probe which was in use. That probing is gone. In the current tree
 `system/memory/libion/ion.c` is a small file of stubs. Every entry point in it fails
 unconditionally, and `ion_is_legacy()` is a hardcoded `return 0`:
+
 ```c
 // system/memory/libion/ion.c (lines 22-30, 62-63) -- the current stubs
 int ion_open()
@@ -1936,6 +1989,7 @@ ION heap types:
 DMA-BUF heaps are the upstream Linux replacement for ION. Each heap exposes its own device node
 under `/dev/dma_heap/`. In Android 17 this root is the only allocation path that the library
 knows (see Section 8.5.9):
+
 ```c
 // system/memory/libdmabufheap/BufferAllocator.cpp (line 37)
 static constexpr char kDmaHeapRoot[] = "/dev/dma_heap/";
@@ -1952,6 +2006,7 @@ fails if the heap does not exist. Android 17 QPR2 adds `buf_name` overloads to `
 (`system/memory/libdmabufheap/include/BufferAllocator/BufferAllocator.h`) and `AllocSystem`
 (`BufferAllocator.h`), so callers can name buffers inline without a separate
 `DmabufSetName()` ioctl:
+
 ```c
 // system/memory/libdmabufheap/BufferAllocator.cpp (lines 126-139)
 int BufferAllocator::Alloc(const std::string& heap_name, size_t len,
@@ -1972,6 +2027,7 @@ int BufferAllocator::Alloc(const std::string& heap_name, size_t len, unsigned in
 
 The allocation through DMA-BUF heaps uses a simple ioctl, followed by `DMA_BUF_SET_NAME_B` when
 naming the buffer (defaulting to `heap_name` if `buf_name` is empty):
+
 ```c
 // system/memory/libdmabufheap/BufferAllocator.cpp (lines 87-109)
 static int DmabufAllocInternal(const std::string& heap_name, size_t len,
@@ -2005,6 +2061,7 @@ static int DmabufAllocInternal(const std::string& heap_name, size_t len,
 
 The Gralloc (Graphics Allocation) HAL sits above ION/DMA-BUF and provides the standardized
 interface for allocating graphics buffers. It has evolved through multiple versions:
+
 ```c
 // frameworks/native/libs/ui/GraphicBufferMapper.cpp (lines 69-93)
 GraphicBufferMapper::GraphicBufferMapper() {
@@ -2041,6 +2098,7 @@ flags::require_gralloc4_or_newer()`) means that on API level 36+ devices with th
 Only Gralloc 4 and 5 are considered.
 
 The `GraphicBufferAllocator` selects the matching allocator implementation:
+
 ```c
 // frameworks/native/libs/ui/GraphicBufferAllocator.cpp (lines 54-76)
 GraphicBufferAllocator::GraphicBufferAllocator()
@@ -2065,6 +2123,7 @@ GraphicBufferAllocator::GraphicBufferAllocator()
 ```
 
 ### 8.5.5 GraphicBuffer Lifecycle
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2091,6 +2150,7 @@ sequenceDiagram
 ```
 
 The allocator maintains a global allocation list for debugging:
+
 ```c
 // frameworks/native/libs/ui/GraphicBufferAllocator.cpp (lines 89-111)
 void GraphicBufferAllocator::dump(std::string& result, bool less) const {
@@ -2119,6 +2179,7 @@ graphics buffer allocations.
 ### 8.5.6 HardwareBuffer: The NDK Interface
 
 For NDK developers, `AHardwareBuffer` provides the public API for allocating graphics buffers:
+
 ```c
 // frameworks/native/libs/ui/include/ui/GraphicBuffer.h
 class GraphicBuffer {
@@ -2141,6 +2202,7 @@ Key usage flags that affect allocation:
 | `AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT` | | DRM-protected content |
 
 The DMA-BUF allocator can route allocations to different heaps based on these flags:
+
 ```c
 // system/memory/libdmabufheap/BufferAllocator.cpp (lines 147-173, abbreviated)
 int BufferAllocator::AllocSystem(bool cpu_access_needed, size_t len,
@@ -2169,6 +2231,7 @@ int BufferAllocator::AllocSystem(bool cpu_access_needed, size_t len,
 ### 8.5.7 DMA-BUF Sync and Cache Coherency
 
 When the CPU and hardware accelerators share memory, cache coherency must be managed explicitly:
+
 ```c
 // system/memory/libdmabufheap/BufferAllocator.cpp (lines 185-191)
 int BufferAllocator::DoSync(unsigned int dmabuf_fd, bool start,
@@ -2190,6 +2253,7 @@ The sync protocol:
 
 1. **Before CPU access**: `CpuSyncStart()` -- invalidates caches so CPU sees hardware's writes.
 2. **After CPU access**: `CpuSyncEnd()` -- flushes caches so hardware sees CPU's writes.
+
 ```mermaid
 sequenceDiagram
     participant CPU
@@ -2220,6 +2284,7 @@ sequenceDiagram
 ### 8.5.8 GPU Memory Tracking
 
 lmkd tracks GPU memory usage through a BPF map:
+
 ```c
 // system/memory/lmkd/lmkd.cpp (read_gpu_total_kb, from line 1834)
 static int64_t read_gpu_total_kb() {
@@ -2276,6 +2341,7 @@ most ION support") drops every ION code path. `BufferAllocator` no longer opens 
 `kIonDevice` and `kIonSystemHeapName` constants are gone from `BufferAllocator.cpp`, and allocation
 goes straight to `/dev/dma_heap/`. The ION-shaped entry points stay in the header only to keep the
 ABI stable for prebuilts; they are marked deprecated and do nothing useful:
+
 ```cpp
 // system/memory/libdmabufheap/BufferAllocator.cpp
 [[deprecated("ION support is removed. Retained for binary compatibility.")]]
@@ -2337,6 +2403,7 @@ Ashmem was Android's original shared memory mechanism, implemented as a kernel d
 - **Size-based allocation**: Unlike POSIX shared memory, ashmem regions can be resized.
 
 The typical usage pattern:
+
 ```c
 // Traditional ashmem usage (deprecated in favor of memfd)
 #include <linux/ashmem.h>
@@ -2362,6 +2429,7 @@ advantages:
 - **Upstream kernel support**: No need for Android-specific kernel patches.
 - **Sealing**: `fcntl(fd, F_ADD_SEALS, ...)` can make regions read-only or prevent resizing.
 - **Better security**: File descriptor-based sharing works naturally with seccomp and SELinux.
+
 ```c
 // Modern shared memory creation
 #include <sys/mman.h>
@@ -2377,6 +2445,7 @@ fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE);
 ### 8.6.3 Shared Memory in Binder
 
 Shared memory is critical for Binder IPC when transferring large data. The typical pattern:
+
 ```mermaid
 sequenceDiagram
     participant A as Process A
@@ -2396,6 +2465,7 @@ sequenceDiagram
 ### 8.6.4 SharedMemory Java API
 
 The `android.os.SharedMemory` class wraps memfd for Java code:
+
 ```java
 // Create shared memory
 SharedMemory shm = SharedMemory.create("my-region", 4096);
@@ -2409,9 +2479,9 @@ parcel.writeParcelable(shm, 0);
 
 ### 8.6.5 Purgeable Memory
 
-One ashmem feature that memfd does not directly replace is purgeable memory. This is the ability to
-unpin memory regions so the kernel can reclaim them under pressure. This pattern is important
-for caches:
+One ashmem feature that memfd does not directly replace is purgeable memory. Applications can
+unpin regions so the kernel reclaims them under pressure, a common pattern for caches:
+
 ```mermaid
 graph TD
     subgraph "Ashmem Purgeable Memory"
@@ -2457,11 +2527,11 @@ The `dumpsys meminfo` output shows these distinctions for each process.
 | **NDK API** | `ASharedMemory_create()` | `ASharedMemory_create()` (routes to memfd only when gated in) |
 | **Binder transport** | Via `BINDER_TYPE_FD` | Via `BINDER_TYPE_FD` |
 
-The switch is gated in `system/core/libcutils/ashmem-dev.cpp`: `ASharedMemory_create()` calls
-into `ashmem_create_region()`, which picks memfd over `/dev/ashmem` only when `__use_memfd()`
-passes. The check has three conditions. The kernel/sepolicy must support the `memfd_class`
-capability. The device must have `ro.vendor.api_level >= 202604`. The app must target SDK 37 or
-higher (or memfd is forced via `sys.use_memfd=true`). On anything older, the call still falls back to `/dev/ashmem`.
+The switch is gated in `system/core/libcutils/ashmem-dev.cpp`: `ASharedMemory_create()` calls into
+`ashmem_create_region()`, which picks memfd over `/dev/ashmem` only when `__use_memfd()` passes. The check has
+three conditions. The kernel/sepolicy must support the `memfd_class` capability. The device must have
+`ro.vendor.api_level >= 202604`. The app must target SDK 37 or higher (or memfd is forced via
+`sys.use_memfd=true`). On anything older, the call still falls back to `/dev/ashmem`.
 
 In Android 17 QPR2, `is_memfd_fd()` (`system/core/libcutils/ashmem-dev.cpp`) tightens
 validation of incoming memfd descriptors. It calls `fcntl(fd, F_GET_SEALS)` and requires both
@@ -2471,6 +2541,7 @@ a peer cannot resize a shared region while another process reads it.
 ### 8.6.8 Memory Mapping Patterns
 
 The choice of mmap flags significantly affects memory behavior:
+
 ```mermaid
 graph TD
     subgraph "mmap Flag Combinations"
@@ -2501,12 +2572,13 @@ graph TD
 
 ## 8.7 Memory Profiling
 
-Android provides a comprehensive set of tools for analyzing memory usage at various levels of
-detail, from high-level per-app summaries to individual allocation backtraces.
+Android provides tools to inspect memory usage from per-app summaries down to individual
+allocation backtraces.
 
 ### 8.7.1 dumpsys meminfo
 
 The primary tool for quick memory analysis:
+
 ```shell
 # System-wide memory summary
 adb shell dumpsys meminfo
@@ -2516,6 +2588,7 @@ adb shell dumpsys meminfo <package-name-or-pid>
 ```
 
 Sample output structure:
+
 ```
 Applications Memory Usage (in Kilobytes):
 Uptime: 12345678 Realtime: 12345678
@@ -2555,6 +2628,7 @@ Key columns:
 
 The `procstats` service tracks per-process memory usage over time, useful for identifying
 long-term trends and background memory leaks:
+
 ```shell
 # Current process stats
 adb shell dumpsys procstats
@@ -2576,6 +2650,7 @@ states, enabling identification of processes that gradually increase memory usag
 `/system/bin/heapprofd`; see `external/perfetto/heapprofd.rc`) that captures allocation
 backtraces with minimal overhead. The target process only hosts a small client library that
 talks to the daemon, which integrates with Perfetto for trace collection:
+
 ```shell
 # Profile a running process
 adb shell perfetto \
@@ -2607,10 +2682,12 @@ heapprofd works by:
 
 1. **Intercepting malloc/free**: Uses a shared library preloaded into the target process.
 2. **Sampling**: Not every allocation is recorded; only one in every N bytes (configurable).
-3. **Stack unwinding**: Captures the full call stack at the allocation point using `libunwindstack` (`system/unwinding/libunwindstack/`).
+3. **Stack unwinding**: Captures the full call stack at the allocation point using `libunwindstack`
+   (`system/unwinding/libunwindstack/`).
 4. **Streaming to Perfetto**: Results are written to the Perfetto tracing infrastructure.
 
-For details on how `libunwindstack` resolves ELF frames and symbol tables across `/proc/<pid>/maps`, see **Chapter 58 (Debugging Tools)** and Section 8.7.11.
+For details on how `libunwindstack` resolves ELF frames and symbol tables across `/proc/<pid>/maps`, see
+**Chapter 58 (Debugging Tools)** and Section 8.7.11.
 
 The output can be visualized in [Perfetto UI](https://ui.perfetto.dev/) with flamegraphs showing
 allocation hotspots.
@@ -2621,6 +2698,7 @@ allocation hotspots.
 `/proc/[pid]/smaps`:
 
 **Source**: `system/memory/libmeminfo/tools/showmap.cpp`
+
 ```shell
 # Show all mappings
 adb shell showmap <pid>
@@ -2656,6 +2734,7 @@ a conservative garbage collection pass over a process's heap.
 **Source**: `system/memory/libmemunreachable/`
 
 The detection algorithm (`system/memory/libmemunreachable/MemUnreachable.cpp`):
+
 ```c++
 // system/memory/libmemunreachable/MemUnreachable.cpp (lines 53-75)
 class MemUnreachable {
@@ -2677,6 +2756,7 @@ public:
 The detection process:
 
 #### libmemunreachable heap walk flow
+
 ```mermaid
 flowchart TD
     A[GetUnreachableMemory called] --> B[Create PtracerThread]
@@ -2699,6 +2779,7 @@ flowchart TD
 ```
 
 The code recognizes different mapping types for accurate root identification:
+
 ```c++
 // system/memory/libmemunreachable/MemUnreachable.cpp (lines 256-277)
 // Heap mappings (potential leaks)
@@ -2718,6 +2799,7 @@ else if (has_prefix(mapping_name, "[stack")) {
 ```
 
 Usage from the command line:
+
 ```shell
 # Dump unreachable memory for a process
 adb shell dumpsys -t 600 meminfo --unreachable <pid>
@@ -2734,6 +2816,7 @@ ALOGE("%s", info.ToString(true).c_str());
 Choosing the right tool depends on what you are investigating:
 
 #### Memory profiling tool decision tree
+
 ```mermaid
 flowchart TD
     Start["Memory Issue<br/>Detected"] --> Q1{"What kind<br/>of issue?"}
@@ -2763,6 +2846,7 @@ flowchart TD
 ### 8.7.7 Understanding Memory Metrics
 
 The various memory metrics can be confusing. Here is a precise definition of each:
+
 ```mermaid
 graph TD
     subgraph "Memory Metric Relationships"
@@ -2798,6 +2882,7 @@ properly accounts for shared memory without double-counting.
 ### 8.7.8 Reading dumpsys meminfo Output
 
 A detailed walkthrough of interpreting `dumpsys meminfo` output for a single process:
+
 ```
 ** MEMINFO in pid 1234 [com.example.app] **
                    Pss  Private  Private  SwapPss   Rss
@@ -2807,44 +2892,49 @@ A detailed walkthrough of interpreting `dumpsys meminfo` output for a single pro
 ```
 
 - **Native Heap**: Memory allocated via `malloc()`, `new`, etc. in native code.
-  - `Private Dirty`: Modified heap pages (the "real cost" of native allocations).
-  - `Private Clean`: Rarely seen for heap; would indicate copy-on-write pages not yet modified.
-  - `SwapPss Dirty`: Heap pages that have been swapped to zRAM.
+    - `Private Dirty`: Modified heap pages (the "real cost" of native allocations).
+    - `Private Clean`: Rarely seen for heap; would indicate copy-on-write pages not yet modified.
+    - `SwapPss Dirty`: Heap pages that have been swapped to zRAM.
+
 ```
   Dalvik Heap     8765     8700       65      123   12345
 ```
 
 - **Dalvik Heap**: ART's managed heap for Java/Kotlin objects.
-  - High `Private Dirty` indicates many live objects.
-  - `SwapPss` shows objects that ART's GC did not collect but the kernel swapped out.
+    - High `Private Dirty` indicates many live objects.
+    - `SwapPss` shows objects that ART's GC did not collect but the kernel swapped out.
+
 ```
   .so mmap     3456      100     2000        0    8000
 ```
 
 - **.so mmap**: Shared library mappings.
-  - `Private Clean` (2000): Library code pages loaded into this process's private address space.
-  - `Private Dirty` (100): Modified library data (globals, writable data sections).
-  - High `Rss` but low `Pss` indicates good sharing with other processes.
+    - `Private Clean` (2000): Library code pages loaded into this process's private address space.
+    - `Private Dirty` (100): Modified library data (globals, writable data sections).
+    - High `Rss` but low `Pss` indicates good sharing with other processes.
+
 ```
   .dex mmap     2345       56     2289        0    3456
 ```
 
 - **.dex mmap**: DEX file mappings (app code).
-  - Mostly `Private Clean`: code pages loaded from the APK.
-  - These pages are backed by the APK file and can be evicted without swapping.
+    - Mostly `Private Clean`: code pages loaded from the APK.
+    - These pages are backed by the APK file and can be evicted without swapping.
+
 ```
         TOTAL    50069    41046     7311      357   73189
 ```
 
 - **TOTAL**: Sum of all categories.
-  - **Key insight**: `Private Dirty` (41046) is the process's irreducible memory footprint.
-  - `Private Clean` (7311) can be reclaimed by evicting and re-reading from backing files.
-  - `SwapPss` (357) represents additional memory consumed in zRAM.
+    - **Key insight**: `Private Dirty` (41046) is the process's irreducible memory footprint.
+    - `Private Clean` (7311) can be reclaimed by evicting and re-reading from backing files.
+    - `SwapPss` (357) represents additional memory consumed in zRAM.
 
 ### 8.7.9 Perfetto Memory Counters
 
 Perfetto provides system-wide memory tracking through its `linux.process_stats` and
 `linux.sys_stats` data sources:
+
 ```shell
 # Collect memory counters with Perfetto
 adb shell perfetto \
@@ -2902,13 +2992,13 @@ The `/proc` filesystem exposes per-process and system-wide memory information:
 
 ### 8.7.11 libprocinfo: The Canonical /proc Parser
 
-Almost every tool in the preceding sections -- `showmap`, `procrank`, the `dumpsys meminfo` JNI
-path, heapprofd's unwinder -- has to read the same handful of `/proc/<pid>` files. Each tool must
-also turn the text of these files into structured records. Rather than each one re-implementing a brittle line parser, Android
-centralizes that work in a small, header-heavy library, `libprocinfo`
-(`system/libprocinfo/`). It is the canonical parser behind the `/proc/<pid>/{status,task,maps}`
-files this chapter keeps referring to. Dozens of modules across the tree depend on it,
-including `libmeminfo`, `libunwindstack`, `simpleperf`, `debuggerd`, and `init`.
+Almost every tool in the preceding sections -- `showmap`, `procrank`, the `dumpsys meminfo` JNI path,
+heapprofd's unwinder -- has to read the same handful of `/proc/<pid>` files. Each tool must also turn the text
+of these files into structured records. Rather than each one re-implementing a brittle line parser, Android
+centralizes that work in a small, header-heavy library, `libprocinfo` (`system/libprocinfo/`). It is the
+canonical parser behind the `/proc/<pid>/{status,task,maps}` files this chapter keeps referring to. Dozens of
+modules across the tree depend on it, including `libmeminfo`, `libunwindstack`, `simpleperf`, `debuggerd`, and
+`init`.
 
 The library exposes two headers in the `android::procinfo` namespace:
 
@@ -2919,9 +3009,9 @@ The library exposes two headers in the `android::procinfo` namespace:
 
 `GetProcessInfo()` fills a `struct ProcessInfo` (name, state, pid/tid/ppid, uid/gid, and the
 boot-relative `starttime`) from a single read of `status`. The `...FromProcPidFd` variant takes an
-already-open `/proc/<pid>` directory fd. This lets a caller that has pinned a process (via a pidfd or an
-`openat`) avoid a TOCTOU window on the pid. `GetProcessTids()` enumerates a process's threads by
-listing its `task/` subdirectory.
+open `/proc/<pid>` directory fd. Callers that pin a process (via pidfd or `openat`) thus avoid a
+TOCTOU window on the pid. `GetProcessTids()` enumerates a process's threads by listing its `task/`
+subdirectory.
 
 The maps reader is the more interesting half. `ParseMapsFileLine()` decodes a single `maps` line
 into start/end addresses, protection flags, page offset, inode, and the backing object's name.
@@ -2943,11 +3033,11 @@ details matter for the rest of this chapter:
     (`system/unwinding/libunwindstack/Maps.cpp`) reads through the *allocating* `ReadMapFile()` /
     `ReadMapFileContent()` path. Both still build on `libprocinfo`, just not on the async-safe variant.
 
-- **`MappedFileSize()`** returns how much of a mapping is actually backed by its file. The
-  header notes this for builds with a page size larger than 4 KB. There, the old assumption that
-  a file mapping is fully file-backed is more often false. Accounting tools must therefore clamp to the real file size
-  to avoid charging (or faulting on) bytes past the end of the file. Section 8.11 covers the page
-  size transition that makes this matter.
+- **`MappedFileSize()`** returns how much of a mapping is actually backed by its file. The header notes this
+  for builds with a page size larger than 4 KB. There, the old assumption that a file mapping is fully
+  file-backed is more often false. Accounting tools must therefore clamp to the real file size to avoid
+  charging (or faulting on) bytes past the end of the file. Section 8.11 covers the page size transition that
+  makes this matter.
 
 `MapInfo` also canonicalizes the `[anon:mt:...]` names that the kernel produces for MTE-globals
 mappings (Section 8.9.2). It re-extracts the original page offset and basename, so downstream tools
@@ -2991,6 +3081,7 @@ The callbacks give them the opportunity to release cached resources before the s
 processes.
 
 The trim levels are defined in `ComponentCallbacks2.java`:
+
 ```java
 // frameworks/base/core/java/android/content/ComponentCallbacks2.java
 
@@ -3005,6 +3096,7 @@ static final int TRIM_MEMORY_BACKGROUND = 40;          // In background LRU list
 static final int TRIM_MEMORY_MODERATE = 60;            // Middle of LRU list
 static final int TRIM_MEMORY_COMPLETE = 80;            // Bottom of LRU list
 ```
+
 ```mermaid
 graph TD
     subgraph "Memory Trim Levels"
@@ -3034,6 +3126,7 @@ graph TD
 
 The `AppProfiler` class (`frameworks/base/services/core/java/com/android/server/am/AppProfiler.java`)
 manages memory state tracking and trim callbacks:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/am/AppProfiler.java
 
@@ -3054,6 +3147,7 @@ public class AppProfiler {
 ### 8.8.3 ProcessList and OOM Adjustment
 
 The `ProcessList` class manages the mapping between process importance and OOM scores:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/am/psc/Constants.java
 // (OOM adjustment levels, lines ~77-162; ProcessList static-imports them)
@@ -3081,6 +3175,7 @@ public final class ProcessList {
 ### 8.8.4 How AMS Communicates with lmkd
 
 The communication flow when a process priority changes:
+
 ```mermaid
 sequenceDiagram
     participant App as Activity Lifecycle
@@ -3104,6 +3199,7 @@ sequenceDiagram
 ### 8.8.5 Memory Limits and Thresholds
 
 Android imposes several memory limits on applications:
+
 ```mermaid
 graph TD
     subgraph "Per-App Memory Limits"
@@ -3124,6 +3220,7 @@ graph TD
 ```
 
 The ProcessList computes minfree levels based on device RAM:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/am/ProcessList.java
 // (minfree level computation, abbreviated)
@@ -3136,6 +3233,7 @@ final long cachedAppMem = getMemLevel(CACHED_APP_MIN_ADJ);
 ### 8.8.6 The Process Lifecycle and Memory
 
 Understanding how process lifecycle states map to memory management:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Created: Process fork'd from Zygote
@@ -3172,6 +3270,7 @@ stateDiagram-v2
 ### 8.8.7 Best Practices for App Developers
 
 App developers should implement `onTrimMemory()` to release resources proactively:
+
 ```java
 public class MyApplication extends Application {
     @Override
@@ -3214,6 +3313,7 @@ Key guidelines:
 
 The Android Runtime (ART) manages Java/Kotlin object memory through garbage collection. Key
 memory spaces:
+
 ```mermaid
 graph TD
     subgraph "ART Heap Spaces"
@@ -3258,6 +3358,7 @@ to reclaim idle native Scudo heap pages (Section 8.9.4).
 
 KASAN detects out-of-bounds accesses and use-after-free bugs in kernel code. It is enabled in
 Android debug/development builds:
+
 ```
 CONFIG_KASAN=y
 CONFIG_KASAN_GENERIC=y   # Software-based, slower but comprehensive
@@ -3270,6 +3371,7 @@ CONFIG_KASAN_HW_TAGS=y   # Hardware MTE-based, minimal overhead
 KASAN works by maintaining a shadow memory region that tracks the validity of each memory
 byte. For every 8 bytes of real memory, KASAN uses 1 byte of shadow memory to record which
 bytes are accessible:
+
 ```mermaid
 graph TD
     subgraph "KASAN Shadow Memory"
@@ -3298,6 +3400,7 @@ MTE assigns a 4-bit tag (0-15) to both pointers and memory allocations. The poin
 in bits 59:56. These bits are in the top byte that AArch64's Top-Byte-Ignore feature already
 excludes from address translation. So the addressable virtual address is unchanged at 56 bits.
 The hardware checks that the pointer tag matches the memory tag on every access:
+
 ```mermaid
 graph LR
     subgraph "MTE-Tagged Pointer"
@@ -3318,6 +3421,7 @@ graph LR
 ```
 
 Android's MTE configuration:
+
 ```
 # Kernel config
 CONFIG_ARM64_MTE=y
@@ -3364,6 +3468,7 @@ Key features:
   deallocation backtraces.
 
 The `libmemunreachable` code recognizes GWP-ASan mappings:
+
 ```c++
 // system/memory/libmemunreachable/MemUnreachable.cpp (line 258)
 } else if (mapping_name == "[anon:libc_malloc]" ||
@@ -3374,6 +3479,7 @@ The `libmemunreachable` code recognizes GWP-ASan mappings:
 ```
 
 Configuration via Android manifest:
+
 ```xml
 <application android:gwpAsanMode="always">
     <!-- Guard every process of this app: no 1-in-128 process sampling -->
@@ -3381,6 +3487,7 @@ Configuration via Android manifest:
 ```
 
 Or via the bionic system properties (`bionic/libc/bionic/gwp_asan_wrappers.cpp`):
+
 ```
 # 1-in-N process sampling for system processes (default 128)
 libc.debug.gwp_asan.process_sampling.system_default
@@ -3411,6 +3518,7 @@ Performance features:
 - **Size-class based**: Fixed-size allocations for common sizes reduce fragmentation.
 - **Primary and secondary allocators**: Small allocations use the primary (fast); large
   allocations use mmap directly.
+
 ```mermaid
 graph TD
     subgraph "Scudo Allocator Architecture"
@@ -3450,7 +3558,8 @@ decay (see Chapter 7, Section 7.7.3).
 
 ### 8.9.5 MTE Integration with the Android Memory Stack
 
-MTE's integration with Android's memory subsystem is comprehensive:
+MTE integrates across four layers of Android's memory stack:
+
 ```mermaid
 graph TD
     subgraph "MTE Integration Points"
@@ -3492,6 +3601,7 @@ When MTE detects an error, the fault generates a `SIGSEGV` with `si_code = SEGV_
 KSM scans memory for pages with identical content and merges them using copy-on-write. This is
 particularly beneficial on Android where multiple instances of the same app or library may exist
 in memory:
+
 ```
 # Enable KSM (if compiled into kernel)
 echo 1 > /sys/kernel/mm/ksm/run
@@ -3514,15 +3624,15 @@ On Android, KSM is most effective for:
 
 THP lets the kernel use 2 MB pages (on ARM64) instead of 4 KB pages. This reduces TLB misses
 and improves performance for large contiguous allocations:
+
 ```
 # Android kernel typically enables THP selectively
 CONFIG_TRANSPARENT_HUGEPAGE=y
 echo madvise > /sys/kernel/mm/transparent_hugepage/enabled
 ```
 
-On Android, THP is usually set to `madvise` mode, meaning only memory regions explicitly marked
-with `madvise(MADV_HUGEPAGE)` will use huge pages. This prevents unexpected memory bloat from
-automatic huge page promotion.
+On Android, THP usually runs in `madvise` mode, so only regions marked with
+`madvise(MADV_HUGEPAGE)` use huge pages without automatic promotion bloat.
 
 ---
 
@@ -3577,6 +3687,7 @@ property.
 `mmd.rc` defines two init services with distinct privilege levels:
 
 #### Init service split between mmd and mmd_setup
+
 ```mermaid
 graph TD
     BootComplete["sys.boot_completed=1"] --> SetProp["exec /system/bin/mmd --set-property<br/>(copies AConfig flag to<br/>mmd.enabled_aconfig)"]
@@ -3620,6 +3731,7 @@ driven by `system_server`'s own timers. Instead, `system_server` schedules a `Jo
 (`frameworks/base/services/core/java/com/android/server/memory/ZramMaintenance.java`). The job
 fires when enough time has elapsed, the device is idle, and the battery is not low. Then it sends
 a one-way *hint* to `mmd`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/memory/ZramMaintenance.java
 IBinder binder = ServiceManager.getService("mmd");
@@ -3669,6 +3781,7 @@ idle writeback moves whatever happens to be cold. Per-process writeback lets the
 one process's compressed pages. This is useful when a specific cached app is unlikely to be
 resumed soon. The `IMmd` interface gains three methods for this
 (`system/memory/mmd/aidl/android/os/IMmd.aidl`):
+
 ```aidl
 // system/memory/mmd/aidl/android/os/IMmd.aidl
 boolean supportsProcessMemoryZramOps();
@@ -3686,8 +3799,8 @@ oneway void asyncPrefetchProcessZramMemory(in ParcelFileDescriptor pidfd);
   pages back into the compressed pool. It is meant to run just before a cached app is resumed, so
   the resume does not stall on backing-device reads.
 
-Processes are identified by `pidfd` rather than raw PID, which closes the PID-reuse race the same
-way lmkd's reaper does. Under the hood these ride new zRAM kernel ioctls
+Processes are identified by `pidfd` rather than raw PID, closing the PID-reuse race just like
+lmkd's reaper. These operations use zRAM kernel ioctls
 (`ZRAM_ANDROID_IOC_PROCESS_WRITEBACK_CMD` and `..._PREFETCH_CMD`, magic `0xBB`), wrapped in
 `system/memory/mmd/src/zram/per_process_ioctls.rs`.
 
@@ -3699,6 +3812,7 @@ once to learn whether the device supports the feature. Then it issues
 into the swap subsystem.
 
 mmd per-process ZRAM writeback and prefetch flow
+
 ```mermaid
 sequenceDiagram
     participant CAO as CachedAppOptimizer (AMS)
@@ -3716,21 +3830,20 @@ sequenceDiagram
     MMD->>CAO: onProcessMemoryWritebackComplete (if cancelled: SUCCESS)
 ```
 
-Internally `MmdService` runs a two-level work queue (`system/memory/mmd/src/service.rs`):
-prefetch requests go on a high-priority `prefetch_work` deque. Writeback and periodic
-maintenance go on a low-priority `other_work` deque. Crucially, a new prefetch for a process
-cancels any still-pending writeback for that same process (matched via `pidfds_likely_equals`).
-So a resume can never race a writeback that is about to evict the very pages that the prefetch
-pulls back.
+Internally `MmdService` runs a two-level work queue (`system/memory/mmd/src/service.rs`): prefetch requests go
+on a high-priority `prefetch_work` deque. Writeback and periodic maintenance go on a low-priority `other_work`
+deque. A new prefetch for a process cancels any pending writeback for that process (matched via
+`pidfds_likely_equals`). A resume therefore never races a writeback that would evict the pages being pulled
+back.
 
 ### 8.10.5 mmd as a statsd Producer
 
 `mmd` reports its own ZRAM telemetry to statsd via `statslog_rust`
 (`system/memory/mmd/src/atom.rs`): `ZramSetupExecuted` from the setup service, plus
 `ZramMaintenanceExecuted`, `ZramMmStatMmd`, `ZramIoStatMmd`, and `ZramBdStatMmd` from maintenance.
-This means the same compression-ratio, writeback, and I/O statistics that `lmkd` reads from
-`/sys/block/zram0/` are also available as structured metrics. So a device fleet's swap behavior can
-be analyzed off-device alongside lmkd kill atoms.
+The compression-ratio, writeback, and I/O statistics that `lmkd` reads from `/sys/block/zram0/`
+become structured metrics. Fleet tools can analyze swap behavior off-device alongside lmkd kill
+atoms.
 
 ### 8.10.6 Relationship to lmkd and pmgd
 
@@ -3778,6 +3891,7 @@ linker loads ELF segments under a larger page size. Chapter 18 covers the ART si
 ### 8.11.1 What "Page Size" Touches
 
 The page size is the granularity of nearly every memory operation, so changing it ripples widely:
+
 ```mermaid
 graph TD
     PageSize["System page size<br/>(4 KB or 16 KB)"]
@@ -3829,6 +3943,7 @@ A 16 KB kernel can only run apps and native libraries whose ELF segments are ali
   Developers can test with them before they ship hardware that boots a 16 KB kernel by default.
 
 The page size is observable at runtime:
+
 ```shell
 # Query the running kernel's page size
 adb shell getconf PAGE_SIZE
@@ -4055,6 +4170,7 @@ implementation in `frameworks/base/native/android/rust/src/lib.rs` and cover thr
   callers.
 
 #### MemoryLimiter and AMemoryBudgetManager architecture
+
 ```mermaid
 flowchart TD
     App["App (Manifest + NDK AMemoryBudgetManager)"] -->|"getUsage / getBudget / events fd"| CGV2["cgroup v2<br/>memory.current, memory.high,<br/>memory.events / memory.events.local"]
@@ -4135,12 +4251,14 @@ flowchart TD
 For deeper exploration of the topics covered in this chapter:
 
 ### Kernel Documentation
-- `Documentation/admin-guide/mm/` in the Linux kernel source -- comprehensive documentation on
+
+- `Documentation/admin-guide/mm/` in the Linux kernel source -- documentation on
   the kernel's memory management subsystem including zRAM, KSM, THP, and hugetlbfs.
 - `Documentation/admin-guide/cgroup-v2.txt` -- cgroup v2 memory controller documentation.
 - `Documentation/vm/` -- design documents for the kernel VM subsystem.
 
 ### Android-Specific Resources
+
 - Android source documentation in `system/memory/lmkd/README.md` -- overview of lmkd design.
 - `system/memory/mmd/README.md` -- the Memory Management Daemon design, the full `mmd.zram.*`
   property reference, and the idle-page tracking / writeback / recompression policies.
@@ -4152,6 +4270,7 @@ For deeper exploration of the topics covered in this chapter:
   categories.
 
 ### Academic and Industry References
+
 - "Understanding the Linux Virtual Memory Manager" by Mel Gorman -- the definitive reference on
   Linux kernel memory management internals.
 - ARM Architecture Reference Manual, sections on Memory Tagging Extension (MTE).
@@ -4159,6 +4278,7 @@ For deeper exploration of the topics covered in this chapter:
 - Google's Project Zero blog posts on MTE deployment and effectiveness.
 
 ### Related AOSP Chapters
+
 - Chapter 5 (Kernel) covers the kernel boot process and basic kernel subsystems.
 - Chapter 7 (Bionic and Linker) covers the C library allocator (Scudo).
   It also covers the linker side of the 4 KB to 16 KB page-size transition (segment extension,
@@ -4181,6 +4301,7 @@ This section provides hands-on exercises to explore Android's memory management 
 ### Exercise 54.1: Observe lmkd in Action
 
 Monitor lmkd's behavior on a running device:
+
 ```shell
 # 1. Watch lmkd log output
 adb logcat -s lowmemorykiller:* lmkd:*
@@ -4204,6 +4325,7 @@ done" | sort -n
 ```
 
 ### Exercise 54.2: Analyze Memory with dumpsys
+
 ```shell
 # 1. Get system-wide memory summary
 adb shell dumpsys meminfo
@@ -4223,6 +4345,7 @@ adb shell dumpsys gpu
 ```
 
 ### Exercise 54.3: Profile Native Memory with heapprofd
+
 ```shell
 # 1. Start heap profiling for a target app
 adb shell perfetto \
@@ -4256,6 +4379,7 @@ adb pull /data/misc/perfetto-traces/heap_profile.perfetto-trace .
 ```
 
 ### Exercise 54.4: Explore zRAM
+
 ```shell
 # 1. Check zRAM configuration
 adb shell cat /sys/block/zram0/comp_algorithm
@@ -4279,6 +4403,7 @@ adb shell vmstat 1 10
 ```
 
 ### Exercise 54.4b: Inspect mmd (Android 17+)
+
 ```shell
 # 1. Is mmd managing zRAM on this device?
 adb shell getprop mmd.enabled_aconfig
@@ -4301,6 +4426,7 @@ adb shell getprop | grep 'mmd.zram.recompression'
 ```
 
 ### Exercise 54.5: Detect Unreachable Memory
+
 ```shell
 # 1. Enable unreachable memory detection for a debug build
 adb shell setprop libc.debug.malloc.options "backtrace"
@@ -4315,6 +4441,7 @@ adb shell dumpsys -t 600 meminfo --unreachable $(adb shell pidof com.android.sys
 ```
 
 ### Exercise 54.6: Experiment with Memory Cgroups
+
 ```shell
 # 1. Check cgroup version in use
 adb shell mount | grep cgroup
@@ -4334,6 +4461,7 @@ adb shell cat /dev/memcg/apps/memory.stat
 ```
 
 ### Exercise 54.7: Monitor Graphics Memory
+
 ```shell
 # 1. Check DMA-BUF allocation summary
 adb shell cat /proc/dma_buf/bufinfo 2>/dev/null || \
@@ -4352,6 +4480,7 @@ adb shell ls /dev/dma_heap/
 ### Exercise 54.8: Trigger and Observe onTrimMemory
 
 Create a test application with the following code:
+
 ```java
 public class MemoryTestActivity extends Activity {
     private static final String TAG = "MemoryTest";
@@ -4383,6 +4512,7 @@ public class MemoryTestActivity extends Activity {
 ```
 
 Then observe:
+
 ```shell
 # Monitor trim callbacks
 adb logcat -s MemoryTest:* ActivityManager:* lowmemorykiller:*
@@ -4395,6 +4525,7 @@ adb shell am send-trim-memory com.example.memorytest RUNNING_LOW
 ```
 
 ### Exercise 54.9: Examine MTE on Supported Hardware
+
 ```shell
 # 1. Check if MTE is available
 adb shell cat /proc/cpuinfo | grep -i mte
@@ -4412,6 +4543,7 @@ adb shell getprop | grep memtag.process
 ```
 
 ### Exercise 54.10: Trace Memory with Perfetto
+
 ```shell
 # 1. Create a Perfetto trace config for comprehensive memory analysis
 cat > /tmp/mem_trace_config.txt << 'CONFIGEOF'
@@ -4496,6 +4628,7 @@ echo "  - Correlation between memory drops and process kills"
 ```
 
 ### Exercise 54.11: Analyze DMA-BUF Allocations
+
 ```shell
 # 1. Check what DMA-BUF heaps are available
 adb shell ls -la /dev/dma_heap/
@@ -4527,6 +4660,7 @@ adb shell dumpsys SurfaceFlinger | \
 ```
 
 ### Exercise 54.12: Investigate Process OOM Scores in Real-Time
+
 ```shell
 # 1. Create a monitoring script
 cat > /tmp/oom_monitor.sh << 'SCRIPTEOF'
@@ -4564,6 +4698,7 @@ adb shell /data/local/tmp/oom_monitor.sh
 ```
 
 ### Exercise 54.13: Compare Memory Metrics
+
 ```shell
 # Compare PSS, RSS, USS, and VSS for a single process
 adb shell "pid=\$(pidof com.android.systemui); \
@@ -4589,6 +4724,7 @@ adb shell "pid=\$(pidof com.android.systemui); \
 ### Exercise 54.14: Build a Memory Pressure Experiment
 
 Write a shell script that creates controlled memory pressure and observes the system's response:
+
 ```shell
 #!/system/bin/sh
 # memory_pressure_test.sh
@@ -4631,6 +4767,7 @@ echo "=== Experiment Complete ==="
 ```
 
 ### Exercise 54.15: Investigate lmkd Kill History
+
 ```shell
 # 1. Parse recent lmkd kills from the event log
 adb shell logcat -b events -d | grep lowmemorykiller | tail -20
@@ -4654,6 +4791,7 @@ adb shell "logcat -b main -d | grep 'Kill.*to free' | \
 ```
 
 ### Exercise 54.16: Memory Stress Testing with memtest
+
 ```shell
 # Build and push a simple memory stress tool
 cat > /tmp/memstress.c << 'CEOF'
@@ -4718,6 +4856,7 @@ echo "Monitor with: adb logcat -s lowmemorykiller:* lmkd:*"
 ```
 
 ### Exercise 54.17: Audit Memory Security Features
+
 ```shell
 # 1. Check which security features are active
 echo "=== Memory Security Audit ==="
@@ -4765,8 +4904,9 @@ done 2>/dev/null | head -20"
 
 ## Summary
 
-Android's memory management is a sophisticated multi-layered system that spans from hardware
-page tables to Java application callbacks. The key components covered in this chapter:
+Android manages memory across five layers, from hardware page tables to Java application
+callbacks:
+
 ```mermaid
 graph TD
     subgraph "Hardware Layer"
@@ -4831,7 +4971,7 @@ graph TD
     Gralloc --> HWBuffer
 ```
 
-The critical takeaways:
+Key takeaways:
 
 1. **lmkd is the guardian** -- it continuously monitors memory pressure via PSI and makes kill
    decisions to prevent system-wide OOM conditions.
@@ -4877,9 +5017,8 @@ of protection. No single mechanism is relied upon exclusively.
 integrated into the software stack (Scudo, compiler, kernel). The DMA-BUF system similarly bridges
 hardware capabilities with software allocation policies.
 
-**6. Transparency and observability**: Extensive profiling tools (dumpsys, heapprofd, Perfetto,
-showmap, libmemunreachable) ensure that memory behavior can be understood and debugged at every
-level.
+**6. Observability**: Profiling tools (dumpsys, heapprofd, Perfetto, showmap, libmemunreachable)
+expose memory behavior at every layer.
 
 ### Common Pitfalls
 

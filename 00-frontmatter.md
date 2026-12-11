@@ -19,12 +19,15 @@ Copyright 2026. All rights reserved.
 
 Self-published.
 
-No part of this book may be reproduced, stored in a retrieval system, or transmitted without the prior written permission of the author. This applies to any form or means -- electronic, mechanical, photocopying, recording, or otherwise. Brief quotations embedded in critical reviews and certain other noncommercial uses permitted by copyright law are the exceptions.
+No part of this book may be reproduced, stored in a retrieval system, or transmitted without the prior written
+permission of the author. This applies to any form or means -- electronic, mechanical, photocopying,
+recording, or otherwise. Brief quotations embedded in critical reviews and certain other noncommercial uses
+permitted by copyright law are the exceptions.
 
-This book is based on analysis of the Android Open Source Project (AOSP) source
-code, which is licensed under the Apache License, Version 2.0. All AOSP source
-code excerpts and file path references are used for educational and commentary
-purposes. The Android robot is reproduced or modified from work that Google created and shared. Its use follows the terms described in the Creative Commons 3.0 Attribution License.
+This book is based on analysis of the Android Open Source Project (AOSP) source code, which is licensed under
+the Apache License, Version 2.0. All AOSP source code excerpts and file path references are used for
+educational and commentary purposes. The Android robot is reproduced or modified from work that Google created
+and shared. Its use follows the terms described in the Creative Commons 3.0 Attribution License.
 
 Android is a trademark of Google LLC. This book is not affiliated with,
 endorsed by, or sponsored by Google LLC or the Android Open Source Project.
@@ -56,60 +59,43 @@ codename `CINNAMON_BUN_2`), synced late 2026.
 
 ### The Problem This Book Solves
 
-Android powers over three billion active devices worldwide. Its source code --
-the Android Open Source Project -- is one of the largest and most consequential
-open-source codebases ever assembled. It spans millions of lines across hundreds of Git repositories. It touches every layer of a modern computing stack. The stack includes a Linux kernel fork, a custom C library, a just-in-time compiling virtual machine, and a hardware abstraction layer. It also includes an inter-process communication framework, graphics and media pipelines, a window management system, and a full application framework.
+Android runs on over three billion active devices. Its open-source tree, the Android Open Source Project
+(AOSP), spans millions of lines across hundreds of Git repositories. It covers the full stack, from the Linux
+kernel fork, Bionic, and the ART runtime to the HAL and IPC framework. Above them sit the graphics and media
+pipelines, window management, and the application framework.
 
-And yet, there is no comprehensive, source-code-referenced guide to how it
-all works.
+Official Android documentation explains how to use public APIs, not how AOSP implements them. To see how they
+work, you must read the source code. Examples include `startActivity()` crossing Binder into `system_server`,
+or a Canvas draw call reaching SurfaceFlinger. You can also trace boot from the kernel through init and Zygote
+to `SystemServer`.
 
-The official Android documentation is excellent for application developers. It
-tells you how to use the APIs. But if you need to understand *how those APIs
-are implemented*, you are largely on your own.
+Navigating AOSP directly is slow. The tree spans multiple languages and build systems, and architectural
+rationales are rarely written down. Tracing window management, for example, spans `WindowManagerService`,
+`ActivityTaskManagerService`, `SurfaceFlinger`, `InputDispatcher`, `View`, and the kernel DRM subsystem. Those
+components coordinate over Binder, shared memory, and synchronization fences.
 
-One example is how a `startActivity()` call traverses from Java through Binder into `system_server` and back. Another is how a frame makes its way from a Canvas draw call through the render pipeline to SurfaceFlinger and onto a display. A third is how the boot sequence hands off from the kernel to init to Zygote to `SystemServer`. You must read the code.
-
-Reading the AOSP source is not for the faint of heart. The codebase is
-enormous, sprawling across dozens of programming languages and build systems.
-Architectural decisions are rarely documented. Subsystems that appear simple
-from the API surface reveal staggering complexity underneath. Critical behavior
-hides in places you would not think to look.
-
-For example, a developer who wants to understand
-the window management system must trace code across
-`WindowManagerService`, `ActivityTaskManagerService`, `SurfaceFlinger`,
-`InputDispatcher`, and the `View` hierarchy. The trace also reaches the Linux kernel's DRM subsystem. All of these parts communicate through Binder, shared memory, and synchronization fences.
-
-This book exists to be the guide I wished I had.
+This book maps those paths directly against the source tree.
 
 ### What Makes This Book Different
 
-Three principles distinguish this work from other Android references:
+This book follows three principles:
 
-**Every claim references actual source code.** This is not a book of
-hand-waving architectural diagrams. `Zygote` forks a new
-process in response to an application launch request. When I say this, I cite the exact file
-and function where that fork happens. When I describe how `SurfaceFlinger`
-composits layers, I point to the specific composition strategy implementations.
+**Every claim references actual source code.** When the text states that `Zygote` forks a new process on
+launch, it cites the file and function where that fork happens. When it describes how `SurfaceFlinger`
+composites layers, it names the composition strategy classes.
 
-File paths are relative to a standard AOSP checkout. Function, class, and
-method names identify exact locations across revisions.
+File paths are relative to a standard AOSP checkout. Function, class, and method names identify exact
+locations across revisions.
 
-**It covers the full stack.** Most Android resources focus on either the
-application framework (for app developers) or the kernel and HAL (for
-platform developers). This book spans the complete vertical, from how the
-kernel boots and mounts filesystems to how the graphics pipeline renders and composits frames. In between, it covers how Bionic implements POSIX
-syscall wrappers, how Binder serializes transactions, and how
-the Activity Manager schedules application lifecycles. Understanding the full stack
-is essential for anyone doing serious platform work, because every layer
-depends on the ones below it.
+**It covers the full stack.** Most Android guides focus on either the application framework or the kernel and
+HAL. This book spans the full stack, from kernel boot and filesystem mounts to graphics rendering and frame
+composition. In between, it covers Bionic syscall wrappers, Binder transaction serialization, and Activity
+Manager lifecycle scheduling. Platform issues cross layer boundaries, so understanding adjacent layers
+matters.
 
-**It is structured for working engineers.** Each chapter is designed to be
-useful both as a learning resource and as a reference. Chapters open with
-an architectural overview, proceed through detailed source-level analysis,
-and close with hands-on exercises using real AOSP tools. Cross-references
-connect related concepts across chapters. Mermaid diagrams provide visual
-maps of complex subsystems.
+**It is structured for working engineers.** Each chapter serves both as a guide and as a reference. Chapters
+open with an architectural overview, walk through key source paths, and end with exercises using AOSP tools.
+Cross-references link related subsystems, and Mermaid diagrams map component interactions.
 
 ### Who This Book Is For
 
@@ -148,38 +134,27 @@ helpful but not strictly required.
 
 ### A Note on Scope
 
-Android is vast. Even across sixty-six chapters, this book cannot cover
-every subsystem exhaustively. I focused on the areas that matter most
-to platform-level work. Within each area, I prioritized the
-architectural patterns and critical code paths over encyclopedic API
-coverage.
+Android is large, and sixty-six chapters cannot cover every file exhaustively. This book prioritizes the
+subsystems, architectural patterns, and critical code paths that matter most for platform work, rather than
+full API reference coverage.
 
-Where a subsystem is too large to cover completely, I focused on the
-foundational mechanisms and the most important code paths. The window
-management system is a notable example. I gave enough
-context for the reader to explore further independently.
+For especially large subsystems such as window management, the text covers core mechanisms and primary flows
+so you can explore further in the tree.
 
-The AOSP source changes constantly. I worked from the `main` /
-`android17-qpr2-release` tree (`android-17.0.0_r2`, build `CP4A.261205.010`, API
-level 37 / SDK `37.2`, codename `CINNAMON_BUN_2`) as of late 2026. I noted
-version-specific behaviors where they matter.
-The architectural patterns described in this book, however, tend to
-be far more stable than individual implementation details. A reader working
-with a slightly different version of the source should find the conceptual
-framework fully applicable, even as implementation details evolve.
+The AOSP source changes constantly. This edition targets `main` /
+`android17-qpr2-release` (`android-17.0.0_r2`, build `CP4A.261205.010`, API
+level 37 / SDK `37.2`, codename `CINNAMON_BUN_2`) as of late 2026, noting
+version-specific behavior where it matters. Because architectural patterns
+change more slowly than implementation details, the structural explanations
+apply across nearby AOSP releases.
 
 ### Acknowledgments
 
-This book would not exist without the extraordinary work of the thousands of
-engineers who have contributed to the Android Open Source Project. The
-codebase they built is a remarkable achievement. The decision to
-make it open source enabled an entire ecosystem of learning, innovation,
-and customization.
+This book builds on the work of the thousands of engineers who created and open-sourced the Android Open
+Source Project.
 
-Thanks are also due to the Android community. This includes the ROM developers, the
-XDA contributors, the Stack Overflow answerers, and the bloggers who
-pieced together fragments of platform knowledge over the years. This book
-stands on the foundation they built.
+Thanks also go to the Android community (ROM developers, XDA contributors, Stack Overflow answerers, and
+bloggers) who documented platform behavior over the years.
 
 ---
 
@@ -190,7 +165,7 @@ stands on the foundation they built.
 This book is organized into sixty-six chapters spanning the complete AOSP
 stack, from the build system to specialized device form factors. The chapters
 are grouped into fifteen thematic parts (I through XV), followed by six
-appendices. However, each chapter is designed to be readable on its own.
+appendices. Each chapter stands on its own.
 
 **Part I: Getting Started**
 
@@ -382,15 +357,14 @@ Every chapter in this book follows a consistent structure:
 ### Bottom-Up Architecture
 
 This book is organized bottom-up: lower layers of the Android stack appear
-in earlier chapters. This reflects a deliberate pedagogical choice. To
-understand how `startActivity()` works, you need to understand Binder. To
-understand Binder, you need to understand the kernel driver and shared memory.
-To understand the kernel driver, you need to understand how Android's Linux
-fork differs from upstream.
+in earlier chapters. Understanding `startActivity()` requires understanding
+Binder, which depends on the kernel driver, shared memory, and how Android's
+Linux fork differs from upstream.
 
 The dependency chain looks like this:
 
 Layer dependencies across the book's foundational chapters:
+
 ```mermaid
 graph TD
     A["Ch 2: Source and Build System"] --> B["Ch 4: Boot and Init"]
@@ -412,14 +386,13 @@ graph TD
     N --> R["Ch 24: Display System"]
 ```
 
-That said, **each chapter is designed to be self-contained**. If you already
-understand Binder and need to learn about the window system, you can go
-directly to Chapter 23. Cross-references (using `§N.M` notation) point you
-to prerequisite material when it is needed.
+Still, **each chapter is self-contained**. If you already know Binder and want to
+study the window system, start directly at Chapter 23. Cross-references
+(`§N.M`) point to prerequisite material where needed.
 
 ### Suggested Reading Paths
 
-Different readers will benefit from different paths through the material:
+Choose a reading path based on your role:
 
 **For the platform engineer new to AOSP:**
 Start with Chapters 1-9 in order. These build the foundational understanding
@@ -455,6 +428,7 @@ This book assumes you have an AOSP source tree checked out and built. All
 file paths in the book are given relative to the root of the AOSP source tree.
 
 For example, when the book references:
+
 ```
 frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 ```
@@ -462,9 +436,8 @@ frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.ja
 This refers to that file under whichever directory you ran `repo init` and
 `repo sync` in (often called `<AOSP_ROOT>`).
 
-To get the most out of this book, you should have the source tree available
-for browsing. Many sections will make more sense if you can read the
-surrounding code, not just the excerpts shown in the book. Chapter 2 (Source
+Keep a checked-out source tree available while reading so you can inspect the
+surrounding code beyond the excerpts printed here. Chapter 2 (Source
 Code and Build System) explains how to check out and build an
 AOSP source tree. Appendix A (Key Files Reference) maps the most important
 source paths to help you navigate the tree efficiently.
@@ -482,9 +455,8 @@ to the original explanation.
 
 ### "Try It" Exercises
 
-Most chapters end with a "Try It" section containing hands-on exercises. These
-are designed to reinforce the material through direct interaction with the
-source code and running system. They fall into several categories:
+Most chapters end with a "Try It" section containing hands-on exercises against
+the source code and a running system:
 
 - **Source exploration**: Using `grep`, `cs` (codesearch), or an IDE to find
   specific patterns in the codebase.
@@ -517,6 +489,7 @@ system properties (`ro.build.type`).
 **Code blocks** are used for source code excerpts, shell sessions, and
 configuration files. Every code block extracted from AOSP includes a header
 comment indicating the source file:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
 
@@ -535,6 +508,7 @@ public final int startActivity(IApplicationThread caller, String callingPackage,
 When a code excerpt has been simplified for clarity -- for example, by
 removing error checking or logging statements -- the header includes the
 notation `(simplified)`:
+
 ```java
 // frameworks/base/core/java/android/app/ActivityThread.java (simplified)
 
@@ -565,6 +539,7 @@ data flow, and runtime behavior. Three diagram types are used:
 
 **Block diagrams** (`graph TD` or `graph LR`) for architectural overviews
 showing component relationships:
+
 ```mermaid
 graph TD
     App[Application Process] -->|Binder Transaction| SS[system_server]
@@ -575,6 +550,7 @@ graph TD
 
 **Sequence diagrams** (`sequenceDiagram`) for runtime interactions showing
 the order of operations across components:
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -597,6 +573,7 @@ sequenceDiagram
 
 **State diagrams** (`stateDiagram-v2`) for lifecycle and state machine
 descriptions:
+
 ```mermaid
 stateDiagram-v2
     [*] --> INITIALIZING
@@ -608,11 +585,9 @@ stateDiagram-v2
     DESTROYED --> [*]
 ```
 
-Diagrams are meant to provide a visual overview. They are always accompanied
-by narrative text that explains the details. You do not need a Mermaid
-renderer to understand the book. The diagrams are more useful if you
-can render them. Most modern Markdown viewers and documentation tools
-support Mermaid natively.
+Diagrams provide visual overviews alongside the prose. You can follow the text
+without rendering them, though most modern Markdown viewers and documentation
+tools render Mermaid natively.
 
 ### Cross-Reference Notation
 
@@ -703,6 +678,7 @@ Throughout the text, certain passages are highlighted for special attention:
 
 Shell commands are shown with a `$` prompt for user commands and `#` for
 root commands. Output is shown without a prompt:
+
 ```bash
 $ adb shell dumpsys window displays
 Display: mDisplayId=0
@@ -710,6 +686,7 @@ Display: mDisplayId=0
 ```
 
 Multi-line commands use backslash continuation:
+
 ```bash
 $ source build/envsetup.sh && \
     lunch aosp_cf_x86_64_phone-trunk_staging-userdebug && \
@@ -720,6 +697,7 @@ $ source build/envsetup.sh && \
 
 Unless otherwise noted, build examples target the Cuttlefish x86_64
 virtual device:
+
 ```bash
 $ lunch aosp_cf_x86_64_phone-trunk_staging-userdebug
 ```
@@ -734,8 +712,7 @@ architecture targets referenced are:
 
 ### Source Navigation Tips
 
-The AOSP source tree is enormous, but a few strategies make navigation
-manageable:
+A few habits make navigating the AOSP tree faster:
 
 **Know the major directories.** The most important top-level directories are:
 
@@ -770,19 +747,11 @@ can help you find services you did not know existed.
 
 ## A Note Before We Begin
 
-The Android Open Source Project is a living codebase. By the time you read
-this sentence, the source has changed. Methods have been refactored. Classes
-have moved. New subsystems have been added and old ones deprecated.
+AOSP changes continuously: methods get refactored, classes move, and
+subsystems are added or retired. Any static book captures a snapshot of the
+source.
 
-This is the nature of the endeavor. A book about a living codebase is, in
-some sense, a snapshot -- a detailed photograph of a moving target. But the
-value of this book is not in ephemeral method signatures or file offsets.
-It is in the *architectural understanding*: the patterns, the
-design decisions, the structural relationships that remain stable even as
-the implementation details evolve.
-
-Learn the architecture, and you will be able to navigate any version of the
-source. Understand why the system is designed the way it is. Then you will be
-able to predict where to look even in code you have never seen before.
-
-Let us begin.
+What lasts across releases is the architecture: component boundaries, IPC
+contracts, lifecycle rules, and design trade-offs. Once you understand how
+those pieces fit together, you can locate the relevant code in any AOSP
+version.

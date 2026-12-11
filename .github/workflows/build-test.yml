@@ -8,6 +8,7 @@ on:
       - '**.png'
       - 'properdocs.yml'
       - 'llms.txt'
+      - '.markdownlint-cli2.jsonc'
       - '.github/workflows/build-test.yml'
   pull_request:
     branches: [main]
@@ -47,3 +48,19 @@ jobs:
         run: |
           echo "Pages: $(find site -name '*.html' | wc -l)"
           echo "Size: $(du -sh site/ | cut -f1)"
+
+  markdown-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run markdownlint-cli2
+        run: npx --yes markdownlint-cli2@0.18.1

@@ -2,23 +2,20 @@
 
 ## 1.1 Why This Book Exists
 
-The Android Open Source Project is one of the largest, most complex, and most
-consequential open-source projects in human history. It powers over three billion
-active devices, from phones and tablets to televisions, cars, wearables, and
-embedded systems. Its codebase spans hundreds of millions of lines of code across
-thousands of Git repositories. Its architecture bridges a Linux kernel written in
-C with a Java/Kotlin application framework. Native C++ services, a custom IPC
-mechanism (Binder), and a purpose-built runtime (ART) connect the two.
+The Android Open Source Project is a massive open-source operating system. It
+powers over three billion active devices, from phones and tablets to
+televisions, cars, wearables, and embedded systems. Its codebase spans hundreds
+of millions of lines of code across thousands of Git repositories. Its
+architecture bridges a Linux kernel written in C with a Java/Kotlin application
+framework. Native C++ services, a custom IPC mechanism (Binder), and a
+purpose-built runtime (ART) connect the two.
 
-And yet, for all its ubiquity, AOSP remains poorly understood -- even among
-experienced Android application developers. The typical Android developer
-interacts with AOSP through a narrow window: the SDK APIs documented on
-developer.android.com. Beneath those APIs lie the services, the native daemons,
-the hardware abstraction layers, the kernel drivers, and the build system that
-stitches it all together. Few developers explore this world, and fewer still can
-navigate it with confidence.
+Despite its reach, most Android application developers rarely see beyond the
+SDK APIs on developer.android.com. Beneath those APIs lie the system services,
+native daemons, hardware abstraction layers, kernel drivers, and build system
+that run the device.
 
-This book exists to change that.
+This book maps that lower stack.
 
 This book is for several kinds of reader. They include system engineers at an
 OEM and silicon vendors who integrate a new SoC. They also include ROM developers
@@ -27,21 +24,16 @@ platform. Other readers are curious application developers who want to
 understand what happens when you call `startActivity()`. This book will give you the knowledge you need to
 read, understand, modify, build, and debug AOSP.
 
-This book targets **Android 17 QPR2** (`android17-qpr2-release`,
-`android-17.0.0_r2`, build `CP4A.261205.010`), API level 37 / SDK `37.2`, and
-internal codename **Cinnamon Bun 2**. In
-`frameworks/base/core/java/android/os/Build.java`,
-`VERSION_CODES.CINNAMON_BUN = 37` follows `BAKLAVA = 36`, and
-`VERSION_CODES_FULL.CINNAMON_BUN_2 = 3700002` (`CINNAMON_BUN * 100000 + 2`). Source citations are pinned to the AOSP `main`
-and `android17-qpr2-release` tree as it stood in late 2026. Where Android 17 or
-QPR2 added or reshaped a subsystem, we note it and point to the chapter that
-covers it in depth.
+This book targets **Android 17 QPR2** (`android17-qpr2-release`, `android-17.0.0_r2`, build
+`CP4A.261205.010`), API level 37 / SDK `37.2`, and internal codename **Cinnamon Bun 2**. In
+`frameworks/base/core/java/android/os/Build.java`, `VERSION_CODES.CINNAMON_BUN = 37` follows `BAKLAVA = 36`,
+and `VERSION_CODES_FULL.CINNAMON_BUN_2 = 3700002` (`CINNAMON_BUN * 100000 + 2`). Source citations are pinned
+to the AOSP `main` and `android17-qpr2-release` tree as it stood in late 2026. Where Android 17 or QPR2 added
+or reshaped a subsystem, we note it and point to the chapter that covers it in depth.
 
-This first chapter sets the stage. We will define precisely what AOSP is (and
-what it is not). We will survey the architecture from kernel to application and
-walk through the source tree directory by directory. We will also establish who
-maintains what, review the platform's version history, and lay out the roadmap
-for the rest of the book.
+This chapter defines what AOSP is and is not, surveys the stack from kernel to
+application, and maps the source tree directory by directory. It also covers
+ecosystem ownership, version history, and the roadmap for the rest of the book.
 
 ---
 
@@ -53,7 +45,7 @@ with the platform at the source level.
 
 ### 1.2.1 AOSP: The Open-Source Foundation
 
-AOSP -- the **Android Open Source Project** -- is the complete, buildable,
+AOSP (the **Android Open Source Project**) is the complete, buildable,
 open-source operating system that Google releases under the Apache 2.0 license.
 Some components are under GPL, LGPL, and BSD licenses. AOSP includes:
 
@@ -147,6 +139,7 @@ launcher, gallery, camera, and settings.
 
 The full Android stack on a consumer device can be understood as three concentric
 layers:
+
 ```mermaid
 graph TB
     subgraph Consumer["Consumer Device (e.g., Samsung Galaxy S26)"]
@@ -184,10 +177,9 @@ graph TB
     style Consumer fill:#fff3e0,stroke:#e65100
 ```
 
-**Key insight for this book:** We focus almost exclusively on the green layer --
-AOSP itself. This is where the operating system lives. GMS and OEM modifications
-are built on top of it. Before you can understand either of them, you must
-understand AOSP.
+**Scope of this book:** We focus almost exclusively on the green AOSP layer,
+where the core operating system lives. GMS and OEM modifications build on top of
+AOSP, so you must understand AOSP first.
 
 ### 1.2.5 AOSP Licensing
 
@@ -223,6 +215,7 @@ covers what lives where, what communicates with what, and through which
 mechanisms.
 
 ### 1.3.1 The Complete Architecture
+
 ```mermaid
 graph TB
     subgraph Applications["Layer 7: Applications"]
@@ -293,7 +286,7 @@ graph TB
     style Kernel_Layer fill:#fce4ec,stroke:#c62828
 ```
 
-Let us examine each layer in detail, from the bottom up.
+The sections below describe each layer from the bottom up.
 
 ### 1.3.2 Layer 1: The Linux Kernel
 
@@ -325,6 +318,7 @@ subsystems and drivers:
 
 Google introduced the **GKI** architecture in Android 12 to solve kernel
 fragmentation. The idea:
+
 ```mermaid
 graph LR
     subgraph Before["Before GKI"]
@@ -351,9 +345,9 @@ months to propagate.
 
 GKI provides a single, Google-built kernel binary that is common across all
 devices that use the same Android version and kernel version. Vendor-specific
-functionality is delivered as **loadable kernel modules (LKMs)** and
-**vendor_dlkm** (vendor dynamically loaded kernel modules) on a separate
-partition. This means Google can update the kernel independently of vendors.
+drivers ship as **loadable kernel modules (LKMs)** and **vendor_dlkm** (vendor
+dynamically loaded kernel modules) on a separate partition. Google can update
+the kernel independently of vendors.
 
 In the AOSP source tree, kernel-related content lives in:
 
@@ -375,6 +369,7 @@ framework.
 #### HAL Architecture Evolution
 
 Android's HAL architecture has evolved significantly:
+
 ```mermaid
 timeline
     title HAL Architecture Evolution
@@ -421,6 +416,7 @@ must be written in AIDL; HIDL is frozen and will not accept new interfaces.
 #### HAL Interface Directory
 
 The canonical HAL interface definitions live in `hardware/interfaces/`:
+
 ```
 hardware/interfaces/
     audio/              -- Audio HAL (capture, playback, effects)
@@ -473,6 +469,7 @@ interface, along with default implementations and VTS (Vendor Test Suite) tests.
 Project Treble established a hard boundary between the **system partition**
 (framework, updated by Google/OEM) and the **vendor partition** (HALs/drivers,
 updated by SoC vendor):
+
 ```mermaid
 graph LR
     subgraph System_Partition["System Partition (/system)"]
@@ -513,6 +510,7 @@ libraries. These are the workhorses of the system -- they handle display
 composition, audio mixing, input dispatch, media playback, and more.
 
 #### Core Native Services
+
 ```mermaid
 graph TB
     subgraph NativeServices["Native Services (C/C++)"]
@@ -548,7 +546,7 @@ graph TB
     style NativeLibs fill:#e0f7fa,stroke:#00695c
 ```
 
-Let us examine the most important native services:
+The main native services are:
 
 **SurfaceFlinger** (`frameworks/native/services/surfaceflinger/`) is the display
 compositor. SurfaceFlinger composes every frame you see on an Android device. It
@@ -624,6 +622,7 @@ The Android Runtime (`art/`) executes application bytecode. ART replaced Dalvik
 as the default runtime in Android 5.0 (Lollipop).
 
 #### ART Compilation Pipeline
+
 ```mermaid
 graph LR
     Source["Java/Kotlin<br/>Source Code"] --> Compiler["javac / kotlinc"]
@@ -680,6 +679,7 @@ The ART source tree in `art/` contains:
 - `art/imgdiag/` -- Diagnostics for boot image
 
 #### Zygote: The Process Factory
+
 ```mermaid
 sequenceDiagram
     participant Init as init
@@ -740,6 +740,7 @@ collectively manage every aspect of the user experience.
 The services in `system_server` are organized in the source tree under
 `frameworks/base/services/core/java/com/android/server/`. This directory
 contains over 100 subdirectories:
+
 ```mermaid
 graph TB
     subgraph SS["system_server Process"]
@@ -854,6 +855,7 @@ service lives under this tree, either: TelecomService, for example, ships from
 When `system_server` starts (forked from Zygote), it initializes services in a
 specific order defined in `SystemServer.java`
 (`frameworks/base/services/java/com/android/server/SystemServer.java`):
+
 ```mermaid
 sequenceDiagram
     participant Z as Zygote
@@ -1003,9 +1005,9 @@ repositories, each mapping to a subdirectory in the source tree.
 
 ### 1.4.1 Directory Map
 
-Below is a comprehensive listing of the top-level directories in the AOSP source
-tree. For each directory, it gives the purpose, the approximate size
-contribution, and the significance to different types of developers.
+The diagram and list below cover the top-level directories in the AOSP source
+tree, their purpose, approximate size, and relevance to different roles.
+
 ```mermaid
 graph TB
     subgraph AOSP["AOSP Source Tree"]
@@ -1067,6 +1069,7 @@ graph TB
 
 The Android Runtime is the virtual machine that executes all Java/Kotlin
 application code and framework code.
+
 ```
 art/
     runtime/          -- Core runtime: GC, class linker, JNI, threads, monitors
@@ -1104,6 +1107,7 @@ JNI issues.
 #### `bionic/` -- Android's C Library
 
 Bionic is the C library, math library, and dynamic linker for Android.
+
 ```
 bionic/
     libc/             -- C library implementation
@@ -1144,6 +1148,7 @@ understanding namespace isolation and the Treble vendor boundary.
 #### `libcore/` -- Java Core Libraries
 
 The Java standard library implementation for Android.
+
 ```
 libcore/
     dalvik/           -- Dalvik-specific classes (system, bytecode)
@@ -1168,6 +1173,7 @@ behavior on Android, or working on the ART Mainline module.
 #### `libnativehelper/` -- JNI Helper Library
 
 Utility library that simplifies JNI (Java Native Interface) coding:
+
 ```
 libnativehelper/
     header_only_include/  -- Header-only JNI helpers
@@ -1181,6 +1187,7 @@ Provides `JNIHelp.h` with functions like `jniRegisterNativeMethods()`,
 JNI code throughout the platform.
 
 #### `dalvik/` -- Legacy Dalvik VM (Mostly Historical)
+
 ```
 dalvik/
     dexgen/           -- DEX file generation utilities
@@ -1201,6 +1208,7 @@ in the build system), and opcode definitions used by other tools.
 This is the largest and most important directory in AOSP. It contains the entire
 Android application framework, native services, system libraries, and system
 components.
+
 ```
 frameworks/
     base/                 -- The core framework (Java/Kotlin APIs, system services, JNI, resources)
@@ -1338,6 +1346,7 @@ OEM engineers customize SystemUI, settings, and services here. SoC vendors
 integrate HALs through interfaces defined here.
 
 #### `packages/` -- Applications, Modules, Providers, and Services
+
 ```
 packages/
     apps/                 -- System applications (55+)
@@ -1418,6 +1427,7 @@ developers.
 AOSP uses a hybrid build system: **Soong** (Blueprint-based, written in Go) is
 the primary build system, with legacy **Make** support for components not yet
 converted.
+
 ```
 build/
     soong/            -- Soong build system (Go source)
@@ -1452,6 +1462,7 @@ is the first thing you interact with and the last thing you debug when builds
 break.
 
 #### `toolchain/` -- Compiler Toolchain Configuration
+
 ```
 toolchain/
     pgo-profiles/     -- AFDO/PGO sampling profiles for platform binaries
@@ -1475,6 +1486,7 @@ time in.
 The largest directory in the AOSP tree by raw size. Contains prebuilt
 compiler toolchains, SDKs, and other tools that are not built from source
 during a normal AOSP build.
+
 ```
 prebuilts/
     clang/             -- Clang/LLVM compiler (multiple versions)
@@ -1504,6 +1516,7 @@ debugging compiler issues, developers setting up the build environment.
 #### `system/` -- Core System Components
 
 Low-level system components that sit between the kernel and the framework.
+
 ```
 system/
     core/                 -- Core system utilities
@@ -1589,6 +1602,7 @@ Also network engineers (netd), memory engineers (lmkd, mmd, guardian), and
 anyone who debugs system daemons.
 
 #### `hardware/` -- Hardware Abstraction
+
 ```
 hardware/
     interfaces/       -- HAL interface definitions (AIDL and HIDL)
@@ -1632,6 +1646,7 @@ bring-up engineers, driver developers.
 #### `device/` -- Device Configurations
 
 Each supported device has a configuration directory here:
+
 ```
 device/
     generic/          -- Generic device configurations
@@ -1673,6 +1688,7 @@ When you run `lunch` to select a build target, you are selecting a product
 defined in one of these device directories.
 
 #### `kernel/` -- Kernel Configuration and Prebuilts
+
 ```
 kernel/
     configs/          -- GKI kernel configuration fragments
@@ -1685,6 +1701,7 @@ repository. This directory contains configuration fragments, prebuilt images
 for development, and test infrastructure.
 
 #### `bootable/` -- Boot and Recovery
+
 ```
 bootable/
     prebuilts/        -- Generic Bootloader (GBL) EFI prebuilts (added in 17 QPR2)
@@ -1695,10 +1712,11 @@ bootable/
 
 The recovery system handles OTA updates (applying update packages),
 factory reset, and sideloading. Modern devices use `update_engine`
-(`system/update_engine/`) for A/B seamless updates, but recovery remains
+(`system/update_engine/`) for A/B updates, while recovery remains
 for non-A/B devices and for factory reset.
 
 #### `trusty/` -- Trusted Execution Environment
+
 ```
 trusty/
     device/           -- TEE device configurations
@@ -1719,6 +1737,7 @@ TEE implementations -- but it is the reference TEE in AOSP.
 ### 1.4.6 Testing and Development
 
 #### `cts/` -- Compatibility Test Suite
+
 ```
 cts/
     tests/            -- CTS test cases (organized by API area)
@@ -1747,6 +1766,7 @@ CTS tests cover:
 - And thousands more test cases
 
 #### `test/` -- Test Infrastructure
+
 ```
 test/
     vts/              -- Vendor Test Suite (tests HAL implementations)
@@ -1762,6 +1782,7 @@ tests HAL implementations to ensure they conform to the HIDL/AIDL interface
 specifications.
 
 #### `platform_testing/` -- Platform-Level Testing
+
 ```
 platform_testing/
     tests/            -- Platform integration tests
@@ -1773,6 +1794,7 @@ Platform-level tests that go beyond CTS, testing internal platform behavior
 that is not part of the public API contract.
 
 #### `development/` -- Development Utilities
+
 ```
 development/
     apps/             -- Sample applications
@@ -1789,6 +1811,7 @@ here are different from the SDK samples -- they often demonstrate system-level
 features.
 
 #### `developers/` -- Developer Documentation and Samples
+
 ```
 developers/
     build/            -- Build configuration for samples
@@ -1798,6 +1821,7 @@ developers/
 Additional developer-facing samples and documentation support.
 
 #### `tools/` -- Development and Analysis Tools
+
 ```
 tools/
     metalava/         -- API signature extraction and checking tool
@@ -1831,6 +1855,7 @@ other test suites. It handles device management, test execution, result
 collection, and reporting.
 
 #### `sdk/` -- SDK Build Support
+
 ```
 sdk/
     apkbuilder/       -- APK packaging tool
@@ -1843,6 +1868,7 @@ Support files for building the Android SDK that is distributed to application
 developers via Android Studio.
 
 #### `pdk/` -- Platform Development Kit
+
 ```
 pdk/
     build/            -- PDK build support
@@ -1902,6 +1928,7 @@ behavior, updating an external dependency, or auditing licenses.
 ### 1.4.8 Output
 
 #### `out/` -- Build Output
+
 ```
 out/
     target/                       -- Device build artifacts
@@ -1927,6 +1954,7 @@ flashable images.
 ### 1.4.9 Source Tree Size Perspective
 
 To give a sense of scale:
+
 ```mermaid
 pie title AOSP Source Tree - Approximate Size Distribution
     "prebuilts/ (toolchains, SDKs)" : 45
@@ -1949,12 +1977,12 @@ still enormous in its own right (tens of millions of lines of code).
 
 ## 1.5 Who Maintains What
 
-The Android ecosystem is a collaboration between Google, silicon vendors, OEMs,
-and the open-source community. It is essential to know who is responsible for
-which parts of the stack. This tells you where to file bugs and where to send
-patches. It also tells you whose constraints shape the architecture.
+Google, silicon vendors, OEMs, and the open-source community each maintain
+different parts of the stack. Knowing who owns each layer tells you where to
+file bugs, where to send patches, and whose constraints shape the architecture.
 
 ### 1.5.1 The Stakeholder Map
+
 ```mermaid
 graph TB
     subgraph Google["Google"]
@@ -2044,15 +2072,15 @@ infrastructure. Google's specific responsibilities include:
 - Google develops and maintains Mainline modules that can be updated via the
   Play Store independently of full OS updates. As of Android 17 QPR2, over 45
   modules live under `packages/modules/`, including:
-  - Connectivity (WiFi, Bluetooth, Tethering, DNS)
-  - Media (codecs, extractors)
-  - Permissions
-  - ART (the runtime itself!)
-  - ADB
-  - Scheduling
-  - NPU Manager and Neural Networks / OnDeviceIntelligence
-  - Files and Graphics (scaffolded in 17 QPR2)
-  - And more
+    - Connectivity (WiFi, Bluetooth, Tethering, DNS)
+    - Media (codecs, extractors)
+    - Permissions
+    - ART (the runtime itself!)
+    - ADB
+    - Scheduling
+    - NPU Manager and Neural Networks / OnDeviceIntelligence
+    - Files and Graphics (scaffolded in 17 QPR2)
+    - And more
 
 **Reference Hardware:**
 
@@ -2101,9 +2129,9 @@ code and prebuilt binaries. OEMs receive this BSP and integrate it with their
 device configuration.
 
 The Treble architecture means that SoC vendors can deliver HAL implementations
-once, and OEMs can update the Android framework independently. In practice,
-major OS upgrades still require BSP updates from the SoC vendor, but minor
-updates and security patches can be applied without vendor involvement.
+once, and OEMs can update the Android framework independently. Major OS
+upgrades still usually require BSP updates from the SoC vendor, whereas minor
+updates and security patches apply without vendor involvement.
 
 ### 1.5.4 OEM Responsibilities
 
@@ -2219,7 +2247,7 @@ documents every major release, from Android 1.0 to Android 17.
 | **5.0** | 21 | **Lollipop** | Nov 2014 | **ART replaces Dalvik** (AOT compilation). Material Design. 64-bit ABI support. Project Volta (JobScheduler, battery historian). Multi-networking API. SELinux enforcing for all domains. |
 | **5.1** | 22 | Lollipop MR1 | Mar 2015 | Multi-SIM, device protection (Factory Reset Protection), HD voice calling. |
 | **6.0** | 23 | **Marshmallow** | Oct 2015 | **Runtime permissions** (replaces install-time-only model). Doze (deep sleep), App Standby, fingerprint API, USB-C, adoptable storage. |
-| **7.0** | 24 | **Nougat** | Aug 2016 | Multi-window (split screen), direct reply notifications, Vulkan API, **JIT compiler** (ART now uses JIT+AOT hybrid). File-based encryption, seamless A/B updates. |
+| **7.0** | 24 | **Nougat** | Aug 2016 | Multi-window (split screen), direct reply notifications, Vulkan API, **JIT compiler** (ART now uses JIT+AOT hybrid). File-based encryption, A/B updates. |
 | **7.1** | 25 | Nougat MR1 | Oct 2016 | App shortcuts, image keyboard, enhanced live wallpapers, Daydream VR. |
 | **8.0** | 26 | **Oreo** | Aug 2017 | **Project Treble** (framework/vendor split). Notification channels, autofill framework, PIP (Picture-in-Picture), adaptive icons. |
 | **8.1** | 27 | Oreo MR1 | Dec 2017 | Android Go (low-memory devices), Neural Networks API 1.0. |
@@ -2235,6 +2263,7 @@ documents every major release, from Android 1.0 to Android 17.
 | **17 / 17 QPR2** | 37 / 37.2 | **Android 17 (Cinnamon Bun / Cinnamon Bun 2)** | 2026 | New **Software Defined Vehicle (SDV)** platform (`system/software_defined_vehicle/`, `device/google/sdv/`, `hardware/sdv/`), consolidated in QPR2 with `libsdvgatewayclient` and High Availability Renderer (HAR). **NPU Manager** Mainline module (`packages/modules/NpuManager`) and **Lightweight Fault Isolation (LFI)** sandbox (`system/lfi`, `external/lfi`). Memory-management daemon **mmd**, **pmgd** Process Memory Guardian, and `fs_mgr` under `system/fs/`. `android17-6.18` (Linux **6.18**) GKI with eBPF telemetry and Wattson. QPR2 (`android-17.0.0_r2`, `CP4A.261205.010`) adds `bootable/prebuilts/` (GBL), `packages/modules/{Files,Graphics}`, `SystemUIAuxiliary`, `tools/libpts`, KeyMint V6 ML-KEM, and NNAPI HAL deprecation. |
 
 ### 1.6.2 Architectural Milestones
+
 ```mermaid
 timeline
     title Major Architectural Changes in Android History
@@ -2296,6 +2325,7 @@ contributing to the platform. This section outlines the typical developer
 journey and maps it to the chapters of this book.
 
 ### 1.7.1 The Journey
+
 ```mermaid
 graph TB
     subgraph Phase1["Phase 1: Setup"]
@@ -2349,6 +2379,7 @@ graph TB
 
 The first step is to download the AOSP source code and build it. This is
 covered in **Chapter 2: Setting Up the Development Environment**.
+
 ```
 # Install repo tool
 mkdir -p ~/bin
@@ -2382,6 +2413,7 @@ and a **variant** (eng, userdebug, or user):
 | `user` | Production build. What ships to consumers. | No adb root, limited logs | Full production |
 
 After building, you can launch the emulator:
+
 ```
 # Launch Cuttlefish (cloud/headless emulator)
 launch_cvd
@@ -2415,7 +2447,7 @@ Once you understand the architecture, you can explore the live system:
 
 ### 1.7.5 Phase 4: Modification and Development
 
-With understanding comes the ability to modify:
+Once you know the architecture, you can start modifying platform components:
 
 - **Chapter 10**: HAL development -- implementing a hardware abstraction layer
 - **Chapters 48-49**: System app development -- customizing SystemUI, Launcher,
@@ -2431,9 +2463,9 @@ With understanding comes the ability to modify:
 
 ### 1.7.7 Tracing an API Call End-to-End
 
-To give a concrete sense of what "understanding the architecture" means in
-practice, let us trace what happens when an application calls
+To see how the layers interact, trace what happens when an application calls
 `startActivity(intent)`:
+
 ```mermaid
 sequenceDiagram
     participant App as Application (App Process)
@@ -2500,16 +2532,15 @@ glitch), you need to know which layer to investigate.
 
 ## 1.8 Key Concepts Quick Reference
 
-This section provides brief definitions of the most important concepts you will
-encounter throughout this book and throughout AOSP development. Each concept is
-explored in depth in later chapters; this serves as a quick reference and
-orientation.
+This section defines the core concepts used throughout the book as a quick
+reference. Later chapters cover each concept in depth.
 
 ### 1.8.1 Binder
 
 **Binder** is Android's inter-process communication (IPC) mechanism. It is the
 single most important architectural element in Android -- virtually all
 communication between processes goes through Binder.
+
 ```mermaid
 graph LR
     subgraph Client_Process["Client Process"]
@@ -2561,6 +2592,7 @@ Binder is covered in depth in **Chapter 9**.
 The **Hardware Abstraction Layer** is a standardized interface between Android's
 framework and hardware-specific vendor implementations. It allows the same
 Android framework to run on different hardware platforms.
+
 ```mermaid
 graph TB
     FW["Framework Service<br/>(e.g., SensorService)"]
@@ -2595,6 +2627,7 @@ HAL development is covered in **Chapter 10**.
 **AIDL** is a language for defining interfaces that can be used for Binder IPC.
 The AIDL compiler generates client-side proxy and server-side stub code in
 Java, C++, NDK C++, or Rust.
+
 ```
 // Example: IActivityManager.aidl
 interface IActivityManager {
@@ -2631,6 +2664,7 @@ interface IActivityManager {
 **HIDL** was introduced with Project Treble (Android 8.0) as the HAL interface
 definition language. It has been superseded by Stable AIDL for new interfaces
 but remains in use for existing HALs.
+
 ```
 // Example: ICameraDevice.hal (HIDL)
 interface ICameraDevice {
@@ -2661,6 +2695,7 @@ interface ICameraDevice {
 **APEX** is the packaging format for Mainline modules. These are components of
 Android that can be updated independently of a full OS update. The Google Play
 Store delivers them.
+
 ```mermaid
 graph TB
     subgraph APEX_Package["APEX Package (.apex)"]
@@ -2709,6 +2744,7 @@ graph TB
 **Project Mainline** (introduced in Android 10) is the initiative to modularize
 Android so that core components can be updated independently via the Play Store.
 Each Mainline module is delivered as an APEX or an updated APK.
+
 ```mermaid
 graph TB
     subgraph Traditional["Traditional Update Model"]
@@ -2833,6 +2869,7 @@ It is the first process Zygote forks during boot.
 
 **SurfaceFlinger** is the system service that composes all visible surfaces
 (windows, layers) into the final image displayed on screen.
+
 ```mermaid
 graph LR
     App1["App 1<br/>Window"] --> BQ1["BufferQueue"]
@@ -2913,7 +2950,7 @@ Activity and window management are covered in **Chapter 22**.
 
 ### 1.8.13 PackageManagerService (PMS)
 
-**PackageManagerService** is responsible for everything related to APK packages:
+**PackageManagerService** manages all operations on APK packages:
 installation, uninstallation, package queries, permission management, intent
 resolution, and APK verification.
 
@@ -2934,8 +2971,7 @@ resolution, and APK verification.
 
 ## 1.9 AOSP Development Tools Overview
 
-Before diving into the details in subsequent chapters, it is helpful to know the
-essential tools you will use daily when working with AOSP.
+These are the core tools you use daily when working with AOSP:
 
 ### 1.9.1 Source Management
 
@@ -2992,6 +3028,7 @@ essential tools you will use daily when working with AOSP.
 The `dumpsys` command deserves special attention because it is the single most
 useful diagnostic tool for AOSP development. It queries system services and
 prints their internal state:
+
 ```bash
 # List all services
 adb shell dumpsys -l
@@ -3029,11 +3066,13 @@ Throughout this book, we use the following conventions:
 ### 1.10.1 Source Paths
 
 All source paths are given relative to the AOSP root directory. When we write:
+
 ```
 frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 ```
 
-This means the file is at:
+That path resolves to:
+
 ```
 <AOSP_ROOT>/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 ```
@@ -3045,6 +3084,7 @@ All paths in this book are relative to that root.
 
 Code listings include the language identifier and, where relevant, the source
 file path:
+
 ```java
 // frameworks/base/core/java/android/app/Activity.java
 public void startActivity(Intent intent) {
@@ -3053,6 +3093,7 @@ public void startActivity(Intent intent) {
 ```
 
 When code is abbreviated, ellipses (`...`) indicate omitted sections:
+
 ```java
 public class ActivityManagerService extends IActivityManager.Stub {
     // ... hundreds of fields ...
@@ -3068,6 +3109,7 @@ public class ActivityManagerService extends IActivityManager.Stub {
 
 Shell commands are prefixed with `$` for user commands and `#` for root
 commands:
+
 ```bash
 $ adb shell                      # Connect to device shell
 $ source build/envsetup.sh       # Set up build environment
@@ -3121,43 +3163,43 @@ tokens and gives you sharper answers.
 
 Practical workflows:
 
-- **Drop the URL into a system prompt or project context.** Most coding
-  assistants (Claude Code, Cursor, Copilot Workspace, Aider) accept arbitrary
-  URLs as background. `llms.txt` is small (~18 KB), so it fits comfortably. It indexes all 66 chapters and 6 appendices (`A`–`F`).
+- **Drop the URL into a system prompt or project context.** Most coding assistants (Claude Code, Cursor,
+  Copilot Workspace, Aider) accept arbitrary URLs as background. `llms.txt` is small (~18 KB), so it fits
+  comfortably. It indexes all 66 chapters and 6 appendices (`A`–`F`).
 - **Cite chapters by section number.** Section numbers like `9.4.2` are stable
   across edits. When you (or the assistant) want to reference a specific
   topic, the section number is a durable handle.
 - **Pair with `cs.android.com`.** The book's source paths and line numbers
-  resolve directly on Android Code Search. This lets an assistant verify or extend
-  any claim in the book by following the path.
+  resolve directly on Android Code Search. An assistant can verify or extend
+  claims by following each path.
 
 ---
 
 ## 1.11 Further Reading
 
-- **AOSP Source**: https://source.android.com/
-- **AOSP Code Search**: https://cs.android.com/
-- **AOSP Gerrit (Code Review)**: https://android-review.googlesource.com/
-- **AOSP Issue Tracker**: https://issuetracker.google.com/issues?q=componentid:192735
-- **Android Architecture Overview**: https://source.android.com/docs/core/architecture
-- **Project Treble**: https://source.android.com/docs/core/architecture/treble
-- **Project Mainline**: https://source.android.com/docs/core/ota/modular-system
-- **GKI**: https://source.android.com/docs/core/architecture/kernel/generic-kernel-image
-- **CTS Documentation**: https://source.android.com/docs/compatibility/cts
-- **CDD**: https://source.android.com/docs/compatibility/cdd
-- **Android API Reference**: https://developer.android.com/reference
-- **Android Platform Architecture**: https://developer.android.com/guide/platform
+- **AOSP Source**: <https://source.android.com/>
+- **AOSP Code Search**: <https://cs.android.com/>
+- **AOSP Gerrit (Code Review)**: <https://android-review.googlesource.com/>
+- **AOSP Issue Tracker**: <https://issuetracker.google.com/issues?q=componentid:192735>
+- **Android Architecture Overview**: <https://source.android.com/docs/core/architecture>
+- **Project Treble**: <https://source.android.com/docs/core/architecture/treble>
+- **Project Mainline**: <https://source.android.com/docs/core/ota/modular-system>
+- **GKI**: <https://source.android.com/docs/core/architecture/kernel/generic-kernel-image>
+- **CTS Documentation**: <https://source.android.com/docs/compatibility/cts>
+- **CDD**: <https://source.android.com/docs/compatibility/cdd>
+- **Android API Reference**: <https://developer.android.com/reference>
+- **Android Platform Architecture**: <https://developer.android.com/guide/platform>
 
 ---
 
 ## 1.12 Summary
 
-This chapter established the foundational knowledge needed to work with AOSP:
+This chapter covered the basics of AOSP:
 
 1. **AOSP is the open-source base** on which the Android ecosystem is built.
    Google adds GMS (proprietary). OEMs add customizations. The community builds
-   alternative distributions. Understanding which layer you are working in is
-   essential.
+   alternative distributions. Knowing which layer you are working in prevents
+   wasted work.
 
 2. **Android's architecture is a layered stack**, from the Linux kernel through
    HALs, native services, the ART runtime, framework services (system_server),
@@ -3175,7 +3217,7 @@ This chapter established the foundational knowledge needed to work with AOSP:
    HALs, and drivers. OEMs provide customization and device bring-up. The
    community provides custom ROMs, bug reports, and contributions.
 
-5. **Android has evolved dramatically** over 15+ years and 37 API levels. The
+5. **Android has evolved** over 15+ years and 37 API levels. The
    major architectural shifts include the move from Dalvik to ART and Project
    Treble for the vendor split. They also include Project Mainline for modular
    updates and GKI for kernel standardization.
@@ -3188,6 +3230,5 @@ This chapter established the foundational knowledge needed to work with AOSP:
    system_server, SurfaceFlinger, WMS, AMS, PMS -- are the vocabulary of AOSP
    development. You will encounter them in every chapter that follows.
 
-In the next chapter, we will set up a complete AOSP development environment.
-We will install dependencies, download the source, configure the build, and run
-our first build on an emulator.
+The next chapter covers setting up a build environment, downloading the source,
+configuring a target, and running a build on an emulator.

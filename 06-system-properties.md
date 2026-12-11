@@ -1,10 +1,9 @@
 # Chapter 6: System Properties
 
-Android's system properties are a device-wide key-value store that provides the
-primary mechanism for communicating configuration data between processes. Early in
-boot, init sets `ro.build.fingerprint`. Later, a Java application reads
-`persist.sys.locale` to determine the user's locale. System properties are present
-in every layer of the Android stack. They are small, fast, and controlled:
+Android's system properties are a device-wide key-value store for sharing
+configuration data across processes. Early in boot, init sets
+`ro.build.fingerprint`; later, a Java application reads `persist.sys.locale`
+for the user's locale. System properties share three design constraints:
 
 - **Small.** The key is up to 32 bytes historically. The value is up to 91 bytes
   plus a NUL terminator for mutable properties. `PROP_VALUE_MAX` is 92 including the
@@ -13,14 +12,13 @@ in every layer of the Android stack. They are small, fast, and controlled:
 - **Controlled.** Init mediates writes through a Unix domain socket. SELinux
   enforces them.
 
-Despite their apparent simplicity, system properties combine several parts. These
-are shared memory regions, trie data structures, SELinux mandatory access control,
-protobuf-serialized persistent storage, and a build-time type system. This chapter
-dissects each layer with the actual AOSP source code. It starts at the bionic
-implementation in `bionic/libc/system_properties/`. It continues through the
-property service in `system/core/init/property_service.cpp`. It ends at the Java API
-in `frameworks/base/core/java/android/os/SystemProperties.java` and the Soong build
-system's `sysprop_library` module type.
+Under that key-value API, the system combines shared memory regions, trie
+lookups, SELinux mandatory access control, protobuf persistent storage, and a
+build-time type system. This chapter traces the implementation from bionic
+(`bionic/libc/system_properties/`) through init's property service
+(`system/core/init/property_service.cpp`) to the Java API
+(`frameworks/base/core/java/android/os/SystemProperties.java`) and Soong's
+`sysprop_library` module type.
 
 ---
 
@@ -49,6 +47,7 @@ its architecture:
 
 5. **Persistence.** Properties prefixed with `persist.` survive reboots by being
    written to `/data/property/persistent_properties` as a protobuf-serialized file.
+
 ```mermaid
 graph TB
     subgraph "User Space Processes"
@@ -99,6 +98,7 @@ graph TB
 The foundation of the system property mechanism is a set of memory-mapped files
 located under `/dev/__properties__/`. This directory resides on a `tmpfs` filesystem,
 meaning it lives entirely in RAM. Init creates this directory early in boot:
+
 ```
 // Source: system/core/init/property_service.cpp, PropertyInit()
 void PropertyInit() {
@@ -124,6 +124,7 @@ actual memory-mapped files. Each SELinux context gets its own file under
 
 The size of each property area is defined in
 `bionic/libc/system_properties/prop_area.cpp`:
+
 ```c
 // Source: bionic/libc/system_properties/prop_area.cpp
 #ifdef LARGE_SYSTEM_PROPERTY_NODE
@@ -137,6 +138,7 @@ constexpr uint32_t PROP_AREA_VERSION = 0xfc6ed0ab;
 
 Each property area file is created with `mmap()` using `MAP_SHARED`, so that init
 (the writer) and all other processes (readers) see the same physical pages:
+
 ```c
 // Source: bionic/libc/system_properties/prop_area.cpp
 prop_area* prop_area::map_prop_area_rw(const char* filename, const char* context,
@@ -163,6 +165,7 @@ prop_area* prop_area::map_prop_area_rw(const char* filename, const char* context
 
 Notice that init opens the file with `O_RDWR` and maps it `PROT_READ | PROT_WRITE`,
 while all other processes open the same file read-only and map it `PROT_READ`:
+
 ```c
 // Source: bionic/libc/system_properties/prop_area.cpp
 prop_area* prop_area::map_prop_area(const char* filename) {
@@ -174,6 +177,7 @@ prop_area* prop_area::map_prop_area(const char* filename) {
 ```
 
 The `map_fd_ro` function also validates ownership and permissions:
+
 ```c
 prop_area* prop_area::map_fd_ro(const int fd) {
     struct stat fd_stat;
@@ -195,8 +199,9 @@ accepted as valid property areas.
 
 ### 6.1.3 The prop_area Structure
 
-The `prop_area` structure serves as the header for each memory-mapped property file.
+The `prop_area` structure is the header for each memory-mapped property file.
 It is defined in `bionic/libc/system_properties/include/system_properties/prop_area.h`:
+
 ```c
 // Source: bionic/libc/system_properties/include/system_properties/prop_area.h
 class prop_area {
@@ -222,6 +227,7 @@ class prop_area {
 ```
 
 The layout in memory is:
+
 ```
 +---------------------+  offset 0
 |   bytes_used_ (4B)  |
@@ -239,8 +245,7 @@ The layout in memory is:
 +---------------------+  offset PA_SIZE (128KB or 1MB)
 ```
 
-The `serial_` field is crucial, but it is not used the way you might expect: in the
-per-SELinux-context property areas it simply stays 0. The global change counter
+The `serial_` field stays 0 in per-SELinux-context property areas. The global change counter
 lives in a dedicated property area mapped from
 `/dev/__properties__/properties_serial` (labeled `u:object_r:properties_serial:s0`
 and obtained internally via `Contexts::GetSerialPropArea()`). It is that area's
@@ -260,6 +265,7 @@ property name (delimited by `.`) becomes a node in the trie. At each level, sibl
 nodes are organized as a binary search tree for efficient lookup.
 
 The canonical comment in the source code illustrates this beautifully:
+
 ```
 // Source: bionic/libc/system_properties/include/system_properties/prop_area.h
 //
@@ -280,6 +286,7 @@ The canonical comment in the source code illustrates this beautifully:
 ```
 
 The `prop_trie_node` structure:
+
 ```c
 // Source: bionic/libc/system_properties/include/system_properties/prop_area.h
 struct prop_trie_node {
@@ -301,6 +308,7 @@ struct prop_trie_node {
     }
 };
 ```
+
 ```mermaid
 graph TD
     ROOT["Root Node<br/>(empty)"]
@@ -350,6 +358,7 @@ graph TD
 ```
 
 The `find_property` method walks this trie to locate a property:
+
 ```c
 // Source: bionic/libc/system_properties/prop_area.cpp
 const prop_info* prop_area::find_property(prop_trie_node* const trie,
@@ -413,6 +422,7 @@ For a property name like `ro.build.fingerprint`, the lookup proceeds as:
 5. Return the `prop_info` attached to the `fingerprint` node
 
 The binary search among siblings is implemented in `find_prop_trie_node`:
+
 ```c
 // Source: bionic/libc/system_properties/prop_area.cpp
 prop_trie_node* prop_area::find_prop_trie_node(prop_trie_node* const trie,
@@ -444,6 +454,7 @@ prop_trie_node* prop_area::find_prop_trie_node(prop_trie_node* const trie,
 
 Each actual property value is stored in a `prop_info` structure, defined in
 `bionic/libc/system_properties/include/system_properties/prop_info.h`:
+
 ```c
 // Source: bionic/libc/system_properties/include/system_properties/prop_info.h
 struct prop_info {
@@ -482,6 +493,7 @@ The `serial` field in `prop_info` serves multiple purposes:
 - **Remaining bits:** A monotonically increasing counter.
 
 The memory layout of a `prop_info`:
+
 ```
 +----------------------------+  offset 0
 |  serial (4B, atomic)       |  Dirty bit | Long flag | Length | Counter
@@ -502,6 +514,7 @@ relies on the `serial` field and the "dirty backup area."
 
 When init needs to update a property, it follows this sequence in
 `bionic/libc/system_properties/system_properties.cpp`:
+
 ```c
 // Source: bionic/libc/system_properties/system_properties.cpp
 int SystemProperties::Update(prop_info* pi, const char* value, unsigned int len) {
@@ -539,6 +552,7 @@ int SystemProperties::Update(prop_info* pi, const char* value, unsigned int len)
 ```
 
 On the reader side, `ReadMutablePropertyValue` handles the dirty bit:
+
 ```c
 // Source: bionic/libc/system_properties/system_properties.cpp
 uint32_t SystemProperties::ReadMutablePropertyValue(const prop_info* pi, char* value) {
@@ -566,6 +580,7 @@ uint32_t SystemProperties::ReadMutablePropertyValue(const prop_info* pi, char* v
     return serial;
 }
 ```
+
 ```mermaid
 sequenceDiagram
     participant Writer as init (Writer)
@@ -594,6 +609,7 @@ sequenceDiagram
 
 Read-only properties (`ro.*`) receive an optimization: since they can never change
 after being set, the reader skips the dirty-bit protocol entirely:
+
 ```c
 // Source: bionic/libc/system_properties/system_properties.cpp
 void SystemProperties::ReadCallback(const prop_info* pi,
@@ -624,6 +640,7 @@ with Android P, read-only (`ro.*`) properties can exceed this limit with the "lo
 property" mechanism. When a value exceeds `PROP_VALUE_MAX`, the `kLongFlag` (bit 16)
 is set in the serial. The value is stored at a separate offset within the property
 area:
+
 ```c
 // Source: bionic/libc/system_properties/prop_area.cpp
 prop_info* prop_area::new_prop_info(const char* name, uint32_t namelen,
@@ -656,14 +673,15 @@ prop_info* prop_area::new_prop_info(const char* name, uint32_t namelen,
 ```
 
 The `long_value()` method on `prop_info` reconstructs the pointer:
+
 ```c
 const char* long_value() const {
     return reinterpret_cast<const char*>(this) + long_property.offset;
 }
 ```
 
-This allows properties like `ro.build.fingerprint` (which can be quite long) to store
-their full values without truncation.
+Long properties such as `ro.build.fingerprint` can therefore store their full
+values without truncation.
 
 ### 6.1.8 The property_info Trie (SELinux Context Trie)
 
@@ -673,6 +691,7 @@ information. This is the "property_info" trie, serialized into
 `/dev/__properties__/property_info`.
 
 Init builds this trie at boot from `property_contexts` files:
+
 ```c
 // Source: system/core/init/property_service.cpp
 void CreateSerializedPropertyInfo() {
@@ -712,6 +731,7 @@ void CreateSerializedPropertyInfo() {
 
 The serialized property_info trie is defined in
 `system/core/property_service/libpropertyinfoparser/include/property_info_parser/property_info_parser.h`:
+
 ```c
 // Source: system/core/property_service/libpropertyinfoparser/.../property_info_parser.h
 struct PropertyInfoAreaHeader {
@@ -740,6 +760,7 @@ struct PropertyEntry {
     uint32_t type_index;          // Index into types array
 };
 ```
+
 ```mermaid
 graph TB
     subgraph "property_info file (/dev/__properties__/property_info)"
@@ -790,6 +811,7 @@ control. Understanding these namespaces is essential for working with the platfo
 Properties beginning with `ro.` are "write-once" -- they can be set during boot but
 cannot be modified afterward. The enforcement is in
 `system/core/init/property_service.cpp`:
+
 ```c
 // Source: system/core/init/property_service.cpp, PropertySet()
 static std::optional<uint32_t> PropertySet(const std::string& name,
@@ -847,6 +869,7 @@ across reboots. The persistence mechanism is implemented in
 
 The storage file is `/data/property/persistent_properties`, encoded as a Protocol
 Buffer:
+
 ```c
 // Source: system/core/init/persistent_properties.cpp
 [[clang::no_destroy]] std::string persistent_property_filename =
@@ -854,6 +877,7 @@ Buffer:
 ```
 
 When a `persist.*` property is set, `PropertySet()` triggers a write:
+
 ```c
 // Source: system/core/init/property_service.cpp
 bool need_persist = StartsWith(name, "persist.") || StartsWith(name, "next_boot.");
@@ -868,6 +892,7 @@ if (socket && persistent_properties_loaded && need_persist) {
 
 The write operation reads the entire protobuf file, updates the relevant entry, and
 writes it back atomically using a rename:
+
 ```c
 // Source: system/core/init/persistent_properties.cpp
 void WritePersistentProperty(const std::string& name, const std::string& value) {
@@ -890,6 +915,7 @@ void WritePersistentProperty(const std::string& name, const std::string& value) 
 ```
 
 The write-to-disk uses the standard atomic rename pattern:
+
 ```c
 // Source: system/core/init/persistent_properties.cpp
 Result<void> WritePersistentPropertyFile(
@@ -918,6 +944,7 @@ Result<void> WritePersistentPropertyFile(
 For performance, an asynchronous write thread is available. When
 `ro.property_service.async_persist_writes` is `true`, init delegates persistent
 writes to a dedicated `PersistWriteThread`:
+
 ```c
 // Source: system/core/init/property_service.cpp
 class PersistWriteThread {
@@ -951,6 +978,7 @@ Properties prefixed with `next_boot.` are a newer mechanism for staging property
 changes that take effect on the next reboot. They are stored alongside `persist.*`
 properties in the same protobuf file, but at boot time they are "applied" by
 replacing the corresponding `persist.*` value:
+
 ```c
 // Source: system/core/init/persistent_properties.cpp, LoadPersistentProperties()
 auto const staged_prefix = std::string_view("next_boot.");
@@ -983,6 +1011,7 @@ system status. These are mutable and do not persist across reboots. Common examp
 
 The `sys.powerctl` property is special -- setting it triggers a device reboot or
 shutdown. The property service logs the setting process for accountability:
+
 ```c
 // Source: system/core/init/property_service.cpp
 if (name == "sys.powerctl") {
@@ -1010,6 +1039,7 @@ compared to system properties, allowing developers to set them via `adb shell
 setprop` without root access on `userdebug` builds.
 
 From the property_contexts file:
+
 ```
 # Source: system/sepolicy/private/property_contexts
 debug.                  u:object_r:debug_prop:s0
@@ -1020,6 +1050,7 @@ debug.db.               u:object_r:debuggerd_prop:s0
 
 The `ctl.*` namespace is not a regular property namespace -- these properties are
 intercepted by the property service to control init services:
+
 ```c
 // Source: system/core/init/property_service.cpp
 if (StartsWith(name, "ctl.")) {
@@ -1039,6 +1070,7 @@ state of each service. `Service::NotifyStateChange()` in
 `running`, `stopping`, and `restarting` (there is no `starting` state).
 
 ### 6.2.9 Summary of Namespace Behaviors
+
 ```mermaid
 graph LR
     subgraph "Property Namespace Behaviors"
@@ -1069,6 +1101,7 @@ graph LR
 Every system property is assigned an SELinux security context through
 `property_contexts` files. These files map property name prefixes (or exact names) to
 SELinux labels, and optionally specify a type constraint. The format is:
+
 ```
 <property_name_prefix>    <selinux_context>    [exact]    [type]
 ```
@@ -1083,6 +1116,7 @@ Where:
   `size`, `enum`)
 
 Examples from `system/sepolicy/private/property_contexts`:
+
 ```
 # Source: system/sepolicy/private/property_contexts
 net.rmnet               u:object_r:net_radio_prop:s0
@@ -1106,6 +1140,7 @@ not `build_prop`.
 ### 6.3.2 Partition-Specific Context Files
 
 Each partition can provide its own property_contexts file. Init loads them in order:
+
 ```c
 // Source: system/core/init/property_service.cpp, CreateSerializedPropertyInfo()
 // Platform contexts
@@ -1132,6 +1167,7 @@ modifying the platform policy.
 
 When a process attempts to set a property, the property service performs an SELinux
 access check. This is implemented in `CheckMacPerms`:
+
 ```c
 // Source: system/core/init/property_service.cpp
 static bool CheckMacPerms(const std::string& name, const char* target_context,
@@ -1165,6 +1201,7 @@ returns `PROP_ERROR_PERMISSION_DENIED`. In Android 17, `CheckPermissions()` chan
 It now embeds the source and target contexts directly in the error string it
 returns to the caller. A failed `setprop` therefore reports both contexts, even when the
 audit ratelimiter suppressed the kernel's AVC log:
+
 ```c
 // Source: system/core/init/property_service.cpp, CheckPermissions()
 if (!CheckMacPerms(name, target_context, source_context.c_str(), cr)) {
@@ -1176,6 +1213,7 @@ if (!CheckMacPerms(name, target_context, source_context.c_str(), cr)) {
     return PROP_ERROR_PERMISSION_DENIED;
 }
 ```
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1213,6 +1251,7 @@ permissions determine which contexts a process can read.
 
 The `ContextsSerialized` implementation maps each context to its own property area
 file:
+
 ```c
 // Source: bionic/libc/system_properties/contexts_serialized.cpp
 prop_area* ContextsSerialized::GetPropAreaForName(const char* name) {
@@ -1238,6 +1277,7 @@ property appears not to exist.
 
 Starting with Android P, property_contexts can specify type constraints. The type
 checking is performed by the property service on writes:
+
 ```c
 // Source: system/core/init/property_service.cpp
 uint32_t CheckPermissions(const std::string& name, const std::string& value,
@@ -1308,6 +1348,7 @@ On the init side, the override is built only when the platform is compiled with
 `CreateSerializedPropertyInfo()` writes the same serialized contexts trie a second
 time, into a parallel folder. The override area therefore shares the platform's SELinux
 context layout:
+
 ```c
 // Source: system/core/init/property_service.cpp
 [[maybe_unused]] static constexpr char APPCOMPAT_OVERRIDE_PROP_FOLDERNAME[] =
@@ -1328,6 +1369,7 @@ The actual name rewriting happens in bionic. When a process enables overrides,
 `SystemProperties::Find()` first looks up an `ro.appcompat_override.`-prefixed
 shadow of the requested name. If that shadow exists, it returns the shadow in place of
 the real property:
+
 ```c
 // Source: bionic/libc/system_properties/system_properties.cpp
 #define APPCOMPAT_PREFIX "ro.appcompat_override."
@@ -1351,10 +1393,11 @@ const prop_info* SystemProperties::Find(const char* name) {
 }
 ```
 
-So a process that reads `ro.some.flag` with overrides enabled transparently
-receives the value of `ro.appcompat_override.ro.some.flag` when one was written.
-Every other process keeps seeing the unprefixed value. This is how the
-platform can hand a per-app-compatibility value to a single opted-in reader.
+A process reading `ro.some.flag` with overrides enabled receives
+`ro.appcompat_override.ro.some.flag` when that override exists, without
+changing its lookup call. Every other process keeps seeing the unprefixed
+value, letting the platform isolate per-app compatibility overrides to
+opted-in readers.
 
 ---
 
@@ -1364,6 +1407,7 @@ platform can hand a per-app-compatibility value to a single opted-in reader.
 
 The property service is initialized in two phases during init's second stage. The
 complete initialization flow is:
+
 ```mermaid
 flowchart TD
     A["PropertyInit()"] --> B["mkdir /dev/__properties__"]
@@ -1389,10 +1433,9 @@ flowchart TD
 
 ### 6.4.2 Loading Boot Properties
 
-The `PropertyLoadBootDefaults()` function is responsible for loading all property
-files in the correct order. The ordering is critical because properties defined in
-later (more specific) partitions override those defined in earlier (more generic)
-ones:
+The `PropertyLoadBootDefaults()` function loads all property files in
+partition order so later, more specific partitions override earlier ones:
+
 ```c
 // Source: system/core/init/property_service.cpp
 void PropertyLoadBootDefaults() {
@@ -1461,6 +1504,7 @@ The precedence order from lowest to highest is:
 
 Init converts `androidboot.*` parameters from the kernel command line and bootconfig
 into `ro.boot.*` properties:
+
 ```c
 // Source: system/core/init/property_service.cpp
 constexpr auto ANDROIDBOOT_PREFIX = "androidboot."sv;
@@ -1488,6 +1532,7 @@ static void ProcessBootconfig() {
 
 After loading `ro.boot.*` properties, `ExportKernelBootProps` creates legacy
 aliases:
+
 ```c
 // Source: system/core/init/property_service.cpp
 static void ExportKernelBootProps() {
@@ -1526,6 +1571,7 @@ reading partition `build.prop` values (Section 6.11.1).
 ### 6.4.4 The Socket-Based Write API
 
 The property service accepts write requests through two Unix domain sockets:
+
 ```c
 // Source: system/core/init/property_service.cpp
 void StartPropertyService(int* epoll_socket) {
@@ -1558,6 +1604,7 @@ Two sockets are created:
   general-purpose property set socket.
 
 Each socket runs its own thread in an epoll loop:
+
 ```c
 // Source: system/core/init/property_service.cpp
 static void PropertyServiceThread(int fd, bool listen_init) {
@@ -1581,18 +1628,23 @@ static void PropertyServiceThread(int fd, bool listen_init) {
 The property set protocol uses two message types:
 
 **PROP_MSG_SETPROP (legacy):**
+
 ```
 [uint32_t cmd=1] [char name[PROP_NAME_MAX]] [char value[PROP_VALUE_MAX]]
 ```
+
 Fixed-size fields, no response. Used by older bionic versions.
 
 **PROP_MSG_SETPROP2 (current):**
+
 ```
 [uint32_t cmd=0x00020001] [uint32_t name_len] [char name[]] [uint32_t value_len] [char value[]]
 ```
+
 Length-prefixed strings, with a uint32 response code. The command words are
 defined in `bionic/libc/include/sys/system_properties.h`: `PROP_MSG_SETPROP` is
 `1`, while `PROP_MSG_SETPROP2` is `0x00020001`.
+
 ```c
 // Source: system/core/init/property_service.cpp
 static void handle_property_set_fd(int fd) {
@@ -1638,6 +1690,7 @@ static void handle_property_set_fd(int fd) {
 
 When a property changes, init can trigger actions defined in `.rc` files. The
 `PropertyChanged` function is called after every successful property set:
+
 ```c
 // Source: system/core/init/property_service.cpp
 void NotifyPropertyChange(const std::string& name, const std::string& value) {
@@ -1648,7 +1701,8 @@ void NotifyPropertyChange(const std::string& name, const std::string& value) {
 }
 ```
 
-This enables `.rc` file triggers like:
+Those notifications drive `.rc` file triggers such as:
+
 ```
 on property:sys.boot_completed=1
     start post_boot_service
@@ -1661,6 +1715,7 @@ on property:ro.debuggable=1
 
 Persistent properties are loaded after `/data` is mounted. The system socket thread
 handles this via a protobuf message from init's main loop:
+
 ```c
 // Source: system/core/init/property_service.cpp
 static void HandleInitSocket() {
@@ -1692,7 +1747,8 @@ static void HandleInitSocket() {
 
 The legacy persistent property format stored individual files under
 `/data/property/` (one file per property). Modern Android uses a single protobuf
-file. The migration is handled transparently:
+file. Init migrates legacy files automatically:
+
 ```c
 // Source: system/core/init/persistent_properties.cpp
 PersistentProperties LoadPersistentProperties() {
@@ -1721,6 +1777,7 @@ The Java interface to system properties is provided by
 `frameworks/base/core/java/android/os/SystemProperties.java`. This class is annotated
 with `@SystemApi` and `@hide`. It is not part of the public SDK, but it is
 available to platform code and to apps that use the system SDK:
+
 ```java
 // Source: frameworks/base/core/java/android/os/SystemProperties.java
 @SystemApi
@@ -1736,6 +1793,7 @@ public class SystemProperties {
 ### 6.5.2 Get Methods
 
 The class provides several typed getter methods:
+
 ```java
 // Source: frameworks/base/core/java/android/os/SystemProperties.java
 
@@ -1776,6 +1834,7 @@ public static boolean getBoolean(@NonNull String key, boolean def) {
 ```
 
 The native methods are declared with JNI optimization annotations:
+
 ```java
 @FastNative
 private static native String native_get(String key, String def);
@@ -1795,6 +1854,7 @@ shared memory lookups.
 ### 6.5.3 Set Method
 
 The `set` method is notably NOT annotated with `@FastNative`:
+
 ```java
 // _NOT_ FastNative: native_set performs IPC and can block
 @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
@@ -1822,6 +1882,7 @@ property mechanism.
 
 For frequently-read properties, the class provides a `Handle` mechanism that caches
 the `prop_info` pointer from bionic:
+
 ```java
 // Source: frameworks/base/core/java/android/os/SystemProperties.java
 
@@ -1868,6 +1929,7 @@ faster than `@FastNative` as it skips JNI environment setup entirely.
 ### 6.5.5 Change Callbacks
 
 Applications can register callbacks to be notified when any property changes:
+
 ```java
 // Source: frameworks/base/core/java/android/os/SystemProperties.java
 
@@ -1919,6 +1981,7 @@ fires only when some component in the same process explicitly calls
 
 The `digestOf` method computes a SHA-1 hash of a set of property values, useful for
 detecting configuration changes:
+
 ```java
 // Source: frameworks/base/core/java/android/os/SystemProperties.java
 public static @NonNull String digestOf(@NonNull String... keys) {
@@ -1939,6 +2002,7 @@ public static @NonNull String digestOf(@NonNull String... keys) {
 ### 6.5.7 NDK and Native Access
 
 For NDK applications, the public C API is:
+
 ```c
 // sys/system_properties.h (NDK header)
 int __system_property_get(const char* name, char* value);
@@ -1957,6 +2021,7 @@ bool __system_property_wait(
 ```
 
 For setting properties, the same bionic header exposes `__system_property_set()`:
+
 ```c
 // sys/system_properties.h (NDK header)
 int __system_property_set(const char* name, const char* value);
@@ -1965,6 +2030,7 @@ int __system_property_set(const char* name, const char* value);
 Platform (non-NDK) code additionally has the higher-level helpers from libbase
 in `system/libbase/include/android-base/properties.h` -- libbase is a platform
 Soong library, not part of the NDK sysroot:
+
 ```c
 // android-base/properties.h
 namespace android::base {
@@ -1987,6 +2053,7 @@ Many `SystemProperties` methods are annotated with `@UnsupportedAppUsage`, meani
 third-party apps historically accessed them through reflection. Starting with Android
 P, access to hidden APIs became restricted. The annotations track which APIs were
 used by apps and at what SDK level they were blocked:
+
 ```java
 @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
 private static native String native_get(String key, String def);
@@ -2032,6 +2099,7 @@ compatibility check; Android 17 removed it -- see Section 6.6.8.)
 
 Properties are defined in `.sysprop` files using a protobuf text format. Here is an
 example from `system/libsysprop/srcs/android/sysprop/BluetoothProperties.sysprop`:
+
 ```protobuf
 # Source: system/libsysprop/srcs/android/sysprop/BluetoothProperties.sysprop
 module: "android.sysprop.BluetoothProperties"
@@ -2095,6 +2163,7 @@ covered next.
 ### 6.6.3 Module Definition in Android.bp
 
 A `sysprop_library` is declared in an `Android.bp` file:
+
 ```json
 sysprop_library {
     name: "PlatformProperties",
@@ -2106,6 +2175,7 @@ sysprop_library {
 ```
 
 The `property_owner` field controls cross-partition access:
+
 ```go
 // Source: build/soong/sysprop/sysprop_library.go
 switch m.Owner() {
@@ -2130,6 +2200,7 @@ case "Odm":
 
 When a `sysprop_library` module is defined, Soong automatically creates several
 sub-modules through `syspropLibraryHook`:
+
 ```go
 // Source: build/soong/sysprop/sysprop_library.go
 func syspropLibraryHook(ctx android.LoadHookContext, m *syspropLibrary) {
@@ -2167,6 +2238,7 @@ In Android 17 QPR2, `syspropLibraryHook` also adds a special case for
 `libPlatformProperties` to build as a static C++ library via
 `cc.LibraryStaticFactory` (`build/soong/sysprop/sysprop_library.go`). All
 other `sysprop_library` modules continue using `cc.LibraryFactory`.
+
 ```mermaid
 graph TB
     SYSPROP[".sysprop file<br/>BluetoothProperties.sysprop"]
@@ -2194,6 +2266,7 @@ graph TB
 ### 6.6.5 Generated Java Code
 
 For a property defined as:
+
 ```protobuf
 prop {
     api_name: "snoop_default_mode"
@@ -2206,6 +2279,7 @@ prop {
 ```
 
 The generated Java code would look like:
+
 ```java
 package android.sysprop;
 
@@ -2240,6 +2314,7 @@ public final class BluetoothProperties {
 The corresponding C++ code generates (the namespace comes from the `module`
 name with dots replaced by `::`, per `GetCppNamespace()` in
 `system/tools/sysprop/CppGen.cpp`):
+
 ```cpp
 namespace android::sysprop::BluetoothProperties {
 
@@ -2286,6 +2361,7 @@ deleted the per-module `api/*-current.txt` / `*-latest.txt` files across
 stripped the dump-and-compare logic out of Soong. In 17, `sysprop_library`'s
 `GenerateAndroidBuildActions()` does nothing beyond validating that every source
 really is a `.sysprop` file:
+
 ```go
 // Source: build/soong/sysprop/sysprop_library.go
 // GenerateAndroidBuildActions of sysprop_library handles API dump and API check.
@@ -2309,6 +2385,7 @@ A `sysprop_library` exposes a build-time API surface. The `scope` field in each
 (Section 6.6.3) now govern it entirely. A checked-in API snapshot does not. The
 `Api_packages` property on the module still names the packages that are documented
 and publicized as API:
+
 ```go
 // Source: build/soong/sysprop/sysprop_library.go
 type syspropLibraryProperties struct {
@@ -2333,6 +2410,7 @@ is that editing a `.sysprop` file no longer requires a separate
 
 The `sysprop_library` module automatically integrates with the property type checking
 system. The list of all sysprop libraries is collected at build time:
+
 ```go
 // Source: build/soong/sysprop/sysprop_library.go
 if m.ExportedToMake() {
@@ -2358,6 +2436,7 @@ properties, validates defaults at compile time, and avoids `Optional` allocation
 in generated Java getters.
 
 The field is `default_value` (field 10) in the `Property` message:
+
 ```protobuf
 # Source: system/tools/sysprop/sysprop.proto
 message Property {
@@ -2381,6 +2460,7 @@ set on a scalar property, `JavaGen.cpp` changes the getter's return type from
 literal fallback when parsing returns `null`, avoiding `Optional` allocation. For
 list properties with `default_value`, it emits a `List.of(...)` literal when the
 raw value is empty:
+
 ```cpp
 // Source: system/tools/sysprop/JavaGen.cpp
 if (IsListProp(prop)) {
@@ -2421,9 +2501,9 @@ in `system/tools/sysprop/Common.cpp`, despite its name, only fills in an empty
 `prop_name` and rewrites the deprecated `System` scope to `Public` -- it never
 touches `default_value`.)
 
-As a result, a property declared with `default_value: "true"` exposes a getter
-that simply returns `true` when unset. This removes the per-caller `orElse(...)`
-boilerplate that 6.6.5's example still showed for properties without a default.
+A property declared with `default_value: "true"` therefore exposes a getter
+that returns `true` when unset. That eliminates the per-caller `orElse(...)`
+boilerplate shown in Section 6.6.5 for properties without a default.
 This complements `legacy_prop_name` (Section 6.6.2). A renamed property can fall
 back to its old key. If that key is unset too, the property can fall back to a
 declared default inside the generated accessor.
@@ -2456,6 +2536,7 @@ vendor-specific properties.
 
 When loading properties from vendor partition files, the property service uses a
 special vendor context:
+
 ```c
 // Source: system/core/init/property_service.cpp
 static void LoadProperties(char* data, const char* filter,
@@ -2479,13 +2560,14 @@ static void LoadProperties(char* data, const char* filter,
 }
 ```
 
-This means properties loaded from vendor partition files are set with the vendor
-SELinux context, which has different access rules than the platform (init) context.
+Properties loaded from vendor partition files thus receive the vendor
+SELinux context, which follows different access rules than the platform (init) context.
 
 ### 6.7.3 Vendor API Level
 
 The `ro.vendor.api_level` property is automatically computed by init to reflect the
 minimum API level the vendor partition must support:
+
 ```c
 // Source: system/core/init/property_service.cpp
 static void property_initialize_ro_vendor_api_level() {
@@ -2537,6 +2619,7 @@ is the minimum of that and the API level derived from the product/SDK side via
 
 The `sysprop_library` build system enforces access rules based on ownership and
 installation partition:
+
 ```mermaid
 graph LR
     subgraph "Property Owner"
@@ -2582,6 +2665,7 @@ Key rules:
 ODM (Original Design Manufacturer) and DLKM (Dynamic Loadable Kernel Modules)
 partitions have their own build.prop files loaded by the property service. The
 loading order ensures that ODM properties override vendor properties:
+
 ```
 vendor/default.prop       -> loaded first
 vendor/build.prop         -> overrides vendor/default.prop
@@ -2617,6 +2701,7 @@ Build properties are set at build time by the build system and embedded in
 ### 6.8.2 Build Fingerprint Derivation
 
 The build fingerprint is automatically derived if not explicitly set:
+
 ```c
 // Source: system/core/init/property_service.cpp
 static void property_derive_build_fingerprint() {
@@ -2662,6 +2747,7 @@ The resulting fingerprint looks like:
 Product properties describe the device identity. They follow a partition-specific
 derivation system where each partition can define its own values, and a priority
 order determines which value wins:
+
 ```c
 // Source: system/core/init/property_service.cpp
 static void property_initialize_ro_product_props() {
@@ -2695,6 +2781,7 @@ static void property_initialize_ro_product_props() {
 
 The derivation chain for `ro.product.model` (if `ExportKernelBootProps()` did not
 already set it from `ro.boot.product.model`, covered in Section 6.11.1):
+
 ```mermaid
 graph LR
     A["ro.product.product.model<br/>(product partition)"] -->|"highest priority"| RESULT["ro.product.model"]
@@ -2719,12 +2806,14 @@ Hardware properties describe the physical hardware platform:
 
 The hardware property is typically set from the kernel command line and then
 propagated:
+
 ```c
 // From ExportKernelBootProps():
 { "ro.boot.hardware", "ro.hardware", "unknown" }
 ```
 
 The CPU page size property is derived automatically:
+
 ```c
 // Source: system/core/init/property_service.cpp
 void PropertyLoadDerivedDefaults() {
@@ -2747,10 +2836,11 @@ These properties come from the kernel command line (`androidboot.*`) and bootcon
 | `ro.boot.bootloader` | Bootloader version |
 | `ro.boot.hardware` | Hardware identifier |
 | `ro.boot.revision` | Hardware revision |
-| `ro.boot.slot_suffix` | A/B slot suffix (_a or _b) |
+| `ro.boot.slot_suffix` | A/B slot suffix (`_a` or `_b`) |
 | `ro.boot.verifiedbootstate` | Verified boot state (green/yellow/orange) |
 
 The kernel command line to property mapping:
+
 ```
 Kernel cmdline:  androidboot.serialno=ABC123
     -> Property:  ro.boot.serialno=ABC123
@@ -2763,6 +2853,7 @@ Bootconfig:      androidboot.hardware=tensor
 
 The CPU ABI list properties determine which instruction set architectures the device
 supports:
+
 ```c
 // Source: system/core/init/property_service.cpp
 static void property_initialize_ro_cpu_abilist() {
@@ -2801,6 +2892,7 @@ Typical values:
 - `ro.product.cpu.abilist32` = `armeabi-v7a,armeabi`
 
 ### 6.8.7 Complete Boot Property Loading Timeline
+
 ```mermaid
 sequenceDiagram
     participant KER as Kernel
@@ -2908,6 +3000,7 @@ Two smaller init refinements round out the set. First, `LoadProperties()` -- the
 parser that `load_properties_from_file()` delegates to -- now runs `ExpandProps()`
 on both `import` filenames and property values that it reads from a file. As a
 result, `${ro.foo}`-style references in a `build.prop` are resolved as the file is loaded:
+
 ```c
 // Source: system/core/init/property_service.cpp, LoadProperties()
 auto expanded_value = ExpandProps(value);
@@ -2993,6 +3086,7 @@ IPC mechanism of its own.
 The free functions in
 `system/librustutils/rustutils/src/android/system_properties.rs` cover the common
 cases. The caller never touches a pointer:
+
 ```rust
 // Source: system/librustutils/rustutils/src/android/system_properties.rs
 
@@ -3031,6 +3125,7 @@ property changes. The wait-free protocol of Section 6.1.6 bumps that serial.
 `PropertyWatcher` wraps that loop in a safe object that tracks the serial. So
 Rust code can wait for a property to appear, change, or reach a specific value
 without races:
+
 ```rust
 // Source: system/librustutils/rustutils/src/android/system_properties.rs
 pub struct PropertyWatcher {
@@ -3121,10 +3216,11 @@ defined for lightweight `ota_recovery` builds (`property_service.cpp`).
 
 ### 6.11.2 ZAPTS Property Snapshotting and Service setenv Expansion
 
-Zygote-Aware Page Table Sharing (ZAPTS) uses a boot-time property snapshot to
-keep page-table sharing settings consistent across every Zygote-forked process.
-`system/core/rootdir/init.zapts.rc` is installed under `/system/etc/init/` as
-a `required` dependency of `init.rc` (`system/core/rootdir/Android.bp`). It runs during `post-fs-data` before `zygote-start`:
+Zygote-Aware Page Table Sharing (ZAPTS) uses a boot-time property snapshot to keep page-table sharing settings
+consistent across every Zygote-forked process. `system/core/rootdir/init.zapts.rc` is installed under
+`/system/etc/init/` as a `required` dependency of `init.rc` (`system/core/rootdir/Android.bp`). It runs during
+`post-fs-data` before `zygote-start`:
+
 ```rc
 # Source: system/core/rootdir/init.zapts.rc
 on post-fs-data
@@ -3141,6 +3237,7 @@ To pass that snapshot to Zygote, QPR2 also extends service `setenv` directives t
 expand system property references. `Service::RunService()`
 (`system/core/init/service.cpp`) now calls `ExpandProps` on each
 `environment_vars_` entry before calling `setenv()`:
+
 ```cpp
 // Source: system/core/init/service.cpp
 for (const auto& [key, value] : environment_vars_) {
@@ -3274,6 +3371,7 @@ emulator that runs a `userdebug` or `eng` build.
 ### 6.12.1 Exercise: Listing and Inspecting Properties
 
 **List all properties:**
+
 ```bash
 # List all properties (typically 800-1200 on a real device)
 adb shell getprop | wc -l
@@ -3286,6 +3384,7 @@ adb shell getprop | grep "^\[persist\."
 ```
 
 **Read specific properties:**
+
 ```bash
 # Build fingerprint
 adb shell getprop ro.build.fingerprint
@@ -3304,6 +3403,7 @@ adb shell getprop ro.debuggable
 ```
 
 **Inspect the property area files:**
+
 ```bash
 # List the property area files
 adb shell ls -la /dev/__properties__/
@@ -3318,6 +3418,7 @@ adb shell ls /dev/__properties__/ | wc -l
 ### 6.12.2 Exercise: Setting and Observing Properties
 
 **Set a debug property:**
+
 ```bash
 # Set a debug property (allowed for shell user on userdebug builds)
 adb shell setprop debug.mytest.value "hello world"
@@ -3338,6 +3439,7 @@ adb shell getprop persist.mytest.value
 ```
 
 **Observe the read-only constraint:**
+
 ```bash
 # Try to change a read-only property (will fail)
 adb shell setprop ro.build.type "eng"
@@ -3350,6 +3452,7 @@ adb shell getprop ro.build.type
 ### 6.12.3 Exercise: Watching Property Changes
 
 **Poll for a property with a shell loop:**
+
 ```bash
 # In one terminal, wait for a property to change
 adb shell "
@@ -3369,6 +3472,7 @@ adb shell setprop debug.mytest.signal go
 The old `watchprops` tool was removed after Android 6.0 (Marshmallow). So there
 is no stock shell command that streams property changes. To wait without polling,
 build a small native program around bionic's `__system_property_wait()`:
+
 ```c
 // watch_prop.c -- block until the named property changes, then print it
 #include <stdio.h>
@@ -3395,6 +3499,7 @@ it wake up.
 ### 6.12.4 Exercise: Examining Property Contexts
 
 **View the property_contexts files:**
+
 ```bash
 # Platform property contexts
 adb shell cat /system/etc/selinux/plat_property_contexts | head -30
@@ -3407,6 +3512,7 @@ adb shell getprop -Z debug.test.value
 ```
 
 **Test SELinux enforcement:**
+
 ```bash
 # Check what your shell's SELinux context is
 adb shell id -Z
@@ -3422,6 +3528,7 @@ adb shell dmesg | grep "avc.*property_service"
 ### 6.12.5 Exercise: Persistent Property Storage
 
 **Examine the persistent property file:**
+
 ```bash
 # Check the persistent properties file
 adb shell ls -la /data/property/
@@ -3432,6 +3539,7 @@ adb shell xxd /data/property/persistent_properties | head -20
 ```
 
 **Track persistent property writes:**
+
 ```bash
 # Set a persistent property and observe the file update
 adb shell "
@@ -3445,6 +3553,7 @@ adb shell "
 ### 6.12.6 Exercise: Property Derivation Chain
 
 **Trace product property derivation:**
+
 ```bash
 # See where ro.product.model comes from
 # Check each source partition:
@@ -3459,6 +3568,7 @@ echo "Source order: $(adb shell getprop ro.product.property_source_order)"
 ```
 
 **Inspect build fingerprint components:**
+
 ```bash
 echo "Brand:   $(adb shell getprop ro.product.brand)"
 echo "Name:    $(adb shell getprop ro.product.name)"
@@ -3475,6 +3585,7 @@ echo "Fingerprint: $(adb shell getprop ro.build.fingerprint)"
 ### 6.12.7 Exercise: Service Control via Properties
 
 **Use ctl.* properties to control services:**
+
 ```bash
 # List running services
 adb shell getprop | grep "init.svc\." | grep running
@@ -3500,6 +3611,7 @@ adb shell "
 **Create a minimal sysprop_library:**
 
 Create a `.sysprop` file:
+
 ```protobuf
 # my_module/MyAppProperties.sysprop
 module: "com.example.MyAppProperties"
@@ -3523,6 +3635,7 @@ prop {
 ```
 
 Create the `Android.bp`:
+
 ```json
 sysprop_library {
     name: "MyAppProperties",
@@ -3532,6 +3645,7 @@ sysprop_library {
 ```
 
 After building, the generated library provides type-safe access:
+
 ```java
 // Generated Java usage
 import com.example.MyAppProperties;
@@ -3554,6 +3668,7 @@ MyAppProperties.max_connections(20);
 ### 6.12.9 Exercise: Measuring Property Read Performance
 
 **Benchmark property reads:**
+
 ```bash
 # Time 10000 property reads
 adb shell "
@@ -3576,6 +3691,7 @@ would use a native program that calls `__system_property_find()` and
 ### 6.12.10 Exercise: Exploring the Property Trie in Memory
 
 **Use debuggerd to examine the property memory map:**
+
 ```bash
 # Find the init process
 adb shell "cat /proc/1/maps | grep __properties__"
@@ -3594,9 +3710,8 @@ physical pages through the shared memory-mapped files.
 
 ## Summary
 
-Android's system properties look simple, but they hide considerable complexity
-beneath a key-value interface. The architecture meets its design goals through
-several subsystems that interact:
+Behind its key-value interface, Android's system property system combines six
+mechanisms:
 
 1. **Lock-free reads** via memory-mapped files with a trie-based lookup structure.
    Atomic operations and a dirty-backup-area protocol make sure the data stays

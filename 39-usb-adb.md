@@ -1,15 +1,12 @@
 # Chapter 39: USB, ADB, and MTP
 
-USB connectivity in Android serves three fundamentally different audiences at the same time.
-The developer debugs an application over ADB. The end user transfers photos
-through MTP. The accessory manufacturer connects a game controller through USB
-host mode.
+Android's USB stack supports three roles: developers debugging over ADB, users
+transferring files over MTP, and peripherals running in USB host mode.
 
-Each audience uses a different slice of a stack. The stack extends
-from user-space Java services deep into the USB gadget and host controller
-drivers of the Linux kernel. This chapter follows every byte from the USB wire
-through the HAL, into the framework services, and out to the application layer.
-It gives real AOSP source paths throughout.
+Each role uses a different path from user-space Java services down to the
+Linux kernel's USB gadget and host controller drivers. This chapter traces those
+paths from the USB wire through the HAL to the framework services and
+application APIs.
 
 ---
 
@@ -22,6 +19,7 @@ SDK API (`UsbManager`). The second is the system service (`UsbService` and its
 sub-managers). The third is the Hardware Abstraction Layer (IUsb and IUsbGadget
 AIDL HALs). The fourth is the Linux kernel USB subsystem (gadget driver, host
 controller driver, configfs, functionfs).
+
 ```mermaid
 graph TD
     subgraph "Application Layer"
@@ -86,13 +84,13 @@ A single USB Type-C port can operate in two fundamentally different modes,
 determined by the data role negotiated through the USB Power Delivery protocol:
 
 1. **Device/Gadget mode (UFP)**: The Android device appears as a peripheral to a
-   host (typically a PC). This enables MTP file transfer, ADB debugging, PTP
-   photo transfer, RNDIS tethering, MIDI, and USB accessory (AOA). The kernel's
-   USB gadget framework (`configfs`) exposes composite USB functions.
+   host (typically a PC). Supported gadget functions include MTP, ADB, PTP,
+   RNDIS tethering, MIDI, and USB accessory (AOA). The kernel's USB gadget
+   framework (`configfs`) exposes composite USB functions.
 
-2. **Host mode (DFP)**: The Android device acts as a USB host. Connected USB
-   peripherals (keyboards, mice, storage, audio devices) are enumerated and made
-   available to applications through the `UsbManager` API.
+2. **Host mode (DFP)**: The Android device operates as a USB host. It
+   enumerates connected USB peripherals (keyboards, mice, storage, audio
+   devices) and exposes them to applications through the `UsbManager` API.
 
 The `UsbPortManager` monitors port status changes via the `IUsb` HAL and
 coordinates mode transitions between these two modes.
@@ -116,6 +114,7 @@ with USB. It provides:
 - Open device connections (`openDevice()`)
 
 **Function constants** define the gadget configurations available:
+
 ```java
 // From UsbManager.java -- function bitmask values
 public static final long FUNCTION_NONE = 0;
@@ -139,6 +138,7 @@ the corresponding constant in the `GadgetFunction` AIDL parcelable defined at
 `UsbService` (source: `frameworks/base/services/usb/java/com/android/server/usb/UsbService.java`)
 implements `IUsbManager` and runs within `system_server`. It is the Binder
 endpoint for all USB operations and delegates work to specialized sub-managers:
+
 ```mermaid
 graph LR
     subgraph "UsbService Delegation"
@@ -251,6 +251,7 @@ keyguard state changes -- a critical detail because MTP access to user data
 requires the screen to be unlocked.
 
 ### 39.2.2 Architecture
+
 ```mermaid
 graph TD
     subgraph "UsbDeviceManager"
@@ -281,6 +282,7 @@ graph TD
 
 `UsbDeviceManager` selects between two concrete handler implementations at
 construction time:
+
 ```java
 // From UsbDeviceManager constructor
 if (mUsbGadgetHal == null) {
@@ -340,6 +342,7 @@ preventing race conditions:
 
 The kernel reports USB state changes through UEvent messages. The
 `UsbUEventObserver` processes these and translates them into handler messages:
+
 ```mermaid
 stateDiagram-v2
     [*] --> DISCONNECTED: Cable unplugged
@@ -361,6 +364,7 @@ stateDiagram-v2
 
 The `updateState()` method in `UsbHandler` maps kernel state strings to
 internal state:
+
 ```java
 // From UsbHandler.updateState()
 if ("DISCONNECTED".equals(state)) {
@@ -376,6 +380,7 @@ if ("DISCONNECTED".equals(state)) {
 
 When the user (or system) requests a USB function change, the state machine
 performs a multi-step process:
+
 ```mermaid
 sequenceDiagram
     participant User as User / Settings
@@ -404,6 +409,7 @@ sequenceDiagram
 Function switching causes a transient USB disconnect. The state machine applies
 debouncing to prevent false disconnect events from disrupting the function
 switch:
+
 ```java
 // Debounce delays from UsbDeviceManager
 private static final int DEVICE_STATE_UPDATE_DELAY_EXT = 3000;  // 3 seconds
@@ -439,6 +445,7 @@ accessory. When a host-mode device exposes one of these interface classes, the
 application access to those interfaces -- host-device access is gated by
 `UsbUserPermissionManager` and `UsbProfileGroupSettingsManager`
 (Section 39.8.6):
+
 ```java
 // From UsbDeviceManager static initializer
 sDenyInterfaces.add(UsbConstants.USB_CLASS_AUDIO);
@@ -457,6 +464,7 @@ sDenyInterfaces.add(UsbConstants.USB_CLASS_WIRELESS_CONTROLLER);
 ### 39.2.10 MTP Service Binding
 
 When MTP or PTP functions become active, the handler binds to the MTP service:
+
 ```java
 // Constants from UsbHandler
 protected static final String MTP_PACKAGE_NAME = "com.android.mtp";
@@ -471,6 +479,7 @@ service's process to reclaim resources, which would break the ongoing USB
 transfer session.
 
 The binding lifecycle follows the MTP function state:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Unbound: MTP not active
@@ -488,6 +497,7 @@ the ALSA card and device numbers for the synthesized MIDI device. This involves
 two approaches:
 
 **Modern approach** (sysfs-based identification):
+
 ```java
 // Navigate the sysfs hierarchy under the UDC controller
 File soundDir = new File("/sys/class/udc/" + controllerName + "/gadget/sound");
@@ -506,6 +516,7 @@ if (matcher.matches()) {
 ```
 
 **Legacy approach** (ALSA file):
+
 ```java
 // Read from the legacy sysfs path
 Scanner scanner = new Scanner(new File(MIDI_ALSA_PATH));
@@ -519,6 +530,7 @@ peripheral MIDI device with the Android MIDI service.
 ### 39.2.12 USB State Broadcast
 
 The handler broadcasts USB state changes to all interested receivers:
+
 ```java
 protected void updateUsbStateBroadcastIfNeeded(long functions) {
     Intent intent = new Intent(UsbManager.ACTION_USB_STATE);
@@ -554,6 +566,7 @@ function states.
 
 Enterprise-managed devices can restrict USB file transfer through
 `UserManager.DISALLOW_USB_FILE_TRANSFER`:
+
 ```java
 protected boolean isUsbTransferAllowed() {
     UserManager userManager = (UserManager) mContext.getSystemService(
@@ -573,6 +586,7 @@ When this restriction is active:
 
 The handler tracks detailed timing information about the AOA handshake process
 for debugging and analytics:
+
 ```java
 private long mAccessoryConnectionStartTime = 0L;  // When GET_PROTOCOL received
 private int mSendStringCount = 0;                   // Number of SEND_STRING uevents
@@ -599,6 +613,7 @@ When RNDIS (USB tethering) is activated:
 
 1. The handler configures the `RNDIS` gadget function.
 2. A locally-administered MAC address is generated from `ro.serialno`:
+
     ```java
     // First byte is 0x02 to signify a locally administered address
     address[0] = 0x02;
@@ -621,6 +636,7 @@ When RNDIS (USB tethering) is activated:
 
 Android's USB HAL is split into two distinct AIDL interfaces, each managing a
 different aspect of USB hardware:
+
 ```mermaid
 graph TD
     subgraph "Framework (system_server)"
@@ -663,6 +679,7 @@ Source: `hardware/interfaces/usb/aidl/android/hardware/usb/IUsb.aidl`
 
 The `IUsb` interface manages USB Type-C port hardware. It is marked
 `@VintfStability` (VINTF-stable) and declared `oneway` (asynchronous):
+
 ```
 @VintfStability
 oneway interface IUsb {
@@ -697,6 +714,7 @@ Key operations:
 Source: `hardware/interfaces/usb/aidl/android/hardware/usb/PortStatus.aidl`
 
 The `PortStatus` parcelable conveys the complete state of a USB Type-C port:
+
 ```
 @VintfStability
 parcelable PortStatus {
@@ -727,6 +745,7 @@ parcelable PortStatus {
 Source: `hardware/interfaces/usb/gadget/aidl/android/hardware/usb/gadget/IUsbGadget.aidl`
 
 The `IUsbGadget` interface controls the USB gadget (device mode) configuration:
+
 ```
 @VintfStability
 oneway interface IUsbGadget {
@@ -777,6 +796,7 @@ both enabled, it also ORs in `GadgetFunction::CTRL`. It then calls
 ### 39.3.6 HAL Version Evolution
 
 The USB HAL has evolved through multiple HIDL and AIDL versions:
+
 ```mermaid
 timeline
     title USB HAL Version History
@@ -815,6 +835,7 @@ starting point. It typically interacts with the kernel through:
 
 `UsbPortManager` (source: `frameworks/base/services/usb/java/com/android/server/usb/UsbPortManager.java`)
 is the framework-side consumer of the `IUsb` HAL:
+
 ```java
 // From UsbPortManager constructor
 public UsbPortManager(Context context) {
@@ -832,6 +853,7 @@ public void systemReady() {
 ```
 
 Port role combinations are tracked as bitmasks:
+
 ```java
 // Role combinations from UsbPortManager
 private static final int COMBO_SOURCE_HOST =
@@ -871,6 +893,7 @@ and development operations. ADB is a Mainline module, meaning it can be updated
 independently of the full platform OTA through Google Play system updates.
 
 ADB uses a client-server architecture with three components:
+
 ```mermaid
 graph LR
     subgraph "Developer Machine"
@@ -917,6 +940,7 @@ Source: `packages/modules/adb/daemon/main.cpp`
 
 The ADB protocol is a simple message-based protocol with eight message
 types, defined in `packages/modules/adb/adb.h`:
+
 ```c
 #define A_SYNC 0x434e5953  // 'SYNC' - synchronization
 #define A_CNXN 0x4e584e43  // 'CNXN' - connection
@@ -929,6 +953,7 @@ types, defined in `packages/modules/adb/adb.h`:
 ```
 
 Each message has a fixed 24-byte header:
+
 ```c
 // From types.h
 struct amessage {
@@ -942,6 +967,7 @@ struct amessage {
 ```
 
 ### 39.4.4 Connection Establishment
+
 ```mermaid
 sequenceDiagram
     participant Server as ADB Server
@@ -968,6 +994,7 @@ sequenceDiagram
 ```
 
 The protocol version has evolved:
+
 ```c
 #define A_VERSION_MIN 0x01000000       // original
 #define A_VERSION_SKIP_CHECKSUM 0x01000001  // skip checksum (Dec 2017)
@@ -977,6 +1004,7 @@ The protocol version has evolved:
 ### 39.4.5 Transport Types
 
 ADB supports multiple transport types, defined in `packages/modules/adb/adb.h`:
+
 ```c
 enum TransportType {
     kTransportUsb,    // Physical USB connection
@@ -987,6 +1015,7 @@ enum TransportType {
 ```
 
 **Connection states** track the lifecycle of each transport:
+
 ```c
 enum ConnectionState {
     kCsConnecting = 0,  // Haven't received a response yet
@@ -1010,6 +1039,7 @@ Source: `packages/modules/adb/transport.h`
 
 The `atransport` class is the central abstraction for a connection to a remote
 device:
+
 ```mermaid
 classDiagram
     class atransport {
@@ -1068,6 +1098,7 @@ classDiagram
 Source: `packages/modules/adb/daemon/usb.cpp`
 
 On the device, `adbd` communicates over USB using Linux FunctionFS:
+
 ```c
 // USB FunctionFS endpoints
 #define USB_FFS_ADB_PATH "/dev/usb-ffs/adb/"
@@ -1077,6 +1108,7 @@ On the device, `adbd` communicates over USB using Linux FunctionFS:
 ```
 
 The USB transport uses asynchronous I/O (Linux AIO) for performance:
+
 ```c
 static constexpr size_t kUsbReadQueueDepth = 8;
 static constexpr size_t kUsbReadSize = 16384;     // 16KB per read
@@ -1090,6 +1122,7 @@ reason the queue depth is kept shallow (8 entries). This minimizes memory use,
 and the depth is still enough to keep the USB stack saturated.
 
 FunctionFS events drive the USB transport state machine:
+
 ```c
 // FunctionFS event types handled by adbd
 FUNCTIONFS_BIND      // Function bound to UDC
@@ -1103,6 +1136,7 @@ FUNCTIONFS_RESUME    // USB resume signaled
 
 The I/O subsystem uses a templated `IoBlock` structure for managing asynchronous
 operations:
+
 ```cpp
 template <class Payload>
 struct IoBlock {
@@ -1118,6 +1152,7 @@ using IoWriteBlock = IoBlock<std::shared_ptr<Block>>;
 
 ADB identifies itself on the USB bus with specific class/subclass codes that
 the host-side ADB server uses to discover ADB-capable devices:
+
 ```c
 #define ADB_CLASS     0xff   // Vendor-specific class
 #define ADB_SUBCLASS  0x42   // ADB subclass
@@ -1155,6 +1190,7 @@ On the host, the ADB server uses one of three USB transport paths:
 The host USB transport scans for USB interfaces matching the ADB
 class/subclass/protocol identifiers. Then it claims the interface and opens
 bulk endpoints for data transfer.
+
 ```mermaid
 graph TD
     subgraph "ADB Server USB Discovery"
@@ -1184,6 +1220,7 @@ ADB authentication uses RSA-2048 key pairs:
 3. The server signs the token with its private key.
 4. The daemon verifies the signature against known public keys.
 5. If verification fails, the daemon prompts the user to accept the key.
+
 ```mermaid
 sequenceDiagram
     participant Server as ADB Server
@@ -1206,6 +1243,7 @@ sequenceDiagram
 ```
 
 The authentication context is managed through `adbd_auth`:
+
 ```c
 static AdbdAuthContext* auth_ctx;
 static RSA* rsa_pkey = nullptr;
@@ -1217,6 +1255,7 @@ bool auth_required = true;  // Set to false on eng builds
 Source: `packages/modules/adb/daemon/main.cpp`
 
 On production builds, `adbd` drops privileges using `minijail`:
+
 ```c
 // Groups added for various functionality
 gid_t groups[] = {
@@ -1238,6 +1277,7 @@ gid_t groups[] = {
 ```
 
 The decision to drop privileges depends on build type:
+
 ```c
 // ro.debuggable: 1 on eng and userdebug builds
 // ro.secure: 1 on userdebug and user builds
@@ -1277,6 +1317,7 @@ Starting with Android 11, ADB supports wireless connections via Wi-Fi. The
 for service discovery. In Android 17 QPR2, `adbd` can listen on both
 `service.adb.tcp.port` and `service.adb.listen_addrs` when the
 `adbd_use_both_tcp_port_and_listen_addrs` flag is enabled:
+
 ```c
 // From daemon/main.cpp
 if (access(USB_FFS_ADB_EP0, F_OK) == 0) {
@@ -1350,6 +1391,7 @@ and replaces the mDNS stacks on host and device
     to `PairingServerV1Impl`.
 
 #### ADB Over Wi-Fi mDNS Architecture (Android 17 QPR2)
+
 ```mermaid
 flowchart LR
     subgraph DEV37["Device API 37+"]
@@ -1375,29 +1417,21 @@ flowchart LR
 Two platform security guards restrict debugging features and ADB-based
 provisioning:
 
-- **Advanced Protection Mode (`aapm_feature_disable_debugging_features`)**:
-    `AdvancedProtectionService`
-    (`frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java`)
-    checks `android.security.Flags.aapmFeatureDisableDebuggingFeatures()`
-    (`responsible_apis_flags.aconfig`, `cp4a` `ENABLED`/`READ_ONLY`) before
-    registering `DisallowDebuggingFeaturesAdvancedProtectionHook` for
-    `FEATURE_ID_DISALLOW_DEBUGGING_FEATURES` (`system-current.txt`). When
-    Advanced Protection is active, the hook sets
-    `UserManager.DISALLOW_DEBUGGING_FEATURES` globally via
-    `DevicePolicyManager.addUserRestrictionGlobally()`
-    (`DisallowDebuggingFeaturesAdvancedProtectionHook.java`).
-- **DPM ADB role-bypass protection (`secure_adb_role_bypassing`)**:
-    `DevicePolicyManagerService`
-    (`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java`)
-    checks `android.app.admin.flags.Flags.secureAdbRoleBypassing()`
-    (`frameworks/base/core/java/android/app/admin/flags/flags.aconfig`,
-    `cp4a` `ENABLED`/`READ_ONLY`) during profile-owner and device-owner setup.
-    If a non-default Device Policy Management role holder exists and the admin
-    is not test-only, it blocks non-test profile owners. It
-    also returns
-    `STATUS_NON_DEFAULT_DEVICE_POLICY_MANAGEMENT_ROLE_HOLDER_EXISTS` when
-    `!moveAdbRoleBypassingCheck()`. Together, these checks prevent abuse of `adb shell cmd role
-    set-bypassing-role-qualification` on multi-user managed devices.
+- **Advanced Protection Mode (`aapm_feature_disable_debugging_features`)**: `AdvancedProtectionService`
+  (`frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java`)
+  checks `android.security.Flags.aapmFeatureDisableDebuggingFeatures()` (`responsible_apis_flags.aconfig`,
+  `cp4a` `ENABLED`/`READ_ONLY`) before registering `DisallowDebuggingFeaturesAdvancedProtectionHook` for
+  `FEATURE_ID_DISALLOW_DEBUGGING_FEATURES` (`system-current.txt`). When Advanced Protection is active, the
+  hook sets `UserManager.DISALLOW_DEBUGGING_FEATURES` globally via
+  `DevicePolicyManager.addUserRestrictionGlobally()` (`DisallowDebuggingFeaturesAdvancedProtectionHook.java`).
+- **DPM ADB role-bypass protection (`secure_adb_role_bypassing`)**: `DevicePolicyManagerService`
+  (`frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java`)
+  checks `android.app.admin.flags.Flags.secureAdbRoleBypassing()`
+  (`frameworks/base/core/java/android/app/admin/flags/flags.aconfig`, `cp4a` `ENABLED`/`READ_ONLY`) during
+  profile-owner and device-owner setup. If a non-default Device Policy Management role holder exists and the
+  admin is not test-only, it blocks non-test profile owners. It also returns
+  `STATUS_NON_DEFAULT_DEVICE_POLICY_MANAGEMENT_ROLE_HOLDER_EXISTS` when `!moveAdbRoleBypassingCheck()`. These
+  checks block abuse of `adb shell cmd role set-bypassing-role-qualification` on multi-user managed devices.
 
 ---
 
@@ -1408,6 +1442,7 @@ provisioning:
 ADB commands follow a consistent pattern. The client sends a service request
 string to the server. The server either handles it locally or forwards it to
 the device daemon. The daemon maps service strings to handlers.
+
 ```mermaid
 graph TD
     subgraph "adb client"
@@ -1444,6 +1479,7 @@ Source: `packages/modules/adb/daemon/shell_service.cpp`
 
 The shell service uses the Shell Protocol v2, which multiplexes stdin, stdout,
 stderr, and exit status over a single stream:
+
 ```c
 // From shell_protocol.h
 enum Id : uint8_t {
@@ -1458,6 +1494,7 @@ enum Id : uint8_t {
 ```
 
 Each shell protocol packet has a 5-byte header (1 byte ID + 4 bytes length):
+
 ```
 +--------+--------+--------+--------+--------+--------...--------+
 |   ID   |       Length (32-bit LE)          |     Payload       |
@@ -1480,6 +1517,7 @@ builds, or as `root` if `adb root` has been executed on a debuggable build.
 When running `adb shell <command>`, the command is executed in a subprocess with
 stdin/stdout/stderr captured. The shell protocol ensures clean separation of
 output streams:
+
 ```mermaid
 graph LR
     subgraph "Host Side"
@@ -1519,10 +1557,12 @@ shell process to receive a `SIGWINCH` signal.
 
 ### 39.5.3 File Transfer (`adb push` / `adb pull`)
 
-Source: `packages/modules/adb/client/file_sync_client.cpp`, `packages/modules/adb/daemon/file_sync_service.cpp`
+Source: `packages/modules/adb/client/file_sync_client.cpp`,
+`packages/modules/adb/daemon/file_sync_service.cpp`
 
 File transfer uses the sync protocol, defined in
 `packages/modules/adb/file_sync_protocol.h`:
+
 ```c
 // Sync protocol message IDs
 #define ID_LSTAT_V1 MKID('S', 'T', 'A', 'T')
@@ -1541,6 +1581,7 @@ File transfer uses the sync protocol, defined in
 ```
 
 **Push operation flow:**
+
 ```mermaid
 sequenceDiagram
     participant Client as adb push
@@ -1565,6 +1606,7 @@ sequenceDiagram
   atime, mtime, ctime)
 
 The `sync_data` structure limits chunks to 64KB:
+
 ```c
 #define SYNC_DATA_MAX (64 * 1024)
 
@@ -1611,6 +1653,7 @@ that tunnels connections to the device.
 
 **Reverse** (`adb reverse tcp:8080 tcp:8080`): Creates a listener on the device
 that tunnels connections to the host.
+
 ```mermaid
 graph LR
     subgraph "Host"
@@ -1634,6 +1677,7 @@ graph LR
 
 Forward and reverse configurations are tracked per-transport in the
 `reverse_forwards_` map within `atransport`:
+
 ```cpp
 // Track remote addresses against local addresses
 std::unordered_map<std::string, std::string> reverse_forwards_;
@@ -1651,6 +1695,7 @@ Internally, it is also reached by `adb install`. When the device supports
 `exec:cmd package`. A plain
 `adb shell cmd <service>` still goes through the shell service and the `cmd`
 binary:
+
 ```
 adb abb <service> <arguments>
      |
@@ -1687,6 +1732,7 @@ files between Android devices and computers. Unlike USB Mass Storage (which
 exposes a raw block device), MTP provides object-level file access. The device
 keeps filesystem control. It can serve files to both the host computer and
 local applications at the same time.
+
 ```mermaid
 graph TD
     subgraph "Host Computer"
@@ -1759,6 +1805,7 @@ Source: `frameworks/av/media/mtp/MtpServer.cpp`
 The `MtpServer` constructor selects the appropriate USB transport based on
 FunctionFS availability and the `enable_mtp_legacy_dev_handle_removal` flag.
 Android 17 QPR2 removes `MtpFfsCompatHandle` and `sys.usb.ffs.aio_compat`:
+
 ```cpp
 // Transport selection in MtpServer constructor (MtpServer.cpp:143-152)
 bool useFfs = android::hardware::usb::flags::enable_mtp_legacy_dev_handle_removal() ||
@@ -1777,6 +1824,7 @@ Two transport implementations remain:
    only while `enable_mtp_legacy_dev_handle_removal` is off
 
 The main server loop (`MtpServer::run()`) processes MTP transactions:
+
 ```mermaid
 graph TD
     START["start(mPtp)"] --> READ_REQ["Read request packet"]
@@ -1796,6 +1844,7 @@ graph TD
 ```
 
 The run loop identifies data-in operations (host sending data to device):
+
 ```cpp
 bool dataIn = (operation == MTP_OPERATION_SEND_OBJECT_INFO
             || operation == MTP_OPERATION_SET_OBJECT_REFERENCES
@@ -1805,6 +1854,7 @@ bool dataIn = (operation == MTP_OPERATION_SEND_OBJECT_INFO
 
 When the server exits (due to USB disconnect or function change), it commits
 all pending edits to prevent data loss:
+
 ```cpp
 int count = mObjectEditList.size();
 for (int i = 0; i < count; i++) {
@@ -1824,6 +1874,7 @@ The `MtpServer` manages multiple storage locations. On a typical Android device:
 - **SD Card** (storage ID `0x00020001`): `/storage/<sdcard-uuid>/`
 
 Storage add/remove operations trigger MTP events to the host:
+
 ```cpp
 void MtpServer::addStorage(MtpStorage* storage) {
     std::lock_guard<std::mutex> lg(mMutex);
@@ -1856,6 +1907,7 @@ known as ISO 15740). Communication happens through three USB endpoints:
 3. **Interrupt IN** (device to host): Asynchronous event notifications
 
 Each MTP transaction uses container packets:
+
 ```
 Container Format (12-byte header):
 +--------+--------+--------+--------+
@@ -1871,6 +1923,7 @@ Container Format (12-byte header):
 ```
 
 Container types from `frameworks/av/media/mtp/mtp.h`:
+
 ```c
 #define MTP_CONTAINER_TYPE_COMMAND      1
 #define MTP_CONTAINER_TYPE_DATA         2
@@ -1915,6 +1968,7 @@ The `MtpServer` in AOSP supports the following operation codes (from
 
 Android extends the standard MTP protocol with custom operations for efficient
 direct file editing:
+
 ```c
 // From mtp.h -- Android extensions
 #define MTP_OPERATION_GET_PARTIAL_OBJECT_64  0x95C1  // 64-bit offset read
@@ -1926,6 +1980,7 @@ direct file editing:
 
 These extensions enable applications like document editors to modify files in
 place without full download-modify-upload cycles:
+
 ```mermaid
 sequenceDiagram
     participant Host as MTP Host
@@ -1956,6 +2011,7 @@ Source: `frameworks/av/media/mtp/MtpFfsHandle.h`
 
 The `MtpFfsHandle` class implements the USB transport using Linux FunctionFS,
 providing high-performance asynchronous I/O:
+
 ```cpp
 class MtpFfsHandle : public IMtpHandle {
 protected:
@@ -1972,6 +2028,7 @@ protected:
 ```
 
 The data header prepended to MTP data transfers:
+
 ```c
 struct mtp_data_header {
     __le32 length;           // Packet length including header
@@ -1985,6 +2042,7 @@ struct mtp_data_header {
 
 The MTP server sends asynchronous events to the host through the interrupt
 endpoint:
+
 ```c
 // Supported events from MtpServer.cpp
 static const MtpEventCode kSupportedEventCodes[] = {
@@ -2006,6 +2064,7 @@ event to the host. The host can then refresh its directory listing.
 PTP (Picture Transfer Protocol) is a subset of MTP focused on image transfer.
 When PTP mode is selected instead of MTP, the `MtpServer` is initialized with
 the `ptp` flag set to `true`:
+
 ```cpp
 MtpServer::MtpServer(IMtpDatabase* database, int controlFd, bool ptp, ...)
     :   mDatabase(database),
@@ -2059,6 +2118,7 @@ This is particularly useful for:
 - Musical instruments
 
 ### 39.7.2 AOA Handshake Protocol
+
 ```mermaid
 sequenceDiagram
     participant ACC as USB Accessory (Host)
@@ -2092,6 +2152,7 @@ Source: `frameworks/base/services/usb/java/com/android/server/usb/UsbDeviceManag
 
 The `UsbUEventObserver` monitors kernel UEvents for accessory handshake
 progress:
+
 ```java
 // UEvent patterns for accessory protocol
 private static final String ACCESSORY_START_MATCH =
@@ -2117,6 +2178,7 @@ if ("GETPROTOCOL".equals(accessory)) {
 
 When `START_ACCESSORY` is received, `UsbDeviceManager` switches the gadget
 to accessory function:
+
 ```java
 private void startAccessoryMode() {
     if (!mHasUsbAccessory) return;
@@ -2149,6 +2211,7 @@ Android 17 includes a userspace AOA implementation as an alternative to the
 kernel `f_accessory` gadget driver. Gating is the product of a build flag and a
 device property, evaluated in the `UsbDeviceManager` constructor
 (`frameworks/base/services/usb/java/com/android/server/usb/UsbDeviceManager.java`):
+
 ```java
 boolean deviceEnabledUserspaceAoa =
         SystemProperties.getBoolean(DEVICE_UAOA_ENABLED_PROPERTY, false);
@@ -2194,6 +2257,7 @@ daemon architecture is covered in Section 39.11.
 
 AOAv2 adds audio streaming support. When an accessory requests audio, the
 `AUDIO_SOURCE` gadget function is enabled alongside `ACCESSORY`:
+
 ```java
 // GadgetFunction bitmask values
 ACCESSORY    = 1 << 1;   // AOA data
@@ -2207,6 +2271,7 @@ drivers.
 ### 39.7.7 Application Integration
 
 Applications register to receive USB accessory intents through their manifest:
+
 ```xml
 <activity android:name=".MyAccessoryActivity">
     <intent-filter>
@@ -2219,6 +2284,7 @@ Applications register to receive USB accessory intents through their manifest:
 ```
 
 The filter XML specifies which accessories to match:
+
 ```xml
 <resources>
     <usb-accessory manufacturer="Example Corp"
@@ -2228,6 +2294,7 @@ The filter XML specifies which accessories to match:
 ```
 
 At runtime, the application uses `UsbManager` to open the accessory connection:
+
 ```java
 UsbManager usbManager = getSystemService(UsbManager.class);
 UsbAccessory[] accessories = usbManager.getAccessoryList();
@@ -2245,8 +2312,8 @@ if (accessories != null) {
 
 ### 39.8.1 Overview
 
-In USB host mode, the Android device acts as a USB host, providing power and
-enumerating connected USB peripherals. This enables use of:
+In USB host mode, the Android device operates as a USB host, supplying power
+and enumerating connected peripherals such as:
 
 - USB keyboards and mice
 - USB storage devices (flash drives)
@@ -2262,6 +2329,7 @@ Source: `frameworks/base/services/usb/java/com/android/server/usb/UsbHostManager
 
 `UsbHostManager` manages USB devices connected to the Android device in host
 mode. It runs a native thread that monitors the USB bus:
+
 ```java
 public void systemReady() {
     synchronized (mLock) {
@@ -2276,6 +2344,7 @@ private native ParcelFileDescriptor nativeOpenDevice(String deviceAddress);
 ```
 
 ### 39.8.3 Device Enumeration
+
 ```mermaid
 sequenceDiagram
     participant Kernel as Linux USB Core
@@ -2308,6 +2377,7 @@ sequenceDiagram
 
 When a USB device is connected, the raw descriptors are parsed by
 `UsbDescriptorParser` to build an `android.hardware.usb.UsbDevice` object:
+
 ```java
 // From UsbHostManager.usbDeviceAdded()
 UsbDescriptorParser parser = new UsbDescriptorParser(deviceAddress, descriptors);
@@ -2331,6 +2401,7 @@ The parser examines USB descriptors to classify the device:
 `UsbHostManager` maintains two levels of deny lists:
 
 **1. Bus-level deny list**: Configured via the device's resource overlay:
+
 ```java
 mHostDenyList = context.getResources().getStringArray(
         com.android.internal.R.array.config_usbHostDenylist);
@@ -2338,6 +2409,7 @@ mHostDenyList = context.getResources().getStringArray(
 
 **2. Class-level deny list**: Blocks certain USB classes from application
 access:
+
 ```java
 private boolean isDenyListed(int clazz, int subClass) {
     if (clazz == UsbConstants.USB_CLASS_HUB) return true;
@@ -2356,6 +2428,7 @@ level. Only then is it enumerated into a `UsbDevice` that the framework can
 grant permission for. See Section 39.10. Permission, described here, is the
 older per-app/per-device gate that still applies once a device is authorized.)
 The permission model works as follows:
+
 ```mermaid
 graph TD
     subgraph "Permission Granting"
@@ -2378,6 +2451,7 @@ graph TD
 Applications can request permission in two ways:
 
 **1. Intent filter matching** (automatic):
+
 ```xml
 <activity android:name=".UsbDeviceActivity">
     <intent-filter>
@@ -2390,6 +2464,7 @@ Applications can request permission in two ways:
 ```
 
 With a device filter:
+
 ```xml
 <resources>
     <usb-device vendor-id="1234" product-id="5678"/>
@@ -2397,6 +2472,7 @@ With a device filter:
 ```
 
 **2. Runtime permission request** (programmatic):
+
 ```java
 UsbManager usbManager = getSystemService(UsbManager.class);
 UsbDevice device = ...;
@@ -2422,20 +2498,19 @@ grants are keyed by `UsbDeviceFingerprint`
 (`frameworks/base/services/usb/java/com/android/server/usb/UsbDeviceFingerprint.java`),
 a SHA-256 fingerprint of device identity, and written to `usb_permissions.xml`.
 
-To manage those grants, `UsbManager` adds `@SystemApi`
-`revokePermission(UsbDevice, String)` and the `ACTION_USB_PERMISSION_CHANGED`
-broadcast (`UsbManager.java`), guarded by `MANAGE_USB`. In
-`Settings`, `UsbDetailsConnectedDevicesController`
+To manage those grants, `UsbManager` adds `@SystemApi` `revokePermission(UsbDevice, String)` and the
+`ACTION_USB_PERMISSION_CHANGED` broadcast (`UsbManager.java`), guarded by `MANAGE_USB`. In `Settings`,
+`UsbDetailsConnectedDevicesController`
 (`packages/apps/Settings/src/com/android/settings/connecteddevice/usb/UsbDetailsConnectedDevicesController.java`)
-lists connected USB devices when the flag is active. Selecting a device opens
-`UsbDeviceDetailsFragment` (`UsbDeviceDetailsFragment.java`), where
-`UsbDeviceDetailsAppsWithPermissionController` displays each permitted app with
-a revoke button backed by `UsbBackend.revokeDevicePermission()`.
+lists connected USB devices when the flag is active. Selecting a device opens `UsbDeviceDetailsFragment`
+(`UsbDeviceDetailsFragment.java`), where `UsbDeviceDetailsAppsWithPermissionController` displays each
+permitted app with a revoke button backed by `UsbBackend.revokeDevicePermission()`.
 
 ### 39.8.7 Opening USB Devices
 
 Once permission is granted, applications communicate with USB devices through
 file descriptors:
+
 ```java
 UsbDeviceConnection connection = usbManager.openDevice(device);
 // Claim an interface
@@ -2451,9 +2526,8 @@ connection.controlTransfer(
     REQUEST_CODE, VALUE, INDEX, buffer, buffer.length, TIMEOUT);
 ```
 
-Under the hood, `UsbHostManager.openDevice()` calls `nativeOpenDevice()` which
-returns a `ParcelFileDescriptor` to the USB device node (e.g.,
-`/dev/bus/usb/001/003`).
+`UsbHostManager.openDevice()` calls `nativeOpenDevice()`, which returns a
+`ParcelFileDescriptor` for the USB device node (e.g., `/dev/bus/usb/001/003`).
 
 ### 39.8.7.1 USB Transfer Types
 
@@ -2473,6 +2547,7 @@ isochronous endpoint. Isochronous audio/video streaming instead goes through
 the ALSA USB-audio path (Section 39.8.8).
 
 For asynchronous transfers, applications use `UsbRequest`:
+
 ```java
 UsbRequest request = new UsbRequest();
 request.initialize(connection, endpoint);
@@ -2491,6 +2566,7 @@ if (completed == request) {
 ### 39.8.7.2 USB Device Class Model
 
 The `UsbDevice` object provides a hierarchical view of the USB device:
+
 ```mermaid
 graph TD
     DEV["UsbDevice<br/>VID:PID, class, serial"]
@@ -2513,6 +2589,7 @@ graph TD
 
 Applications iterate through this hierarchy to find the interface and endpoints
 they need:
+
 ```java
 for (int i = 0; i < device.getConfigurationCount(); i++) {
     UsbConfiguration config = device.getConfiguration(i);
@@ -2537,6 +2614,7 @@ for (int i = 0; i < device.getConfigurationCount(); i++) {
 The `UsbAlsaManager` (source:
 `frameworks/base/services/usb/java/com/android/server/usb/UsbAlsaManager.java`)
 handles USB audio devices:
+
 ```mermaid
 graph LR
     USB_AUDIO["USB Audio Device"] --> UHM2["UsbHostManager"]
@@ -2557,6 +2635,7 @@ When a USB audio device is connected:
 ### 39.8.9 USB MIDI
 
 For USB MIDI devices, `UsbHostManager` creates `UsbDirectMidiDevice` instances:
+
 ```java
 if (parser.containsUniversalMidiDeviceEndpoint()) {
     UsbDirectMidiDevice midiDevice = UsbDirectMidiDevice.create(
@@ -2573,6 +2652,7 @@ if (parser.containsUniversalMidiDeviceEndpoint()) {
 ```
 
 A unique 3-digit code is generated to associate related MIDI devices:
+
 ```java
 private String generateNewUsbDeviceIdentifier() {
     String code;
@@ -2597,6 +2677,7 @@ MIDI devices and enforces exclusive USB access in `openDevice()`.
 
 `UsbHostManager` maintains a rolling log of connection/disconnection events
 for debugging:
+
 ```java
 static final int MAX_CONNECT_RECORDS = 32;
 
@@ -2621,6 +2702,7 @@ Modern Android devices use Linux's ConfigFS-based USB gadget framework to
 manage composite USB device configurations. This replaces the older
 `android_usb` driver and provides a more flexible, user-space-configurable
 approach.
+
 ```mermaid
 graph TD
     subgraph "User Space"
@@ -2662,6 +2744,7 @@ graph TD
 
 When the HAL receives a `setCurrentUsbFunctions()` call, the typical ConfigFS
 manipulation sequence is:
+
 ```
 1. Write "" to UDC                    # Unbind from controller
 2. Unlink functions from configs/b.1/ # Remove current functions
@@ -2676,6 +2759,7 @@ This sequence causes a USB disconnect/reconnect cycle visible to the host.
 
 Each FunctionFS instance creates a filesystem that user-space daemons use to
 implement USB functions:
+
 ```
 /dev/usb-ffs/adb/
     ep0       # Control endpoint (descriptors, events)
@@ -2701,6 +2785,7 @@ The user-space daemon (e.g., `adbd` or MTP server):
 
 When multiple functions are active (e.g., MTP + ADB), the gadget presents
 itself as a USB composite device:
+
 ```
 USB Device Descriptor:
     idVendor:   0x18D1 (Google Inc.)
@@ -2746,6 +2831,7 @@ The VID:PID pair changes based on the active function combination:
 The USB connection speed is determined during physical layer negotiation and
 reported through the `IUsbGadget` HAL
 (`hardware/interfaces/usb/gadget/aidl/android/hardware/usb/gadget/UsbSpeed.aidl`):
+
 ```
 @VintfStability
 @Backing(type="int")
@@ -2781,6 +2867,7 @@ contaminant is detected:
 3. USB data may be disabled to prevent electrical damage
 4. The port continues charging at reduced power
 5. When contaminant clears, normal operation resumes
+
 ```mermaid
 stateDiagram-v2
     [*] --> Clean: No contaminant
@@ -2833,6 +2920,7 @@ primarily desktop and large-screen hardening. On a phone build with the flags
 off, none of this runs and host devices behave as in earlier releases.
 
 ### 39.10.2 Components
+
 ```mermaid
 graph TD
     subgraph "Kernel"
@@ -2891,6 +2979,7 @@ The interface is a framework-internal AIDL package, not a stable VINTF HAL.
 The package is named `android.hardware.usb.auth` in Soong. It is declared
 `unstable` with the Rust backend in `frameworks/base/core/java/Android.bp`.
 Every file is `@hide`. `IUsbAuthManager` exposes:
+
 ```
 interface IUsbAuthManager {
     List<UsbAuthDeviceInfo> getAuthorizedUsbDevices();
@@ -2907,6 +2996,7 @@ interface IUsbAuthManager {
 ```
 
 The oneway callback interface delivers the daemon's asynchronous decisions:
+
 ```
 oneway interface IUsbAuthEventsListener {
     void onDeviceAskForAuthorization(in UsbAuthDeviceInfo device);
@@ -2939,6 +3029,7 @@ the daemon's `ALL_SYSTEM_STATES` constant in `rules.rs` -- the daemon's
 The daemon loads a text policy whose rules are evaluated in order; the first
 match wins, falling back to a default rule. Each rule is an **action**
 optionally constrained by **device attributes** and a **system condition**:
+
 ```
 <action> [<device matchers>] [when <state condition>]
 ```
@@ -2960,6 +3051,7 @@ What each action does once a device matches:
 | `defer` | Writes `0` now, but re-evaluates the device on every system-state change (status `DENIED_AND_DEFERRED`) |
 | `ask` | No sysfs write; fires `onDeviceAskForAuthorization` so the framework can prompt the user |
 | `allow-persisted` | No sysfs write; fires `onDeviceCheckPersistedAuthorization` so the framework can consult a remembered decision (no UI) |
+
 ```mermaid
 graph TD
     ADD["ueventd: USB device added"] --> EVAL["Match against active-state rules"]
@@ -3047,6 +3139,7 @@ first inhabitant is **`aoad`**, the userspace Android Open Accessory daemon. It
 moves AOA protocol handling out of the kernel's `f_accessory` driver. It also
 moves it out of the framework's native `system_server` code. The new home is a
 standalone process that speaks to FunctionFS. The repo layout is:
+
 ```
 system/usb/
     aoa/
@@ -3076,6 +3169,7 @@ same property `UsbDeviceManager` checks in Section 39.7.5.
 
 The daemon implements `android.hardware.usb.aoa.IUsbAoa`
 (`system/usb/aoa/aidl/android/hardware/usb/aoa/IUsbAoa.aidl`):
+
 ```
 interface IUsbAoa {
     void setCallback(in IUsbAoaCallback callback);
@@ -3112,6 +3206,7 @@ no-op default (`frameworks/native/libs/binder/rust/src/binder.rs`). Neither
 `ffi.rs` nor `libaoad_wrapper.h` bridges `UsbAoaService::dump()`
 (`UsbAoaService.cpp`), so `dumpsys aoad` is a no-op. The endpoint paths
 and USB descriptors live in `system/usb/aoa/daemon/AoaDescriptors.h`.
+
 ```mermaid
 graph TD
     subgraph "USB Host (Accessory)"
@@ -3178,9 +3273,9 @@ control endpoint opened. It uses `openAccessory()` to get the data FD that it
 hands to the accessory app. It uses `getAccessoryStrings()` /
 `getMaxPacketSize()` for the metadata that it used to read from the kernel.
 
-Crucially, when the handover succeeds `UsbDeviceManager` disables the in-kernel
-AOA driver on kernels older than 6.6 (newer kernels coordinate cleanly). So the
-two implementations never both drive the gadget. If `aoad` reports
+When the handover succeeds, `UsbDeviceManager` disables the in-kernel AOA driver
+on kernels older than 6.6 (newer kernels coordinate cleanly). Only one
+implementation drives the gadget at a time. If `aoad` reports
 `disabledByUser` or a failed `openControlResult`, the framework reverts
 `mEnableAoaUserspaceImplementation` to `false`, and the classic kernel path takes
 over. In Developer Options, `DisableUserspaceAoaPreferenceController`
@@ -3219,6 +3314,7 @@ captured upstream of this service, see Chapter 64.
 ### 39.13.1 Explore USB State Machine
 
 Monitor USB state changes in real time:
+
 ```bash
 # Watch USB state changes via logcat
 adb logcat -s UsbDeviceManager:* UsbService:*
@@ -3233,6 +3329,7 @@ adb shell getprop persist.sys.usb.config
 ```
 
 ### 39.13.2 Switch USB Functions
+
 ```bash
 # Switch to MTP mode
 adb shell svc usb setFunctions mtp
@@ -3254,6 +3351,7 @@ adb shell svc usb resetUsbGadget
 ```
 
 ### 39.13.3 Inspect USB HAL State
+
 ```bash
 # Dump USB service state
 adb shell dumpsys usb
@@ -3269,6 +3367,7 @@ adb shell service list | grep usb
 ```
 
 ### 39.13.4 ADB Protocol Exploration
+
 ```bash
 # Check ADB version and protocol
 adb version
@@ -3296,6 +3395,7 @@ adb shell cat /sys/class/udc/*/current_speed
 ```
 
 ### 39.13.5 Test File Transfer Performance
+
 ```bash
 # Create a test file
 dd if=/dev/urandom of=/tmp/testfile bs=1M count=100
@@ -3312,6 +3412,7 @@ time adb pull /data/local/tmp/testfile /tmp/pulled_file
 ```
 
 ### 39.13.6 Explore MTP from Device Side
+
 ```bash
 # Check MTP server status
 adb shell dumpsys usb | grep -i mtp
@@ -3324,6 +3425,7 @@ adb shell ls -la /dev/usb-ffs/mtp/
 ```
 
 ### 39.13.7 USB Host Mode Exploration
+
 ```bash
 # List connected USB devices (host mode)
 adb shell cat /proc/bus/usb/devices 2>/dev/null || \
@@ -3342,6 +3444,7 @@ adb shell dumpsys usb dump-descriptors
 ```
 
 ### 39.13.8 Build and Test USB HAL Changes
+
 ```bash
 # Build the default USB HAL
 cd $AOSP_ROOT  # Navigate to the AOSP source tree
@@ -3360,6 +3463,7 @@ atest VtsHalUsbGadgetV2_0HostTest
 ```
 
 ### 39.13.9 ADB Over WiFi Pairing
+
 ```bash
 # On the device: Enable wireless debugging in Developer Options
 
@@ -3379,6 +3483,7 @@ adb mdns services
 ```
 
 ### 39.13.10 Port Forwarding Experiment
+
 ```bash
 # Forward local port to device port
 adb forward tcp:8080 tcp:8080
@@ -3396,6 +3501,7 @@ adb reverse --remove-all
 ```
 
 ### 39.13.11 Investigate USB Accessory Mode
+
 ```bash
 # Check FunctionFS readiness
 adb shell getprop sys.usb.ffs.ready
@@ -3409,6 +3515,7 @@ adb shell getprop ro.usb.userspace.aoa.enabled
 ```
 
 ### 39.13.12 Trace USB Stack with ftrace
+
 ```bash
 # Enable USB tracing (requires root)
 adb root
@@ -3424,6 +3531,7 @@ adb shell "echo 0 > /sys/kernel/debug/tracing/events/usb/enable"
 ```
 
 ### 39.13.13 Dump ADB Protocol Traffic
+
 ```bash
 # Set ADB trace categories
 export ADB_TRACE=all  # or: usb, transport, adb, packets
@@ -3441,6 +3549,7 @@ adb shell stop adbd && adb shell start adbd
 
 On devices with configfs gadget support, you can inspect the USB gadget
 configuration directly:
+
 ```bash
 # View the gadget configuration tree
 adb shell ls -la /config/usb_gadget/
@@ -3472,6 +3581,7 @@ adb shell cat /config/usb_gadget/g1/UDC
 ```
 
 ### 39.13.15 Monitor USB Type-C Port Status
+
 ```bash
 # View Type-C port information
 adb shell dumpsys usb | grep -A 30 "USB Port State"
@@ -3493,6 +3603,7 @@ adb shell udevadm monitor --kernel --subsystem-match=typec 2>/dev/null || \
 ```
 
 ### 39.13.16 Benchmark USB Data Throughput
+
 ```bash
 # Test raw ADB transfer speed
 dd if=/dev/zero bs=1M count=256 > /tmp/zero_256m
@@ -3515,6 +3626,7 @@ adb shell cat /sys/class/udc/*/current_speed 2>/dev/null
 ```
 
 ### 39.13.17 Explore ADB Key Management
+
 ```bash
 # View authorized keys on device
 adb shell cat /data/misc/adb/adb_keys
@@ -3534,6 +3646,7 @@ openssl rsa -in ~/.android/adbkey -pubout 2>/dev/null | \
 ### 39.13.18 Write a Simple USB Host Application
 
 Create a minimal application that enumerates USB devices:
+
 ```java
 // USB enumeration activity
 public class UsbEnumerator extends Activity {
@@ -3576,6 +3689,7 @@ public class UsbEnumerator extends Activity {
 ### 39.13.19 Debug USB Connection Issues
 
 Common USB debugging techniques:
+
 ```bash
 # Check if USB is properly initialized
 adb shell getprop sys.usb.state
@@ -3602,6 +3716,7 @@ adb devices
 ```
 
 ### 39.13.20 Inspect MTP Object Tree
+
 ```bash
 # Use Android's mtp-send/receive tools (if available)
 # Or monitor MTP operations via logcat:
@@ -3624,6 +3739,7 @@ adb logcat -s MtpServer:V MtpDatabase:V MtpService:V
 
 On a build with `enable_usb_host_authorization` enabled (desktop/large-screen
 form factors), inspect the new daemon and policy:
+
 ```bash
 # Is the usb_auth daemon running?
 adb shell service list | grep usb_auth
@@ -3641,6 +3757,7 @@ adb shell cat /sys/bus/usb/devices/1-1/authorized 2>/dev/null
 ```
 
 ### 39.13.22 Inspect the Userspace AOA Daemon
+
 ```bash
 # Is userspace AOA selected or force-disabled?
 adb shell getprop ro.usb.userspace.aoa.enabled
@@ -3669,15 +3786,15 @@ API. The service delegates to `UsbDeviceManager` (gadget mode),
 `UsbHostManager` (host mode), `UsbPortManager` (Type-C ports), and
 `Usb4Manager` (USB4 PCIe tunneling control backed by Rust `policy_jni.rs`).
 
-**UsbDeviceManager (Section 39.2)**: A sophisticated message-based state machine
-manages USB gadget function switching. It coordinates screen lock state, user
-preferences, kernel UEvents, and the gadget HAL. It uses careful debouncing to
-handle transient disconnect/reconnect events during function changes.
+**UsbDeviceManager (Section 39.2)**: A message-based state machine manages USB
+gadget function switching across screen lock state, user preferences, kernel
+UEvents, and the gadget HAL. It debounces transient disconnect and reconnect
+events during function changes.
 
 **USB HAL (Section 39.3)**: Two AIDL interfaces -- `IUsb` (port management) and
 `IUsbGadget` (gadget configuration) -- abstract vendor-specific USB hardware.
-The HAL reports comprehensive port status including Type-C role, contaminant
-detection, compliance warnings, and DisplayPort Alt Mode.
+The HAL reports port status including Type-C role, contaminant detection,
+compliance warnings, and DisplayPort Alt Mode.
 
 **ADB Architecture (Section 39.4)**: The three-component ADB architecture
 (client, server, daemon) communicates through a simple message protocol over

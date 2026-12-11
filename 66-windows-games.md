@@ -19,9 +19,8 @@ and **Box64**) and **Wine** as the Windows API layer. The last parts cover the
 Direct3D to Vulkan graphics chain that reaches the real Adreno GPU, and the
 audio path that ends at **AAudio**.
 
-Every layer is a self-contained piece of technology. So each layer gets its own
-architecture, its own rationale, and its own map of where it plugs into the
-Android internals covered earlier.
+Each layer gets its own architecture, rationale, and map of where it plugs into
+the Android internals covered earlier.
 
 A note on source references. The Android touchpoints are cited against the AOSP
 tree with file path and line number, exactly as elsewhere in this book. The
@@ -65,6 +64,7 @@ The layers, from the Windows game at the top to the Android kernel at the
 bottom, look like this.
 
 #### Diagram: the Windows-game translation stack on Android
+
 ```mermaid
 graph TD
     GAME["Windows game<br/>x86-64 PE binary"]
@@ -105,12 +105,11 @@ server for its audio, and the storefront client that downloaded the game. The
 `ANativeWindow` from Chapter 13, AAudio from Chapter 15, and the SurfaceFlinger
 compositor from Chapter 24.
 
-Crucially, the dotted Direct3D and audio arrows *leave* the emulator early. The
-game's D3D calls go to DXVK. In the fast configurations, DXVK runs as native
-ARM64 code and emits Vulkan. So the heavy graphics translation is not itself
-emulated. The same is true of audio. Only the solid arrow from the game
-into Wine, and from Wine into the emulator, represents x86-64 code that the JIT
-must actually translate.
+The dotted Direct3D and audio arrows *leave* the emulator early. The game's D3D
+calls go to DXVK. In the fast configurations, DXVK runs as native ARM64 code and
+emits Vulkan. So the heavy graphics translation is not itself emulated. The same
+is true of audio. Only the solid arrow from the game into Wine, and from Wine
+into the emulator, represents x86-64 code that the JIT must actually translate.
 
 ### 66.1.3 No Root, No Kernel Changes
 
@@ -160,11 +159,11 @@ any ELF *load segment* that is both writable and executable.
 translator like FEX or Box64 therefore cannot ship prebuilt `.so` files with RWX
 segments.
 
-That check only covers ELF files that the linker maps. Anonymous JIT mappings
-are untouched by it. SELinux even grants app processes `execmem`
-(`system/sepolicy/private/app.te`), so an app may map anonymous `PROT_WRITE | PROT_EXEC` memory. The translators nevertheless follow the
-hardening convention. They map JIT pages writable, fill them, then flip them to
-executable with `mprotect`. So every page is write-xor-execute at any instant.
+That check only covers ELF files that the linker maps. Anonymous JIT mappings are untouched by it. SELinux
+even grants app processes `execmem` (`system/sepolicy/private/app.te`), so an app may map anonymous
+`PROT_WRITE | PROT_EXEC` memory. The translators nevertheless follow the hardening convention. They map JIT
+pages writable, fill them, then flip them to executable with `mprotect`. So every page is write-xor-execute at
+any instant.
 
 **App-data execution limits.** On recent Android, executing binaries from an
 app's writable data directory is increasingly restricted. The translation stack
@@ -216,8 +215,8 @@ dependency injection. Three pieces matter for our purposes:
 - **`SteamService`** (a foreground `Service`) owns the Steam session;
   per-store services sit alongside it for Epic, GOG, and Amazon.
 - **`XServerScreen`** is the full-screen Compose surface a game renders into,
-  driven by `XServerViewModel`. This is where the in-app X server, the audio
-  server, and the graphics renderer are brought up.
+  driven by `XServerViewModel`. It initializes the in-app X server, the audio
+  server, and the graphics renderer.
 - **The vendored Winlator runtime** does the actual container, rootfs, Wine,
   and emulator work, orchestrated from the `com.winlator.xenvironment` package.
 
@@ -229,6 +228,7 @@ environment variables). The classes `com.winlator.container.Container` and
 `ContainerManager` define and manage them, and the defaults are the clearest
 single statement of what "the GameNative stack" actually is. From
 `app/src/main/java/com/winlator/container/Container.java`:
+
 ```java
 // GameNative: app/src/main/java/com/winlator/container/Container.java
 public static final String DEFAULT_EMULATOR        = "FEXCore";
@@ -292,6 +292,7 @@ through three distinct delivery mechanisms.
 ### 66.2.6 End-to-End Launch Sequence
 
 #### Diagram: launching a game in GameNative
+
 ```mermaid
 sequenceDiagram
     participant U as User
@@ -404,6 +405,7 @@ confined. Bind-mounts like `--bind=/dev` and `--bind=/proc` are implemented the
 same way, by remapping the relevant prefixes.
 
 #### Diagram: how PRoot remaps a guest path with ptrace
+
 ```mermaid
 sequenceDiagram
     participant G as Guest (Wine/box64)
@@ -483,11 +485,10 @@ phrase, and they have different solutions.
 
 ### 66.4.1 Why Two libcs Cannot Share a Process
 
-Here is the core constraint, stated precisely, because everything else follows
-from it. A single Linux process has exactly one dynamic loader and one C
-library. That library provides the loader's internal state, the TLS block,
-`malloc`, and the syscall wrappers. glibc and `bionic` are different
-implementations with incompatible internal layouts.
+A single Linux process has exactly one dynamic loader and one C library. That
+library provides the loader's internal state, the TLS block, `malloc`, and the
+syscall wrappers. glibc and `bionic` are different implementations with
+incompatible internal layouts.
 
 A glibc process's threads have glibc `pthread` structures and a glibc TLS model.
 A `bionic` `.so` compiled to find its thread-control-block at a `bionic` offset
@@ -547,7 +548,7 @@ overhead.
 
 ### 66.4.5 The IPC Escape Hatch
 
-The most robust redirection is to not cross the libc boundary in-process at all.
+The cleanest redirection avoids crossing the libc boundary in-process at all.
 Three of the stack's services live on the Android (`bionic`) side as separate
 endpoints and are reached from the guest over Unix-domain sockets:
 
@@ -627,6 +628,7 @@ engine is a library called **FEXCore**, and its translation pipeline is a clean
 four-stage design:
 
 #### Diagram: the FEXCore translation pipeline
+
 ```mermaid
 graph LR
     X86["x86-64 instruction<br/>stream"] --> DEC["Frontend decoder<br/>prefixes, REX, VEX/EVEX"]
@@ -707,6 +709,7 @@ graphics libraries: `ThunkLibs/libvulkan/Guest.cpp` and
 `ThunkLibs/libvulkan/Host.cpp` for Vulkan, and `ThunkLibs/libGL/` for OpenGL.
 
 #### Diagram: a thunked Vulkan call crossing the emulation boundary
+
 ```mermaid
 graph LR
     subgraph GuestSide["Emulated x86-64 (FEX)"]
@@ -775,6 +778,7 @@ single best primary reference for how the emulator and Wine fit together.
 ### 66.5.7 FEX Versus Box64
 
 #### Diagram: the two emulation philosophies
+
 ```mermaid
 graph TB
     subgraph FEXapproach["FEX: emulate the process, thunk the hot libs"]
@@ -825,6 +829,7 @@ between these in its
 ARM64EC.
 
 #### Diagram: shrinking the emulated region with ARM64EC
+
 ```mermaid
 graph TB
     subgraph Everything["Everything emulated"]
@@ -890,6 +895,7 @@ connects to wineserver. Finally, it jumps into PE-side initialization. After
 that, control runs "as if it were Windows."
 
 #### Diagram: Wine's PE and Unix halves and the syscall boundary
+
 ```mermaid
 graph TD
     subgraph PE["PE world (Windows binaries)"]
@@ -1003,6 +1009,7 @@ by SurfaceFlinger. Every link in that chain is a separate technology.
 ### 66.7.1 The Translation Chain
 
 #### Diagram: the full Direct3D-to-display chain
+
 ```mermaid
 graph TD
     GAME["Game: Direct3D 9/11/12 calls"]
@@ -1052,13 +1059,12 @@ for this, and the choice is the most important fork in the graphics design.
 
 **Turnip** is Mesa's open-source Vulkan driver for Adreno GPUs. The stack ships a
 Turnip build. It can also side-load a newer build through adrenotools (66.4.2).
-As a result, the guest has a real, complete Vulkan implementation that talks to the
-Adreno kernel interface directly.
+The guest then uses a complete Vulkan implementation that talks directly to the
+Adreno kernel interface.
 
-Turnip exists because the Vulkan driver that ships on a
-phone is often incomplete or buggy for the unusual workloads that Wine and DXVK
-generate. A known-good Mesa driver sidesteps that problem. In the FEX world, the guest reaches Turnip through the
-**thunk** mechanism (66.5.4): a guest `libvulkan` stub forwards to the native
+Turnip exists because the Vulkan driver that ships on a phone is often incomplete or buggy for the unusual
+workloads that Wine and DXVK generate. A known-good Mesa driver sidesteps that problem. In the FEX world, the
+guest reaches Turnip through the **thunk** mechanism (66.5.4): a guest `libvulkan` stub forwards to the native
 Turnip.
 
 **Vortek** is Winlator's own Vulkan compatibility layer. It takes the IPC
@@ -1073,11 +1079,12 @@ server**. The server is the prebuilt `libvortekrenderer.so`, driven by
 Vulkan driver of the device. It can also patch SPIR-V shaders, decode texture
 formats that the host driver lacks, and emulate features along the way.
 
-Vortek is the default graphics driver of GameNative precisely because the socket
-boundary makes it robust to the glibc/`bionic` mismatch. The guest and the host
-driver never share an address space.
+Vortek is the default graphics driver of GameNative because the socket boundary
+isolates the glibc/`bionic` mismatch. The guest and the host driver never share
+an address space.
 
 #### Diagram: Turnip (thunk) versus Vortek (IPC) to the GPU
+
 ```mermaid
 graph TB
     subgraph TurnipPath["Turnip: native driver in-process via thunk"]
@@ -1193,6 +1200,7 @@ side (glibc, possibly emulated) and the server side (`bionic`, native) interoper
 across the libc boundary. They do not share an address space.
 
 #### Diagram: the audio path from game to speaker
+
 ```mermaid
 graph LR
     GAME["Game: WASAPI / DirectSound"] --> WP["winepulse.drv"]
@@ -1245,6 +1253,7 @@ operations from the game down to the Android platform. Notice how each one takes
 a different route through the layers.
 
 #### Diagram: three operations, three routes through the stack
+
 ```mermaid
 graph TD
     subgraph G["Windows game (emulated x86-64)"]
@@ -1460,11 +1469,10 @@ a game that you own.
    overrode Wine's builtin Direct3D. Examine `user.reg` for the
    `Software\Wine\DllOverrides` entries that put them there.
 
-7. **Confirm the AOSP touchpoints.** In an AOSP checkout, open
-   `frameworks/native/vulkan/libvulkan/driver.cpp` at the `LoadDriver` function. Find both of its branches. The branch with `android_dlopen_ext` and
-   `ANDROID_DLEXT_USE_NAMESPACE` is for an updated driver. The branch with
-   `android_load_sphal_library` is for the built-in one. This is the loader the
-   whole graphics stack ultimately funnels into.
+7. **Confirm the AOSP touchpoints.** In an AOSP checkout, open `frameworks/native/vulkan/libvulkan/driver.cpp`
+   at the `LoadDriver` function. Find both of its branches. The branch with `android_dlopen_ext` and
+   `ANDROID_DLEXT_USE_NAMESPACE` is for an updated driver. The branch with `android_load_sphal_library` is for
+   the built-in one. This is the loader the whole graphics stack ultimately funnels into.
 
 ---
 
@@ -1504,8 +1512,8 @@ The recurring lessons:
 4. **It is all standard AOSP underneath.** The Vulkan loader, `ANativeWindow`,
    `AHardwareBuffer`, AAudio, linker namespaces, `ASharedMemory`, and the W^X
    rules are the same platform interfaces any Android app uses. The translation
-   stack invents nothing at the bottom. Its genius is to reach those public
-   interfaces from a Windows game many layers above.
+   stack adds no new kernel or platform interfaces; it maps Windows game calls
+   onto those public Android APIs.
 
 ### Key Source Files Reference
 

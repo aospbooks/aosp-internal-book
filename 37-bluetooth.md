@@ -1,15 +1,13 @@
 # Chapter 37: Bluetooth
 
-Bluetooth is one of the most feature-rich subsystems in AOSP. It includes
-classic Bluetooth (BR/EDR) and Bluetooth Low Energy (BLE). It also has dozens of
-profiles, a full native HCI stack, and deep integration with the audio and
-telephony frameworks. Android's Bluetooth implementation lives primarily in
+Android's Bluetooth subsystem supports classic Bluetooth (BR/EDR) and Bluetooth
+Low Energy (BLE). It includes dozens of profiles, a native HCI stack, and
+audio and telephony framework integration. The implementation lives primarily in
 `packages/modules/Bluetooth/`, shipped as an updatable APEX module
 (`com.android.bt`).
 
-This chapter traces every layer. It starts at the Java
-framework API and goes down through the native Gabeldorsche/Fluoride stack.
-It ends at the AIDL HAL that talks to the controller firmware.
+This chapter traces the stack from the Java framework API through the native
+Gabeldorsche/Fluoride stack to the controller AIDL HAL.
 
 ---
 
@@ -21,6 +19,7 @@ Android's Bluetooth stack is organized as a vertical set of layers. An
 application at the top uses public SDK classes. Those classes delegate through
 AIDL binder calls to a privileged system service. The service drives a native
 C++/ Rust stack. This stack speaks HCI to the hardware through a vendor HAL.
+
 ```mermaid
 graph TB
     subgraph APP_L["Application Layer"]
@@ -79,6 +78,7 @@ annotated as `@SystemService(Context.BLUETOOTH_SERVICE)`. It is obtained
 through `Context.getSystemService()`.
 
 Source: `packages/modules/Bluetooth/framework/java/android/bluetooth/BluetoothManager.java`
+
 ```java
 @SystemService(Context.BLUETOOTH_SERVICE)
 @RequiresFeature(PackageManager.FEATURE_BLUETOOTH)
@@ -118,6 +118,7 @@ for discovery, bonding, profile connections, and BLE operations.
 Source: `packages/modules/Bluetooth/framework/java/android/bluetooth/BluetoothAdapter.java`
 
 Key state constants define the adapter lifecycle:
+
 ```java
 public static final int STATE_OFF = 10;
 public static final int STATE_TURNING_ON = 11;
@@ -131,6 +132,7 @@ public static final int STATE_BLE_TURNING_OFF = 16;   // @hide
 The adapter state machine has two levels of "on". `STATE_BLE_ON` enables only
 the BLE subsystem (advertising, scanning). `STATE_ON` additionally
 activates the classic BR/EDR transport and all profiles.
+
 ```mermaid
 stateDiagram-v2
     [*] --> STATE_OFF
@@ -166,6 +168,7 @@ subsystem. It is a `SystemService` that creates a handler thread, constructs a
 `BluetoothSupervisor`, and publishes the binder service.
 
 Source: `packages/modules/Bluetooth/service/src/BluetoothService.kt`
+
 ```kotlin
 class BluetoothService(context: Context) : SystemService(context) {
     private val looper = HandlerThread("BluetoothSystemServer").apply { start() }.looper
@@ -218,6 +221,7 @@ Key design features of `BluetoothManagerService`:
   `SatelliteModeListener` for radio state management.
 
 Source: `packages/modules/Bluetooth/service/src/AdapterState.kt`
+
 ```kotlin
 class BluetoothAdapterState {
     private val _uiState = MutableSharedFlow<Int>(1)
@@ -253,6 +257,7 @@ In Android 17 QPR2, `ProfileManager` (Kotlin) extracts profile lifecycle trackin
 and getters out of `AdapterService`:
 
 Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/ProfileManager.kt`
+
 ```kotlin
 class ProfileManager {
     // Profiles go from Registered -> Started -> Running
@@ -302,9 +307,8 @@ also route through `AdapterService`:
 ### 37.1.6 The Bluetooth APEX Module
 
 Since Android 12, the Bluetooth stack ships as an updatable mainline module in
-an APEX container (`com.android.bt`). This allows Google to push Bluetooth
-security patches and feature updates via Google Play system updates without a
-full OTA.
+an APEX container (`com.android.bt`). Google can push Bluetooth security patches
+and feature updates through Google Play system updates without a full OTA.
 
 Directory: `packages/modules/Bluetooth/apex/`
 
@@ -329,6 +333,7 @@ Android 12+ introduced granular Bluetooth permissions to replace the legacy
 | `BLUETOOTH_PRIVILEGED` | System-only privileged operations |
 
 The framework API classes use custom annotations to enforce these:
+
 ```java
 @RequiresBluetoothConnectPermission
 @RequiresPermission(BLUETOOTH_CONNECT)
@@ -350,6 +355,7 @@ and global state.
 **Gabeldorsche** (GD) is the modern replacement, designed with a modular
 architecture. GD modules progressively replace Fluoride components from the
 bottom up (HCI layer first, then ACL management, then profiles).
+
 ```mermaid
 graph LR
     subgraph "Modern Stack (Gabeldorsche)"
@@ -386,6 +392,7 @@ call into GD modules for functionality that has been migrated.
 ### 37.2.2 Source Tree Layout
 
 The native Bluetooth stack lives in `packages/modules/Bluetooth/system/`:
+
 ```
 system/
   gd/           # Gabeldorsche -- the modern modular stack
@@ -456,6 +463,7 @@ The HAL module abstracts the transport between the stack and the controller. It
 supports two backends: AIDL (modern) and HIDL (legacy).
 
 Source: `packages/modules/Bluetooth/system/gd/hal/hci_backend.h`
+
 ```cpp
 namespace bluetooth::hal {
 
@@ -480,6 +488,7 @@ The `HciHal` class (defined in `hci_hal.h`) wraps the backend and provides the
 interface the rest of the stack uses:
 
 Source: `packages/modules/Bluetooth/system/gd/hal/hci_hal.h`
+
 ```cpp
 class HciHal {
 public:
@@ -493,6 +502,7 @@ public:
 ```
 
 The callback interface mirrors the HAL:
+
 ```cpp
 class HciHalCallbacks {
 public:
@@ -513,6 +523,7 @@ Source: `packages/modules/Bluetooth/system/gd/hci/controller_impl.h`
 
 `ControllerImpl` queries the controller's capabilities through HCI commands and
 exposes them as boolean feature flags:
+
 ```cpp
 class ControllerImpl : public Controller {
 public:
@@ -542,6 +553,7 @@ public:
 ```
 
 The LE event masks are version-gated to avoid setting unsupported bits:
+
 ```cpp
 static constexpr uint64_t kLeEventMask53 = 0x00000007ffffffff;  // BT 5.3
 static constexpr uint64_t kLeEventMask52 = 0x00000003ffffffff;  // BT 5.2
@@ -571,6 +583,7 @@ Source: `packages/modules/Bluetooth/system/storage/include/bluetooth/storage/sto
 The storage keys are defined as preprocessor macros:
 
 Source: `packages/modules/Bluetooth/system/storage/include/bluetooth/storage/config_keys.h`
+
 ```cpp
 #define BTIF_STORAGE_SECTION_ADAPTER "Adapter"
 #define BTIF_STORAGE_KEY_ADDR_TYPE "AddrType"
@@ -589,6 +602,7 @@ Android is progressively introducing Rust into the Bluetooth stack for memory
 safety, and Android 17 reorganized those components. The Rust tree under
 `packages/modules/Bluetooth/system/rust/` holds three pieces, alongside the
 software offload crates under `packages/modules/Bluetooth/offload/`:
+
 ```
 rust/
   src/          # bluetooth_rs crate: core, stack, sys, le_audio, pdl, types
@@ -604,6 +618,7 @@ In Android 17 it moved from `system/rust/src/` into its own crate at
 relies on static singletons.
 
 Source: `packages/modules/Bluetooth/system/rust/private_gatt/src/gatt.rs`
+
 ```rust
 //! This module is a simple GATT server that shares the ATT channel with the
 //! existing C++ GATT client. See go/private-gatt-in-platform for the design.
@@ -636,6 +651,7 @@ with `core`, `stack`, and `sys` modules alongside `le_audio`, `pdl`, and
 `types`:
 
 Source: `packages/modules/Bluetooth/system/rust/src/lib.rs`
+
 ```rust
 pub mod core;
 mod jni;
@@ -707,6 +723,7 @@ Key BTIF files:
 | `stack_manager.cc` | Stack initialization sequence |
 
 `btif_core.cc` reads its configuration from the APEX:
+
 ```cpp
 #if defined(__ANDROID__)
 #define BTE_DID_CONF_FILE "/apex/com.android.bt/etc/bluetooth/bt_did.conf"
@@ -716,6 +733,7 @@ Key BTIF files:
 ### 37.2.6 Stack Initialization Sequence
 
 When `BluetoothManagerService` requests enable, the following sequence unfolds:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -745,6 +763,7 @@ sequenceDiagram
 The stack initialization in `stack_manager.cc` follows a specific order:
 
 Source: `packages/modules/Bluetooth/system/btif/src/stack_manager.cc`
+
 ```cpp
 // Stack components are initialized in dependency order:
 // 1. OSI (OS Interface) module
@@ -813,6 +832,7 @@ code in the stack.
 ### 37.3.1 Profile Architecture
 
 Each profile follows a consistent pattern:
+
 ```mermaid
 graph TB
     subgraph "Java Layer"
@@ -837,6 +857,7 @@ graph TB
 Profile services in the Bluetooth APK:
 
 Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/`
+
 ```
 a2dp/          -- A2dpService, A2dpStateMachine
 a2dpsink/      -- A2dpSinkService (receiver role)
@@ -877,6 +898,7 @@ a sink (headphones, speakers). It uses AVDTP (Audio/Video Distribution
 Transport Protocol) for stream management.
 
 Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/a2dp/A2dpService.java`
+
 ```java
 public class A2dpService extends ConnectableProfile {
     private final A2dpNativeInterface mNativeInterface;
@@ -910,6 +932,7 @@ Each remote A2DP device is managed by an `A2dpStateMachine` instance. The
 comment at the top of the source file documents the complete state diagram:
 
 Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/a2dp/A2dpStateMachine.java`
+
 ```java
 // Bluetooth A2DP StateMachine. There is one instance per remote device.
 //  - "Disconnected" and "Connected" are steady states.
@@ -932,6 +955,7 @@ Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/a2dp/A
 //    device sends CONNECT request, the state machine transitions to "Connecting"
 //    state.
 ```
+
 ```java
 final class A2dpStateMachine extends StateMachine {
     static final int MESSAGE_CONNECT = 1;
@@ -948,6 +972,7 @@ final class A2dpStateMachine extends StateMachine {
     private final boolean mA2dpOffloadEnabled;
 }
 ```
+
 ```mermaid
 stateDiagram-v2
     [*] --> Disconnected
@@ -964,6 +989,7 @@ stateDiagram-v2
 
 A2DP uses AVDTP (Audio/Video Distribution Transport Protocol) for signaling
 and media transport, which itself runs over L2CAP:
+
 ```mermaid
 graph TB
     subgraph "A2DP Protocol Stack"
@@ -985,9 +1011,9 @@ graph TB
 
 The native A2DP and AVDTP implementations:
 
-* Source: `packages/modules/Bluetooth/system/stack/a2dp/` (codec handling)
-* Source: `packages/modules/Bluetooth/system/stack/avdt/` (AVDTP protocol)
-* Source: `packages/modules/Bluetooth/system/bta/av/` (A2DP application layer)
+- Source: `packages/modules/Bluetooth/system/stack/a2dp/` (codec handling)
+- Source: `packages/modules/Bluetooth/system/stack/avdt/` (AVDTP protocol)
+- Source: `packages/modules/Bluetooth/system/bta/av/` (A2DP application layer)
 
 ### 37.3.3 HFP -- Hands-Free Profile
 
@@ -1000,6 +1026,7 @@ The `HeadsetStateMachine` manages per-device connection state. Unlike A2DP,
 HFP has additional states for SCO audio connection management:
 
 Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/hfp/HeadsetStateMachine.java`
+
 ```java
 class HeadsetStateMachine extends StateMachine {
     static final int CONNECT = 1;
@@ -1028,6 +1055,7 @@ class HeadsetStateMachine extends StateMachine {
 
 The HFP state machine has 7 states, reflecting the dual nature of HFP
 connections (service-level connection + audio connection):
+
 ```mermaid
 stateDiagram-v2
     [*] --> Disconnected
@@ -1073,6 +1101,7 @@ AVRCP allows remote control of media playback. Android implements both the
 Target (TG) and Controller (CT) roles.
 
 Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/avrcp/AvrcpTargetService.java`
+
 ```java
 public class AvrcpTargetService extends ProfileService {
     // Integrates with Android's MediaSession framework
@@ -1106,11 +1135,10 @@ executor. It also requests `AudioManager` audio focus and presents one unified
 
 In `AvrcpControllerStateMachine`
 (`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/avrcpcontroller/AvrcpControllerStateMachine.java`),
-`Connected.enter()` checks `Flags.mediaAudioServer()`. When enabled, it
-registers an `AvrcpControllerMediaSource` with `MediaAudioServer` instead of
-calling `BluetoothMediaBrowserService.onBrowseNodeChanged()`, and leaves
-active-device ownership with `MediaAudioServer` on `ACTIVE_DEVICE_CHANGE`
-(`AvrcpControllerStateMachine.java`).
+`Connected.enter()` checks `Flags.mediaAudioServer()`. When enabled, it registers an
+`AvrcpControllerMediaSource` with `MediaAudioServer` instead of calling
+`BluetoothMediaBrowserService.onBrowseNodeChanged()`, and leaves active-device ownership with
+`MediaAudioServer` on `ACTIVE_DEVICE_CHANGE` (`AvrcpControllerStateMachine.java`).
 
 ### 37.3.5 Profile Identifiers
 
@@ -1118,6 +1146,7 @@ The `BluetoothProfile` interface defines numeric identifiers for every
 supported profile:
 
 Source: `packages/modules/Bluetooth/framework/java/android/bluetooth/BluetoothProfile.java`
+
 ```java
 public interface BluetoothProfile {
     int STATE_DISCONNECTED = 0;
@@ -1169,6 +1198,7 @@ PAN enables IP networking over Bluetooth. Android supports both PANU (Personal
 Area Network User) and NAP (Network Access Point) roles.
 
 Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/pan/PanService.java`
+
 ```java
 public class PanService extends ConnectableProfile {
     private static final int BLUETOOTH_MAX_PAN_CONNECTIONS = 5;
@@ -1194,6 +1224,7 @@ Key PAN architecture points:
 The stack enforces PAN support at compile time:
 
 Source: `packages/modules/Bluetooth/system/btif/src/stack_manager.cc`
+
 ```cpp
 static_assert(BTA_PAN_INCLUDED,
               "#define BTA_PAN_INCLUDED preprocessor compilation flag is unsupported"
@@ -1211,6 +1242,7 @@ static_assert(PAN_SUPPORTS_ROLE_PANU,
 ```
 
 #### PAN Protocol Stack
+
 ```mermaid
 graph TB
     subgraph "PAN Protocol Stack"
@@ -1227,8 +1259,7 @@ graph TB
 
 ### 37.3.8 Core Protocol Stack
 
-Before diving into the remaining profiles, it is useful to understand the core
-protocol layers that all profiles share.
+All Bluetooth profiles share a set of core protocol layers.
 
 #### L2CAP (Logical Link Control and Adaptation Protocol)
 
@@ -1237,6 +1268,7 @@ protocols and profiles run over L2CAP channels identified by Protocol/Service
 Multiplexer (PSM) values.
 
 Source: `packages/modules/Bluetooth/system/stack/l2cap/`
+
 ```
 l2c_main.cc          -- L2CAP initialization and main loop
 l2c_api.cc           -- L2CAP API (connect, disconnect, write)
@@ -1287,6 +1319,7 @@ where devices expose services containing characteristics (data values) and
 descriptors (metadata).
 
 Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/gatt/GattService.java`
+
 ```java
 public class GattService extends ProfileService {
     // Manages GATT client connections
@@ -1406,6 +1439,7 @@ Android 17 QPR2 also expands the LE Audio native control path in three areas:
   it does not trigger a unicast handover. Separately, `isAuracastMicBroadcast()`
   (`LeAudioService.java`) keeps deactivated mic broadcasts alive when
   no unicast group is active.
+
 ```mermaid
 graph TB
     subgraph "LE Audio Profile Stack"
@@ -1435,7 +1469,7 @@ graph TB
 ### 37.3.14 LE Audio Peripheral (BAP Acceptor) Role
 
 Through Android 16, AOSP's LE Audio implementation was a *Unicast Client*. The
-phone acts as the BAP *Initiator* and *Audio Source/Sink Client* and drives
+phone operates as the BAP *Initiator* and *Audio Source/Sink Client*, driving
 earbuds and hearing aids. Android 17 adds the complementary *Peripheral* role,
 where the phone is the BAP *Acceptor* (server). A peer host (for example a PC,
 a car head unit, or a smart display) connects to the phone. The host discovers
@@ -1453,6 +1487,7 @@ the JNI layer calls. The implementation, `LeAudioServerImpl`, composes the
 GATT-level audio services and the ASE machinery.
 
 Source: `packages/modules/Bluetooth/system/bta/include/bta_le_audio_server_api.h`
+
 ```cpp
 class LeAudioServer {
 public:
@@ -1468,6 +1503,7 @@ public:
 
 The server is assembled from injectable factories (`LeAudioServerDependencies`),
 which keeps the components testable in isolation:
+
 ```cpp
 struct LeAudioServerDependencies {
   std::function<std::shared_ptr<LeAudioServerConfigManager>()> config_manager_factory;
@@ -1484,6 +1520,7 @@ struct LeAudioServerDependencies {
 `LeAudioServerImpl` implements both `Pacs::Callbacks` and `AseManager::Callbacks`:
 
 Source: `packages/modules/Bluetooth/system/bta/le_audio/server/server.cc`
+
 ```cpp
 class LeAudioServerImpl : public LeAudioServer,
                           public Pacs::Callbacks,
@@ -1509,6 +1546,7 @@ per-endpoint state machines:
 | Peripheral Audio HAL client | `system/bta/le_audio/audio_hal_client/peripheral_audio_hal_client.h` | `PeripheralAudioHalDecoder` (ISO to speaker) and `PeripheralAudioHalEncoder` (mic to ISO) |
 
 The per-ASE state machine follows the BAP/ASCS Audio Stream Endpoint lifecycle:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
@@ -1547,6 +1585,7 @@ plumbing: Android 17 extended `getActiveDevices()` to handle the
 A stream is initiated by the *remote* host (the client), not the phone, so the
 acceptor's job is to admit or reject the request. The decision crosses from the
 native ASCS up to the policy manager and back:
+
 ```mermaid
 sequenceDiagram
     participant Peer as Remote Host (Client)
@@ -1583,6 +1622,7 @@ Bluetooth Low Energy operates on its own set of channels (37, 38, 39 for
 advertising; 0-36 for data). It has a fundamentally different connection model
 from classic Bluetooth. In AOSP, BLE functionality spans three major areas:
 advertising, scanning, and GATT client/server operations.
+
 ```mermaid
 graph TB
     subgraph "Application"
@@ -1639,6 +1679,7 @@ These fragments count toward a maximum GAP data length of 255 bytes
 (`kLeMaximumGapDataLength`), across multiple advertising sets.
 
 Source: `packages/modules/Bluetooth/system/gd/hci/le_advertising_manager_impl.h`
+
 ```cpp
 class LeAdvertisingManagerImpl : public LeAdvertisingManager {
 public:
@@ -1662,6 +1703,7 @@ public:
 ```
 
 The advertising lifecycle:
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -1702,6 +1744,7 @@ BLE scanning discovers nearby advertising devices. AOSP provides sophisticated
 filtering capabilities to reduce power consumption.
 
 Source: `packages/modules/Bluetooth/system/gd/hci/le_scanning_manager_impl.h`
+
 ```cpp
 class LeScanningManagerImpl : public LeScanningManager {
 public:
@@ -1737,6 +1780,7 @@ AOSP scan modes trade off latency vs. power consumption:
 | `SCAN_MODE_OPPORTUNISTIC` | No own scan; piggyback on other scans |
 
 Scan filter types (APCF -- Android Platform Content Filtering):
+
 ```mermaid
 graph TB
     SF["Scan Filters"]
@@ -1768,6 +1812,7 @@ Key operations:
 The GATT protocol stack in native code:
 
 Source: `packages/modules/Bluetooth/system/stack/gatt/`
+
 ```
 gatt_main.cc   -- GATT module initialization
 gatt_api.cc    -- Public API (GATTS_*, GATTC_* functions)
@@ -1779,6 +1824,7 @@ gatt_utils.cc  -- Utility functions
 gatt_attr.cc   -- Attribute handling
 att_protocol.cc -- ATT protocol PDU handling
 ```
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -1812,7 +1858,7 @@ Android 17 QPR2 adds `BluetoothAdapter.preloadGattDatabase()`
 `BluetoothGattDatabase` and receive a 16-byte Database Hash over
 `IBluetoothGatt.preloadGattDatabase()` (`android/app/aidl/android/bluetooth/IBluetoothGatt.aidl`) and
 `IBluetoothGattDatabaseCallback` (`android/app/aidl/android/bluetooth/IBluetoothGattDatabaseCallback.aidl`).
-This lets the stack skip initial service discovery when the remote hash matches.
+When the remote hash matches, the stack skips initial service discovery.
 The API is gated by `preload_gatt_database` (`flags/gap.aconfig`).
 
 In the native BTA layer, service discovery state is split out of per-client
@@ -1827,6 +1873,7 @@ interact with. Applications use `BluetoothManager.openGattServer()` to create
 a server instance.
 
 Source: `packages/modules/Bluetooth/framework/java/android/bluetooth/BluetoothManager.java`
+
 ```java
 public BluetoothGattServer openGattServer(
         Context context, BluetoothGattServerCallback callback,
@@ -1856,6 +1903,7 @@ crate and removed its static global state.
 BLE connections use the LE ACL manager in the GD stack:
 
 Source: `packages/modules/Bluetooth/system/gd/hci/acl_manager/`
+
 ```
 acl_manager_le.h              -- LE ACL manager interface
 acl_manager_le_impl.cc        -- LE ACL connection implementation
@@ -1891,6 +1939,7 @@ Source: `packages/modules/Bluetooth/system/gd/hci/le_address_manager.h`
 RPAs are generated from an Identity Resolving Key (IRK) and a random number,
 then rotated periodically (typically every 15 minutes). Only devices that
 possess the IRK can resolve the RPA back to the device's identity.
+
 ```mermaid
 graph TB
     subgraph "RPA Generation"
@@ -1931,6 +1980,7 @@ The native code in `stack/btm/btm_ble_int.h` provides the low-level BLE
 management functions:
 
 Source: `packages/modules/Bluetooth/system/stack/btm/btm_ble_int.h`
+
 ```cpp
 void btm_ble_init(void);
 void btm_ble_free();
@@ -1970,9 +2020,9 @@ Source: `packages/modules/Bluetooth/framework/java/android/bluetooth/le/`
 
 ### 37.4.9 EATT (Enhanced ATT)
 
-Bluetooth 5.2 introduced Enhanced ATT, which allows multiple ATT bearers over
-a single LE connection. This enables parallel GATT operations without head-of-
-line blocking.
+Bluetooth 5.2 introduced Enhanced ATT, which supports multiple ATT bearers over
+a single LE connection. Multiple bearers run GATT operations in parallel without
+head-of-line blocking.
 
 Source: `packages/modules/Bluetooth/system/stack/eatt/`
 
@@ -1994,6 +2044,7 @@ results, and migrated the service-side glue to Kotlin.
 The host capability is gated on a controller feature bit:
 
 Source: `packages/modules/Bluetooth/system/gd/hci/controller.h`
+
 ```cpp
 virtual bool SupportsBleChannelSounding() const = 0;
 ```
@@ -2004,6 +2055,7 @@ The native engine is `DistanceMeasurementManager` in the GD HCI layer. It
 supports three methods and drives the CS HCI command sequence.
 
 Source: `packages/modules/Bluetooth/system/gd/hci/distance_measurement_manager.h`
+
 ```cpp
 enum DistanceMeasurementMethod {
   METHOD_AUTO,   // pick the best available method
@@ -2023,6 +2075,7 @@ void StopDistanceMeasurement(const Address& address, uint16_t connection_handle,
 For a CS session the implementation
 (`distance_measurement_manager_impl.cc`) walks a per-connection state machine
 that issues the LE Channel Sounding HCI commands in order:
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -2067,7 +2120,8 @@ rejects the session in two cases. It rejects the session unless the device is
 bonded with the Secure Connections pairing algorithm. It also rejects the
 session unless the LE link is currently encrypted with AES and a 16-byte key:
 
-Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/gatt/DistanceMeasurementManager.java`
+Source:
+`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/gatt/DistanceMeasurementManager.java`
 
 In the native stack the same guarantee is enforced over the air. The state
 machine sends `LE CS Security Enable` and waits for its completion. Only then
@@ -2109,6 +2163,7 @@ the Generic Ranging side because certification is pending:
   which disables the flow by default.
 
 #### End-to-end TAK Channel Sounding flow across UWB Generic Ranging and Bluetooth
+
 ```mermaid
 flowchart LR
     GR["RangingService<br/>(ble_cs_tak_enabled=false default)"] -->|"OOB key + token"| TC["TakClient<br/>(L2CAP CoC; GATT if bonded)"]
@@ -2166,6 +2221,7 @@ controller firmware and the generic AOSP Bluetooth stack. The interface operates
 at the HCI (Host Controller Interface) level, dealing only in HCI packets.
 
 Source: `hardware/interfaces/bluetooth/aidl/android/hardware/bluetooth/IBluetoothHci.aidl`
+
 ```java
 @VintfStability
 interface IBluetoothHci {
@@ -2195,6 +2251,7 @@ transport:
 The callback interface handles packets from the controller to the host:
 
 Source: `hardware/interfaces/bluetooth/aidl/android/hardware/bluetooth/IBluetoothHciCallbacks.aidl`
+
 ```java
 @VintfStability
 interface IBluetoothHciCallbacks {
@@ -2209,6 +2266,7 @@ interface IBluetoothHciCallbacks {
 ### 37.5.3 HAL Status Codes
 
 Source: `hardware/interfaces/bluetooth/aidl/android/hardware/bluetooth/Status.aidl`
+
 ```java
 @VintfStability
 @Backing(type="int")
@@ -2226,6 +2284,7 @@ enum Status {
 The GD stack connects to the HAL via the AIDL backend:
 
 Source: `packages/modules/Bluetooth/system/gd/hal/hci_backend_aidl.cc`
+
 ```cpp
 class AidlHci : public HciBackend {
 public:
@@ -2246,12 +2305,14 @@ public:
 ```
 
 The AIDL service name used to connect to the HAL:
+
 ```cpp
 static constexpr char kBluetoothAidlHalInterfaceName[] =
     "android.hardware.bluetooth.IBluetoothHci";
 ```
 
 The `AidlHciCallbacks` class bridges HAL callbacks into the GD stack:
+
 ```cpp
 class AidlHciCallbacks : public BnBluetoothHciCallbacks {
 public:
@@ -2275,6 +2336,7 @@ public:
 ### 37.5.5 HCI Packet Flow
 
 The complete packet flow through the stack:
+
 ```mermaid
 graph LR
     subgraph "Host (Android)"
@@ -2319,8 +2381,8 @@ The Bluetooth Audio HAL supports multiple session types:
 - HFP software encoding/decoding
 
 The audio data flows through a Fast Message Queue (FMQ) shared between the
-Bluetooth stack and the Audio HAL. This avoids the overhead of Binder IPC for
-bulk audio data transfer.
+Bluetooth stack and the Audio HAL. Sharing an FMQ avoids Binder IPC overhead for
+bulk audio transfers.
 
 ### 37.5.7 Snoop Logger
 
@@ -2409,6 +2471,7 @@ Source: `packages/modules/Bluetooth/system/stack/smp/smp_int.h`
 
 SMP defines multiple pairing methods based on the I/O capabilities of each
 device:
+
 ```cpp
 typedef enum : uint8_t {
   /* Legacy mode */
@@ -2427,6 +2490,7 @@ typedef enum : uint8_t {
 ```
 
 The association model is selected based on the I/O capability exchange:
+
 ```mermaid
 graph TB
     START["I/O Capability Exchange"]
@@ -2455,6 +2519,7 @@ graph TB
 Source: `packages/modules/Bluetooth/system/stack/smp/smp_main.cc`
 
 The SMP state machine has 17 states:
+
 ```cpp
 const char* const smp_state_name[] = {
     "SMP_STATE_IDLE",
@@ -2479,6 +2544,7 @@ const char* const smp_state_name[] = {
 ```
 
 And 41 events that drive transitions:
+
 ```cpp
 const char* const smp_event_name[] = {
     "PAIRING_REQ_EVT",
@@ -2501,6 +2567,7 @@ const char* const smp_event_name[] = {
 ```
 
 #### SMP Commands (OTA Opcodes)
+
 ```cpp
 typedef enum : uint8_t {
   SMP_OPCODE_PAIRING_REQ      = 0x01,
@@ -2521,6 +2588,7 @@ typedef enum : uint8_t {
 Secure Connections (introduced in Bluetooth 4.2) uses ECDH (Elliptic Curve
 Diffie-Hellman) for key exchange, providing protection against passive
 eavesdropping.
+
 ```mermaid
 sequenceDiagram
     participant I as Initiator
@@ -2573,6 +2641,7 @@ SMP distributes several types of keys during bonding:
 | **Link Key** (BR/EDR) | Cross-transport key derivation |
 
 Source: `packages/modules/Bluetooth/system/stack/smp/smp_act.cc`
+
 ```cpp
 const tSMP_ACT smp_distribute_act[] = {
     smp_generate_ltk,        /* SMP_SEC_KEY_TYPE_ENC  */
@@ -2604,6 +2673,7 @@ Java layer and the native stack:
 Source: `packages/modules/Bluetooth/system/btif/src/btif_dm.cc`
 
 Bond state transitions are broadcast to applications:
+
 ```mermaid
 stateDiagram-v2
     [*] --> BOND_NONE
@@ -2655,11 +2725,13 @@ The storage module manages:
 
 Key storage uses the `BluetoothKeystoreService` for secure key management:
 
-Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/bluetoothKeystore/BluetoothKeystoreService.java`
+Source:
+`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/bluetoothKeystore/BluetoothKeystoreService.java`
 
 The storage keys are defined in a centralized header:
 
 Source: `packages/modules/Bluetooth/system/storage/include/bluetooth/storage/config_keys.h`
+
 ```cpp
 #define BTIF_STORAGE_SECTION_ADAPTER "Adapter"
 #define BTIF_STORAGE_KEY_ADDR_TYPE "AddrType"
@@ -2676,6 +2748,7 @@ Source: `packages/modules/Bluetooth/system/storage/include/bluetooth/storage/con
 
 The config file uses a simple INI-style format where each bonded device has
 its own section:
+
 ```ini
 [Adapter]
 Address = AA:BB:CC:DD:EE:FF
@@ -2699,8 +2772,8 @@ GattClientSupportedFeatures = 03
 
 Bluetooth 4.2 introduced Cross-Transport Key Derivation (CTKD). With CTKD, a
 device that bonds over one transport (LE or BR/EDR) can automatically derive
-keys for the other transport. This means a single pairing operation can secure
-both classic and BLE connections.
+keys for the other transport. One pairing operation secures both classic and
+BLE connections.
 
 The SMP state machine handles CTKD via the `SMP_SEC_KEY_TYPE_LK` key type.
 It uses the `smp_set_derive_link_key` action to generate a BR/EDR Link Key from
@@ -2730,6 +2803,7 @@ Level 2.
 Bluetooth audio in AOSP involves three major subsystems. These are the
 Bluetooth stack (codec negotiation, stream management), the Audio HAL (audio
 data path), and AudioFlinger (Android's audio server).
+
 ```mermaid
 graph TB
     subgraph "Audio Framework"
@@ -2771,6 +2845,7 @@ user preferences, and hardware support.
 Source: `packages/modules/Bluetooth/system/stack/a2dp/a2dp_codec_config.cc`
 
 The codec framework supports both standard and vendor-specific codecs:
+
 ```cpp
 #include "stack/include/a2dp_aac.h"
 #include "stack/include/a2dp_sbc.h"
@@ -2790,6 +2865,7 @@ The codec framework supports both standard and vendor-specific codecs:
 ```
 
 Codec identification from OTA capabilities:
+
 ```cpp
 std::optional<CodecId> ParseCodecId(uint8_t const media_codec_capabilities[]) {
   tA2DP_CODEC_TYPE codec_type = A2DP_GetCodecType(media_codec_capabilities);
@@ -2824,6 +2900,7 @@ std::optional<CodecId> ParseCodecId(uint8_t const media_codec_capabilities[]) {
 Each codec has its own source files:
 
 Source: `packages/modules/Bluetooth/system/stack/a2dp/`
+
 ```
 a2dp_sbc.cc                  -- SBC codec handling
 a2dp_sbc_encoder.cc          -- SBC encoding
@@ -2840,6 +2917,7 @@ a2dp_vendor_opus_encoder.cc  -- Opus encoding
 ```
 
 ### 37.7.4 Codec Negotiation Flow
+
 ```mermaid
 sequenceDiagram
     participant SRC as Source (Phone)
@@ -2869,6 +2947,7 @@ sequenceDiagram
 The Audio HAL participates in codec selection through the provider interface:
 
 Source: `packages/modules/Bluetooth/system/audio_hal_interface/a2dp_encoding.h`
+
 ```cpp
 namespace bluetooth::audio::a2dp::provider {
 
@@ -2904,6 +2983,7 @@ Bluetooth controller's hardware encoder. It bypasses the host CPU. This reduces
 power consumption and latency.
 
 Source: `packages/modules/Bluetooth/system/audio_hal_interface/a2dp_encoding.h`
+
 ```cpp
 // Check if new bluetooth_audio is running with offloading encoders
 bool is_hal_offloading();
@@ -2914,6 +2994,7 @@ bool init(bluetooth::common::MessageLoopThread* message_loop,
 ```
 
 The `StreamCallbacks` interface manages the audio lifecycle:
+
 ```cpp
 class StreamCallbacks {
 public:
@@ -2929,6 +3010,7 @@ public:
 The Bluetooth Audio HAL uses AIDL interfaces for communication:
 
 Source: `packages/modules/Bluetooth/system/audio_hal_interface/aidl/`
+
 ```
 client_interface_aidl.h          -- Client interface to Audio HAL
 client_interface_aidl.cc         -- Implementation
@@ -2949,6 +3031,7 @@ audio to it. `A2dpService` registers with the `AudioManager` for device
 callbacks:
 
 Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/a2dp/A2dpService.java`
+
 ```java
 public class A2dpService extends ConnectableProfile {
     private final AudioManager mAudioManager;
@@ -2962,6 +3045,7 @@ public class A2dpService extends ConnectableProfile {
 ```
 
 The complete audio routing chain:
+
 ```mermaid
 graph LR
     subgraph "Audio Source"
@@ -3021,6 +3105,7 @@ Section 37.8 covers the Broadcast Sink and offload LC3 decoder.
 The native audio interfaces for LE Audio:
 
 Source: `packages/modules/Bluetooth/system/audio_hal_interface/`
+
 ```
 le_audio_software.h          -- LE Audio software encoding interface
 le_audio_software.cc         -- Implementation
@@ -3056,13 +3141,12 @@ LE Audio uses ISO (Isochronous) channels instead, which provide:
 - Support for multiple streams
 - Broadcast capability
 
-In Android 17 the audio framework, not the Bluetooth stack, decides when the
-HFP SCO link comes up. The HFP profile (`HeadsetService` and `HeadsetStateMachine`)
-consults `HeadsetSystemInterface.isScoManagedByAudioEnabled()`. When it is
-set, the profile defers SCO audio start to the audio framework's
-communication-device routing. The profile does not drive the start itself. The framework side of that handoff -- the deprecated
-`startBluetoothSco()` path, `setCommunicationDevice()`, and the audio HAL
-`IBluetooth.setScoConfig()` call -- is covered in Chapter 15, Section 15.12.
+In Android 17 the audio framework, not the Bluetooth stack, decides when the HFP SCO link comes up. The HFP
+profile (`HeadsetService` and `HeadsetStateMachine`) consults
+`HeadsetSystemInterface.isScoManagedByAudioEnabled()`. When it is set, the profile defers SCO audio start to
+the audio framework's communication-device routing. The profile does not drive the start itself. The framework
+side of that handoff -- the deprecated `startBluetoothSco()` path, `setCommunicationDevice()`, and the audio
+HAL `IBluetooth.setScoConfig()` call -- is covered in Chapter 15, Section 15.12.
 
 On the sink side, Android 17 QPR2 adds `CallAudioServer` and `CcpClientService`.
 `CallAudioServer` provides the arbitration scaffold for HFP Hands-Free and LE
@@ -3075,6 +3159,7 @@ Bluetooth audio involves inherent latency from encoding, buffering, and
 wireless transmission. AOSP provides mechanisms to minimize this:
 
 Source: `packages/modules/Bluetooth/system/audio_hal_interface/a2dp_encoding.h`
+
 ```cpp
 // Set low latency buffer mode allowed or disallowed
 void set_audio_low_latency_mode_allowed(bool allowed);
@@ -3094,6 +3179,7 @@ The Dynamic Audio Buffer feature (DAB) allows runtime adjustment of buffer
 sizes:
 
 Source: `packages/modules/Bluetooth/system/gd/hci/controller_impl.h`
+
 ```cpp
 virtual uint32_t GetDabSupportedCodecs() const override;
 virtual const std::array<DynamicAudioBufferCodecCapability, 32>&
@@ -3107,10 +3193,10 @@ AOSP supports hardware-defined codec extensions through the Audio HAL provider:
 
 Source: `packages/modules/Bluetooth/system/audio_hal_interface/aidl/provider_info.h`
 
-This allows SoC vendors to add proprietary codecs without modifying the
-Bluetooth stack. The provider reports its supported codecs. During codec
-negotiation, the stack queries the provider to find out if a hardware-
-accelerated codec is available for the connected device.
+SoC vendors can add proprietary codecs without modifying the Bluetooth stack.
+The provider reports its supported codecs. During codec negotiation, the stack
+queries the provider to check if a hardware-accelerated codec is available for
+the connected device.
 
 ---
 
@@ -3138,7 +3224,7 @@ Source: `packages/modules/Bluetooth/system/rust/src/le_audio/broadcast_sink.rs`
 
 - **`Worker` (`broadcast_sink/worker.rs`)**: Receives JNI commands over an
   `mpsc` channel and drives per-broadcast state machines.
-- **`StateMachine` (`broadcast_sink/state_machine.rs`)**: Orchestrates PA
+- **`StateMachine` (`broadcast_sink/state_machine.rs`)**: Manages PA
   synchronization (`periodic_advertising_sync`), BAP BASE/metadata parsing, and
   BIG synchronization (`iso_manager`).
 - **`SinkAudioHalClientImpl` (`audio_hal_client/sink.rs`)**: Streams decoded
@@ -3178,8 +3264,8 @@ offload in the AIDL session helpers:
   (`BluetoothAudioSession.cpp`) releases the RX stream on close.
 - **LC3 datapath selection**: `PopulateDatapath()`
   (`hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothLeAudioAseConfigurationSettingProvider.cpp`)
-  selects `kIsoDataPathHciLinkFeedback` for `CodecLocation::ADSP` LC3 streams
-  when `leaudio_bidirectional_sw_offload` and `kPropertyLc3SwOffload` are active.
+  selects `kIsoDataPathHciLinkFeedback` for `CodecLocation::ADSP` LC3 streams when
+  `leaudio_bidirectional_sw_offload` and `kPropertyLc3SwOffload` are active.
 
 ### 37.8.3 CCP Client and CallAudioServer HFP/CCP Coexistence
 
@@ -3209,6 +3295,7 @@ instantiate or register a `CCP_CLIENT` `CallSource`, so only the arbitration
 scaffold exists.
 
 #### CallAudioServer HFP and CCP arbitration flow
+
 ```mermaid
 flowchart LR
     HFP["HeadsetClientStateMachine<br/>(CallSource.Protocol.HFP_HF)"] -->|"registerCallSource()"| CAS["CallAudioServer<br/>(call_audio_server)"]
@@ -3226,6 +3313,7 @@ This section provides practical exercises for exploring the Bluetooth stack.
 ### 37.9.1 Inspecting Bluetooth State via ADB
 
 Check the current Bluetooth adapter state:
+
 ```bash
 # Check if Bluetooth is enabled
 adb shell settings get global bluetooth_on
@@ -3243,6 +3331,7 @@ adb shell dumpsys bluetooth_manager AdapterService
 ### 37.9.2 Capturing HCI Logs
 
 Enable full HCI snoop logging for analysis:
+
 ```bash
 # Enable HCI snoop log via developer options
 adb shell setprop persist.bluetooth.btsnooplogmode full
@@ -3261,6 +3350,7 @@ wireshark btsnoop_hci.log
 ### 37.9.3 Listing Bonded Devices
 
 Use the `bt_config.conf` file to inspect stored bonding information:
+
 ```bash
 # View the Bluetooth config file (requires root)
 adb root
@@ -3268,6 +3358,7 @@ adb shell cat /data/misc/bluedroid/bt_config.conf
 ```
 
 The config file uses INI format with per-device sections:
+
 ```ini
 [Adapter]
 Address = AA:BB:CC:DD:EE:FF
@@ -3285,6 +3376,7 @@ LinkKeyType = 4
 ### 37.9.4 Exploring Profile Connections
 
 Query active Bluetooth profile connections:
+
 ```bash
 # List connected A2DP devices
 adb shell dumpsys bluetooth_manager A2dpService
@@ -3300,6 +3392,7 @@ adb shell dumpsys bluetooth_manager GattService
 
 AOSP does not ship the BlueZ command-line tools (`btmgmt`, `bluetoothctl`);
 inspect BLE scanning through `cmd bluetooth_manager` and logcat instead:
+
 ```bash
 # Start a scan from an app (e.g. via BluetoothLeScanner), then
 # observe logcat for scan activity:
@@ -3309,6 +3402,7 @@ adb logcat -s BtGatt.ScanManager
 ### 37.9.6 Monitoring Bluetooth Events
 
 Watch Bluetooth state changes and profile events in real time:
+
 ```bash
 # Filter logcat for Bluetooth events
 adb logcat -s BluetoothAdapter BluetoothManagerService \
@@ -3327,6 +3421,7 @@ adb logcat -s BtGatt
 ### 37.9.7 Building and Testing Bluetooth Changes
 
 Build just the Bluetooth module:
+
 ```bash
 # Build the Bluetooth APEX
 m com.android.bt
@@ -3342,6 +3437,7 @@ atest BluetoothInstrumentationTests
 ### 37.9.8 Using the Bluetooth Shell Command
 
 The Bluetooth service exposes a shell interface for testing:
+
 ```bash
 # Access the Bluetooth shell
 adb shell cmd bluetooth_manager
@@ -3355,6 +3451,7 @@ adb shell cmd bluetooth_manager wait-for-state:STATE_ON
 ### 37.9.9 Analyzing A2DP Codec Configuration
 
 Inspect the current A2DP codec configuration:
+
 ```bash
 # Dump A2DP codec status
 adb shell dumpsys bluetooth_manager A2dpService | grep -i codec
@@ -3367,6 +3464,7 @@ adb shell getprop ro.bluetooth.a2dp_offload.supported
 ### 37.9.10 Writing a Simple BLE Scanner
 
 A minimal BLE scanning application:
+
 ```java
 public class BleScanActivity extends Activity {
     private BluetoothLeScanner scanner;
@@ -3406,6 +3504,7 @@ public class BleScanActivity extends Activity {
 ### 37.9.11 Writing a GATT Server
 
 A minimal GATT server that exposes a custom service:
+
 ```java
 public class GattServerActivity extends Activity {
     private BluetoothGattServer gattServer;
@@ -3473,6 +3572,7 @@ server (`server/main.cc`). Tradefed runs these Mobly suites through
 ### 37.9.13 Tracing the Full Stack
 
 To trace a Bluetooth operation from Java to HCI, enable logging at each layer:
+
 ```bash
 # Framework layer
 adb shell setprop log.tag.BluetoothAdapter VERBOSE
@@ -3495,6 +3595,7 @@ adb logcat -b all > bluetooth_trace.log
 ### 37.9.14 Understanding the Bluetooth Config File
 
 Inspect and understand the persistent Bluetooth configuration:
+
 ```bash
 # Location of the config file
 adb root
@@ -3510,6 +3611,7 @@ adb shell grep '^\[.*:.*:.*\]' /data/misc/bluedroid/bt_config.conf
 ### 37.9.15 Debugging Pairing Issues
 
 When Bluetooth pairing fails, use these debugging techniques:
+
 ```bash
 # Watch SMP events in real-time
 adb logcat -s smp bt_btif_dm bt_smp | grep -E "SMP_STATE|smp_sm_event|pairing"
@@ -3533,6 +3635,7 @@ Common pairing failure reasons:
 ### 37.9.16 Monitoring LE Audio
 
 LE Audio introduces new concepts that can be debugged with specific filters:
+
 ```bash
 # Monitor LE Audio service
 adb logcat -s LeAudioService LeAudioStateMachine
@@ -3559,6 +3662,7 @@ adb logcat -s DistanceMeasurementManager DistanceMeasurementNativeCallback
 ### 37.9.17 Bluetooth System Properties
 
 Key system properties that control Bluetooth behavior:
+
 ```bash
 # Check all Bluetooth-related properties
 adb shell getprop | grep -i bluetooth
@@ -3577,6 +3681,7 @@ adb shell getprop bluetooth.profile.gatt.enabled       # GATT
 To implement a custom Bluetooth profile in an application:
 
 1. **For classic Bluetooth**: Use RFCOMM server sockets:
+
 ```java
 BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
 UUID MY_UUID = UUID.fromString("fa87c0d0-afac-11de-8a39-0800200c9a66");
@@ -3593,6 +3698,7 @@ OutputStream out = socket.getOutputStream();
 2. **For BLE**: Use GATT server/client (see Sections 37.9.10 and 37.9.11)
 
 3. **For L2CAP CoC** (Connection-oriented Channels):
+
 ```java
 // Server side
 BluetoothServerSocket l2capServer =
@@ -3615,6 +3721,7 @@ Emulator.
 The GD HAL has a specific Rootcanal backend:
 
 Source: `packages/modules/Bluetooth/system/gd/hal/hci_hal_impl_host_rootcanal.cc`
+
 ```bash
 # Run the host unit tests (the host build links the Rootcanal HAL backend)
 atest --host bluetooth_test_gd_unit
@@ -3643,10 +3750,10 @@ Key architectural highlights:
   ISO/PA sync, and Android 17 QPR2's Broadcast Sink (`broadcast_sink.rs`). The
   `offload` crate adds `Lc3Decoder`, and `libbluetooth_hal_rust` adds an async
   Rust HAL behind `bluetooth_hal_rust`.
-- **AIDL HAL**: The Bluetooth HAL operates at the HCI level. It provides a clean
-  vendor abstraction with six methods (`initialize`, `close`, plus four
-  send methods for HCI command, ACL, SCO, and ISO packets).
-- **Rich profile support**: Over 25 Bluetooth profiles are implemented, from
+- **AIDL HAL**: The Bluetooth HAL operates at the HCI level. It defines a
+  six-method vendor interface (`initialize`, `close`, plus four send methods for
+  HCI command, ACL, SCO, and ISO packets).
+- **Profile coverage**: Over 25 Bluetooth profiles are implemented, from
   classic A2DP/HFP to modern LE Audio with BAP, CSIP, VCP, MCP, and TBS. Android
   17 added the LE Audio Peripheral role, and QPR2 adds `BluetoothLeBroadcastSink`,
   `CcpClientService`, `CallAudioServer` HFP/CCP coexistence, IPU, HDT, and
@@ -3661,16 +3768,14 @@ Key architectural highlights:
   routes HCI packets across multiple `TransportFactory` instances,
   `MediaAudioServer` unifies Bluetooth media sink sessions, and
   `ProfilePolicyManager` modularizes profile connection policy setup.
-- **Comprehensive security and testing**: SMP pairs with a 17-state state
-  machine, CTKD, RPA privacy, and transport-scoped bonds (`manage_bonds_by_transport`).
+- **Security and testing**: SMP pairs with a 17-state state machine, CTKD, RPA
+  privacy, and transport-scoped bonds (`manage_bonds_by_transport`).
   `tools/libpts` automates Bluetooth SIG PTS runs in headless Wine.
 
-The Bluetooth codebase demonstrates many AOSP patterns. These include binder
-IPC between framework and service and JNI bridging to native code. They also
-include state machines for protocol management (A2DP has 4 states; HFP has 7;
-SMP has 17). The last pattern is HAL abstraction for hardware portability. Understanding this
-stack provides insight into how Android manages complex, real-time wireless protocols within its security and permission
-framework.
+The Bluetooth codebase uses binder IPC between framework and service, JNI
+bridges to native code, and an AIDL HAL for controller portability. Protocol
+lifecycle relies on explicit state machines (4 states for A2DP, 7 for HFP, and
+17 for SMP).
 
 ### Key Source Paths
 
@@ -3713,7 +3818,7 @@ framework.
 ### Further Reading
 
 The Bluetooth specification itself is freely available from the Bluetooth SIG
-at https://www.bluetooth.com/specifications/specs/. Key specification documents
+at <https://www.bluetooth.com/specifications/specs/>. Key specification documents
 relevant to AOSP:
 
 - **Core Specification 6.0**: The foundational Bluetooth specification

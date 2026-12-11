@@ -97,6 +97,7 @@ The diagram contrasts the two containment strategies for the same untrusted
 decoder.
 
 #### Separate-process sandbox versus LFI in-process sandbox
+
 ```mermaid
 flowchart TD
   subgraph classic["Classic: separate-process isolation"]
@@ -112,7 +113,7 @@ flowchart TD
 
 ## 43.2 The Verifier, Runtime, and Binding Split
 
-LFI in Android is split across two trees that play very different roles. The
+LFI in Android is split across two trees with distinct roles. The
 in-tree `system/lfi` repo holds the *shared glue* that every sandboxed library
 needs. The `external/lfi` tree vendors the *upstream toolchain* — the verifier,
 the runtime, the binding generator, and the instruction decoders. Understanding
@@ -124,11 +125,11 @@ which piece does what is the key to reading the codec integration later.
 does not modify its internals. There are seven components, each a separate upstream
 project mirrored into AOSP.
 
-**`lfi-verifier` (builds the `lfi-verifier` library and the `lfi-verify` host tool).** The verifier is the root of trust. It scans
-a compiled code buffer and decides whether every instruction is sandbox-safe
-before the runtime is ever allowed to execute it. Its public interface is a
-handful of per-architecture entry points in
-`external/lfi/lfi-verifier/src/include/lfiv.h`:
+**`lfi-verifier` (builds the `lfi-verifier` library and the `lfi-verify` host tool).** The verifier is the
+root of trust. It scans a compiled code buffer and decides whether every instruction is sandbox-safe before
+the runtime is ever allowed to execute it. Its public interface is a handful of per-architecture entry points
+in `external/lfi/lfi-verifier/src/include/lfiv.h`:
+
 ```c
 // external/lfi/lfi-verifier/src/include/lfiv.h:37-46
 bool
@@ -253,6 +254,7 @@ glue is itself verified before it runs.
 This division of labor is summarized below.
 
 #### Trust boundary across the LFI components
+
 ```mermaid
 flowchart LR
   subgraph trusted["Trusted host side"]
@@ -290,6 +292,7 @@ The arm64 LFI toolchain itself lives in
 `build/soong/cc/config/arm64_lfi_device.go`. It is a thin specialization of the
 ordinary arm64 device toolchain with an LFI-specific clang target triple and a
 forced baseline architecture:
+
 ```go
 // build/soong/cc/config/arm64_lfi_device.go:37-45
 func (t *toolchainLFIArm64) ClangTriple() string {
@@ -324,6 +327,7 @@ A `cc` module enables LFI through two cooperating properties parsed in
 `lfi.begin` (`build/soong/cc/lfi.go`) gates LFI to arm64 device, non-SDK
 variants only, and enforces the contract that `lfi.enabled` requires
 `lfi_supported: true`:
+
 ```go
 // build/soong/cc/lfi.go:77-85
 func (lfi *Lfi) begin(ctx BaseModuleContext) {
@@ -352,6 +356,7 @@ library has no normal libc — it links these LFI-built variants instead.
 
 `system/lfi/Android.bp` splits architecture gating into `lfi_arch_defaults` and
 collects the common sandbox settings into `system_lfi_defaults`:
+
 ```
 // system/lfi/Android.bp:32-65
 cc_defaults {
@@ -394,6 +399,7 @@ The end-to-end build pipeline for the Opus sandbox is the chain of all of the
 above.
 
 #### Build-time pipeline: from libopus source to a verified sandbox library
+
 ```mermaid
 flowchart TD
   SRC["libopus source"] --> CC["LFI clang toolchain<br/>(aarch64_lfi triple, rewriting pass)"]
@@ -424,7 +430,7 @@ the implementation lazily by `dlopen`ing
 `libcom.android.media.swcodec.apexcodecs.so`
 (`frameworks/av/media/codec2/hal/client/ApexCodecsLazy.cpp`).
 
-Crucially for LFI, the header also exposes a pair of memory-mapping hooks.
+For LFI, the header also exposes two memory-mapping hooks.
 `ApexCodec_GetMapFn` and `ApexCodec_GetUnmapFn`
 (`ApexCodecs.h`) return `mmap`/`munmap`-shaped function pointers, and the
 header explains exactly why they exist:
@@ -442,6 +448,7 @@ sandbox supply the mapping so the buffer lands inside the box.
 
 The whole path is gated by a single aconfig flag
 (`frameworks/av/media/aconfig/codec_fwk.aconfig`):
+
 ```
 flag {
   name: "in_process_sw_codec_lfi"
@@ -455,6 +462,7 @@ It is read in two places. First, it controls how a codec advertises its security
 model. `MediaCodecInfo::getSecurityModel()` reports an ApexCodecs-owned component
 as memory-safe only when the flag is on
 (`frameworks/av/media/libmedia/MediaCodecInfo.cpp`):
+
 ```cpp
 // frameworks/av/media/libmedia/MediaCodecInfo.cpp:199-206
 int MediaCodecInfo::getSecurityModel() const {
@@ -476,6 +484,7 @@ to get a `mMappingTag` (`frameworks/av/media/codec2/hal/client/client.cpp`).
 It unregisters that tag when the handler stops (`client.cpp`). Both
 `allocOutputBuffer` (`client.cpp`) and `fillMemory` then
 pass `mMappingTag` into `_C2BlockFactory` so buffers map inside the box:
+
 ```cpp
 // frameworks/av/media/codec2/hal/client/client.cpp:1570-1579, 1942-1947
 if (android::media::codec::provider_->in_process_sw_codec_lfi()) {
@@ -511,6 +520,7 @@ not linked directly; they are reached through the `lfi-bind`-generated
 generated box-init exactly once, guarded by a mutex
 (`C2ApexOpusDec.cpp`), and the decoder constructor calls
 `SandboxInitializer::Get().ensure()`:
+
 ```cpp
 // frameworks/av/media/module/libapexcodecs/C2ApexOpusDec.cpp:95-104
 bool ensure() {
@@ -530,6 +540,7 @@ the sandbox heap, not the host heap. `LfiAlloc` is a RAII wrapper around the
 generated `libopus_lfi_bin_box_malloc`/`_free` (`C2ApexOpusDec.cpp`). The
 mapping hooks that the framework asked for in §43.4.2 forward to the box's own
 `mmap`/`munmap` (`C2ApexOpusDec.cpp`):
+
 ```cpp
 // frameworks/av/media/module/libapexcodecs/C2ApexOpusDec.cpp:244-251
 void *C2ApexOpusDec::Map(void *addr, size_t size, int prot, int flags, int fd, off_t offset) {
@@ -552,6 +563,7 @@ asynchronous host signal from running on a sandbox stack mid-call.
 generated trampoline into the sandbox and back. Examples are the call that
 creates the decoder (`C2ApexOpusDec.cpp`) and the call that decodes a
 frame:
+
 ```cpp
 // frameworks/av/media/module/libapexcodecs/C2ApexOpusDec.cpp:412-418, 530-536
 mDecoder = LFI_CALL(opus_multistream_decoder_create, /* ...args... */);
@@ -568,6 +580,7 @@ back through the runtime's host-call handler.
 The end-to-end runtime flow is below.
 
 #### Runtime: decoding a frame through the LFI sandbox
+
 ```mermaid
 sequenceDiagram
     participant FW as Framework_codec2_client
@@ -673,6 +686,7 @@ in `cp4a` and `trunk_staging`.
 | `C2ApexMp3Dec` | MP3 (`libmp3dec_symphonia`) | Rust memory safety | `ENABLE_APEX_CODECS`, `mp3_inproc_software_decoder`, API >= 37 | `::mmap` / `::munmap` |
 
 #### In-process codec paths in libapexcodecs
+
 ```mermaid
 flowchart LR
   STORE["ApexCodecsStoreImpl<br/>(API level >= 37)"] -->|"__aarch64__, abilist32 empty,<br/>opus_inproc_software_decoder"| OPUS["C2ApexOpusDec<br/>(LFI sandbox + LFI_CALL)"]
@@ -687,8 +701,7 @@ flowchart LR
 
 ## 43.6 Security Tradeoffs
 
-LFI changes the shape of the isolation problem rather than strictly improving it,
-and the tradeoffs are worth being precise about.
+LFI changes the shape of the isolation problem rather than strictly improving it.
 
 **What you gain.** The decoder runs in-process, so there is no Binder round trip
 and no cross-process buffer plumbing for every frame. This gives lower latency
@@ -713,8 +726,8 @@ every instruction form. That is precisely why the platform models the LFI codec 
 They are different guarantees, and the platform shows them to callers as
 different models.
 
-**Why the scope is deliberately small in 17.** Several signals in the source say
-"new and constrained". LFI is arm64-device-only in Soong
+**Why the scope is deliberately small in 17.** Source flags and build rules strictly
+limit where LFI runs. LFI is arm64-device-only in Soong
 (`build/soong/cc/lfi.go`). `system_lfi_defaults` is `apex_available` only to
 `com.android.media.swcodec` (`system/lfi/Android.bp`). The buffer-mapping
 path is behind `in_process_sw_codec_lfi`
@@ -728,7 +741,7 @@ FLAC, and MP3 expand in-process decoding through memory-safe Rust crates across 
 multilib APEX. This is a conservative strategy: use LFI only where an untrusted C
 library cannot easily move to Rust or a separate process.
 
-The honest summary is that LFI is not a replacement for process isolation. It is a
+LFI does not replace process isolation. It is a
 second, lighter tool. It gives memory safety for untrusted native code where a
 whole extra process would be too expensive. A small verified TCB carries the
 guarantee.
@@ -739,6 +752,7 @@ These commands inspect the LFI integration on an Android 17 source tree and a
 running device. Run the tree commands from an `android17-qpr2-release` checkout.
 
 - See the in-tree glue, `minialloc`, and stack-protector stubs:
+
   ```bash
   ls system/lfi system/lfi/boxrt system/lfi/allocator system/lfi/relocator
   grep -n "__stack_chk" system/lfi/boxrt/boxrt_minimal.c
@@ -746,11 +760,13 @@ running device. Run the tree commands from an `android17-qpr2-release` checkout.
   ```
 
 - Read the `cc_defaults` every sandboxed library inherits:
+
   ```bash
   sed -n '32,65p' system/lfi/Android.bp
   ```
 
 - Find the LFI toolchain wiring in Soong and the per-module opt-in:
+
   ```bash
   grep -rn "Lfi()\|registerLFIToolchainFactory" build/soong/cc/config/
   sed -n '37,45p' build/soong/cc/config/arm64_lfi_device.go
@@ -758,6 +774,7 @@ running device. Run the tree commands from an `android17-qpr2-release` checkout.
   ```
 
 - Locate the feature flag and its read sites:
+
   ```bash
   grep -n -A4 "in_process_sw_codec_lfi" frameworks/av/media/aconfig/codec_fwk.aconfig
   grep -rn "in_process_sw_codec_lfi\|C2LinearBufferMapperRegistry" \
@@ -765,12 +782,14 @@ running device. Run the tree commands from an `android17-qpr2-release` checkout.
   ```
 
 - Read the sandbox seam in the Opus decoder:
+
   ```bash
   grep -n "libopus_lfi_bin_box\|LFI_CALL\|SandboxInitializer\|SignalBlocker" \
       frameworks/av/media/module/libapexcodecs/C2ApexOpusDec.cpp
   ```
 
 - Inspect the multilib APEX configuration and Symphonia Rust decoder registration:
+
   ```bash
   grep -n -C3 "RELEASE_APEX_CODECS" frameworks/av/apex/Android.bp \
       frameworks/av/media/module/libapexcodecs/Android.bp
@@ -778,6 +797,7 @@ running device. Run the tree commands from an `android17-qpr2-release` checkout.
   ```
 
 - Inspect the external verifier and runtime contracts:
+
   ```bash
   sed -n '1,54p' external/lfi/lfi-verifier/src/include/lfiv.h
   sed -n '16,59p' external/lfi/lfi-runtime/core/include/lfi_core.h
@@ -785,6 +805,7 @@ running device. Run the tree commands from an `android17-qpr2-release` checkout.
 
 - On an Android 17 device, check the aconfig flag states. Remember that aconfig
   flags use their fully-qualified package name:
+
   ```bash
   adb shell device_config get codec_fwk android.media.codec.in_process_sw_codec_lfi
   adb shell printflags | grep -E "in_process_sw_codec_lfi|inproc_software_decoder"

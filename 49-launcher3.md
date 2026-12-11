@@ -8,11 +8,8 @@ codebase lives in `packages/apps/Launcher3/`. It has about fifteen top-level
 directories of Java and Kotlin source, plus a `quickstep/` module for gesture-navigation
 and recents features.
 
-This chapter walks through the full architecture of Launcher3. It starts at the model
-layer, which loads workspace data off a background thread. It continues through the view
-hierarchy, which renders icons and widgets. It ends at the drag-and-drop engine, which
-ties it all together. Every section
-references real AOSP source files and quotes key code constructs.
+The sections below trace Launcher3 from the model layer on a background thread
+through the view hierarchy to the drag-and-drop engine.
 
 ---
 
@@ -21,6 +18,7 @@ references real AOSP source files and quotes key code constructs.
 ### 49.1.1 Project Layout
 
 The top-level directory of Launcher3 is organized as follows:
+
 ```
 packages/apps/Launcher3/
   src/                     # Core launcher source
@@ -74,6 +72,7 @@ key subdirectories:
 ### 49.1.2 The Main Activity: Launcher
 
 The entry point is `Launcher.java`, a large class that extends `StatefulActivity<LauncherState>`:
+
 ```java
 // src/com/android/launcher3/Launcher.java
 public class Launcher extends StatefulActivity<LauncherState>
@@ -89,6 +88,7 @@ UI. `Launcher` does not implement it itself. It owns the implementer,
 `modelCallbacks` field.
 
 The key member variables of `Launcher` establish the view hierarchy:
+
 ```java
 // src/com/android/launcher3/Launcher.java
 Workspace<?> mWorkspace;
@@ -103,6 +103,7 @@ LauncherDragController mDragController;
 ### 49.1.3 Launcher Lifecycle: onCreate
 
 The `onCreate` method is the central initialization path. Here is the sequence:
+
 ```java
 // src/com/android/launcher3/Launcher.java, onCreate()
 protected void onCreate(Bundle savedInstanceState) {
@@ -146,11 +147,11 @@ protected void onCreate(Bundle savedInstanceState) {
 }
 ```
 
-Note that `Launcher` registers its `modelCallbacks` field -- not itself -- as the
-model callback (or, on the new repository-binding path, simply activates the
-model).
+`Launcher` registers its `modelCallbacks` field rather than itself as the
+model callback, or activates the model on the repository-binding path.
 
 #### Launcher Initialization Sequence
+
 ```mermaid
 sequenceDiagram
     participant System
@@ -178,6 +179,7 @@ sequenceDiagram
 ### 49.1.4 LauncherAppState: The Singleton Hub
 
 `LauncherAppState` (now a Kotlin `data class`) aggregates the core singletons:
+
 ```kotlin
 // src/com/android/launcher3/LauncherAppState.kt
 @Deprecated("Inject the specific targets directly instead of using LauncherAppState")
@@ -201,6 +203,7 @@ still exposes the legacy `INSTANCE` and `getInstance()` accessor for compatibili
 
 `LauncherModel` is annotated `@LauncherAppSingleton` and manages all in-memory
 launcher data. It is constructed via Dagger injection:
+
 ```kotlin
 // src/com/android/launcher3/LauncherModel.kt
 @LauncherAppSingleton
@@ -232,6 +235,7 @@ The model maintains two critical data structures:
 
 Loading runs on `MODEL_EXECUTOR` (a dedicated background thread). The model tracks load
 state with `mModelLoaded`, `mLoaderTask`, and `lastLoadId`:
+
 ```kotlin
 // src/com/android/launcher3/LauncherModel.kt
 fun isModelLoaded() =
@@ -241,6 +245,7 @@ fun isModelLoaded() =
 ### 49.1.6 Model-View Separation
 
 The architecture follows a strict model-view separation:
+
 ```mermaid
 graph TD
     subgraph "Background Thread (MODEL_EXECUTOR)"
@@ -304,6 +309,7 @@ pending `APP_WIDGET_IDS` mappings for `LauncherBackupAgent.java`,
 
 `StateManager` is a generic state machine that drives animated transitions between
 launcher states. Each state is a subclass of `LauncherState`:
+
 ```java
 // src/com/android/launcher3/LauncherState.java
 public abstract class LauncherState implements BaseState<LauncherState> {
@@ -339,6 +345,7 @@ with the test harness:
 | `DESKTOP_DRAG_MODE` | 11 | Drag into a desktop window |
 
 The `StateManager` drives transitions with animations:
+
 ```java
 // src/com/android/launcher3/statemanager/StateManager.java
 public class StateManager<S extends BaseState<S>, T extends StatefulContainer<S>> {
@@ -378,6 +385,7 @@ The Launcher3 codebase uses Dagger for dependency injection, with key annotation
 
 The DI graph is rooted at `LauncherAppComponent`, which provides singletons like
 `InvariantDeviceProfile`, `LauncherModel`, `IconCache`, and `ThemeManager`.
+
 ```mermaid
 graph TD
     LAC[LauncherAppComponent] --> IDP[InvariantDeviceProfile]
@@ -397,8 +405,9 @@ graph TD
 
 ### 49.2.1 ItemInfo Hierarchy
 
-Every element on the launcher home screen -- app icons, shortcuts, widgets, folders --
-is represented by a subclass of `ItemInfo`:
+A subclass of `ItemInfo` represents every home screen element, including app icons, shortcuts, widgets, and
+folders:
+
 ```java
 // src/com/android/launcher3/model/data/ItemInfo.java
 public class ItemInfo {
@@ -429,6 +438,7 @@ The `itemType` field determines the concrete type:
 | `ITEM_TYPE_FILE_SYSTEM_FOLDER` | 13 | Home screen folder |
 
 The inheritance tree:
+
 ```mermaid
 classDiagram
     class ItemInfo {
@@ -492,6 +502,7 @@ classDiagram
 ```
 
 The `container` field specifies where the item lives:
+
 ```java
 // src/com/android/launcher3/LauncherSettings.java
 public static final int CONTAINER_DESKTOP = -100;
@@ -503,6 +514,7 @@ public static final int CONTAINER_ALL_APPS = -104;
 
 `CellLayout` is the fundamental grid container. Every workspace page and the hotseat
 are `CellLayout` instances. It manages a grid of cells where items can be placed:
+
 ```java
 // src/com/android/launcher3/CellLayout.java
 public class CellLayout extends ViewGroup {
@@ -514,6 +526,7 @@ public class CellLayout extends ViewGroup {
 ```
 
 Each `CellLayout` maintains a `GridOccupancy` that tracks which cells are occupied:
+
 ```java
 // src/com/android/launcher3/util/GridOccupancy.java
 public class GridOccupancy {
@@ -523,6 +536,7 @@ public class GridOccupancy {
 ```
 
 Items are positioned using `CellLayoutLayoutParams`:
+
 ```java
 // src/com/android/launcher3/celllayout/CellLayoutLayoutParams.java
 public class CellLayoutLayoutParams extends MarginLayoutParams {
@@ -545,6 +559,7 @@ manage the grid logic while the container handles `ViewGroup` layout mechanics.
 ### 49.2.3 Workspace: The Paging Container
 
 `Workspace` extends `PagedView` and holds multiple `CellLayout` pages:
+
 ```java
 // src/com/android/launcher3/Workspace.java
 public class Workspace<T extends View & PageIndicator> extends PagedView<T>
@@ -563,6 +578,7 @@ The workspace supports:
 ### 49.2.4 BubbleTextView: The Icon View
 
 `BubbleTextView` is the custom `TextView` subclass that renders app icons:
+
 ```java
 // src/com/android/launcher3/BubbleTextView.java
 public class BubbleTextView extends TextView
@@ -578,6 +594,7 @@ Key features include:
 - **Running app state** -- visual indicator on taskbar icons for running apps
 
 The view supports multiple display contexts via constants:
+
 ```java
 // src/com/android/launcher3/BubbleTextView.java
 public static final int DISPLAY_WORKSPACE = 0;
@@ -599,6 +616,7 @@ When `android.security.Flags.appLockApis()` and `Flags.enableAppLockShortcut()`
 ### 49.2.5 Hotseat: The Bottom Row
 
 The `Hotseat` is a specialized `CellLayout` that represents the persistent bottom row:
+
 ```java
 // src/com/android/launcher3/Hotseat.java
 public class Hotseat extends CellLayout implements Insettable {
@@ -616,6 +634,7 @@ Launcher3 adapts its grid to different screen sizes through a two-tier system:
 
 **InvariantDeviceProfile (IDP)** is the device-independent specification loaded from
 `res/xml/device_profiles.xml`:
+
 ```xml
 <!-- res/xml/device_profiles.xml -->
 <grid-option
@@ -639,6 +658,7 @@ screen dimensions.
 **DeviceProfile** is the runtime profile computed for the current display
 configuration. It is a Kotlin data class (`src/com/android/launcher3/DeviceProfile.kt`)
 that incorporates responsive specifications:
+
 ```kotlin
 // src/com/android/launcher3/DeviceProfile.kt
 data class DeviceProfile(
@@ -655,6 +675,7 @@ booleans, are now read from sub-profiles (`hotseatProfile.isQsbInline`,
 `sysuiProfile.isLeftRightSplit`).
 
 The device profile delegates layout calculations to sub-profiles:
+
 ```mermaid
 graph TD
     DP[DeviceProfile] --> WSP[WorkspaceProfile]
@@ -668,6 +689,7 @@ graph TD
 ```
 
 The device type classification determines layout behavior:
+
 ```java
 // src/com/android/launcher3/InvariantDeviceProfile.java
 public static final int TYPE_PHONE = 0;
@@ -678,11 +700,11 @@ public static final int TYPE_DESKTOP = 3;
 
 ### 49.2.7 Icon Loading and Caching
 
-The `IconCache` is responsible for loading and caching app icons. Icons are loaded
-asynchronously on a background thread and cached in a SQLite database
-(`app_icons.db` by default).
+`IconCache` loads and caches app icons asynchronously on a background thread,
+storing them in a SQLite database (`app_icons.db` by default).
 
 #### Icon Loading Pipeline
+
 ```mermaid
 sequenceDiagram
     participant UI as UI Thread
@@ -712,6 +734,7 @@ the user's wallpaper-based color palette.
 
 The responsive grid system in `src/com/android/launcher3/responsive/` dynamically
 adjusts cell sizes and spacing based on available screen space:
+
 ```
 responsive/
   ResponsiveSpec.kt              # Core spec definition
@@ -765,6 +788,7 @@ below `0xFF` (`ShortcutAndWidgetContainer.java`).
 
 Launcher3's widget system bridges the Android `AppWidgetManager` framework with the
 launcher's own view hierarchy. The key classes form a layered architecture:
+
 ```mermaid
 graph TD
     subgraph AF["Android Framework"]
@@ -800,6 +824,7 @@ graph TD
 
 `LauncherWidgetHolder` (`src/com/android/launcher3/widget/LauncherWidgetHolder.kt`)
 wraps `ListenableAppWidgetHost` to allow widget operations from background threads:
+
 ```kotlin
 // src/com/android/launcher3/widget/LauncherWidgetHolder.kt
 class LauncherWidgetHolder
@@ -829,6 +854,7 @@ a dedicated `widgetHolderExecutor` `LooperContext`.
 
 `LauncherWidgetHolder.createView(...)` (`LauncherWidgetHolder.kt`)
 inflates views via `LauncherAppWidgetHostView.Factory`:
+
 ```kotlin
 // src/com/android/launcher3/widget/LauncherWidgetHolder.kt
 protected open fun createViewInternal(
@@ -851,6 +877,7 @@ re-attach update handlers and refresh `RemoteViews` without recreating the view.
 ### 49.3.4 Widget Data: LauncherAppWidgetInfo
 
 Widgets are represented in the model by `LauncherAppWidgetInfo`:
+
 ```java
 // src/com/android/launcher3/model/data/LauncherAppWidgetInfo.java
 public class LauncherAppWidgetInfo extends ItemInfo {
@@ -872,6 +899,7 @@ The `restoreStatus` field tracks the restore lifecycle:
 When a user adds a widget from the widget picker, the following pinning sequence runs.
 
 #### Widget Pinning Sequence
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -909,6 +937,7 @@ The widget picker is no longer a `RecyclerView`-backed bottom sheet. The
 `WidgetsFullSheet` / `WidgetsListAdapter` / `WidgetCell` trio was removed and
 replaced by a standalone, Jetpack Compose activity. The host is
 `WidgetPickerActivity`:
+
 ```kotlin
 // src/com/android/launcher3/widgetpicker/WidgetPickerActivity.kt
 open class WidgetPickerActivity :
@@ -918,6 +947,7 @@ open class WidgetPickerActivity :
 `WidgetPickerActivity` inflates a `SimpleDragLayer` to host drags, then hands the
 actual content to `WidgetPickerComposeWrapper`. The wrapper is an interface with
 implementation `WidgetPickerComposeWrapperImpl`:
+
 ```kotlin
 // src/com/android/launcher3/widgetpicker/WidgetPickerComposeWrapper.kt
 interface WidgetPickerComposeWrapper {
@@ -966,25 +996,25 @@ exists, though: it is injected into `WidgetsRepositoryImpl`
 (`src/com/android/launcher3/widgetpicker/repository/WidgetsRepositoryImpl.kt`),
 which uses it to produce the preview bitmaps the composable renders. The data the grid
 renders comes from `WidgetPickerData`, exposed by `WidgetPickerDataProvider`:
+
 ```kotlin
 // src/com/android/launcher3/widget/picker/model/WidgetPickerDataProvider.kt
 // holds a WidgetPickerData, whose allWidgets is a List<WidgetsListBaseEntry>
 ```
 
-Drag-out still ends in the same model-side machinery as before. In the composable,
-a long-press is detected by `detectDragGesturesAfterLongPress`, whose `onDragStart`
-reports a `WidgetInteractionInfo.WidgetDragInfo` through the
-`WidgetPickerEventListeners` interface
+Drag-out still ends in the same model-side machinery as before. In the composable, a long-press is detected by
+`detectDragGesturesAfterLongPress`, whose `onDragStart` reports a `WidgetInteractionInfo.WidgetDragInfo`
+through the `WidgetPickerEventListeners` interface
 (`modules/widgetpicker/event_listeners/src/com/android/launcher3/widgetpicker/event_listeners/WidgetPickerEventListeners.kt`).
 `WidgetPickerComposeWrapperImpl` turns that into a `WidgetPickerDragItemListener`
-(`src/com/android/launcher3/widgetpicker/listeners/WidgetPickerDragItemListener.kt`),
-a `BaseItemDragListener`. It converts the picked widget into a
-`PendingAddWidgetInfo`. Once the launcher resumes, it starts the drag through the
-unchanged `PendingItemDragHelper`.
+(`src/com/android/launcher3/widgetpicker/listeners/WidgetPickerDragItemListener.kt`), a
+`BaseItemDragListener`. It converts the picked widget into a `PendingAddWidgetInfo`. Once the launcher
+resumes, it starts the drag through the unchanged `PendingItemDragHelper`.
 
 ### 49.3.8 Widget Resize
 
 Placed widgets can be resized via `AppWidgetResizeFrame` (now a Kotlin file):
+
 ```
 src/com/android/launcher3/AppWidgetResizeFrame.kt
 ```
@@ -1000,6 +1030,7 @@ as the user drags. Minimum span constraints (`minSpanX`/`minSpanY`, derived from
 `WidgetVisibilityTracker` monitors which widgets are currently visible on screen
 and notifies the `AppWidgetHost` accordingly, allowing the system to optimize
 resource usage for off-screen widgets:
+
 ```java
 // src/com/android/launcher3/widget/WidgetVisibilityTracker.kt
 // Initialized in Launcher.onCreate():
@@ -1015,6 +1046,7 @@ mWidgetVisibilityTracker = new WidgetVisibilityTracker(
 
 The drag-and-drop system is one of the most complex subsystems in Launcher3, involving
 multiple coordinating classes:
+
 ```mermaid
 graph TD
     subgraph "Controllers"
@@ -1064,6 +1096,7 @@ graph TD
 
 `DragController` is the concrete base class (extended by
 `LauncherDragController`) that manages the drag lifecycle:
+
 ```java
 // src/com/android/launcher3/dragndrop/DragController.java
 public class DragController implements DragDriver.EventListener, TouchController {
@@ -1094,6 +1127,7 @@ The drag lifecycle:
 
 `DragLayer` is a custom `ViewGroup` that sits at the root of the launcher's
 view hierarchy and intercepts all touch events during a drag:
+
 ```java
 // src/com/android/launcher3/dragndrop/DragLayer.java
 public class DragLayer extends BaseDragLayer<Launcher>
@@ -1113,6 +1147,7 @@ It coordinates:
 ### 49.4.4 DragView
 
 `DragView` is the floating view that follows the user's finger during a drag:
+
 ```java
 // src/com/android/launcher3/dragndrop/DragView.java
 public class DragView extends FrameLayout {
@@ -1131,6 +1166,7 @@ public class DragView extends FrameLayout {
 ```
 
 The `DragView` uses spring animations for a natural feel:
+
 ```java
 // Uses SpringAnimation from AndroidX dynamic animation
 private SpringAnimation mSpring;
@@ -1142,6 +1178,7 @@ drag view's origin, ensuring the view follows the finger naturally.
 ### 49.4.5 Drop Targets
 
 The `DropTarget` interface defines how views accept drops:
+
 ```java
 // src/com/android/launcher3/DropTarget.java
 public interface DropTarget {
@@ -1164,6 +1201,7 @@ The main drop targets are:
 
 When the user drags an item and hovers over a workspace page, the
 `SpringLoadedDragController` manages page switching with a delay:
+
 ```kotlin
 // src/com/android/launcher3/dragndrop/SpringLoadedDragController.kt
 class SpringLoadedDragController(private val launcher: Launcher) : OnAlarmListener {
@@ -1208,6 +1246,7 @@ accidental page navigation during drag operations.
 ### 49.4.7 System Drag Support
 
 Launcher3 also supports Android's system drag-and-drop API for cross-app drag:
+
 ```kotlin
 // src/com/android/launcher3/dragndrop/SystemDragController.kt
 ```
@@ -1218,6 +1257,7 @@ Launcher3 also supports Android's system drag-and-drop API for cross-app drag:
 the standard drop target mechanism.
 
 ### 49.4.8 The Complete Drag Flow
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -1256,6 +1296,7 @@ sequenceDiagram
 
 During drag, when items need to shift to make room, `CellLayout` shows reorder
 preview animations:
+
 ```java
 // src/com/android/launcher3/celllayout/ReorderPreviewAnimation.kt
 // src/com/android/launcher3/celllayout/ReorderAlgorithm.java
@@ -1271,9 +1312,10 @@ translates items to their new positions.
 
 ### 49.5.1 Launcher as Recents Provider
 
-In modern Android (since Android 10), Launcher3 serves as both the home screen
-and the recent-apps provider when the Quickstep module is included. The class
+Since Android 10, Launcher3 provides both the home screen and the recent-apps UI
+when the Quickstep module is included. The class
 `QuickstepLauncher` extends `Launcher` to add recents functionality:
+
 ```java
 // quickstep/src/com/android/launcher3/uioverrides/QuickstepLauncher.java
 public class QuickstepLauncher extends Launcher {
@@ -1285,6 +1327,7 @@ It routes them to either the launcher (for going home or showing recents) or
 the foreground app.
 
 ### 49.5.2 Architecture Overview
+
 ```mermaid
 graph TD
     subgraph "System UI"
@@ -1321,6 +1364,7 @@ graph TD
 ### 49.5.3 OverviewCommandHelper
 
 `OverviewCommandHelper` manages atomic commands for showing/hiding the recents view:
+
 ```kotlin
 // quickstep/src/com/android/quickstep/OverviewCommandHelper.kt
 class OverviewCommandHelper
@@ -1350,6 +1394,7 @@ can drive overview on whichever display the gesture happened. The
 `SystemUiProxy` is still a direct constructor parameter.
 
 The command types are:
+
 ```kotlin
 enum class CommandType {
     SHOW_ALT_TAB,
@@ -1373,6 +1418,7 @@ overview is now reached through `TOGGLE_WITH_FOCUS`.
 ### 49.5.4 RecentsView
 
 `RecentsView` is a horizontally-scrolling container for recent task thumbnails:
+
 ```java
 // quickstep/src/com/android/quickstep/views/RecentsView.java
 public abstract class RecentsView<
@@ -1406,6 +1452,7 @@ animate from the overview grid into a freeform desktop window.
 ### 49.5.5 TaskView
 
 `TaskView` represents a single recent task:
+
 ```kotlin
 // quickstep/src/com/android/quickstep/views/TaskView.kt
 open class TaskView
@@ -1458,12 +1505,14 @@ task ID and user handle and starts a system drag using
 ### 49.5.6 Launcher State Transitions for Recents
 
 The `OVERVIEW` state is added by the Quickstep module:
+
 ```java
 // quickstep/src/com/android/launcher3/uioverrides/states/OverviewState.java
 public class OverviewState extends LauncherState {
 ```
 
 The `RecentsViewStateController` handles animation between states:
+
 ```kotlin
 // quickstep/src/com/android/launcher3/uioverrides/RecentsViewStateController.kt
 ```
@@ -1476,6 +1525,7 @@ Transitions between `NORMAL` and `OVERVIEW` involve:
 4. Adjusting the taskbar state
 
 ### 49.5.7 Gesture Navigation Flow
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -1511,6 +1561,7 @@ windowing and connected displays, Android 17 hosts overview in a standalone
 surface rather than an activity. In Android 17 QPR2 the `RecentsWindow*` classes
 were renamed to `RecentsSurface*` (`RecentsSurfaceManager` and siblings). The
 host is `RecentsSurfaceManager`:
+
 ```kotlin
 // quickstep/src/com/android/quickstep/window/RecentsSurfaceManager.kt
 @PerDisplaySingleton
@@ -1547,6 +1598,7 @@ and `TaskView` machinery from section 49.5.4 renders inside it. Because it
 implements `ComponentCallbacks`, it reacts to configuration changes per display.
 
 #### Overview Host Variants
+
 ```mermaid
 graph TD
     subgraph "Activity-hosted overview"
@@ -1593,6 +1645,7 @@ should not animate to full screen. Android 17 adds a dedicated transition packag
 (`quickstep/src/com/android/launcher3/desktop/DesktopAppLaunchTransitionManager.kt`)
 registers a `RemoteTransition` with SystemUI for freeform task opens and for the
 window-limit "unminimize" case:
+
 ```kotlin
 // quickstep/src/com/android/launcher3/desktop/DesktopAppLaunchTransitionManager.kt
 fun registerTransitions() {
@@ -1628,6 +1681,7 @@ full-screen launch animation is unchanged.
 The taskbar is a persistent navigation element on large screens (tablets,
 foldables, desktop mode). It exists as a separate window managed by
 `TaskbarActivityContext`:
+
 ```java
 // quickstep/src/com/android/launcher3/taskbar/TaskbarActivityContext.java
 public class TaskbarActivityContext extends BaseTaskbarContext {
@@ -1648,6 +1702,7 @@ Section 49.6.7 covers that per-display architecture.
 
 The taskbar uses a complex controller architecture where each aspect is managed
 by a dedicated controller:
+
 ```mermaid
 graph TD
     TAC[TaskbarActivityContext] --> TC[TaskbarControllers]
@@ -1679,7 +1734,8 @@ Key controllers:
 - **`NavbarButtonsViewController`** -- manages the back/home/recents buttons
 - **`TaskbarDragController`** -- handles drag from taskbar to workspace
 - **`TaskbarInsetsController`** -- reports insets to the system
-- **`TaskbarInteractionPolicyController`** -- centralizes drag, long-press, right-click, and split-select gating
+- **`TaskbarInteractionPolicyController`** -- centralizes drag, long-press, right-click, and split-select
+  gating
 - **`TaskbarRemoteAppsController`** -- drives the optional taskbar remote-apps button
 - **`CueBarController`** -- hosts the Proactive Assistance Cue Bar overlay
 
@@ -1687,6 +1743,7 @@ Key controllers:
 
 When the taskbar is stashed (hidden), a small handle is displayed that can be
 swiped to reveal it:
+
 ```java
 // quickstep/src/com/android/launcher3/taskbar/StashedHandleViewController.java
 public class StashedHandleViewController
@@ -1740,6 +1797,7 @@ display's taskbar gets its own desktop-mode controller scoped to that display.
 ### 49.6.5 Taskbar-Launcher Communication
 
 The taskbar communicates with the launcher through `LauncherTaskbarUIController`:
+
 ```java
 // quickstep/src/com/android/launcher3/taskbar/LauncherTaskbarUIController.java
 ```
@@ -1755,12 +1813,14 @@ This controller synchronizes:
 
 Taskbar icons are loaded from the same model as the hotseat. The
 `TaskbarInteractor` manages the data flow:
+
 ```kotlin
 // quickstep/src/com/android/launcher3/taskbar/TaskbarInteractor.kt
 ```
 
 Running app state is tracked and displayed as a dot indicator under running
 app icons, using `BubbleTextView.RunningAppState`:
+
 ```java
 // src/com/android/launcher3/BubbleTextView.java
 public enum RunningAppState {
@@ -1779,6 +1839,7 @@ splitting the manager into an interface plus an implementation and giving the
 implementation a `DisplayModel`. `TaskbarManager`
 (`quickstep/src/com/android/launcher3/taskbar/TaskbarManager.kt`) is now an
 interface whose methods take a `displayId`, for example:
+
 ```kotlin
 // quickstep/src/com/android/launcher3/taskbar/TaskbarManager.kt
 interface TaskbarManager {
@@ -1794,6 +1855,7 @@ The concrete logic lives in `TaskbarManagerImpl`
 (`quickstep/src/com/android/launcher3/taskbar/TaskbarManagerImpl.java`, reached
 through the `TaskbarManagerImplWrapper`), which owns a
 `DisplayModel<PerDisplayTaskbarResource>`:
+
 ```java
 // quickstep/src/com/android/launcher3/taskbar/TaskbarManagerImpl.java
 private final DisplayModel<PerDisplayTaskbarResource> mResources;
@@ -1808,6 +1870,7 @@ implements `DisplayModel.DisplayResource` and owns one display's
 that creates a resource when a display gains system decorations
 (`onDisplayAddSystemDecorations`) and tears it down on
 `onDisplayRemoved`/`onDisplayRemoveSystemDecorations`:
+
 ```kotlin
 // quickstep/src/com/android/quickstep/DisplayModel.kt
 class DisplayModel<RESOURCE_TYPE : DisplayResource>
@@ -1828,6 +1891,7 @@ with a `PerDisplayComponent`/`PerDisplaySingleton` scope
 (`quickstep/src/com/android/launcher3/dagger/PerDisplayComponent.kt`). So each
 display's controllers are injected into a subgraph scoped to that display. They
 are cleaned up via `PerDisplayCleanupTask` when the display goes away.
+
 ```mermaid
 graph TD
     TM[TaskbarManager interface] --> TMW[TaskbarManagerImplWrapper]
@@ -1975,6 +2039,7 @@ tasks, and container layout:
 ### 49.7.1 Search Architecture
 
 The All Apps drawer includes an integrated search system with a pluggable architecture:
+
 ```mermaid
 graph TD
     subgraph "UI Layer"
@@ -2009,6 +2074,7 @@ graph TD
 ### 49.7.2 AllAppsSearchBarController
 
 The search bar controller manages text input and search dispatching:
+
 ```java
 // src/com/android/launcher3/allapps/search/AllAppsSearchBarController.java
 public class AllAppsSearchBarController
@@ -2022,6 +2088,7 @@ public class AllAppsSearchBarController
 ```
 
 Initialization connects the controller to the search algorithm and UI:
+
 ```java
 public final void initialize(
         SearchAlgorithm<AdapterItem> searchAlgorithm,
@@ -2041,6 +2108,7 @@ public final void initialize(
 ### 49.7.3 SearchAlgorithm Interface
 
 The `SearchAlgorithm` interface allows different search implementations:
+
 ```java
 // src/com/android/launcher3/search/SearchAlgorithm.java
 public interface SearchAlgorithm<T> {
@@ -2052,6 +2120,7 @@ public interface SearchAlgorithm<T> {
 ### 49.7.4 DefaultAppSearchAlgorithm
 
 The built-in search performs case-insensitive title matching:
+
 ```java
 // src/com/android/launcher3/allapps/search/DefaultAppSearchAlgorithm.java
 public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
@@ -2079,6 +2148,7 @@ matching logic, supporting substring matching with word boundary awareness.
 
 When the user types a search query, `SearchTransitionController` animates
 the All Apps view from the alphabetical list to search results:
+
 ```java
 // src/com/android/launcher3/allapps/SearchTransitionController.java
 ```
@@ -2093,6 +2163,7 @@ The transition involves:
 ### 49.7.6 External Search Providers
 
 Launcher3 supports external search via `SearchUiManager`:
+
 ```java
 // src/com/android/launcher3/allapps/SearchUiManager.java
 ```
@@ -2133,6 +2204,7 @@ On the Launcher side, `QuickstepModelDelegate` opens prediction sessions through
 the framework `AppPredictor` API, one per surface, tagged with a UI surface string:
 
 **Source file**: `quickstep/src/com/android/launcher3/model/QuickstepModelDelegate.java`
+
 ```java
 // QuickstepModelDelegate.recreatePredictors()
 mAllPredictionAppsState.registerPredictor(mContext,
@@ -2154,7 +2226,9 @@ reference implementation in `packages/apps/OnDeviceAppPrediction`, package
 `android.service.appprediction.AppPredictionService` and is registered for the
 `android.service.appprediction.AppPredictionService` action:
 
-**Source file**: `packages/apps/OnDeviceAppPrediction/src/com/android/apppredictionservice/PredictionService.java`
+**Source file**:
+`packages/apps/OnDeviceAppPrediction/src/com/android/apppredictionservice/PredictionService.java`
+
 ```java
 public class PredictionService extends AppPredictionService {
     @Override
@@ -2192,6 +2266,7 @@ and `RemoteSmartspaceService` (`RemoteSmartspaceService.java`). Chapter 51
 ### 49.8.1 Folder Architecture
 
 Folders allow grouping multiple app icons. The system involves three key components:
+
 ```mermaid
 graph TD
     subgraph "Workspace Representation"
@@ -2225,6 +2300,7 @@ graph TD
 ### 49.8.2 FolderIcon
 
 `FolderIcon` is the view displayed on the workspace representing a folder:
+
 ```java
 // src/com/android/launcher3/folder/FolderIcon.java
 public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion,
@@ -2241,6 +2317,7 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
 The icon displays a preview of up to 4 items (controlled by
 `MAX_NUM_ITEMS_IN_PREVIEW`) in a clipped layout managed by
 `ClippedFolderIconLayoutRule`:
+
 ```java
 // src/com/android/launcher3/folder/ClippedFolderIconLayoutRule.java
 public static final int MAX_NUM_ITEMS_IN_PREVIEW = 4;
@@ -2254,6 +2331,7 @@ to open after an 800ms delay (`ON_OPEN_DELAY`).
 ### 49.8.3 FolderInfo: The Data Model
 
 `FolderInfo` holds the folder's contents:
+
 ```java
 // src/com/android/launcher3/model/data/FolderInfo.java
 public class FolderInfo extends CollectionInfo {
@@ -2266,6 +2344,7 @@ The `contents` list is private and reached through `getContents()`;
 `suggestedFolderNames` is a `FolderNameInfos` (which can hold several ranked label
 candidates), not a plain `CharSequence`. The `willAcceptItemType` static method
 determines which item types can be placed in a folder:
+
 ```java
 public static boolean willAcceptItemType(int itemType) {
     return itemType == ITEM_TYPE_APPLICATION
@@ -2277,6 +2356,7 @@ public static boolean willAcceptItemType(int itemType) {
 ### 49.8.4 Folder: The Open View
 
 `Folder` is an `AbstractFloatingView` that appears when a folder icon is tapped:
+
 ```java
 // src/com/android/launcher3/folder/Folder.java
 public class Folder extends AbstractFloatingView implements
@@ -2285,6 +2365,7 @@ public class Folder extends AbstractFloatingView implements
 
 The `Folder` view tracks its own open/close lifecycle with an `@IntDef` over three
 states (there is no notion of distinct "folder types" here):
+
 ```java
 // src/com/android/launcher3/folder/Folder.java
 public static final int STATE_CLOSED = 0;
@@ -2305,6 +2386,7 @@ The folder view includes:
 ### 49.8.5 FolderPagedView
 
 `FolderPagedView` extends `PagedView` to display folder contents in a grid:
+
 ```java
 // src/com/android/launcher3/folder/FolderPagedView.java
 public class FolderPagedView extends PagedView<PageIndicatorDots>
@@ -2325,6 +2407,7 @@ Each page in the folder is a `CellLayout` with the folder's grid dimensions
 ### 49.8.6 FolderGridOrganizer
 
 `FolderGridOrganizer` manages item positions based on rank:
+
 ```java
 // src/com/android/launcher3/folder/FolderGridOrganizer.java
 public class FolderGridOrganizer {
@@ -2353,6 +2436,7 @@ grows as roughly `countX = ceil(sqrt(count))` with `countY <= countX` (1 item:
 
 When items are dragged together to create a folder, the system automatically
 suggests a folder name using `FolderNameProvider`:
+
 ```java
 // src/com/android/launcher3/folder/FolderNameProvider.java
 public class FolderNameProvider {
@@ -2368,6 +2452,7 @@ The naming algorithm examines the apps in the folder and attempts to find a
 common category. It uses information from the model and can provide up to 4
 name suggestions. The `FolderNameSuggestionLoader` coordinates loading suggestions
 asynchronously:
+
 ```kotlin
 // src/com/android/launcher3/folder/FolderNameSuggestionLoader.kt
 ```
@@ -2375,6 +2460,7 @@ asynchronously:
 ### 49.8.8 Folder Open/Close Animation
 
 The folder open animation is managed by `FolderAnimationManager`:
+
 ```java
 // src/com/android/launcher3/folder/FolderAnimationManager.java
 ```
@@ -2387,6 +2473,7 @@ The animation includes:
 4. **Scrim darkening** -- the background dims behind the folder
 
 Spring animations (`FolderSpringAnimatorSet`) provide a bouncy, natural feel:
+
 ```kotlin
 // src/com/android/launcher3/folder/FolderSpringAnimatorSet.kt
 ```
@@ -2399,6 +2486,7 @@ handles callbacks for animation lifecycle events.
 When the user drags one icon over another on the workspace, a folder is created.
 
 #### Folder Creation Sequence
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -2426,6 +2514,7 @@ sequenceDiagram
 ### 49.9.1 ThemeManager
 
 The `ThemeManager` is a Dagger singleton that centralizes icon theming:
+
 ```kotlin
 // src/com/android/launcher3/graphics/ThemeManager.kt
 @LauncherAppSingleton
@@ -2459,12 +2548,14 @@ Launcher3 integrates with Android's Material You dynamic color system. The color
 pipeline extracts colors from the wallpaper and applies them throughout the UI.
 
 `WallpaperThemeManager` is initialized in `Launcher.onCreate()`:
+
 ```java
 // src/com/android/launcher3/Launcher.java
 mWallpaperThemeManager = new WallpaperThemeManager(this);
 ```
 
 The wallpaper colors flow through the system:
+
 ```mermaid
 graph LR
     WP[Wallpaper] -->|color extraction| WCE[WallpaperColors]
@@ -2481,6 +2572,7 @@ graph LR
 
 When themed icons are enabled, the `ThemeManager` applies monochrome icon
 rendering:
+
 ```kotlin
 // src/com/android/launcher3/graphics/ThemeManager.kt
 @Deprecated("Use [ThemePreference] instead")
@@ -2502,11 +2594,13 @@ Apps that do not provide a monochrome layer receive a fallback treatment
 ### 49.9.4 Icon Shapes
 
 Icon shapes are defined via `ShapeDelegate` and loaded from the system overlay:
+
 ```kotlin
 // src/com/android/launcher3/graphics/ShapeDelegate.kt
 ```
 
 The `ShapesProvider` loads available shapes:
+
 ```kotlin
 // src/com/android/launcher3/shapes/ShapesProvider.kt
 ```
@@ -2522,6 +2616,7 @@ custom SVG-based paths. The icon shape affects:
 ### 49.9.5 Scrim and Background Treatment
 
 Scrim views provide the visual background treatment:
+
 ```java
 // src/com/android/launcher3/graphics/Scrim.java
 // src/com/android/launcher3/graphics/SysUiScrim.java
@@ -2531,6 +2626,7 @@ Scrim views provide the visual background treatment:
 the all-apps scrim provides the dark overlay when the drawer opens.
 
 The `PillColorProvider` generates colors for rounded-pill UI elements:
+
 ```kotlin
 // src/com/android/launcher3/PillColorProvider.kt
 ```
@@ -2538,16 +2634,17 @@ The `PillColorProvider` generates colors for rounded-pill UI elements:
 ### 49.9.6 Wallpaper-Based Colors
 
 The `LocalColorExtractor` extracts colors from the wallpaper behind each widget:
+
 ```java
 // src/com/android/launcher3/widget/LocalColorExtractor.java
 ```
 
-This allows widgets to adapt their appearance to the wallpaper region they
-cover, providing a cohesive visual experience across the home screen.
+Widgets then adapt their colors to the wallpaper region they cover.
 
 ### 49.9.7 Dark Mode Support
 
 Launcher3 responds to system dark mode changes via `CONFIG_UI_MODE`:
+
 ```java
 // src/com/android/launcher3/Launcher.java (imports)
 import static android.content.pm.ActivityInfo.CONFIG_UI_MODE;
@@ -2563,6 +2660,7 @@ Dark mode affects:
 - Taskbar appearance
 
 The `Themes` utility class provides helpers for reading themed attributes:
+
 ```java
 // src/com/android/launcher3/util/Themes.java
 ```
@@ -2614,6 +2712,7 @@ home-screen blur behind `blur_on_more_surfaces`
 `config_enableBlurExpansion`.
 
 #### Home Organizer Flow and Signal Pipeline
+
 ```mermaid
 flowchart LR
     WLP["WorkspaceLongPressOptions<br/>(condo_planner / just_overview)"] -->|starts| OA[OrganizerActivity]
@@ -2716,6 +2815,7 @@ protected by the `signature|recents` permission
 enqueues `FileOperationService` jobs.
 
 #### Home Screen Files Copy and Move Bridge
+
 ```mermaid
 sequenceDiagram
     participant L3 as FileOperationServiceProxy
@@ -2776,9 +2876,8 @@ suspension changes.
 
 ## 49.12 Try It: Customize the Launcher Grid
 
-This section walks through modifying the Launcher3 grid configuration to create
-a custom layout. We will change the default phone grid from 4x5 to 6x5 and adjust
-icon sizes accordingly.
+Here we modify the Launcher3 grid configuration to create a custom layout. We
+change the default phone grid from 4x5 to 6x5 and adjust icon sizes.
 
 ### 49.12.1 Understanding the Grid System
 
@@ -2788,6 +2887,7 @@ The grid is defined in two files:
 2. **`InvariantDeviceProfile.java`** -- parses and selects the appropriate grid
 
 The XML defines grid options like this:
+
 ```xml
 <!-- res/xml/device_profiles.xml -->
 <grid-option
@@ -2815,6 +2915,7 @@ The XML defines grid options like this:
 ### 49.12.2 Step 1: Add a New Grid Option
 
 Add a new `grid-option` entry in `res/xml/device_profiles.xml`:
+
 ```xml
 <grid-option
     launcher:name="6_by_5_custom"
@@ -2850,6 +2951,7 @@ Key parameters:
 ### 49.12.3 Step 2: Create a Default Layout
 
 Create `res/xml/default_workspace_6x5.xml` with the initial home screen content:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <favorites
@@ -2890,11 +2992,13 @@ In `InvariantDeviceProfile.java`, the grid selection uses the `GRID_NAME` prefer
 To force your custom grid during development, temporarily modify the initialization:
 
 The relevant file is:
+
 ```
 src/com/android/launcher3/InvariantDeviceProfile.java
 ```
 
 The IDP reads the grid preference with:
+
 ```java
 // InvariantDeviceProfile initialization
 LauncherPrefs prefs = ...;
@@ -2903,6 +3007,7 @@ String gridName = prefs.get(GRID_NAME);
 
 You can set the grid name to `"6_by_5_custom"` via the launcher settings UI
 or by writing the preference directly in a debug build:
+
 ```java
 // In a test or debug setup:
 LauncherPrefs.getPrefs(context)
@@ -2920,6 +3025,7 @@ Create `res/xml/spec_workspace_6_by_5_custom.xml`. Follow the schema of the
 real spec files (e.g. `res/xml/spec_handheld_workspace_cell_3_row.xml`). The file
 has a `<cellSpecs>` root with `<specs>` groups keyed by aspect ratio. Each group
 has `<cellSpec>` entries whose children set the individual dimensions:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <cellSpecs xmlns:launcher="http://schemas.android.com/apk/res-auto">
@@ -2947,6 +3053,7 @@ has `<cellSpec>` entries whose children set the individual dimensions:
 ### 49.12.6 Step 5: Build and Test
 
 Build the modified launcher:
+
 ```bash
 # From AOSP root
 source build/envsetup.sh
@@ -2955,6 +3062,7 @@ m Launcher3
 ```
 
 To test on an emulator, push the APK:
+
 ```bash
 adb install -r out/target/product/<device>/system/priv-app/Launcher3/Launcher3.apk
 adb shell am force-stop com.android.launcher3
@@ -2975,6 +3083,7 @@ select the custom grid. Alternatively, use the customization surface:
 
 When a grid option is selected, `InvariantDeviceProfile` computes the device
 profile through interpolation between defined display options:
+
 ```java
 // InvariantDeviceProfile.java
 private static final float KNEARESTNEIGHBOR = 3;
@@ -2988,13 +3097,14 @@ The algorithm:
 2. Weight each option inversely proportional to distance raised to `WEIGHT_POWER`
 3. Interpolate icon size, text size, and spacing between the options
 
-This ensures smooth scaling across different screen sizes within a grid option.
+Interpolation scales icon and text sizes smoothly across different screen sizes within a grid option.
 
 ### 49.12.9 Advanced: Adding a Two-Panel Grid
 
 For foldable devices, you can define a two-panel grid option with separate
 portrait and landscape configurations. There are four size indices, defined in
 `DeviceTypedMap` (`InvariantDeviceProfile.java` only imports them):
+
 ```kotlin
 // src/com/android/launcher3/deviceprofile/parser/DeviceTypedMap.kt
 const val INDEX_DEFAULT: Int = 0             // Portrait
@@ -3026,7 +3136,7 @@ For the grid customization exercise, these are the essential files:
 
 ## Summary
 
-This chapter has explored the Launcher3 codebase in AOSP, covering:
+This chapter covered the Launcher3 codebase in AOSP:
 
 - **Architecture** (Section 49.1): The model-view separation between `LauncherModel`
   (data loading on `MODEL_EXECUTOR`) and the view hierarchy rooted at `Launcher`.

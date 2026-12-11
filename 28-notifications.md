@@ -1,16 +1,13 @@
 # Chapter 28: Notification System
 
-The Android notification system is one of the platform's most complex subsystems.
-A single `notify()` call from an application triggers a cascade of steps. These are
-permission checks, channel lookups, signal extraction, ranking, Do Not Disturb
-filtering, listener dispatch, and finally UI rendering inside SystemUI. In Android 17 the core
-service `NotificationManagerService.java` is one of the largest classes in the
-framework and coordinates with over 70 helper classes.
+A single `notify()` call passes through permission checks, channel lookups,
+signal extraction, and ranking. The pipeline then applies Do Not Disturb
+filtering, dispatches to listeners, and renders the UI in SystemUI. In Android 17,
+`NotificationManagerService.java` coordinates this pipeline across over 70 helper
+classes.
 
-This chapter traces the full
-lifecycle of a notification. It starts at the public API and goes down through the
-server-side pipeline, ranking engine, and attention effects. It ends in the SystemUI
-shade.
+This chapter traces a notification from the public API through the server-side
+pipeline, ranking engine, and attention effects to the SystemUI shade.
 
 Then the chapter covers the notification surfaces added in Android 17 and QPR2
 (SDK `37.2` / `CINNAMON_BUN_2`). Android 17 introduces rich ongoing notifications,
@@ -26,6 +23,7 @@ modes management.
 ### 28.1.1 High-Level Overview
 
 Android's notification subsystem spans four distinct layers:
+
 ```
 Applications
     |
@@ -84,6 +82,7 @@ A `Notification` object is the core data structure. It carries:
 ### 28.1.3 Key Constants and Limits
 
 From `NotificationManagerService`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   NotificationManagerService.java (lines 508-509)
@@ -95,6 +94,7 @@ A single package may have at most 50 active notifications. The enqueue rate is
 limited to 5 notifications per second to prevent flooding.
 
 Additional limits enforced by `PreferencesHelper`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   PreferencesHelper.java (lines 138-140)
@@ -103,6 +103,7 @@ static final int NOTIFICATION_CHANNEL_GROUP_COUNT_LIMIT = 6000;
 ```
 
 ### 28.1.4 Architecture Diagram
+
 ```mermaid
 graph TB
     subgraph "Application Process"
@@ -150,6 +151,7 @@ graph TB
 `NotificationManagerService` uses a dedicated worker thread for most operations.
 The Binder calls from apps arrive on the Binder thread pool, but the actual
 processing is posted to a handler thread:
+
 ```java
 // NotificationManagerService.java (lines 515-521)
 // message codes
@@ -162,6 +164,7 @@ static final int MESSAGE_ON_PACKAGE_CHANGED = 8;
 ```
 
 There is also a separate ranking thread:
+
 ```java
 // NotificationManagerService.java (lines 526-527)
 // ranking thread messages
@@ -170,6 +173,7 @@ private static final int MESSAGE_RANKING_SORT = 1001;
 ```
 
 The critical synchronization primitive is `mNotificationLock`:
+
 ```java
 // All reads/writes to mNotificationList, mNotificationsByKey, mSummaryByGroupKey,
 // and mEnqueuedNotifications must hold mNotificationLock.
@@ -179,6 +183,7 @@ The critical synchronization primitive is `mNotificationLock`:
 
 The ranking pipeline is driven by a chain of `NotificationSignalExtractor`
 implementations, configured in XML and loaded reflectively:
+
 ```xml
 <!-- frameworks/base/core/res/res/values/config.xml (lines 3943-3961) -->
 <string-array name="config_notificationSignalExtractors">
@@ -197,6 +202,7 @@ implementations, configured in XML and loaded reflectively:
 ```
 
 The interface is minimal:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   NotificationSignalExtractor.java
@@ -215,6 +221,7 @@ re-evaluation. `ValidateNotificationPeople` uses this for asynchronous contact
 lookup, and `AutogroupExtractor` uses it for delayed regrouping.
 
 #### Signal Extractor Chain
+
 ```mermaid
 flowchart TD
     subgraph S1["Stage 1: Record & Context Extractors"]
@@ -246,6 +253,7 @@ flowchart TD
 
 `NotificationRecord` is the server-side wrapper around `StatusBarNotification`.
 It holds all the intermediate state produced by the signal extractors:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   NotificationRecord.java (lines 124-285, summarized)
@@ -292,6 +300,7 @@ A notification goes through three distinct phases in the server:
 3. **Cancel** -- removal from the list, listener notification, history archival.
 
 #### Enqueue, Post, and Listener Dispatch Sequence
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -323,6 +332,7 @@ sequenceDiagram
 ### 28.2.2 Phase 1: Enqueue
 
 The entry point for the Binder call is the inner `INotificationManager.Stub`:
+
 ```java
 // NotificationManagerService.java (line 4802)
 public void enqueueNotificationWithTag(String pkg, String opPkg, String tag,
@@ -337,6 +347,7 @@ The private `enqueueNotificationInternal()` method (starting) performs
 the following steps:
 
 **Step 1 -- Validation:**
+
 ```java
 if (pkg == null || notification == null) {
     throw new IllegalArgumentException("null not allowed: pkg=" + pkg
@@ -345,12 +356,14 @@ if (pkg == null || notification == null) {
 ```
 
 **Step 2 -- User resolution:**
+
 ```java
 final int userId = ActivityManager.handleIncomingUser(callingPid,
         callingUid, incomingUserId, true, false, "enqueueNotification", pkg);
 ```
 
 **Step 3 -- UID resolution and security check:**
+
 ```java
 notificationUid = resolveNotificationUid(opPkg, pkg, callingUid, userId);
 if (notificationUid == INVALID_UID) {
@@ -360,6 +373,7 @@ if (notificationUid == INVALID_UID) {
 ```
 
 **Step 4 -- Foreground service policy check:**
+
 ```java
 final ServiceNotificationPolicy policy = mAmi.applyForegroundServiceNotification(
         notification, tag, id, pkg, userId);
@@ -380,6 +394,7 @@ The `fixNotification()` method sanitizes the notification by:
 in `PostNotificationRunnable`, not here.)
 
 **Step 6 -- Channel lookup:**
+
 ```java
 // getNotificationChannelRestoreDeleted() is defined at line 10066; it is
 // called from enqueueNotificationInternal() around line 9937.
@@ -391,6 +406,7 @@ if (channel == null) {
 ```
 
 **Step 7 -- Create NotificationRecord:**
+
 ```java
 final NotificationRecord r = new NotificationRecord(getContext(), n, channel);
 r.setIsAppImportanceLocked(mPermissionHelper.isPermissionUserSet(pkg, userId));
@@ -405,6 +421,7 @@ If the notification belongs to a foreground service or user-initiated job and
 the channel importance is MIN or NONE, it is elevated to LOW. This happens only
 when the user has not already locked the channel's importance after an FGS/UIJ
 has been shown on that channel:
+
 ```java
 if (notification.isFgsOrUij()) {
     if (((channel.getUserLockedFields() & NotificationChannel.USER_LOCKED_IMPORTANCE) == 0
@@ -423,6 +440,7 @@ carrying the `PostNotificationTracker` along.
 
 Note that the post wake lock is acquired *before* any of these steps run: the
 enqueue entry overload of `enqueueNotificationInternal()` calls
+
 ```java
 PostNotificationTracker tracker = acquireWakeLockForPost(pkg, callingUid);
 ```
@@ -437,6 +455,7 @@ stays awake long enough to complete posting.
 Source: `NotificationManagerService.java`.
 
 This runnable executes on the handler thread, under `mNotificationLock`:
+
 ```java
 protected class EnqueueNotificationRunnable implements Runnable {
     private final NotificationRecord r;
@@ -448,6 +467,7 @@ Key operations:
 
 1. **Snooze check** -- If the notification key was previously snoozed and the
    snooze timer has not elapsed, re-snooze it immediately:
+
    ```java
    final long snoozeAt = mSnoozeHelper.getSnoozeTimeForUnpostedNotification(
            r.getUser().getIdentifier(), r.getSbn().getPackageName(), r.getSbn().getKey());
@@ -460,6 +480,7 @@ Key operations:
 
 2. **Copy ranking from existing record** -- If this is an update to an existing
    notification, ranking information is preserved:
+
    ```java
    NotificationRecord old = mNotificationsByKey.get(n.getKey());
    if (old != null) {
@@ -468,23 +489,27 @@ Key operations:
    ```
 
 3. **Add to enqueue list:**
+
    ```java
    mEnqueuedNotifications.add(r);
    mTtlHelper.scheduleTimeoutLocked(r, SystemClock.elapsedRealtime());
    ```
 
 4. **Bubble flags update:**
+
    ```java
    updateNotificationBubbleFlags(r, isAppForeground);
    ```
 
 5. **Group handling:**
+
    ```java
    handleGroupedNotificationLocked(r, old, callingUid, callingPid);
    ```
 
 6. **Dispatch to PostNotificationRunnable**, either immediately or with a
    250 ms delay if the Notification Assistant Service (NAS) is enabled:
+
    ```java
    if (mAssistants.isEnabled()) {
        mAssistants.onNotificationEnqueuedLocked(r);
@@ -502,9 +527,10 @@ Key operations:
 
 Source: `NotificationManagerService.java`.
 
-This is where the notification becomes visible. Under `mNotificationLock`:
+This runnable makes the notification visible under `mNotificationLock`:
 
 **Step 1 -- Find the enqueued record:**
+
 ```java
 NotificationRecord r = findNotificationByListLocked(mEnqueuedNotifications, key);
 if (r == null) {
@@ -514,6 +540,7 @@ if (r == null) {
 ```
 
 **Step 2 -- Block check:**
+
 ```java
 if (!(notification.isMediaNotification() || isCallNotificationAndCorrectStyle)
         && (appBanned || isRecordBlockedLocked(r))) {
@@ -521,10 +548,12 @@ if (!(notification.isMediaNotification() || isCallNotificationAndCorrectStyle)
     return false;
 }
 ```
+
 Media and call-style notifications bypass the block check. All others are
 suppressed if the app's notifications are disabled or the channel is blocked.
 
 **Step 3 -- Add to the main notification list:**
+
 ```java
 int index = indexOfNotificationLocked(n.getKey());
 if (index < 0) {
@@ -546,12 +575,14 @@ Otherwise, `GroupHelper.onNotificationPosted()` runs inline
 before `mRankingHelper.extractSignals(null, r)` and `mRankingHelper.sort(mNotificationList)`.
 
 **Step 5 -- Attention effects (buzz-beep-blink):**
+
 ```java
 buzzBeepBlinkLoggingCode = mAttentionHelper.buzzBeepBlinkLocked(r,
         createAttentionSignals(r));
 ```
 
 **Step 6 -- Listener dispatch:**
+
 ```java
 if (notification.getSmallIcon() != null) {
     notifyListenersPostedAndLogLocked(r, old, mTracker, maybeReport);
@@ -565,6 +596,7 @@ A notification *must* have a small icon to be posted. Without one, it is rejecte
 at this stage.
 
 **Step 7 -- Clean up enqueue list:**
+
 ```java
 for (int i = 0; i < N; i++) {
     final NotificationRecord enqueued = mEnqueuedNotifications.get(i);
@@ -594,11 +626,14 @@ Cancellation can originate from many sources:
 | `REASON_GROUP_OPTIMIZATION` | 13 | Notification re-grouped |
 
 (The reason constants are defined in
-`frameworks/base/core/java/android/service/notification/NotificationListenerService.java`. See the full table in section 28.17.)
+`frameworks/base/core/java/android/service/notification/NotificationListenerService.java`. See the full table
+in section 28.17.)
 
-The cancel path runs on the handler thread inside `CancelNotificationRunnable`, which is scheduled from the various cancel entry points. The
-app-facing Binder entry point is `INotificationManager.Stub.cancelNotificationWithTag()`; system-server components use the in-process
+The cancel path runs on the handler thread inside `CancelNotificationRunnable`, which is scheduled from the
+various cancel entry points. The app-facing Binder entry point is
+`INotificationManager.Stub.cancelNotificationWithTag()`; system-server components use the in-process
 `NotificationManagerInternal` local service instead:
+
 ```java
 // NotificationManagerService.java (line 9307) -- NotificationManagerInternalImpl,
 // the private API only accessible to the system process (not a Binder method)
@@ -611,6 +646,7 @@ public void cancelNotification(String pkg, String opPkg, int callingUid,
 The private `cancelNotificationLocked()` method performs:
 
 1. **Send delete intent** if the notification has a `deleteIntent`:
+
    ```java
    if (sendDelete) {
        sendDeleteIntent(r.getNotification().deleteIntent, r.getSbn().getPackageName());
@@ -618,21 +654,25 @@ The private `cancelNotificationLocked()` method performs:
    ```
 
 2. **Notify listeners** of the removal:
+
    ```java
    mListeners.notifyRemovedLocked(r, reason, r.getStats());
    ```
 
 3. **Notify GroupHelper** for potential un-grouping:
+
    ```java
    mGroupHelper.onNotificationRemoved(r, mNotificationList, sendDelete);
    ```
 
 4. **Clear attention effects:**
+
    ```java
    mAttentionHelper.clearEffectsLocked(canceledKey);
    ```
 
 5. **Update group summary tracking:**
+
    ```java
    if (groupSummary != null && groupSummary.getKey().equals(canceledKey)) {
        mSummaryByGroupKey.remove(groupKey);
@@ -640,6 +680,7 @@ The private `cancelNotificationLocked()` method performs:
    ```
 
 6. **Archive for history:**
+
    ```java
    if (reason != REASON_CHANNEL_REMOVED) {
        mArchive.record(getSbnForArchive(r, reason), reason);
@@ -649,28 +690,32 @@ The private `cancelNotificationLocked()` method performs:
 ### 28.2.6 TTL and Notification Timeout
 
 Notifications have a 3-day time-to-live by default:
+
 ```java
 // NotificationManagerService.java (line 681)
 static final long NOTIFICATION_TTL = Duration.ofDays(3).toMillis();
 ```
 
 Notifications older than 14 days at the time of posting are rejected:
+
 ```java
 // NotificationManagerService.java (line 683)
 static final long NOTIFICATION_MAX_AGE_AT_POST = Duration.ofDays(14).toMillis();
 ```
 
 The `TimeToLiveHelper` class schedules an alarm to cancel each notification after
-its TTL expires. This prevents zombie notifications from lingering indefinitely.
+its TTL expires, so expired notifications do not remain in the shade.
 
 ### 28.2.7 Rate Limiting
 
 The service enforces per-package rate limiting to prevent notification storms:
+
 ```java
 static final float DEFAULT_MAX_NOTIFICATION_ENQUEUE_RATE = 5f;
 ```
 
 Toast posting has even stricter rate limits:
+
 ```java
 // NotificationManagerService.java (lines 574-578)
 private static final MultiRateLimiter.RateLimit[] TOAST_RATE_LIMITS = {
@@ -681,6 +726,7 @@ private static final MultiRateLimiter.RateLimit[] TOAST_RATE_LIMITS = {
 ```
 
 ### 28.2.8 The Full Post Flow Diagram
+
 ```mermaid
 flowchart TD
     A[App calls notify] --> A2[Acquire wake lock]
@@ -768,6 +814,7 @@ Importance is the single most consequential property:
 
 `NotificationChannelGroup` lets apps organize related channels. Each group can
 be independently blocked by the user, which blocks all channels within it.
+
 ```java
 // App code
 NotificationChannelGroup group = new NotificationChannelGroup(
@@ -785,6 +832,7 @@ notificationManager.createNotificationChannel(channel);
 The `NotificationChannel.SYSTEM_RESERVED_IDS` list prevents apps from creating
 channels with the IDs that the system reserves for its automatic classification
 bundles. Attempting to create a channel with a reserved ID is silently ignored.
+
 ```java
 // frameworks/base/core/java/android/app/NotificationChannel.java (lines 93-115)
 public static final String PROMOTIONS_ID = "android.app.promotions";
@@ -799,6 +847,7 @@ public static final ArrayList<String> SYSTEM_RESERVED_IDS = new ArrayList<>(
 ### 28.3.6 Channel Storage: PreferencesHelper
 
 Server-side channel management lives in `PreferencesHelper`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   PreferencesHelper.java (line 125)
@@ -820,6 +869,7 @@ in case the app re-creates it.
 
 The first extractor in the pipeline is `NotificationChannelExtractor`. It looks
 up the channel from `PreferencesHelper` and attaches it to the `NotificationRecord`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   NotificationChannelExtractor.java
@@ -836,6 +886,7 @@ This must run first because all subsequent extractors depend on channel properti
 Android 16 introduced automatic classification channels for bundling
 notifications by type. Android 17 keeps them as the four reserved channel
 IDs listed in section 28.3.5:
+
 ```java
 // frameworks/base/core/java/android/app/NotificationChannel.java (lines 93-115)
 public static final String PROMOTIONS_ID = "android.app.promotions";
@@ -858,6 +909,7 @@ notification back out of a classification bundle when it decides the
 classification was wrong.
 
 ### 28.3.9 Channel Lifecycle Diagram
+
 ```mermaid
 stateDiagram-v2
     [*] --> Created: App calls createNotificationChannel
@@ -891,6 +943,7 @@ stages:
 Source: `frameworks/base/services/core/java/com/android/server/notification/RankingHelper.java`
 
 ### 28.4.2 RankingHelper: The Orchestrator
+
 ```java
 // RankingHelper.java (line 35)
 public class RankingHelper {
@@ -900,6 +953,7 @@ public class RankingHelper {
 ```
 
 The `extractSignals()` method runs every extractor in order:
+
 ```java
 // RankingHelper.java (line 97)
 public void extractSignals(NotificationRecord old, NotificationRecord r) {
@@ -919,6 +973,7 @@ public void extractSignals(NotificationRecord old, NotificationRecord r) {
 ```
 
 The `sort()` method performs a two-pass sort:
+
 ```java
 // RankingHelper.java (line 112)
 public void sort(ArrayList<NotificationRecord> notificationList) {
@@ -939,6 +994,7 @@ public void sort(ArrayList<NotificationRecord> notificationList) {
 ### 28.4.3 NotificationTimeComparator
 
 The preliminary comparator sorts by ranking time (most recent first):
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   NotificationTimeComparator.java
@@ -955,6 +1011,7 @@ public class NotificationTimeComparator implements Comparator<NotificationRecord
 After preliminary sorting, `RankingHelper.sort()` assigns a global sort key to
 each notification. The emitted key (RankingHelper.java) encodes
 multiple dimensions:
+
 ```
 crtcl=<criticality> : intrsv=<char> : grnk=<group_rank> : gsmry=<is_group_summary> : <group_sort_key> : rnk=<rank>
 ```
@@ -975,13 +1032,16 @@ source comment.
 ### 28.4.5 The Extractors in Detail
 
 #### NotificationChannelExtractor
+
 Resolves the `NotificationChannel` from `PreferencesHelper` and sets it on the
 record. All downstream extractors depend on this.
 
 #### NotificationAdjustmentExtractor
+
 Applies adjustments from the Notification Assistant Service (NAS). Adjustments
 can modify importance, people references, smart actions, smart replies, and
 classification type.
+
 ```java
 // Adjustment keys allowed by default (NotificationManagerService.java, lines 545-559)
 static final String[] DEFAULT_ALLOWED_ADJUSTMENTS = new String[] {
@@ -1012,6 +1072,7 @@ keys are guarded by the `nm_contextual_display_launch` flag and are covered in
 section 28.21.
 
 #### BubbleExtractor
+
 Determines whether a notification can be presented as a bubble. Requirements:
 
 - Device supports bubbles (`config_supportsBubble`).
@@ -1020,6 +1081,7 @@ Determines whether a notification can be presented as a bubble. Requirements:
 - It has a valid `ShortcutInfo`.
 - It is not a foreground service or user-initiated job notification.
 - User has enabled bubbles globally and per-app.
+
 ```java
 // BubbleExtractor.java (line 86)
 boolean notifCanPresentAsBubble = canPresentAsBubble(record)
@@ -1030,8 +1092,10 @@ boolean notifCanPresentAsBubble = canPresentAsBubble(record)
 ```
 
 #### ValidateNotificationPeople
+
 Resolves people references (URIs, phone numbers, email addresses) against the
 Contacts database. Sets the `contactAffinity` on the record (`NotificationRecord.java`):
+
 ```java
 // NotificationRecord.java (lines 144-158)
 public static final float CONTACT_LEVEL_NONE = 0f;
@@ -1043,24 +1107,29 @@ This extractor can return a `RankingReconsideration` for asynchronous contact
 resolution, which re-sorts notifications once the lookup completes.
 
 #### PriorityExtractor
+
 Sets the package priority based on channel configuration.
 
 #### ZenModeExtractor
+
 Lives in `com.android.server.modes` (`ZenModeExtractor.java`) and consults
 `ZenModeHelper` or `ContextualModeManagerInternal` (`refactor_modes_code`) to
 determine whether DND or active modes suppress the notification. Sets `mIntercept`
 and `mSuppressedVisualEffects` on the record.
 
 #### ImportanceExtractor
+
 Calls `record.calculateImportance()`, which resolves the final importance from
 the channel importance, system importance override, assistant importance, and
 rule importance:
+
 ```java
 // ImportanceExtractor.java (line 44)
 record.calculateImportance();
 ```
 
 #### AutogroupExtractor
+
 Added in Android 17 QPR2 (`AutogroupExtractor.java`), gated by
 `nm_contextual_display_launch`, to fold auto-grouping directly into signal
 extraction. It calls `mGroupHelper.onNotificationPosted()` and returns a 3-second
@@ -1068,14 +1137,17 @@ extraction. It calls `mGroupHelper.onNotificationPosted()` and returns a 3-secon
 regrouping should wait for an app to finish posting a group.
 
 #### VisibilityExtractor
+
 Sets the lockscreen visibility based on channel settings and system-wide
 sensitive content policies.
 
 #### BadgeExtractor
+
 Determines whether the notification should produce an app icon badge, consulting
 the channel's `canShowBadge()` setting and DND suppression.
 
 #### CriticalNotificationExtractor
+
 Runs immediately after `NotificationChannelExtractor` to mark automotive and
 critical system notifications for priority placement above all other
 notifications.
@@ -1084,6 +1156,7 @@ notifications.
 
 Some extractors cannot complete synchronously. The `RankingReconsideration`
 mechanism allows deferred re-evaluation:
+
 ```java
 // RankingHelper.java, inside extractSignals() (lines 102-105)
 RankingReconsideration recon = extractor.process(old, r);
@@ -1097,6 +1170,7 @@ After it completes, a sort update (`MESSAGE_RANKING_SORT = 1001`) is triggered
 and listeners are notified of the ranking change.
 
 ### 28.4.7 Ranking Pipeline Diagram
+
 ```mermaid
 flowchart TD
     subgraph Extractors
@@ -1139,10 +1213,9 @@ flowchart TD
 
 ### 28.4.8 Interruptiveness
 
-A notification is considered "visually interruptive" if it is new or if its
-content has changed meaningfully. The `isVisuallyInterruptive()` method compares old and new extras for changes in title, text, progress,
-and large icon. Interruptive notifications get their ranking time reset, pushing
-them to the top of the shade.
+A notification is considered "visually interruptive" if it is new or if its content has changed meaningfully.
+The `isVisuallyInterruptive()` method compares old and new extras for changes in title, text, progress, and
+large icon. Interruptive notifications get their ranking time reset, pushing them to the top of the shade.
 
 ---
 
@@ -1173,6 +1246,7 @@ Source files:
 | `modes/ConditionProviders.java` | Manages condition provider services |
 
 ### 28.5.2 Zen Modes
+
 ```java
 // Settings.Global
 ZEN_MODE_OFF = 0;                    // DND off
@@ -1182,6 +1256,7 @@ ZEN_MODE_ALARMS = 3;                 // Alarms only
 ```
 
 ### 28.5.3 ZenModeHelper Architecture
+
 ```java
 // frameworks/base/services/core/java/com/android/server/modes/
 //   ZenModeHelper.java (lines 153-213, summarized)
@@ -1216,6 +1291,7 @@ Each `AutomaticZenRule` has:
 - A trigger description.
 
 Rule limit per package:
+
 ```java
 // ZenModeHelper.java (line 161)
 static final int RULE_LIMIT_PER_PACKAGE = 100;
@@ -1237,6 +1313,7 @@ Apps can register their own `ConditionProviderService` to create custom rules
 ### 28.5.6 ZenPolicy
 
 `ZenPolicy` (API 29+) gives fine-grained control per rule:
+
 ```java
 // frameworks/base/core/java/android/service/notification/ZenPolicy.java
 //   (fields at lines 145-151)
@@ -1260,6 +1337,7 @@ public final class ZenPolicy {
 from `ZenModeExtractor.process()` during signal extraction:
 
 #### Zen Mode Interception Flow
+
 ```mermaid
 flowchart TD
     A[ZenModeExtractor.process] --> B{DND active?}
@@ -1291,6 +1369,7 @@ flowchart TD
 ### 28.5.8 Repeat Caller Detection
 
 When DND allows repeat callers, the system tracks recent calls:
+
 ```java
 // ZenModeFiltering.java (line 56)
 static final RepeatCallers REPEAT_CALLERS = new RepeatCallers();
@@ -1303,6 +1382,7 @@ does not match the priority filter.
 ### 28.5.9 Device Effects
 
 Since Android 15, DND rules can specify `ZenDeviceEffects`:
+
 ```java
 // ZenModeHelper.java (line 202)
 private ZenDeviceEffects mConsolidatedDeviceEffects = new ZenDeviceEffects.Builder().build();
@@ -1323,6 +1403,7 @@ true, `ContextualModeManagerService` owns the applier instead. Another
 `NotificationManagerInternal.setDeviceEffectsApplier()` (legacy path) or
 `ContextualModeManagerInternal`, forwarding to
 `ZenModeHelper.setDeviceEffectsApplier()`:
+
 ```java
 // ZenModeHelper.java (line 370)
 void setDeviceEffectsApplier(@NonNull DeviceEffectsApplier deviceEffectsApplier) {
@@ -1336,6 +1417,7 @@ void setDeviceEffectsApplier(@NonNull DeviceEffectsApplier deviceEffectsApplier)
 Starting with Android V (API 35), app calls to `setInterruptionFilter()` and
 `setNotificationPolicy()` create implicit `AutomaticZenRule` objects instead of
 directly modifying the global DND state:
+
 ```java
 // NotificationManagerService.java (line 205) and
 // ContextualModeManagerService.java (line 204)
@@ -1352,8 +1434,9 @@ gated on the app's target SDK (`VANILLA_ICE_CREAM`, API 35). For that reason, an
 legacy global-DND behavior until it targets Android 15 or newer. Android 17
 continues to enforce it. Android 17 also tightened the bookkeeping around these
 transitions. The "zenOrigin" recorded for `setInterruptionFilter()` and
-`setZenMode()` was corrected. This lets the audit trail attribute each DND change to
-the right caller (see the `zenOrigin` handling in `ZenModeHelper.java`).
+`setZenMode()` was corrected. With that fix, the audit trail attributes each
+DND change to the right caller (see the `zenOrigin` handling in
+`ZenModeHelper.java`).
 
 ### 28.5.11 Suppressed Visual Effects
 
@@ -1399,6 +1482,7 @@ Source files:
 - Binding and unbinding.
 - User profile awareness (which users the listener serves).
 - Persistent configuration in Secure settings.
+
 ```java
 // NotificationManagerService.java (line 15311)
 public class NotificationListeners extends ManagedServices {
@@ -1408,6 +1492,7 @@ public class NotificationListeners extends ManagedServices {
 ```
 
 The config for listeners:
+
 ```java
 // NotificationListeners (line 15440)
 public Config getConfig() {
@@ -1425,6 +1510,7 @@ public Config getConfig() {
 ### 28.6.3 Binding Flags
 
 Notification listeners use specific binding flags to manage memory pressure:
+
 ```java
 // NotificationListeners (line 15426)
 protected long getBindFlags() {
@@ -1443,8 +1529,8 @@ as lower priority for OOM adjustment purposes. When
 (`frameworks/base/services/core/java/com/android/server/notification/flags.aconfig`,
 `ENABLED` and `READ_ONLY` in `cp4a` and `trunk_staging`) is active,
 `NotificationListeners.getBindFlags()` (`NotificationManagerService.java`) adds
-`BIND_ALLOW_FREEZE` atop `BIND_SIMULATE_ALLOW_FREEZE`. This lets ActivityManager's app
-freezer suspend idle listener processes between notification callbacks.
+`BIND_ALLOW_FREEZE` atop `BIND_SIMULATE_ALLOW_FREEZE`. ActivityManager's app
+freezer can then suspend idle listener processes between notification callbacks.
 
 To harden binding across rapid unbind/rebind cycles, Android 17 QPR2 adds
 `managed_services_discard_zombie_callbacks` and `ignore_duplicate_bindings`
@@ -1457,6 +1543,7 @@ or `unregisterServiceLocked()` (`ManagedServices.java`).
 ### 28.6.4 Listener Callbacks
 
 The listener receives these key callbacks:
+
 ```java
 // NotificationListenerService.java (SDK API)
 public void onNotificationPosted(StatusBarNotification sbn, RankingMap rankingMap);
@@ -1472,6 +1559,7 @@ public void onNotificationChannelModified(String pkg, UserHandle user,
 ### 28.6.5 Filter Types
 
 Listeners can request to receive only specific categories of notifications:
+
 ```java
 // NotificationListenerService.java
 static final int FLAG_FILTER_TYPE_CONVERSATIONS = 1;
@@ -1483,6 +1571,7 @@ static final int FLAG_FILTER_TYPE_ONGOING = 8;
 ### 28.6.6 Trim Levels
 
 Privileged listeners can request trimmed notification data:
+
 ```java
 public static final int TRIM_FULL = 0;   // all data
 public static final int TRIM_LIGHT = 1;  // no ticker/content/bigContent/headsUp
@@ -1501,6 +1590,7 @@ ordinary third-party listeners cannot call it. Every listener starts at
 
 Recent AOSP versions introduce the concept of "trusted" listeners for sensitive
 content redaction:
+
 ```java
 // NotificationListeners (line 15342)
 @GuardedBy("mTrustedListenerUids")
@@ -1528,6 +1618,7 @@ notifications before they are posted. Only one NAS can be active at a time
 The NAS flow:
 
 #### Notification Assistant Adjustment Flow
+
 ```mermaid
 sequenceDiagram
     participant NMS
@@ -1570,6 +1661,7 @@ supported. So a stale assistant suggestion does not keep affecting a
 notification after a feature flag is turned off.
 
 ### 28.6.9 Listener Lifecycle Diagram
+
 ```mermaid
 stateDiagram-v2
     [*] --> Discovered: PackageManager scan
@@ -1604,6 +1696,7 @@ A notification qualifies as a conversation if:
 
 The `ShortcutHelper` class manages the lifecycle of shortcuts referenced by
 notifications:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   ShortcutHelper.java (class at line 48; fields at lines 73, 78)
@@ -1614,6 +1707,7 @@ public class ShortcutHelper {
 ```
 
 When a notification is posted, `ShortcutHelper` queries the shortcut service:
+
 ```java
 // ShortcutHelper uses these query flags:
 FLAG_GET_PERSONS_DATA     // include Person objects
@@ -1629,6 +1723,7 @@ bubbles.
 
 The `ValidateNotificationPeople` extractor resolves people references against
 the contacts database. It uses an LRU cache for performance:
+
 ```java
 // ValidateNotificationPeople.java (lines 73-74)
 private static final int MAX_PEOPLE = 10;
@@ -1645,6 +1740,7 @@ These affinity values feed into DND filtering decisions (starred contacts
 can bypass DND) and ranking.
 
 ### 28.7.4 Conversation Detection in NotificationRecord
+
 ```java
 // NotificationRecord.java (relevant fields)
 private ShortcutInfo mShortcutInfo;
@@ -1666,6 +1762,7 @@ A notification is considered a conversation when:
 Each conversation can have its own derived channel. When a user customizes a
 conversation's notification settings, the system creates a child channel
 linked to the parent via `conversationId`:
+
 ```java
 // frameworks/base/core/java/android/app/NotificationChannel.java
 //   (getParentChannelId at line 1040, getConversationId at line 1048)
@@ -1673,15 +1770,15 @@ public @Nullable String getParentChannelId();   // the parent channel's ID
 public @Nullable String getConversationId();     // the conversation shortcut ID
 ```
 
-Both accessors return the *IDs* as strings, not channel objects. A conversation
-channel is a real `NotificationChannel`. Its `parentChannelId` points at the
-app's original channel. Its `conversationId` is the conversation's shortcut
-ID. This allows per-conversation customization (different sound for different
-contacts) without affecting the parent channel.
+Both accessors return the *IDs* as strings, not channel objects. A conversation channel is a real
+`NotificationChannel` whose `parentChannelId` points to the app's original channel and whose `conversationId`
+holds the shortcut ID. Users can customize a conversation (for example, change its sound) without affecting
+the parent channel.
 
 ### 28.7.6 MessagingStyle Requirements
 
 For optimal conversation display, `MessagingStyle` should include:
+
 ```java
 Notification.MessagingStyle style = new Notification.MessagingStyle(sender)
     .setConversationTitle("Group Chat Name")
@@ -1701,6 +1798,7 @@ The `Person` objects must have:
 In SystemUI, the notification shade divides notifications into sections:
 
 #### Notification Shade Priority Sections
+
 ```mermaid
 graph TD
     A[Notification Shade] --> B[Incoming / Heads-Up]
@@ -1731,6 +1829,7 @@ system spans three layers:
 ### 28.8.2 Bubble Eligibility (BubbleExtractor)
 
 The `BubbleExtractor` (a `NotificationSignalExtractor`) evaluates:
+
 ```java
 // BubbleExtractor.java (line 86)
 boolean notifCanPresentAsBubble = canPresentAsBubble(record)
@@ -1759,6 +1858,7 @@ The decision matrix:
 ### 28.8.3 BubbleMetadata
 
 Apps specify bubble behavior through `Notification.BubbleMetadata`:
+
 ```java
 Notification.BubbleMetadata metadata = new Notification.BubbleMetadata.Builder(
         pendingIntent, icon)
@@ -1779,6 +1879,7 @@ Key properties:
 ### 28.8.4 WM Shell BubbleController
 
 The actual bubble UI lives in the WindowManager Shell module:
+
 ```
 frameworks/base/libs/WindowManager/Shell/bubbles/src/com/android/wm/shell/bubbles/
 ```
@@ -1798,6 +1899,7 @@ Key classes:
 | `bar/BubbleBarLayerView.java` | Bubble bar for launcher integration (in the `bar/` subpackage) |
 
 ### 28.8.5 Bubble Lifecycle
+
 ```mermaid
 stateDiagram-v2
     [*] --> NotificationPosted: NMS posts<br/>with BubbleMetadata
@@ -1822,6 +1924,7 @@ is a wrapper around the WM Shell `TaskView`
 activity as a normal task. `ShellTaskOrganizer` reparents the task's
 `SurfaceControl` into the expanded view's surface hierarchy. No virtual display
 is involved:
+
 ```java
 // BubbleExpandedView.java
 // Creates a TaskView that hosts the bubble's activity as a real task;
@@ -1836,11 +1939,12 @@ The bubble activity must:
 
 ### 28.8.7 Bubble Persistence
 
-The `BubbleDataRepository` persists bubble state across reboots for ongoing
-conversations. This allows bubbles to reappear after a device restart without
-the app needing to re-post the notification.
+`BubbleDataRepository` persists bubble state across reboots for ongoing
+conversations so bubbles reappear after a device restart without the app
+re-posting the notification.
 
 ### 28.8.8 Bubble Integration Flow
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -1876,6 +1980,7 @@ and ranking update callbacks. The notification shade, heads-up display, status
 bar icons, and lock screen notifications are all rendered by SystemUI.
 
 Key directories:
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/
 frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/
@@ -1885,14 +1990,15 @@ frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notificatio
 
 ### 28.9.2 The Notification Pipeline in SystemUI
 
-SystemUI uses a modern notification pipeline (sometimes called "new pipeline"
-or "notif pipeline") for processing notifications. Notifications flow from the
-`NotificationListener` into `NotifCollection`. Then `ShadeListBuilder.buildList()`
-(`frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/ShadeListBuilder.java`) runs the filtering, grouping, sorting, and section-assignment
-steps in order. Coordinators plug their filters, promoters, and comparators into
-it. It then dispatches the finished list to the view layer:
+SystemUI uses a modern notification pipeline (sometimes called "new pipeline" or "notif pipeline") for
+processing notifications. Notifications flow from the `NotificationListener` into `NotifCollection`. Then
+`ShadeListBuilder.buildList()`
+(`frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/ShadeListBuilder.java`)
+runs the filtering, grouping, sorting, and section-assignment steps in order. Coordinators plug their filters,
+promoters, and comparators into it. It then dispatches the finished list to the view layer:
 
 #### SystemUI ShadeListBuilder Pipeline
+
 ```mermaid
 graph TD
     A[NotificationListener] -->|StatusBarNotification| B[NotifCollection]
@@ -1912,6 +2018,7 @@ graph TD
 
 The `NotificationStackScrollLayout` is the main scrollable container for
 notifications in the shade:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/
 //   notification/stack/NotificationStackScrollLayout.java
@@ -1927,6 +2034,7 @@ public class NotificationStackScrollLayout extends ViewGroup {
 ```
 
 Its controller:
+
 ```java
 // NotificationStackScrollLayoutController.java
 // Bridges the view with the notification pipeline data
@@ -1936,6 +2044,7 @@ Its controller:
 
 The `StackScrollAlgorithm` computes the position, scale, and alpha of each
 notification row based on the current scroll position and shade expansion:
+
 ```java
 // frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/
 //   notification/stack/StackScrollAlgorithm.java
@@ -1951,6 +2060,7 @@ This algorithm handles:
 ### 28.9.5 Notification Sections
 
 Notifications are divided into sections (priority buckets):
+
 ```kotlin
 // frameworks/base/packages/SystemUI/pods/notifications/stack/shared/src/api/
 //   NotificationPriorityBucket.kt
@@ -1977,6 +2087,7 @@ The buckets, in `PriorityBucket.getAllInOrder()` order from top to bottom:
 ### 28.9.6 Notification Row Views
 
 Each notification is rendered as an `ExpandableNotificationRow`:
+
 ```
 ExpandableNotificationRow
     |
@@ -2052,6 +2163,7 @@ UI thread. The inflation process:
 
 Memory limits for custom views are enforced to prevent apps from causing OOM
 in SystemUI:
+
 ```kotlin
 // CustomViewMemorySizeExceededException.kt
 // Thrown when a custom RemoteViews exceeds the memory limit
@@ -2059,30 +2171,26 @@ in SystemUI:
 
 `NotificationCustomContentMemoryVerifier`
 (`frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationCustomContentMemoryVerifier.kt`)
-implements the check. After a custom view is inflated, `satisfiesMemoryLimits()`
-walks the view hierarchy and sums the byte size of every `ImageView`'s drawable
-(`computeViewHierarchyImageViewSize()`). Bitmaps count their
-`allocationByteCount`. Other drawables are estimated as `width * height * 4`.
-Two thresholds, both read from `config.xml`, govern the outcome:
+implements the check. After a custom view is inflated, `satisfiesMemoryLimits()` walks the view hierarchy and
+sums the byte size of every `ImageView`'s drawable (`computeViewHierarchyImageViewSize()`). Bitmaps count
+their `allocationByteCount`. Other drawables are estimated as `width * height * 4`. Two thresholds, both read
+from `config.xml`, govern the outcome:
 
 | Threshold | Config integer | Default | Effect |
 |-----------|----------------|---------|--------|
 | Warn | `config_notificationWarnRemoteViewSizeBytes` | 2,000,000 (~2 MB) | Logs a warning; notification still posts |
 | Strip | `config_notificationStripRemoteViewSizeBytes` | 5,000,000 (~5 MB) | Notification dropped for apps targeting SDK 37 (warning only otherwise; see SDK gate below) |
 
-Android 17 (SDK 37) makes the strip threshold enforceable. For apps targeting
-SDK 37 (`Build.VERSION_CODES.CINNAMON_BUN`) a custom view that exceeds the strip
-limit causes the notification to be dropped. Apps targeting an earlier SDK only
-get a logcat warning that the notification "WILL be dropped when targetSdk is set
-to" SDK 37. The gate is the compatibility change
-`CHECK_SIZE_OF_INFLATED_CUSTOM_VIEWS` (`@EnabledAfter(targetSdkVersion =
-Build.VERSION_CODES.BAKLAVA)`,
+Android 17 (SDK 37) makes the strip threshold enforceable. For apps targeting SDK 37
+(`Build.VERSION_CODES.CINNAMON_BUN`) a custom view that exceeds the strip limit causes the notification to be
+dropped. Apps targeting an earlier SDK only get a logcat warning that the notification "WILL be dropped when
+targetSdk is set to" SDK 37. The gate is the compatibility change `CHECK_SIZE_OF_INFLATED_CUSTOM_VIEWS`
+(`@EnabledAfter(targetSdkVersion = Build.VERSION_CODES.BAKLAVA)`,
 `frameworks/base/packages/SystemUI/compat/src/com/android/systemui/compat/NotificationCustomContentCompat.java`),
-checked per UID with `CompatChanges.isChangeEnabled(...)`. In Android 17 QPR2,
-the former `notification_custom_view_uri_restriction` flag was removed.
-`NotificationRowContentBinderImpl.kt` now invokes
-`NotificationCustomContentMemoryVerifier` unconditionally, so only the per-UID
-target SDK gate governs enforcement.
+checked per UID with `CompatChanges.isChangeEnabled(...)`. In Android 17 QPR2, the former
+`notification_custom_view_uri_restriction` flag was removed. `NotificationRowContentBinderImpl.kt` now invokes
+`NotificationCustomContentMemoryVerifier` unconditionally, so only the per-UID target SDK gate governs
+enforcement.
 
 ### 28.9.11 Swipe to Dismiss
 
@@ -2094,6 +2202,7 @@ The `NotificationSwipeHelper` handles swipe gestures:
 - Ongoing and foreground service notifications resist dismissal.
 
 ### 28.9.12 Notification Shade Architecture Diagram
+
 ```mermaid
 graph TB
     subgraph "SystemUI Process"
@@ -2157,6 +2266,7 @@ many conditions:
 ### 28.10.3 Sound
 
 Sound playback uses the `IRingtonePlayer` service:
+
 ```java
 // NotificationAttentionHelper uses:
 // - Channel's sound URI
@@ -2176,6 +2286,7 @@ Sound is suppressed when:
 
 Vibration follows a similar decision tree. The vibration pattern comes from
 the `NotificationRecord`, which resolves it from the channel:
+
 ```java
 // NotificationRecord.java (line 470)
 private VibrationEffect getVibrationForChannel(
@@ -2208,6 +2319,7 @@ custom pattern playback through `mVibrationStatsWriter`.
 ### 28.10.5 LED
 
 LED notification lights are controlled through the `LightsManager` service:
+
 ```java
 // NotificationRecord.java (line 437)
 private Light calculateLights() {
@@ -2231,6 +2343,7 @@ asynchronously.
 ### 28.10.6 Full-Screen Intent
 
 Notifications with importance HIGH or MAX can include a full-screen intent:
+
 ```java
 notification.setFullScreenIntent(pendingIntent, true /* highPriority */);
 ```
@@ -2243,6 +2356,7 @@ Starting from Android 14, the `USE_FULL_SCREEN_INTENT` permission is required
 and can be revoked by the user.
 
 ### 28.10.7 Attention Effects Flow
+
 ```mermaid
 flowchart TD
     A[NotificationRecord posted] --> B{Intercepted by DND?}
@@ -2279,12 +2393,14 @@ flowchart TD
 ### 28.11.1 Notification History
 
 Android maintains a history of dismissed and canceled notifications:
+
 ```java
 // NotificationManagerService.java (line 820)
 private Archive mArchive;
 ```
 
 The `Archive` class maintains a bounded ring buffer:
+
 ```java
 // NotificationManagerService.java (line 904)
 static class Archive {
@@ -2295,6 +2411,7 @@ static class Archive {
 ```
 
 When a notification is canceled, it is recorded in the archive:
+
 ```java
 // cancelNotificationLocked (line 12587)
 if (reason != REASON_CHANNEL_REMOVED) {
@@ -2307,6 +2424,7 @@ if (reason != REASON_CHANNEL_REMOVED) {
 Beyond the in-memory archive, `NotificationHistoryManager` provides persistent
 history stored as per-day Protocol Buffer files on disk, written via
 `AtomicFile` by `NotificationHistoryDatabase`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   NotificationHistoryManager.java
@@ -2328,6 +2446,7 @@ and reclaim storage.
 ### 28.11.3 Policy File Persistence
 
 NMS persists its configuration to an XML policy file:
+
 ```java
 // NotificationManagerService.java (line 823)
 private AtomicFile mPolicyFile;
@@ -2344,6 +2463,7 @@ The policy file contains:
 - Lockscreen secure notification preference.
 
 The file is loaded during boot:
+
 ```java
 // NotificationManagerService.java (line 1467)
 protected void loadPolicyFile() {
@@ -2378,6 +2498,7 @@ The `NotificationBackupHelper` coordinates this process, and
 
 Snoozing temporarily removes a notification and re-posts it after a delay.
 The `SnoozeHelper` manages this:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   SnoozeHelper.java (class at line 63; constants at lines 66, 69)
@@ -2394,6 +2515,7 @@ There are two types of snooze:
 1. **Duration-based**: The notification re-appears after a specified time.
 2. **Criterion-based**: The notification re-appears when a condition is met
    (e.g., arriving at a location).
+
 ```java
 // SnoozeHelper manages:
 // - AlarmManager alarms for timed snooze
@@ -2404,6 +2526,7 @@ There are two types of snooze:
 ### 28.12.3 Snooze during Enqueue
 
 When a notification is enqueued, the system checks if it was previously snoozed:
+
 ```java
 // EnqueueNotificationRunnable.enqueueNotification (line 11263)
 final long snoozeAt = mSnoozeHelper.getSnoozeTimeForUnpostedNotification(
@@ -2416,11 +2539,13 @@ if (snoozeAt > currentTime) {
 }
 ```
 
-This prevents a notification from appearing briefly before being re-snoozed.
+Intercepting the notification at enqueue time stops it from flashing in the
+shade before being re-snoozed.
 
 ### 28.12.4 Snooze Persistence
 
 Snoozed notifications survive reboots. The `SnoozeHelper` persists state to XML:
+
 ```java
 protected static final String XML_TAG_NAME = "snoozed-notifications";
 ```
@@ -2436,6 +2561,7 @@ are re-scheduled for any still-pending snoozes.
 
 When an app posts multiple notifications without explicitly grouping them,
 NMS auto-groups them under a synthetic group summary. The `GroupHelper` decides:
+
 ```java
 // GroupHelper.java (line 79)
 protected static final String AUTOGROUP_KEY = "ranker_group";
@@ -2450,6 +2576,7 @@ Force grouping is a newer mechanism that aggressively bundles notifications.
 It originally shipped behind the `notification_force_grouping` aconfig flag.
 Since then the flag has been removed and the behavior is now unconditional.
 Only a legacy log string in `GroupHelper` still mentions the flag:
+
 ```java
 // GroupHelper.java (line 91)
 protected static final String AGGREGATE_GROUP_KEY = "Aggregate_";
@@ -2463,6 +2590,7 @@ Force grouping:
 - Uses a 3-second delay after posting/removing to let apps complete their
   group structure before regrouping (`AutogroupExtractor.java`, with legacy
   fallback at `NotificationManagerService.java`).
+
 ```java
 // AutogroupExtractor.java (line 54) and NotificationManagerService.java (line 596)
 static final long DELAY_FORCE_REGROUP_TIME = 3000;
@@ -2471,6 +2599,7 @@ static final long DELAY_FORCE_REGROUP_TIME = 3000;
 ### 28.13.3 Auto-Group Summary Properties
 
 The auto-group summary inherits properties from its children:
+
 ```java
 // GroupHelper.java (lines 84-89)
 // Flags that all autogroup summaries have
@@ -2492,6 +2621,7 @@ may regroup them into classification-specific bundles. This is controlled by
 the `notificationRegroupOnClassification` flag.
 
 ### 28.13.5 Grouping Decision Diagram
+
 ```mermaid
 flowchart TD
     A[Notification posted] --> B{Has explicit group?}
@@ -2515,6 +2645,7 @@ flowchart TD
 ## 28.14 Key Data Structures
 
 ### 28.14.1 Core Collections in NMS
+
 ```java
 // NotificationManagerService.java (lines 788-801)
 
@@ -2537,6 +2668,7 @@ final ArrayMap<String, NotificationRecord> mSummaryByGroupKey;
 ### 28.14.2 Notification Key Format
 
 The notification key uniquely identifies a notification:
+
 ```
 <userId>|<packageName>|<id>|<tag>|<uid>
 ```
@@ -2546,16 +2678,15 @@ For example: `0|com.example.app|1|null|10088`
 ### 28.14.3 Group Key Format
 
 The group key uniquely identifies a notification group:
+
 ```
 <userId>|<packageName>|g:<group>
 ```
 
-If the notification has an explicit group set via `setGroup()`, the last
-segment is `g:<group>`. If only a sort key was set, it is `c:<channelId>`
-instead. When neither a group nor a sort key is present, the group key is the
-notification key itself. Each notification is then its own group of one. An
-`overrideGroupKey` -- for example an autogroup key -- takes precedence over
-all of these.
+If the notification has an explicit group set via `setGroup()`, the last segment is `g:<group>`. If only a
+sort key was set, it is `c:<channelId>` instead. When neither a group nor a sort key is present, the group key
+is the notification key itself. Each notification is then its own group of one. An `overrideGroupKey` (such as
+an autogroup key) takes precedence over all of these.
 
 ### 28.14.4 The NotificationRecord Field Map
 
@@ -2724,6 +2855,7 @@ system can *promote* out of the regular shade. The system can move it onto more
 prominent surfaces: the status bar chip, the always-on display (AOD), and the
 lock screen. The
 feature is guarded by the `api_rich_ongoing` flag:
+
 ```
 // frameworks/base/core/java/android/app/notification.aconfig (lines 21-26)
 flag {
@@ -2742,6 +2874,7 @@ progress such as a rideshare pickup or a food-delivery order. Unlike the old
 `Builder.setProgress(max, progress, indeterminate)` call, `ProgressStyle` models
 the progress bar as a list of colored *segments* with optional *points* along
 the track:
+
 ```java
 // frameworks/base/core/java/android/app/Notification.java
 //   (ProgressStyle class at line 13859)
@@ -2768,6 +2901,7 @@ points. Note the javadoc warning: the extras set by `Builder.setProgress()` are
 
 An app asks for promotion by calling `Builder.setRequestPromotedOngoing(true)`,
 which stores the `EXTRA_REQUEST_PROMOTED_ONGOING` extra:
+
 ```java
 // frameworks/base/core/java/android/app/Notification.java (lines 1866, 6057)
 public static final String EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing";
@@ -2781,6 +2915,7 @@ public Builder setRequestPromotedOngoing(boolean requestPromotedOngoing) {
 The request is only a request. The system decides whether to actually set
 `FLAG_PROMOTED_ONGOING` (value `0x00040000`; see section 28.16) using
 `hasPromotableCharacteristics()`:
+
 ```java
 // frameworks/base/core/java/android/app/Notification.java (line 3756)
 public boolean hasPromotableCharacteristics() {
@@ -2853,6 +2988,7 @@ the user (and reserved system/assistant owners) change how a notification is
 presented, based on contextual conditions. The framework is guarded by the
 `nm_contextual_display_launch` flag, described as "Changes notification
 appearance based on user created rules":
+
 ```
 // frameworks/base/core/java/android/app/notification.aconfig (lines 85-91)
 flag {
@@ -2867,6 +3003,7 @@ flag {
 ### 28.21.2 NotificationRule
 
 A `NotificationRule` is a parcelable rule object exposed under the flag:
+
 ```java
 // frameworks/base/core/java/android/app/NotificationRule.java (line 74)
 @SystemApi
@@ -2904,6 +3041,7 @@ custom rules survive reboots and device migration.
 
 The DND side of this work is `ContextualMode`, the public class that represents
 a contextually-activated mode:
+
 ```java
 // frameworks/base/core/java/android/app/modes/ContextualMode.java (line 44)
 @FlaggedApi(Flags.FLAG_ENABLE_DND_SYNC)
@@ -2934,13 +3072,13 @@ contextual display are:
 | `KEY_HIGHLIGHT` | Boolean | Whether the notification should be highlighted |
 | `KEY_DYNAMIC_BUNDLE` | DynamicBundle | Dynamic bundle to add the notification to |
 
-These keys are declared in
-`frameworks/base/core/java/android/service/notification/Adjustment.java` and are all annotated `@FlaggedApi(FLAG_NM_CONTEXTUAL_DISPLAY_LAUNCH)`.
-A contextual key becomes unsupported, for example when its feature flag is
-turned off. Then NMS undoes the adjustment, so a stale suggestion does not keep
-affecting the notification.
+These keys are declared in `frameworks/base/core/java/android/service/notification/Adjustment.java` and are
+all annotated `@FlaggedApi(FLAG_NM_CONTEXTUAL_DISPLAY_LAUNCH)`. A contextual key becomes unsupported, for
+example when its feature flag is turned off. Then NMS undoes the adjustment, so a stale suggestion does not
+keep affecting the notification.
 
 ### 28.21.5 Rules Pipeline Diagram
+
 ```mermaid
 flowchart TD
     A["Notification enqueued"] --> B["NAS evaluates rules<br/>+ contextual modes"]
@@ -2965,6 +3103,7 @@ flowchart TD
 Polite notifications make a stream of notifications progressively quieter so a
 burst of alerts does not repeatedly blast the user at full volume. The logic is
 implemented inside `NotificationAttentionHelper` as a `PolitenessStrategy`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/notification/
 //   NotificationAttentionHelper.java (line 1738)
@@ -2983,15 +3122,16 @@ beep, or blink (section 28.10).
 
 ### 28.22.2 Strategies
 
-`NotificationAttentionHelper` builds its strategy in `createPolitenessStrategy()`. Two concrete strategies exist:
+`NotificationAttentionHelper` builds its strategy in `createPolitenessStrategy()`. Two concrete strategies
+exist:
 
 - **`StrategyPerApp`**: tracks politeness per app (and per channel),
   so a chatty app is muted independently of others.
 - **`StrategyAvalanche`**: wraps the per-app strategy and adds
-  cross-app "avalanche" handling. When the device detects an avalanche of
-  notifications (for example after reconnecting from airplane mode), it applies a
-  shared `cross_app_common_key`. This lets the whole burst be calmed together, rather than
-  each app independently.
+  cross-app "avalanche" handling. When the device detects a notification burst
+  (such as after reconnecting from airplane mode), it applies a shared
+  `cross_app_common_key`. Applying one key calms the entire burst together
+  rather than each app independently.
 
 The avalanche timeout and the polite/muted volume levels are configurable; the
 strategy is selected at construction time based on device configuration.
@@ -3015,6 +3155,7 @@ collapsing a long thread or a verbose alert into a short, AI-generated summary.
 The capability is guarded by the `nm_summarization` flag ("Allows the NAS to
 summarize notifications") and delivered through the `KEY_SUMMARIZATION`
 adjustment key:
+
 ```
 // frameworks/base/core/java/android/app/notification.aconfig (lines 100-106)
 flag {
@@ -3030,6 +3171,7 @@ flag {
 
 The assistant attaches a summary by emitting an `Adjustment` with
 `Adjustment.KEY_SUMMARIZATION`:
+
 ```java
 // frameworks/base/core/java/android/service/notification/Adjustment.java (line 243)
 public static final String KEY_SUMMARIZATION = "key_summarization";
@@ -3047,6 +3189,7 @@ flag extends summarization to a broader set of notifications.
 Android 17 also adds `FLAG_COMPUTER_CONTROL` (value `0x00080000`) on
 `Notification`, set by the system when a notification is associated with a
 Computer Control session:
+
 ```java
 // frameworks/base/core/java/android/app/Notification.java (line 799)
 /** @hide */
@@ -3121,6 +3264,7 @@ decoding and disk offloading:
   icons (`NotificationRowImageView.kt`) to decode into GPU memory.
 
 #### Ashmem Scaling and Hardware URI Decoding Pipeline
+
 ```mermaid
 flowchart LR
     subgraph "Path 1: Standard and Style Icons (Ashmem)"
@@ -3333,6 +3477,7 @@ Headless System User (HSU) behavior:
 ### 28.25.1 Inspecting Active Notifications via ADB
 
 Dump the current notification state:
+
 ```bash
 adb shell dumpsys notification
 ```
@@ -3346,6 +3491,7 @@ This produces extensive output including:
 - Snooze state.
 
 To see just the notification list:
+
 ```bash
 adb shell dumpsys notification --noredact | grep -A 5 "NotificationRecord"
 ```
@@ -3354,21 +3500,25 @@ adb shell dumpsys notification --noredact | grep -A 5 "NotificationRecord"
 
 Channels appear in the full notification dump (there is no `channels`
 subcommand -- unrecognized arguments are silently ignored):
+
 ```bash
 adb shell dumpsys notification
 ```
 
 Or filter to a specific package:
+
 ```bash
 adb shell dumpsys notification --package com.example.myapp
 ```
 
 ### 28.25.3 Inspecting Do Not Disturb State
+
 ```bash
 adb shell dumpsys notification zen
 ```
 
 Or through the settings command:
+
 ```bash
 adb shell settings get global zen_mode
 # 0 = off, 1 = priority, 2 = total silence, 3 = alarms
@@ -3377,6 +3527,7 @@ adb shell settings get global zen_mode
 ### 28.25.4 Using the Notification Shell Command
 
 NMS includes a shell command interface:
+
 ```bash
 # Post a test notification
 adb shell cmd notification post -t "Test" "tag" "Hello from shell"
@@ -3391,6 +3542,7 @@ adb shell cmd notification unsnooze <key>
 Source: `frameworks/base/services/core/java/com/android/server/notification/NotificationShellCmd.java`
 
 ### 28.25.5 Posting a Notification from Code
+
 ```java
 // Minimal notification with a channel
 NotificationChannel channel = new NotificationChannel(
@@ -3410,6 +3562,7 @@ nm.notify(1, notification);
 ```
 
 ### 28.25.6 Posting a Conversation Notification
+
 ```java
 // 1. Create a sharing shortcut
 ShortcutInfo shortcut = new ShortcutInfo.Builder(context, "contact_jane")
@@ -3449,6 +3602,7 @@ nm.notify(100, notification);
 ```
 
 ### 28.25.7 Creating a Bubble Notification
+
 ```java
 // Build upon the conversation notification above
 Intent bubbleIntent = new Intent(context, ChatActivity.class)
@@ -3475,6 +3629,7 @@ nm.notify(100, notification);
 ```
 
 ### 28.25.8 Implementing a NotificationListenerService
+
 ```java
 public class MyNotificationListener extends NotificationListenerService {
 
@@ -3500,6 +3655,7 @@ public class MyNotificationListener extends NotificationListenerService {
 ```
 
 AndroidManifest.xml:
+
 ```xml
 <service
     android:name=".MyNotificationListener"
@@ -3516,6 +3672,7 @@ The user must manually enable the listener in **Settings > Notifications >
 Notification access**.
 
 ### 28.25.9 Programmatically Managing DND
+
 ```java
 NotificationManager nm = getSystemService(NotificationManager.class);
 
@@ -3538,6 +3695,7 @@ if (nm.isNotificationPolicyAccessGranted()) {
 ### 28.25.10 Tracing the Notification Pipeline
 
 Enable verbose logging for the notification service:
+
 ```bash
 adb shell setprop log.tag.NotificationService VERBOSE
 adb shell setprop log.tag.NotificationRecord DEBUG
@@ -3547,6 +3705,7 @@ adb shell setprop log.tag.RankingHelper DEBUG
 ```
 
 Then monitor with:
+
 ```bash
 adb logcat -s NotificationService NotificationRecord ZenModeHelper \
     NotifAttentionHelper RankingHelper
@@ -3556,6 +3715,7 @@ adb logcat -s NotificationService NotificationRecord ZenModeHelper \
 
 Android 11+ stores notification history. It appears in the standard dump
 (there is no `history` argument):
+
 ```bash
 adb shell dumpsys notification
 ```
@@ -3563,6 +3723,7 @@ adb shell dumpsys notification
 Or via the Settings UI: **Settings > Notifications > Notification history**.
 
 ### 28.25.12 Testing Snooze Behavior
+
 ```bash
 # Snooze a notification for 60 seconds
 adb shell cmd notification snooze --for 60000 "0|com.example.app|1|null|10088"
@@ -3572,6 +3733,7 @@ adb shell cmd notification snoozed
 ```
 
 ### 28.25.13 Debugging Bubble Issues
+
 ```bash
 # Check if bubbles are enabled (the global key is deprecated;
 # the setting moved to secure settings)
@@ -3588,6 +3750,7 @@ adb shell setprop log.tag.Bubbles DEBUG
 ### 28.25.14 Observing Attention Effects
 
 To debug why a notification does or does not make sound/vibrate:
+
 ```bash
 adb shell setprop log.tag.NotifAttentionHelper VERBOSE
 adb logcat -s NotifAttentionHelper
@@ -3597,6 +3760,7 @@ The attention helper logs detailed reasons for its buzz-beep-blink decisions,
 including DND suppression, listener hints, and "alert once" flags.
 
 ### 28.25.15 Notification Architecture Exploration Script
+
 ```bash
 #!/bin/bash
 # Explore the notification subsystem source structure
@@ -3649,6 +3813,7 @@ echo "files in the notification server package"
 
 Auto-grouping bundles notifications from the same package when there are too
 many individual groups. To observe this:
+
 ```bash
 adb shell setprop log.tag.GroupHelper DEBUG
 adb logcat -s GroupHelper
@@ -3665,6 +3830,7 @@ active).
 To verify that your app's notification channels are correctly configured,
 inspect the per-package section of the notification dump (there is no
 `cmd notification list_channels` subcommand):
+
 ```bash
 # Dump notification state filtered to a package; channels appear
 # in the PreferencesHelper section
@@ -3672,6 +3838,7 @@ adb shell dumpsys notification --package com.google.android.gm
 ```
 
 You can also check channel importance directly:
+
 ```bash
 adb shell dumpsys notification | grep -A 10 "com.your.package"
 ```
@@ -3680,6 +3847,7 @@ adb shell dumpsys notification | grep -A 10 "com.your.package"
 
 While the signal extractor pipeline is not extensible by third-party apps, you
 can modify the configuration for testing purposes on an eng build:
+
 ```xml
 <!-- Modify frameworks/base/core/res/res/values/config.xml -->
 <string-array name="config_notificationSignalExtractors">
@@ -3696,6 +3864,7 @@ the `system_server` classpath.
 ### 28.25.20 Foreground Service Notification Constraints
 
 Foreground service (FGS) notifications have special constraints:
+
 ```bash
 # Check FGS notification flags
 adb shell dumpsys notification | grep "FLAG_FOREGROUND_SERVICE"
@@ -3717,6 +3886,7 @@ Key behaviors:
 
 Since Android 13 (API 33), posting notifications requires the
 `POST_NOTIFICATIONS` runtime permission. The `PermissionHelper` tracks this:
+
 ```bash
 # Check if a package has notification permission (the permission table
 # is part of the standard dump; there is no "permissions" argument)
@@ -3731,18 +3901,16 @@ if they had existing notification channels.
 
 ## Summary
 
-The Android notification system is a deeply layered pipeline that transforms a
-simple `notify()` call into a carefully ranked, policy-filtered, attention-managed
-user experience. The key architectural insights from this chapter:
+The Android notification system is a layered pipeline that routes each
+`notify()` call through ranking, policy filtering, and attention dispatch:
 
-1. **NotificationManagerService** is the central hub. It is one of the largest
-   classes in the framework. It coordinates permission checks, channel lookups,
-   signal extraction, ranking, DND filtering, attention effects, and listener
-   dispatch.
+1. **NotificationManagerService** is the central hub. It coordinates permission
+   checks, channel lookups, signal extraction, ranking, DND filtering,
+   attention effects, and listener dispatch.
 
-2. **The signal extractor pipeline** provides a modular, extensible architecture.
-   Each extractor writes a specific signal onto the `NotificationRecord`. The system can
-   be extended by adding new extractors to the XML configuration.
+2. **The signal extractor pipeline** is modular and extensible. Each extractor
+   writes a specific signal onto the `NotificationRecord`, and OEMs can add new
+   extractors through the XML configuration.
 
 3. **Notification channels** shift control to users. Once created, channel settings
    are user-owned, and apps cannot programmatically override them.
@@ -3764,10 +3932,10 @@ user experience. The key architectural insights from this chapter:
    objects into a rendered shade through a series of coordinators, filters,
    sorters, and the `NotificationStackScrollLayout`.
 
-8. **The threading model** is carefully designed. Binder calls arrive on the
-   Binder pool. Processing happens on the handler thread under `mNotificationLock`.
-   Ranking reconsideration runs on a separate thread. This prevents the
-   notification system from blocking the main thread or causing deadlocks.
+8. **The threading model** isolates work across threads. Binder calls arrive on
+   the Binder pool, and processing runs on the handler thread under
+   `mNotificationLock`. Ranking reconsideration runs on a separate thread to
+   avoid blocking the main thread or causing deadlocks.
 
 9. **Auto-grouping** and **force grouping** ensure a clean notification shade
    even when apps do not properly group their notifications. The `GroupHelper`
@@ -3808,6 +3976,7 @@ user experience. The key architectural insights from this chapter:
 For quick reference, the complete set of source files discussed in this chapter:
 
 **Server-side (system_server):**
+
 ```
 frameworks/base/services/core/java/com/android/server/notification/
     NotificationManagerService.java        -- Central service
@@ -3856,6 +4025,7 @@ frameworks/base/services/core/java/com/android/server/modes/
 ```
 
 **SDK API and Graphics (app-side):**
+
 ```
 frameworks/base/core/java/android/app/
     Notification.java                     -- Notification data model (ProgressStyle, RON flags)
@@ -3898,6 +4068,7 @@ frameworks/base/graphics/java/android/framework_graphics.aconfig
 ```
 
 **SystemUI, Settings, and Automotive:**
+
 ```
 frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/
     stack/NotificationStackScrollLayout.java   -- Main shade container
@@ -3941,6 +4112,7 @@ packages/apps/Car/Notification/src/com/android/car/notification/
 ```
 
 **WM Shell Bubbles:**
+
 ```
 frameworks/base/libs/WindowManager/Shell/bubbles/src/com/android/wm/shell/bubbles/
     BubbleController.java                      -- Main bubble coordinator
@@ -3953,6 +4125,7 @@ frameworks/base/libs/WindowManager/Shell/bubbles/src/com/android/wm/shell/bubble
 ```
 
 **Configuration:**
+
 ```
 frameworks/base/core/res/res/values/config.xml
     config_notificationSignalExtractors     -- Extractor pipeline order

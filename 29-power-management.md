@@ -1,13 +1,11 @@
 # Chapter 29: Power Management
 
-Power management is one of the most critical subsystems in Android. Every milliampere
-matters when a phone must survive a full day of use. Android achieves its battery life
-through a deeply layered architecture. The lowest layer is the Linux kernel suspend
-mechanisms, and above it are hardware abstraction layers for power and thermal control.
-At the top, framework services track wake locks, enforce Doze and App Standby
-policies, and attribute energy consumption to individual UIDs. This chapter dissects
-each of those layers using
-the actual AOSP source code as the primary reference.
+Android manages battery life across three layers. At the bottom, Linux kernel
+suspend mechanisms control CPU and device sleep states. Above the kernel, vendor
+HALs expose power hints and thermal sensors. At the top, framework services
+track wake locks, enforce Doze and App Standby policies, and attribute energy
+consumption to individual UIDs. This chapter documents each layer from the AOSP
+source code.
 
 ---
 
@@ -17,6 +15,7 @@ the actual AOSP source code as the primary reference.
 
 Android's power management is a collaboration between the Linux kernel, vendor-specific
 HALs, and the Android framework. At the highest level, the architecture looks like this:
+
 ```
 Applications
     |
@@ -65,6 +64,7 @@ Source file:
 
 Android tracks device wakefulness as a four-state machine. The constants are defined
 in `PowerManagerInternal`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
 import static android.os.PowerManagerInternal.WAKEFULNESS_ASLEEP;
@@ -83,6 +83,7 @@ The four states are:
 | `WAKEFULNESS_ASLEEP` | 0 | Display off, CPU may suspend |
 
 The state diagram:
+
 ```mermaid
 stateDiagram-v2
     [*] --> AWAKE : Boot /<br/>Power button
@@ -103,6 +104,7 @@ stateDiagram-v2
 power state have changed and require recalculation. This is a core optimization: rather
 than re-evaluating every aspect of power policy on every tiny event, only the dirty
 portions are recalculated.
+
 ```java
 // PowerManagerService.java, lines 217-251
 // Dirty bit: mWakeLocks changed
@@ -148,6 +150,7 @@ and `updatePowerStateLocked()` is called to re-evaluate all dirty portions.
 
 The core of `PowerManagerService` is the `updatePowerStateLocked()` method. It runs
 in a multi-phase loop each time any power-related state changes:
+
 ```java
 // PowerManagerService.java, line 2796
 private void updatePowerStateLocked() {
@@ -214,6 +217,7 @@ internally because a wakefulness change may invalidate wake lock or user activit
 summaries, requiring another iteration.
 
 #### `updatePowerStateLocked()` phase flow
+
 ```mermaid
 flowchart TD
     A["Phase 0: Basic state\n(power, stay-on, brightness boost)"] --> B["Phase 1: Wakefulness loop"]
@@ -232,8 +236,9 @@ flowchart TD
 
 ### 29.1.6 The Complete Update Flow in Detail
 
-To see how the phases work together, let us trace a concrete scenario: the user
-presses the power button to turn off the screen.
+The following sequence traces how the phases interact when the user presses the
+power button to turn off the screen.
+
 ```mermaid
 sequenceDiagram
     participant HW as Power Button
@@ -270,6 +275,7 @@ sequenceDiagram
 
 The `goToSleepInternal()` method iterates through power groups in reverse order
 so that non-default groups transition before the default group:
+
 ```java
 // PowerManagerService.java, line 7929
 private void goToSleepInternal(IntArray groupIds, long eventTime,
@@ -305,6 +311,7 @@ instead of actually turning off the screen, used by certain accessibility flows.
 
 Each `PowerGroup` implements the actual wakefulness state transitions. The
 `wakePowerGroupLocked()` method handles waking:
+
 ```java
 // PowerManagerService.java, line 2394
 private void wakePowerGroupLocked(final PowerGroup powerGroup, long eventTime,
@@ -323,6 +330,7 @@ private void wakePowerGroupLocked(final PowerGroup powerGroup, long eventTime,
 The doze transition includes special logic for multi-display scenarios. If
 the default group has adjacent display groups that are still interactive,
 the default group sleeps instead of dozing:
+
 ```java
 // PowerManagerService.java, line 2469
 private boolean dozePowerGroupLocked(final PowerGroup powerGroup,
@@ -353,6 +361,7 @@ private boolean dozePowerGroupLocked(final PowerGroup powerGroup,
 `PowerManagerService` is constructed and registered during system server boot.
 Its constructor creates the handler thread, suspend blockers, and the native
 wrapper:
+
 ```java
 // PowerManagerService.java, line 1251
 public PowerManagerService(Context context) {
@@ -368,6 +377,7 @@ implementations with mocks. Key initialization steps:
 3. **Native init** called via JNI (`nativeInit()`), which connects to the Power HAL
 4. Auto-suspend disabled and interactive mode enabled as the boot default
 5. `sQuiescent` flag read from `ro.boot.quiescent` system property
+
 ```java
 // PowerManagerService.java, line 1349
 synchronized (mLock) {
@@ -402,6 +412,7 @@ It publishes two service interfaces:
 1. **Binder service** (`Context.POWER_SERVICE`) -- the `IPowerManager` AIDL interface
    accessible to applications
 2. **Local service** (`PowerManagerInternal`) -- in-process API for other system services
+
 ```java
 // PowerManagerService.java, line 1407
 @Override
@@ -419,8 +430,9 @@ Watchdog will kill and restart `system_server`.
 
 ### 29.2.2 Wake Lock Summary Bits
 
-Internally, `PowerManagerService` maintains a summary of all active wake locks as
-a bitfield. This avoids iterating the full wake lock list for each decision:
+Internally, `PowerManagerService` summarizes all active wake locks in a bitfield
+to avoid scanning the full wake lock list for each decision:
+
 ```java
 // PowerManagerService.java, lines 254-263
 // Summarizes the state of all active wakelocks.
@@ -437,6 +449,7 @@ static final int WAKE_LOCK_PARTIAL_SLEEP = 1 << 9;
 ```
 
 Similarly, user activity is summarized:
+
 ```java
 // Summarizes the user activity state.
 static final int USER_ACTIVITY_SCREEN_BRIGHT = 1 << 0;
@@ -451,6 +464,7 @@ and other interactions call `userActivity()`, which resets the inactivity timer.
 The screen timeout is determined by the `Settings.System.SCREEN_OFF_TIMEOUT` setting.
 
 The user activity flow:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -508,6 +522,7 @@ These can be triggered by the power button, a timeout, or programmatically.
 Starting in Android 12, `PowerManagerService` manages power state per-display-group
 through `PowerGroup` objects. Each `DisplayGroup` (a set of displays that share power
 state) has a corresponding `PowerGroup`.
+
 ```java
 // PowerGroup.java, line 61
 public class PowerGroup {
@@ -526,6 +541,7 @@ The default display group always exists. Additional groups are created dynamical
 when external or virtual displays are connected. Non-default groups can be flagged
 as "default-group-adjacent," meaning they share power-button and lock behavior
 with the default group:
+
 ```java
 // PowerManagerService.java, line 902
 private boolean isDefaultGroupAdjacent(int groupId) {
@@ -535,6 +551,7 @@ private boolean isDefaultGroupAdjacent(int groupId) {
 ```
 
 The `PowerGroupWakefulnessChangeListener` handles wakefulness transitions:
+
 ```java
 // PowerManagerService.java, line 729
 private final class PowerGroupWakefulnessChangeListener implements
@@ -564,6 +581,7 @@ specifies the desired display state (ON, OFF, DOZE, etc.) and brightness level.
 
 The display power request is computed during `updatePowerGroupsLocked()` (Phase 3
 of the power state update) and applied via:
+
 ```
 mDisplayManagerInternal.requestPowerState(groupId, mDisplayPowerRequest)
 ```
@@ -586,6 +604,7 @@ window manager policy. Two related broadcasts come from elsewhere --
 
 The Notifier runs on the main looper (not the power manager handler thread) to
 avoid interference with critical power management timing:
+
 ```java
 // PowerManagerService.java, line 1468
 mNotifier = mInjector.createNotifier(Looper.getMainLooper(), mContext,
@@ -599,6 +618,7 @@ mNotifier = mInjector.createNotifier(Looper.getMainLooper(), mContext,
 ### 29.2.8 Message Handling
 
 `PowerManagerService` uses message-based processing for deferred operations:
+
 ```java
 // PowerManagerService.java, lines 197-214
 static final int MSG_USER_ACTIVITY_TIMEOUT = 1;
@@ -642,6 +662,7 @@ but `updateSettingsLocked()` (`PowerManagerService.java`) skips
 
 Battery Saver mode is tightly integrated with `PowerManagerService` through the
 battery saver subsystem:
+
 ```
 frameworks/base/services/core/java/com/android/server/power/batterysaver/
     BatterySaverController.java
@@ -651,6 +672,7 @@ frameworks/base/services/core/java/com/android/server/power/batterysaver/
 ```
 
 The `BatterySaverStateMachine` is conditionally created based on device support:
+
 ```java
 // PowerManagerService.java, line 1282
 mBatterySaverSupported = mContext.getResources().getBoolean(
@@ -663,6 +685,7 @@ mBatterySaverStateMachine =
 
 `BatterySaverPolicy` defines which restrictions are applied when battery saver
 is active:
+
 ```java
 // BatterySaverPolicy.java
 static final String KEY_LOCATION_MODE = "location_mode";
@@ -676,14 +699,16 @@ static final String KEY_ENABLE_DATASAVER = "enable_datasaver";
 ```
 
 When battery saver activates, `PowerManagerService` notifies the Power HAL:
+
 ```java
 nativeSetPowerMode(Mode.LOW_POWER, true);
 ```
 
-This allows the vendor HAL to reduce CPU frequencies, disable big cores, lower
-GPU clocks, and take other power-saving actions.
+The vendor HAL can then reduce CPU frequencies, disable big cores, lower GPU
+clocks, or apply other power-saving settings.
 
 #### Battery Saver activation flow
+
 ```mermaid
 flowchart TD
     A["Battery drops below threshold"] --> B["BatterySaverStateMachine\nactivates saver"]
@@ -702,6 +727,7 @@ flowchart TD
 
 Quiescent mode is a special boot mode where the screen stays off after boot.
 This is used for headless devices or during factory testing:
+
 ```java
 // PowerManagerService.java, line 263
 private static final String SYSTEM_PROPERTY_QUIESCENT = "ro.boot.quiescent";
@@ -724,6 +750,7 @@ if (sQuiescent) {
 `PowerManagerService` includes a `FaceDownDetector` that uses the accelerometer
 to detect when the device is placed face-down. When detected, the screen
 timeout is shortened:
+
 ```java
 // PowerManagerService.java, line 1379
 private void onFlip(boolean isFaceDown) {
@@ -761,13 +788,14 @@ private void onFlip(boolean isFaceDown) {
 The `AttentionDetector` uses the device's attention detection service (often
 camera-based) to determine if the user is looking at the screen. If the user
 is attentive, the screen timeout is extended:
+
 ```java
 // PowerManagerService.java, line 1278
 mAttentionDetector = new AttentionDetector(this::onUserAttention, mLock);
 ```
 
-This prevents the annoying case where the screen turns off while the user is
-reading without touching the screen.
+Extending the timeout keeps the screen on while the user is reading without
+touching it.
 
 ### 29.2.14 Screen Undim Detection
 
@@ -777,9 +805,10 @@ learn and extend the timeout.
 
 ### 29.2.15 Wireless Charger Detection
 
-The `WirelessChargerDetector` uses sensors to confirm wireless charging dock
-placement. This prevents false wake-ups when the device is removed from the
-charger, and enables proper wake behavior when docked:
+`WirelessChargerDetector` uses sensors to confirm wireless charging dock
+placement, suppressing false wake-ups on removal and waking the device when
+docked:
+
 ```java
 // PowerManagerService.java, line 1499
 mWirelessChargerDetector = mInjector.createWirelessChargerDetector(
@@ -799,6 +828,7 @@ Wake locks are the fundamental mechanism applications use to keep the device
 (or parts of it) from sleeping. Each wake lock has a level and optional flags.
 
 The wake lock levels are defined in `android.os.PowerManager`:
+
 ```java
 // frameworks/base/core/java/android/os/PowerManager.java
 public static final int PARTIAL_WAKE_LOCK = 0x00000001;
@@ -823,6 +853,7 @@ public static final int DRAW_WAKE_LOCK = 0x00000080;            // @SystemApi
 ### 29.3.2 Wake Lock Flags
 
 Optional flags modify wake lock behavior:
+
 ```java
 // PowerManager.java
 public static final int ACQUIRE_CAUSES_WAKEUP = 0x10000000;
@@ -842,6 +873,7 @@ public static final int ON_AFTER_RELEASE = 0x20000000;
 
 Inside `PowerManagerService`, each acquired wake lock is tracked by a `WakeLock`
 object:
+
 ```java
 // PowerManagerService.java, line 5937
 /* package */ final class WakeLock implements IBinder.DeathRecipient,
@@ -868,6 +900,7 @@ object:
 
 The `WakeLock` implements `IBinder.DeathRecipient` -- if the owning process dies,
 the wake lock is automatically released via `binderDied()`:
+
 ```java
 @Override
 public void binderDied() {
@@ -878,6 +911,7 @@ public void binderDied() {
 
 It also implements `IBinder.FrozenStateChangeCallback`. When a process is frozen
 by the system (cached), its wake locks can be automatically disabled:
+
 ```java
 @Override
 public void onFrozenStateChanged(IBinder who, int state) {
@@ -892,6 +926,7 @@ public void onFrozenStateChanged(IBinder who, int state) {
 ### 29.3.4 Acquiring Wake Locks
 
 The acquisition flow:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -913,6 +948,7 @@ sequenceDiagram
 ```
 
 The internal acquisition in `PowerManagerService`:
+
 ```java
 // PowerManagerService.java, line 1740
 private void acquireWakeLockInternal(IBinder lock, int displayId, int flags,
@@ -975,6 +1011,7 @@ Key points:
 
 1. **Device Idle Mode**: When the device is in deep or light doze, only wake locks
    from whitelisted apps are honored:
+
    ```java
    int[] mDeviceIdleWhitelist = new int[0];
    int[] mDeviceIdleTempWhitelist = new int[0];
@@ -982,6 +1019,7 @@ Key points:
 
 2. **Low Power Standby**: A separate allowlist controls which UIDs can hold wake
    locks during low power standby:
+
    ```java
    int[] mLowPowerStandbyAllowlist = new int[0];
    ```
@@ -995,6 +1033,7 @@ Key points:
 ### 29.3.6 Long Wake Lock Detection
 
 `PowerManagerService` periodically checks for wake locks held longer than expected:
+
 ```java
 // PowerManagerService.java, line 257
 static final long MIN_LONG_WAKE_CHECK_INTERVAL = 60*1000;
@@ -1008,6 +1047,7 @@ It is also reported to battery stats.
 
 The `WakeLockLog` provides a compressed, in-memory ring buffer for wake lock
 events. It uses several optimizations to minimize memory:
+
 ```java
 // WakeLockLog.java, line 40
 // The main log is basically just a sequence of the two wake lock events
@@ -1028,6 +1068,7 @@ Optimizations include:
 
 `PowerManagerService` classifies wake locks as "screen locks" if they affect
 the display:
+
 ```java
 // PowerManagerService.java, line 1819
 public static boolean isScreenLock(int flags) {
@@ -1049,6 +1090,7 @@ only prevents the CPU from sleeping.
 Every wake lock acquire and release is reported to `BatteryStatsService`, which
 attributes the energy cost of keeping the CPU alive to the holding UID. This
 data is visible in the battery usage UI and through `dumpsys batterystats`.
+
 ```mermaid
 flowchart LR
     A[App acquires\nPARTIAL_WAKE_LOCK] --> B[PowerManagerService\nrecords acquire]
@@ -1062,6 +1104,7 @@ flowchart LR
 Wake locks support `WorkSource` attribution, which allows a system service
 to attribute a wake lock to a different UID than the one actually holding it.
 This is critical for accurate battery attribution:
+
 ```java
 // WakeLock inner class fields
 public WorkSource mWorkSource;
@@ -1072,6 +1115,7 @@ it acquires a wake lock with the app's UID as the `WorkSource`. This ensures
 the battery cost is charged to the app, not to the system.
 
 `WorkSource` also supports `WorkChain`, which models chains of work attribution:
+
 ```java
 // PowerManagerService.java
 private static WorkChain getFirstNonEmptyWorkChain(WorkSource workSource) {
@@ -1109,7 +1153,8 @@ From the framework implementation, several best practices emerge:
 
 ### 29.3.12 Debugging Wake Locks
 
-The `dumpsys power` command provides comprehensive wake lock information:
+The `dumpsys power` command reports all active wake locks and suspend blockers:
+
 ```
 Wake Locks: size=3
   PARTIAL_WAKE_LOCK    'AlarmManager' pkg=android  uid=1000  pid=1234
@@ -1121,11 +1166,13 @@ Wake Locks: size=3
 ```
 
 The wake lock summary shows the current combined state:
+
 ```
 mWakeLockSummary=0x1  (WAKE_LOCK_CPU)
 ```
 
 And the suspend blocker state:
+
 ```
 Suspend Blockers: size=3
   PowerManagerService.Booting: ref count=0
@@ -1136,6 +1183,7 @@ Suspend Blockers: size=3
 ### 29.3.13 UidState Tracking
 
 `PowerManagerService` maintains per-UID state for efficient wake lock management:
+
 ```java
 // PowerManagerService.java
 private final SparseArray<UidState> mUidState = new SparseArray<>();
@@ -1148,13 +1196,14 @@ Each `UidState` tracks:
 - Whether the UID is active or idle
 
 When a UID transitions to cached state and `NO_CACHED_WAKE_LOCKS` is enabled
-(the default), all its wake locks are disabled. This prevents cached apps from
-draining battery through orphaned wake locks.
+(the default), all its wake locks are disabled. Disabling them stops cached
+apps from draining battery through orphaned wake locks.
 
 ### 29.3.14 The Constants Class
 
 `PowerManagerService` contains a `Constants` inner class that reads configuration
 from `Settings.Global.POWER_MANAGER_CONSTANTS`:
+
 ```java
 // PowerManagerService.java, line 928
 private final class Constants extends ContentObserver {
@@ -1165,7 +1214,7 @@ private final class Constants extends ContentObserver {
 }
 ```
 
-This allows runtime tuning of power management behavior without code changes.
+The observer tunes power management behavior at runtime without code changes.
 
 ---
 
@@ -1188,6 +1237,7 @@ Source file:
 ### 29.4.2 Deep Doze State Machine
 
 The deep doze state machine has the following states:
+
 ```java
 // DeviceIdleController.java, lines 412-438
 static final int STATE_ACTIVE = 0;
@@ -1199,6 +1249,7 @@ static final int STATE_IDLE = 5;
 static final int STATE_IDLE_MAINTENANCE = 6;
 static final int STATE_QUICK_DOZE_DELAY = 7;
 ```
+
 ```mermaid
 stateDiagram-v2
     [*] --> STATE_ACTIVE
@@ -1248,6 +1299,7 @@ maintenance window doubles (exponential backoff), up to a configured maximum.
 ### 29.4.3 Light Doze State Machine
 
 Light doze is simpler and faster to enter:
+
 ```java
 // DeviceIdleController.java, lines 468-485
 static final int LIGHT_STATE_ACTIVE = 0;
@@ -1257,6 +1309,7 @@ static final int LIGHT_STATE_WAITING_FOR_NETWORK = 5;
 static final int LIGHT_STATE_IDLE_MAINTENANCE = 6;
 static final int LIGHT_STATE_OVERRIDE = 7;
 ```
+
 ```mermaid
 stateDiagram-v2
     [*] --> LIGHT_ACTIVE
@@ -1298,6 +1351,7 @@ can execute:
 - Network access is briefly restored
 
 The maintenance window budget is tracked:
+
 ```java
 // DeviceIdleController.java
 @GuardedBy("this")
@@ -1307,14 +1361,14 @@ private long mCurLightIdleBudget;
 private long mMaintenanceStartTime;
 ```
 
-The duration between maintenance windows increases with each cycle, up to
-a configured maximum. This prevents the device from spending too much time
-in maintenance as it sits idle longer.
+The interval between maintenance windows increases with each cycle up to a
+configured maximum, limiting maintenance overhead during long idle periods.
 
 ### 29.4.5 Deep Doze Step Implementation
 
 The `stepIdleStateLocked()` method is the core of the deep doze state machine.
 It advances the state one step at a time:
+
 ```java
 // DeviceIdleController.java, line 3957
 void stepIdleStateLocked(String reason) {
@@ -1406,10 +1460,10 @@ void stepIdleStateLocked(String reason) {
 }
 ```
 
-The exponential backoff is a key design choice. After entering `STATE_IDLE`,
-the delay before the next maintenance window increases by `IDLE_FACTOR` (default
-2.0), up to `MAX_IDLE_TIMEOUT`. This means the first idle period might be 60
-minutes, the next 120, then 240, up to the configured maximum.
+After entering `STATE_IDLE`, the delay before the next maintenance window
+increases exponentially by `IDLE_FACTOR` (default 2.0), up to `MAX_IDLE_TIMEOUT`.
+For example, consecutive idle periods progress from 60 minutes to 120, then 240,
+up to the configured maximum.
 
 ### 29.4.5.1 Doze Timing Constants
 
@@ -1434,6 +1488,7 @@ can be overridden via `DeviceConfig` or `Settings.Global`:
 ### 29.4.6 Active Reasons
 
 The device transitions back to `STATE_ACTIVE` for specific reasons:
+
 ```java
 // DeviceIdleController.java, lines 440-450
 private static final int ACTIVE_REASON_UNKNOWN = 0;
@@ -1452,6 +1507,7 @@ private static final int ACTIVE_REASON_ONBODY = 10;
 ### 29.4.7 Power Save Whitelist / Allowlist
 
 `DeviceIdleController` maintains multiple allowlist tiers:
+
 ```java
 // System allowlist: apps exempt from power save (except idle modes)
 private final ArrayMap<String, Integer> mPowerSaveWhitelistAppsExceptIdle;
@@ -1469,6 +1525,7 @@ final SparseArray<Pair<MutableLong, String>> mTempWhitelistAppIdEndTimes;
 The allowlists are resolved to app ID arrays that are shared with
 `PowerManagerService`, `NetworkPolicyManager`, `AlarmManager`, and
 `JobSchedulerService`:
+
 ```java
 int[] mPowerSaveWhitelistAllAppIdArray = new int[0];
 int[] mPowerSaveWhitelistExceptIdleAppIdArray = new int[0];
@@ -1497,6 +1554,7 @@ and sync.
 `DeviceIdleController` communicates doze state to `PowerManagerService` via the
 internal `PowerManagerInternal` interface. `PowerManagerService` tracks both
 deep and light idle modes:
+
 ```java
 // PowerManagerService.java, lines 662-667
 // True if we are currently in device idle mode.
@@ -1517,6 +1575,7 @@ reduce clock frequencies and take other power-saving actions.
 `DeviceIdleController` supports a constraint system that allows other parts of
 the system to prevent doze state transitions. This is used by the TV implementation
 and other form factors:
+
 ```java
 // DeviceIdleController.java
 private final ArrayMap<IDeviceIdleConstraint, DeviceIdleConstraintTracker>
@@ -1530,6 +1589,7 @@ false, `stepIdleStateLocked()` returns without advancing the state machine.
 
 The TV constraint controller (`TvConstraintController`) keeps the device awake
 during TV input sessions:
+
 ```
 frameworks/base/apex/jobscheduler/service/java/com/android/server/deviceidle/
     TvConstraintController.java
@@ -1544,6 +1604,7 @@ frameworks/base/apex/jobscheduler/framework/java/com/android/server/deviceidle/
 
 Quick Doze is a fast path to deep doze that skips the motion detection and
 location phases. It is used when battery saver is active:
+
 ```java
 // DeviceIdleController.java
 @GuardedBy("this")
@@ -1563,6 +1624,7 @@ battery saver mode.
 
 When doze activates, `DeviceIdleController` notifies `NetworkPolicyManager`
 to apply network restrictions:
+
 ```java
 // DeviceIdleController: MSG_REPORT_IDLE_ON handler
 mNetworkPolicyManager.setDeviceIdleMode(true);
@@ -1577,6 +1639,7 @@ relaxed.
 Both `AlarmManager` and `JobScheduler` listen for doze state changes:
 
 #### Doze restriction and maintenance flow
+
 ```mermaid
 flowchart TD
     DIC["DeviceIdleController\nstepIdleStateLocked()"] --> AM["AlarmManagerService\nidle-until alarm via setIdleUntil()"]
@@ -1596,6 +1659,7 @@ flowchart TD
 ### 29.4.14 Motion Detection
 
 Deep doze uses motion sensors to decide whether the device is stationary:
+
 ```java
 // DeviceIdleController.java
 private SensorManager mSensorManager;
@@ -1622,6 +1686,7 @@ Source file:
 `frameworks/base/apex/jobscheduler/service/java/com/android/server/usage/AppStandbyController.java`
 
 ### 29.5.2 Bucket Levels
+
 ```java
 // UsageStatsManager.java (imported by AppStandbyController.java)
 STANDBY_BUCKET_EXEMPTED   // System apps, carrier apps
@@ -1634,6 +1699,7 @@ STANDBY_BUCKET_NEVER      // Never used
 ```
 
 #### App Standby Bucket hierarchy
+
 ```mermaid
 flowchart TD
     E["EXEMPTED\n(System apps)"] --- A
@@ -1663,6 +1729,7 @@ flowchart TD
 ### 29.5.4 Bucket Assignment Reasons
 
 `AppStandbyController` uses multiple signals to determine bucket placement:
+
 ```java
 // AppStandbyController.java imports
 REASON_MAIN_DEFAULT        // Initial bucket
@@ -1674,6 +1741,7 @@ REASON_MAIN_FORCED_BY_SYSTEM // System forced restriction
 ```
 
 Sub-reasons provide more granularity:
+
 ```java
 REASON_SUB_USAGE_MOVE_TO_FOREGROUND    // App moved to foreground
 REASON_SUB_USAGE_MOVE_TO_BACKGROUND    // App moved to background
@@ -1720,7 +1788,8 @@ Certain apps are exempt from standby bucket restrictions:
 
 ### 29.5.7 Integration with UsageStatsService
 
-`AppStandbyController` leverages `UsageStatsService` to track app usage events:
+`AppStandbyController` reads app usage events from `UsageStatsService`:
+
 ```mermaid
 sequenceDiagram
     participant UE as UsageEvents
@@ -1742,6 +1811,7 @@ sequenceDiagram
 
 `AppStandbyController` uses `AppIdleHistory` to persist bucket assignments and
 usage history to disk. The history survives reboots and is stored per-user in:
+
 ```
 /data/system/users/<userId>/app_idle_stats.xml
 ```
@@ -1767,6 +1837,7 @@ Apps can enter RESTRICTED state through:
 A device can have a prediction service, typically from the app intelligence
 module. On such a device, bucket assignments can be made based on machine
 learning predictions of future app usage:
+
 ```java
 // AppStandbyController.java imports
 REASON_MAIN_PREDICTED  // ML-based prediction
@@ -1786,6 +1857,7 @@ listeners. The key consumers are:
 2. **AlarmManager**: Adjusts alarm delivery windows
 3. **NetworkPolicyManager**: May restrict network access for restricted apps
 4. **SyncManager**: Adjusts sync adapter scheduling
+
 ```mermaid
 sequenceDiagram
     participant ASC as AppStandbyController
@@ -1829,6 +1901,7 @@ vary by device.
 `AppStandbyController` handles cross-profile scenarios. Apps that are shared
 between work and personal profiles maintain separate bucket states for each
 profile:
+
 ```java
 // AppStandbyController.java
 CrossProfileAppsInternal crossProfileAppsInternal = ...;
@@ -1838,6 +1911,7 @@ CrossProfileAppsInternal crossProfileAppsInternal = ...;
 
 In addition to App Standby Buckets, Android has a `LowPowerStandbyController`
 that provides an additional layer of standby restrictions:
+
 ```java
 // PowerManagerService.java, line 1288
 mLowPowerStandbyController = mInjector.createLowPowerStandbyController(
@@ -1845,6 +1919,7 @@ mLowPowerStandbyController = mInjector.createLowPowerStandbyController(
 ```
 
 Low Power Standby is managed through:
+
 ```
 frameworks/base/services/core/java/com/android/server/power/
     LowPowerStandbyController.java
@@ -1853,6 +1928,7 @@ frameworks/base/services/core/java/com/android/server/power/
 
 This controller maintains its own allowlist of UIDs that may hold wake locks
 during standby:
+
 ```java
 // PowerManagerService.java
 int[] mLowPowerStandbyAllowlist = new int[0];
@@ -1865,9 +1941,9 @@ private boolean mLowPowerStandbyActive;
 
 ### 29.6.1 Overview
 
-`BatteryStatsService` and `BatteryStatsImpl` form Android's comprehensive
-power accounting system. They track every power-consuming activity and attribute
-it to the responsible UID (application).
+`BatteryStatsService` and `BatteryStatsImpl` implement Android's power accounting
+system. They track hardware and software activity and attribute energy use to
+the responsible UID.
 
 Source files:
 
@@ -1900,6 +1976,7 @@ draw of each hardware component at each operating level. The battery stats
 system multiplies usage time by the power draw to estimate energy consumption.
 
 Example entries from a typical power profile:
+
 ```xml
 <!-- power_profile.xml (device-specific) -->
 <item name="screen.on">100</item>         <!-- mA when screen on at min brightness -->
@@ -1928,6 +2005,7 @@ Example entries from a typical power profile:
 ### 29.6.4 Power Stats Collectors
 
 The `stats` subdirectory contains specialized collectors:
+
 ```
 frameworks/base/services/core/java/com/android/server/power/stats/
     BatteryStatsImpl.java
@@ -1952,10 +2030,11 @@ frameworks/base/services/core/java/com/android/server/power/stats/
     KernelWakelockReader.java
 ```
 
-Each collector is responsible for gathering data from a specific subsystem
-and presenting it in a format that can be attributed to UIDs.
+Each collector gathers usage data from one subsystem and formats it for UID
+attribution.
 
 ### 29.6.5 Battery Stats Data Flow
+
 ```mermaid
 flowchart TD
     subgraph "Data Sources"
@@ -2024,6 +2103,7 @@ as a distribution key.
 
 `BatteryStatsService` generates a "checkin" format output that the open-source
 Battery Historian tool can parse and visualize. The command:
+
 ```bash
 adb shell dumpsys batterystats --checkin > batterystats.txt
 ```
@@ -2053,6 +2133,7 @@ includes both summary data and per-step history entries.
 
 The `BatteryUsageStatsProvider` computes per-app battery consumption estimates
 that power the Settings battery usage UI:
+
 ```
 frameworks/base/services/core/java/com/android/server/power/stats/
     BatteryUsageStatsProvider.java
@@ -2067,6 +2148,7 @@ data (when available) to compute usage statistics.
 
 The `PowerAttributor` is a newer component that attributes power consumption
 to UIDs using a combination of activity data and energy measurements:
+
 ```
 frameworks/base/services/core/java/com/android/server/power/stats/
     PowerAttributor.java
@@ -2078,6 +2160,7 @@ It distributes the measured energy among UIDs proportionally to their activity
 ### 29.6.12 Wakeup Stats
 
 The `wakeups` subdirectory tracks what wakes the device from suspend:
+
 ```
 frameworks/base/services/core/java/com/android/server/power/stats/wakeups/
 ```
@@ -2088,6 +2171,7 @@ preventing deep sleep.
 ### 29.6.13 Battery Stats Dump Format
 
 The `dumpsys batterystats` output is organized into several sections:
+
 ```
   Estimated power use (mAh):
     Capacity: 4000, Computed drain: 450, actual drain: 480
@@ -2109,9 +2193,8 @@ The `dumpsys batterystats` output is organized into several sections:
 
 ### 29.6.14 Statsd Integration
 
-Battery stats data is also reported to `statsd` via `FrameworkStatsLog` for
-server-side analysis. This enables Google to track aggregate power consumption
-patterns across the device fleet.
+Battery stats data is also logged to `statsd` via `FrameworkStatsLog` so
+fleet-wide telemetry can track aggregate power consumption patterns.
 
 Key atoms include:
 
@@ -2137,6 +2220,7 @@ The framework service `ThermalManagerService` sits between the HAL and
 applications:
 
 #### Thermal management architecture
+
 ```mermaid
 flowchart TD
     subgraph "Hardware"
@@ -2163,13 +2247,15 @@ flowchart TD
 
 ### 29.7.2 Thermal HAL Interface
 
-The Thermal HAL (`IThermal.aidl`) provides a comprehensive interface for
-temperature monitoring:
+The Thermal HAL (`IThermal.aidl`) defines the AIDL interface for temperature
+monitoring:
+
 ```
 hardware/interfaces/thermal/aidl/android/hardware/thermal/IThermal.aidl
 ```
 
 Key methods:
+
 ```java
 // IThermal.aidl
 interface IThermal {
@@ -2202,6 +2288,7 @@ interface IThermal {
 ### 29.7.3 Temperature Types
 
 The HAL reports temperatures for many component types:
+
 ```java
 // TemperatureType.aidl
 enum TemperatureType {
@@ -2234,6 +2321,7 @@ the external surface temperature that the user can feel. The thermal framework
 primarily keys its throttling decisions on skin temperature.
 
 ### 29.7.4 Throttling Severity Levels
+
 ```java
 // ThrottlingSeverity.aidl
 enum ThrottlingSeverity {
@@ -2246,6 +2334,7 @@ enum ThrottlingSeverity {
     SHUTDOWN,       // Need shutdown immediately
 }
 ```
+
 ```mermaid
 flowchart LR
     NONE["NONE\n(Normal)"] --> LIGHT["LIGHT\n(No UX impact)"]
@@ -2267,6 +2356,7 @@ flowchart LR
 ### 29.7.5 Temperature Data Structure
 
 Each temperature reading contains:
+
 ```java
 // Temperature.aidl
 parcelable Temperature {
@@ -2280,6 +2370,7 @@ parcelable Temperature {
 ### 29.7.6 Cooling Devices
 
 The HAL also reports cooling device states:
+
 ```java
 // CoolingDevice.aidl
 parcelable CoolingDevice {
@@ -2293,6 +2384,7 @@ parcelable CoolingDevice {
 ```
 
 Cooling device types:
+
 ```java
 // CoolingType.aidl
 enum CoolingType {
@@ -2305,6 +2397,7 @@ enum CoolingType {
 ### 29.7.7 ThermalManagerService
 
 The framework service dispatches thermal events to registered listeners:
+
 ```java
 // ThermalManagerService.java, line 103
 public class ThermalManagerService extends SystemService {
@@ -2341,6 +2434,7 @@ that expresses how much of the thermal envelope is in use, anchored on the
 The Android 17 `PowerManager` Javadoc is explicit that 1.0 corresponds to
 `THERMAL_STATUS_SEVERE` rather than to a generic, unspecified threshold. It also
 says that negative values are clamped to 0.0 before returning:
+
 ```java
 // frameworks/base/core/java/android/os/PowerManager.java
 public @FloatRange(from = 0f) float getThermalHeadroom(
@@ -2357,6 +2451,7 @@ to 0 to 60 seconds. The system needs several temperature samples before it can
 extrapolate. Until enough data has accumulated, it returns the current headroom
 regardless of `forecastSeconds`. Calling more often than about once per second
 may return `NaN`. The HAL backs forecasting with `forecastSkinTemperature()`:
+
 ```
 // hardware/interfaces/thermal/aidl/android/hardware/thermal/IThermal.aidl
 float forecastSkinTemperature(in int forecastSeconds);
@@ -2366,6 +2461,7 @@ float forecastSkinTemperature(in int forecastSeconds);
 
 For more efficient monitoring, apps can register a thermal headroom listener
 instead of polling:
+
 ```java
 // ThermalManagerService.java
 public static final int HEADROOM_CALLBACK_MIN_INTERVAL_MILLIS = 5000;
@@ -2379,6 +2475,7 @@ changes by at least 0.03 (equivalent to about 0.9 degrees Celsius difference).
 
 At the `SHUTDOWN` severity level, `PowerManagerService` initiates an orderly
 device shutdown. The shutdown reason is recorded:
+
 ```java
 // PowerManagerService.java, line 276
 private static final String REASON_THERMAL_SHUTDOWN = "shutdown,thermal";
@@ -2418,6 +2515,7 @@ state changes.
 ### 29.7.13 Temperature Threshold Structure
 
 The HAL provides static temperature thresholds for each severity level:
+
 ```java
 // TemperatureThreshold.aidl
 parcelable TemperatureThreshold {
@@ -2435,6 +2533,7 @@ proactive decisions about workload reduction.
 ### 29.7.14 Thermal Service Shell Commands
 
 `ThermalManagerService` supports shell commands for testing:
+
 ```bash
 # Override thermal status for testing
 adb shell cmd thermalservice override-status <level>
@@ -2478,6 +2577,7 @@ Source file:
 `hardware/interfaces/power/aidl/android/hardware/power/IPower.aidl`
 
 ### 29.8.2 HAL Interface
+
 ```java
 // IPower.aidl
 @VintfStability
@@ -2519,6 +2619,7 @@ interface IPower {
 ### 29.8.3 Power Modes
 
 Power modes communicate long-duration state changes to the HAL:
+
 ```java
 // Mode.aidl
 enum Mode {
@@ -2558,6 +2659,7 @@ Key mode behaviors:
 ### 29.8.4 Power Boosts
 
 Boosts communicate short-duration performance needs:
+
 ```java
 // Boost.aidl
 enum Boost {
@@ -2575,6 +2677,7 @@ triggers it, giving the vendor HAL an opportunity to briefly raise CPU
 frequencies for responsive touch handling.
 
 ### 29.8.5 Framework to HAL Flow
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2606,6 +2709,7 @@ provides a performance hint session mechanism. With this mechanism, apps
 requirements directly.
 
 #### Hint Session Model
+
 ```java
 // IPowerHintSession.aidl
 interface IPowerHintSession {
@@ -2622,6 +2726,7 @@ interface IPowerHintSession {
 ```
 
 The session lifecycle:
+
 ```mermaid
 sequenceDiagram
     participant App as Game/Media App
@@ -2652,6 +2757,7 @@ sequenceDiagram
 #### Session Hints
 
 `SessionHint` values provide additional context beyond work duration:
+
 ```java
 // SessionHint.aidl
 enum SessionHint {
@@ -2672,6 +2778,7 @@ enum SessionHint {
 
 For high-frequency updates, ADPF supports Fast Message Queue (FMQ) channels
 to avoid the overhead of Binder calls:
+
 ```java
 // IPower.aidl
 ChannelConfig getSessionChannel(in int tgid, in int uid);
@@ -2683,6 +2790,7 @@ The channel is per-process and reused across hint sessions.
 
 The Power HAL can report available CPU and GPU headroom, allowing apps to
 adaptively adjust their workload:
+
 ```java
 // IPower.aidl
 CpuHeadroomResult getCpuHeadroom(in CpuHeadroomParams params);
@@ -2696,18 +2804,20 @@ These APIs complement the thermal headroom API by providing performance-domain
 
 The latest Power HAL versions support composition data reporting, where
 SurfaceFlinger sends frame timing information to the HAL:
+
 ```java
 // IPower.aidl
 oneway void sendCompositionData(in CompositionData[] data);
 oneway void sendCompositionUpdate(in CompositionUpdate update);
 ```
 
-This allows the HAL to correlate power/performance decisions with actual
-display output, enabling more precise power management.
+Correlating these frame timings with hint sessions lets the HAL adjust clocks
+based on actual display output.
 
 ### 29.8.9 Session Tags and Modes
 
 ADPF hint sessions can be tagged to indicate their purpose:
+
 ```java
 // SessionTag.aidl
 enum SessionTag {
@@ -2721,6 +2831,7 @@ enum SessionTag {
 ```
 
 Sessions can also have modes set that modify their behavior:
+
 ```java
 // SessionMode.aidl
 enum SessionMode {
@@ -2739,6 +2850,7 @@ but are not latency-sensitive.
 ### 29.8.10 WorkDuration Reporting
 
 The `WorkDuration` structure provides detailed timing information to the HAL:
+
 ```java
 // WorkDuration.aidl
 parcelable WorkDuration {
@@ -2758,18 +2870,20 @@ CPU and GPU frequencies for optimal power/performance balance.
 
 The `getSupportInfo()` method provides detailed information about what the HAL
 supports:
+
 ```java
 // IPower.aidl
 SupportInfo getSupportInfo();
 ```
 
-This allows the framework to adapt its behavior based on HAL capabilities,
-avoiding calls that would just be no-ops on simpler implementations.
+The framework reads that metadata to adapt to HAL capabilities and skip calls
+that would be no-ops on simpler implementations.
 
 ### 29.8.12 Composition Data Integration
 
 The latest Power HAL versions integrate with SurfaceFlinger to receive
 per-frame composition timing data:
+
 ```mermaid
 sequenceDiagram
     participant SF as SurfaceFlinger
@@ -2783,13 +2897,14 @@ sequenceDiagram
     Note over HAL: Track display/producer<br/>lifecycle changes
 ```
 
-This enables the HAL to see the complete picture of display workload,
-not just individual session work durations.
+Sending composition data gives the HAL the full display workload rather than
+only individual session durations.
 
 ### 29.8.13 CPU and GPU Headroom APIs
 
 The headroom APIs allow the framework and applications to query available
 performance capacity:
+
 ```java
 // IPower.aidl
 CpuHeadroomResult getCpuHeadroom(in CpuHeadroomParams params);
@@ -2829,6 +2944,7 @@ The Power HAL has evolved significantly:
 | AIDL v5 | Added FMQ channels, `createHintSessionWithConfig()`, `SessionMode`, `SessionTag` |
 | AIDL v6 | Added `getSupportInfo()`, headroom APIs, composition data |
 | AIDL v7 | Added `SessionMode.AUDIO_PERFORMANCE` (`compatibility_matrix.202704.xml` lists `5-7`) |
+
 ```
 hardware/interfaces/power/
     1.0/     (HIDL)
@@ -2854,6 +2970,7 @@ to consider energy costs when making task placement decisions.
 EAS requires an energy model that describes the relationship between
 CPU frequency, performance, and power consumption for each CPU cluster.
 This model is typically provided through Device Tree:
+
 ```
 // Example Device Tree energy model
 cpu0 {
@@ -2871,6 +2988,7 @@ governors (like `ondemand`) that sample utilization periodically,
 Per-Entity Load Tracking) to make frequency decisions.
 
 #### `schedutil` frequency selection flow
+
 ```mermaid
 flowchart TD
     subgraph "Scheduler"
@@ -2937,6 +3055,7 @@ Android uses uclamp extensively:
 - The Power HAL uses it to implement boost and power-efficiency modes
 - `PerformanceHintSession` sets uclamp values based on target vs actual duration
 - Battery saver can set `uclamp_max` on background tasks to limit CPU usage
+
 ```mermaid
 flowchart LR
     A["ADPF Session:\nactual > target"] --> B["Increase uclamp_min\nfor session threads"]
@@ -2968,6 +3087,7 @@ selects the deepest state the system can afford.
 ### 29.9.6 SchedTune / CGroup Integration
 
 Android configures task groups via cgroups to set scheduling priorities:
+
 ```
 /dev/cpuctl/
     foreground/       -- Interactive apps
@@ -2985,6 +3105,7 @@ between groups based on their lifecycle state.
 
 Android maintains several cgroup hierarchies for process power management.
 The mapping between process lifecycle state and cgroup:
+
 ```mermaid
 flowchart LR
     subgraph "Process States"
@@ -3011,6 +3132,7 @@ capping the CPU frequency available to background tasks.
 
 PELT is the scheduler's mechanism for tracking task utilization. It maintains
 exponentially weighted moving averages of task running time:
+
 ```
 utilization(t) = utilization(t-1) * decay + running(t) * scale
 ```
@@ -3020,6 +3142,7 @@ of history. This provides a balance between responsiveness (reacting to load
 changes) and stability (not oscillating on bursty workloads).
 
 Key PELT metrics visible in `/proc/<pid>/sched`:
+
 ```
 se.avg.util_avg       -- Task utilization (0-1024)
 se.avg.runnable_avg   -- Runnable but not running time
@@ -3034,6 +3157,7 @@ task placement decisions.
 The Linux kernel's PM QoS (Quality of Service) framework lets components
 specify latency and throughput constraints. These
 constraints must be met even during power management transitions:
+
 ```
 /dev/cpu_dma_latency    -- Maximum acceptable DMA latency
 /sys/devices/system/cpu/cpu*/power/pm_qos_resume_latency_us
@@ -3073,6 +3197,7 @@ coordination with CPU and GPU load.
 When a CPU cluster is thermally throttled, the kernel reduces its effective
 capacity. The scheduler sees this reduced capacity and avoids placing heavy
 workloads on throttled cores:
+
 ```
 Effective capacity = base capacity * (1 - thermal_pressure)
 ```
@@ -3084,6 +3209,7 @@ already-hot cores, which would cause further throttling and worse performance.
 
 Android uses cgroup v2 for process management, including the freezer controller
 that can freeze entire process groups:
+
 ```
 /sys/fs/cgroup/uid_<uid>/cgroup.freeze
 ```
@@ -3099,6 +3225,7 @@ This is more efficient than the old "cached process" approach. This is because f
 processes cannot run at all, even if they have pending timers or wake locks.
 
 `PowerManagerService` integrates with this through the frozen state callback:
+
 ```java
 // PowerManagerService.java
 private static final int MSG_PROCESS_FROZEN_STATE_CHANGED = 7;
@@ -3127,6 +3254,7 @@ freeze but also engages platform-specific low-power states.
 
 Suspend blockers are the lowest-level mechanism that prevents the system
 from entering suspend. They map directly to kernel wakelock files.
+
 ```java
 // SuspendBlocker.java
 interface SuspendBlocker {
@@ -3138,6 +3266,7 @@ interface SuspendBlocker {
 ```
 
 `PowerManagerService` uses three suspend blockers:
+
 ```java
 // PowerManagerService.java, lines 1305-1310
 mBootingSuspendBlocker =
@@ -3158,6 +3287,7 @@ mDisplaySuspendBlocker =
 
 The `SuspendBlockerImpl` inner class translates Java suspend blocker operations
 to native calls:
+
 ```java
 // PowerManagerService.NativeWrapper
 public void nativeAcquireSuspendBlocker(String name) {
@@ -3179,6 +3309,7 @@ system_suspend daemon. That daemon, not the JNI layer, drives the kernel's
 
 The suspend decision is made in `updateSuspendBlockerLocked()` (Phase 7 of the
 power state update). The logic is:
+
 ```
 Need WakeLock suspend blocker if:
     - mWakeLockSummary has WAKE_LOCK_CPU set
@@ -3206,6 +3337,7 @@ uses Linux's auto-suspend mechanism. In this mode:
 4. Wakeup source (alarm, modem, etc.) triggers wakeup
 5. Kernel resumes
 6. Framework re-acquires needed suspend blockers
+
 ```java
 // PowerManagerService.java, line 1264
 mUseAutoSuspend = mContext.getResources().getBoolean(
@@ -3216,6 +3348,7 @@ mUseAutoSuspend = mContext.getResources().getBoolean(
 
 `PowerManagerService` supports a force-suspend mechanism that bypasses normal
 wake lock checks:
+
 ```java
 // PowerManagerService.NativeWrapper
 public boolean nativeForceSuspend() {
@@ -3243,6 +3376,7 @@ from suspend. Common wakeup sources in Android:
 | `proximity` | Proximity sensor event |
 
 Each wakeup source maintains statistics that are visible in:
+
 ```bash
 adb shell cat /d/wakeup_sources
 ```
@@ -3252,6 +3386,7 @@ BPF iterator under `/sys/fs/bpf/wakeupsources/`. This replaces opening per-sourc
 sysfs nodes (see section 29.17).
 
 ### 29.10.8 Suspend and Resume Timeline
+
 ```mermaid
 sequenceDiagram
     participant APP as Applications
@@ -3305,6 +3440,7 @@ preventing the system from sleeping through a pending wakeup event.
 
 The kernel maintains suspend statistics that are useful for debugging power
 issues:
+
 ```bash
 # View suspend statistics
 adb shell cat /sys/kernel/debug/suspend_stats
@@ -3343,6 +3479,7 @@ display in doze mode with the CPU suspended (AOD in doze-suspend state).
 
 In addition to system-wide suspend, individual devices (peripherals) can
 enter low-power states independently through Linux runtime PM:
+
 ```
 /sys/devices/.../power/
     runtime_status      -- active, suspended, suspending, error
@@ -3382,6 +3519,7 @@ Different SoC vendors implement suspend differently:
 ### 29.10.15 Debugging Suspend Issues
 
 Common suspend debugging techniques:
+
 ```bash
 # Check why suspend failed
 adb shell dmesg | grep -i "suspend\|wakeup\|PM:"
@@ -3401,17 +3539,17 @@ adb shell dmesg -w | grep "PM: suspend\|PM: resume"
 
 ## 29.11 UsageStats and Screen Time
 
-The `UsageStatsService` is Android's comprehensive app usage tracking system.
-It records every foreground transition, configuration change, notification
-interaction, standby bucket change, and user interaction event. This data
-powers three features. The first is the App Standby Buckets system (covered in
-section 29.5). The second is the Digital Wellbeing app time limits. The third
-is the system's ability to predict which app the user will launch next.
+`UsageStatsService` tracks app usage across the system. It records foreground
+transitions, configuration changes, notification interactions, standby bucket
+changes, and user interaction events. Three features consume this data: App
+Standby Buckets (section 29.5), Digital Wellbeing app time limits, and next-app
+launch prediction.
 
 > **Source root:**
 > `frameworks/base/services/usage/java/com/android/server/usage/`
 
 ### 29.11.1 Architecture Overview
+
 ```mermaid
 graph TD
     AMS["ActivityManagerService"] -->|"reportEvent()"| USS["UsageStatsService"]
@@ -3436,6 +3574,7 @@ graph TD
 
 `UsageStatsService` extends `SystemService` and initializes a rich set of
 subcomponents on start:
+
 ```java
 // UsageStatsService.java, line 357-423
 @Override
@@ -3497,6 +3636,7 @@ specific event type:
 | Flush to disk | `FLUSH_TO_DISK` | Periodic persistence |
 
 Events are processed on a dedicated handler thread:
+
 ```java
 // Handler message types
 static final int MSG_REPORT_EVENT = 0;
@@ -3511,6 +3651,7 @@ static final int MSG_PACKAGE_REMOVED = 6;
 ### 29.11.4 Usage Source Configuration
 
 The service supports two strategies for attributing foreground usage:
+
 ```java
 // UsageStatsService.java, line 30-31
 import static android.app.usage.UsageStatsManager.USAGE_SOURCE_CURRENT_ACTIVITY;
@@ -3533,6 +3674,7 @@ screen time in Digital Wellbeing.
 ### 29.11.5 Per-User Usage Data Storage
 
 Each user gets a `UserUsageStatsService` that manages the actual stats:
+
 ```java
 // UsageStatsService.java, line 232-233
 private final SparseArray<UserUsageStatsService> mUserState = new SparseArray<>();
@@ -3551,6 +3693,7 @@ Data is stored in protobuf format under
 
 The `UsageStatsDatabase` manages persistence with a protobuf format
 (version 5, upgraded from XML in version 4):
+
 ```java
 // UsageStatsDatabase.java, line 92-102
 public class UsageStatsDatabase {
@@ -3562,6 +3705,7 @@ public class UsageStatsDatabase {
 ```
 
 Data is flushed to disk every 20 minutes:
+
 ```java
 // UsageStatsService.java, line 164
 private static final long FLUSH_INTERVAL = COMPRESS_TIME ? TEN_SECONDS : TWENTY_MINUTES;
@@ -3572,6 +3716,7 @@ private static final long FLUSH_INTERVAL = COMPRESS_TIME ? TEN_SECONDS : TWENTY_
 The `AppTimeLimitController` is the core component that powers Digital
 Wellbeing's "app timer" feature. It monitors foreground app usage and
 fires callbacks when configured time limits are exceeded.
+
 ```java
 // AppTimeLimitController.java, line 49-85
 public class AppTimeLimitController {
@@ -3593,6 +3738,7 @@ The controller manages two types of data structures:
   registers as an observer)
 
 The flow when a time limit is reached:
+
 ```mermaid
 sequenceDiagram
     participant DW as Digital Wellbeing
@@ -3622,6 +3768,7 @@ accumulated and the alarm is canceled.
 ### 29.11.7 Kernel Integration
 
 For process state tracking, the service updates a kernel counter file:
+
 ```java
 // UsageStatsService.java, line 173-174
 private static final boolean ENABLE_KERNEL_UPDATES = true;
@@ -3629,6 +3776,7 @@ private static final File KERNEL_COUNTER_FILE = new File("/proc/uid_procstat/set
 ```
 
 When a UID's process state changes, the I/O handler writes to this file:
+
 ```java
 // UsageStatsService.java, line 300-316
 case MSG_UID_STATE_CHANGED: {
@@ -3645,14 +3793,15 @@ case MSG_UID_STATE_CHANGED: {
 }
 ```
 
-This enables the kernel to account for CPU time differently based on whether
-a process is in the foreground (counter 0) or background (counter 1). The
-battery stats attribution system uses this data (covered in section 29.6).
+With this counter, the kernel accounts CPU time separately for foreground
+(counter 0) and background (counter 1) processes. Battery stats attribution
+(section 29.6) reads these separate counters.
 
 ### 29.11.8 Standby Bucket Change Listener
 
 The service listens for standby bucket changes and records them as usage
 events:
+
 ```java
 // UsageStatsService.java, line 279-290
 private AppIdleStateChangeListener mStandbyChangeListener =
@@ -3677,6 +3826,7 @@ lower 16 bits hold the reason code.
 
 `UsageStatsService` maintains a component usage map for predicting when apps
 will be launched next:
+
 ```java
 // UsageStatsService.java, line 240
 private final Map<String, Long> mLastTimeComponentUsedGlobal = new ArrayMap<>();
@@ -3687,6 +3837,7 @@ When a user unlocks, the service calculates estimated launch times for all
 recently used packages and notifies interested listeners
 (`EstimatedLaunchTimeChangedListener`). Apps that have not been used
 recently get a default prediction of 365 days in the future:
+
 ```java
 // UsageStatsService.java, line 170
 private static final long UNKNOWN_LAUNCH_TIME_DELAY_MS = 365 * ONE_DAY;
@@ -3734,6 +3885,7 @@ is the primary consumer of the UsageStats APIs. It:
 The framework service (UsageStatsService) and the app (Digital Wellbeing)
 are separate. The framework provides data collection and enforcement. The app
 provides the user-facing UI and policy configuration.
+
 ```mermaid
 graph LR
     USS["UsageStatsService<br/>(data collection)"] -->|"queryUsageStats()"| DW["Digital Wellbeing<br/>(UI + policy)"]
@@ -3745,6 +3897,7 @@ graph LR
 ### 29.11.12 Time Change Correction
 
 The service handles system time changes that could corrupt usage data:
+
 ```java
 // UsageStatsService.java, line 153-154
 public static final boolean ENABLE_TIME_CHANGE_CORRECTION
@@ -3776,6 +3929,7 @@ Historically, the only on-device record of wakelock activity was the compressed
 `WakeLockLog` ring buffer (covered in section 29.3.7) and `dumpsys batterystats`.
 Android 17 adds a first-class Perfetto data source, `WakelockTracer`, that emits
 acquire and release events directly into a trace using the Perfetto SDK:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/power/WakelockTracer.java
 /** Records wakelock events using the Perfetto SDK. */
@@ -3806,6 +3960,7 @@ the same timebase as scheduler, frame, and `android.kernel_wakelocks` tracks.
 The per-UID accounting that section 29.3.13 describes was extracted into a
 dedicated `WakelockMapper`. It owns the relationship between UIDs and the
 wakelocks attributed to them, behind its own lock:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/power/WakelockMapper.java
 /**
@@ -3840,6 +3995,7 @@ gone, process-state change) from `ActivityManagerService`. Android 17 routes the
 through `PowerManagerBatchProxy`, which implements
 `PowerManagerInternal.UidChangesBatch` and stages operations before flushing them
 on a handler thread:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/power/PowerManagerBatchProxy.java
 final class PowerManagerBatchProxy implements PowerManagerInternal.UidChangesBatch {
@@ -3874,6 +4030,7 @@ Two additional classes round out the wakefulness rework:
   example, an accessibility service or attention check can extend the timeout.
 
 #### Android 17 wakefulness and wakelock architecture
+
 ```mermaid
 flowchart TD
     PMS["PowerManagerService<br/>(policy engine)"]
@@ -3902,6 +4059,7 @@ states themselves.
 
 Android 17 adjusts Doze behavior (section 29.4) for wearables and always-on form
 factors:
+
 ```
 // frameworks/base/services/core/java/com/android/server/power/feature/power_flags.aconfig
 flag {
@@ -3934,6 +4092,7 @@ Section 29.7 describes a single, device-global thermal status. Android 17 adds a
 companion display surface) can report its own thermal status, distinct from the
 physical host. `PowerManager.getCurrentThermalStatus()` now branches on whether a
 custom per-device policy applies:
+
 ```java
 // frameworks/base/core/java/android/os/PowerManager.java
 public @ThermalStatus int getCurrentThermalStatus() {
@@ -3955,6 +4114,7 @@ The branch is gated by the `device_aware_thermal_status` flag
 flag is off. So existing callers keep the global behavior. On the service side,
 `ThermalManagerService` keeps a per-device status map and rejects the default and
 invalid device ids:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/power/thermal/ThermalManagerService.java
 public int getCurrentThermalStatusForDevice(int deviceId) {
@@ -4021,6 +4181,7 @@ pmgd ships as the `pmgd` binary (the Soong module is named `pmg_daemon` with
 `pmgd --set-property` during `boot` to set `pmgd.configured`. It enables the
 service only after boot completes and `pmgd.configured=true`, so unconfigured
 devices do not keep `pmgd` parked in memory:
+
 ```
 # system/memory/guardian/pmgd.rc
 service pmgd /system/bin/pmgd
@@ -4047,6 +4208,7 @@ property,
 `persist.device_config.memory_management_native_boot.memory_guardian_kill_switch`.
 If that property becomes `"true"`, pmgd resets any `memory.high` limits via
 `teardown_all_processes()` and pauses until the next boot.
+
 ```rust
 // system/memory/guardian/src/main.rs
 if !pmgd_flags::memory_guardian_enabled() {
@@ -4066,6 +4228,7 @@ killing non-`system_server` targets).
 pmgd is vendor-driven. It reads `/vendor/etc/pmgd/config.json`, which lists the
 processes to monitor and their limits. Each target is parsed into a
 `Specification`:
+
 ```rust
 // system/memory/guardian/src/config.rs
 pub struct Specification {
@@ -4104,6 +4267,7 @@ Once configured, pmgd watches the cgroup v2 hierarchy for its targets using
 application UIDs (`>= 10000`) as well as system UIDs. For each found target,
 pmgd watches that process's `memory.events` file for `MODIFY` events, which fire
 when the kernel records a new `high` event:
+
 ```rust
 // system/memory/guardian/src/watcher.rs
 // Watch the cgroup hierarchies for processes starting.  /proc is not suitable
@@ -4116,6 +4280,7 @@ let _apps_wd = inotify.watches().add("/sys/fs/cgroup/apps", flags);
 Per-process memory is read from cgroup v2 files under
 `/sys/fs/cgroup/{system|apps}/uid_<uid>/pid_<pid>/`: `memory.current`,
 `memory.high`, `memory.swap.current`, and `memory.stat` (for `anon` and `file`):
+
 ```rust
 // system/memory/guardian/src/memcg_proc_memory_util.rs
 fn read_cgroup_base_path(uid: u32, pid: u32) -> PathBuf {
@@ -4147,6 +4312,7 @@ runtime (`system/memory/guardian/src/main.rs`):
    (`HOLD_BACK_AFTER_SUCCESSFUL_RECLAIM_IN_SECONDS = 300`) before re-arming.
 
 #### High-memory event decision flow
+
 ```mermaid
 flowchart TD
     EV["memory.high event<br/>(memory.events MODIFY)"] --> KS{"Kill switch property<br/>enabled?"}
@@ -4185,6 +4351,7 @@ for completion before issuing the kill.
 To avoid turning a leaking critical process into a boot loop, pmgd records every
 kill it performs in `/data/misc/pmgd/history.json`. It refuses to kill the same
 process more than once per device reboot:
+
 ```rust
 // system/memory/guardian/src/on_disk_utils.rs
 pub fn was_killed_since_reboot(&mut self, process_name: &str) -> bool {
@@ -4259,11 +4426,12 @@ CPU and DSU energy directly from kernel scheduler and frequency tracepoints.
 
 ### 29.16.1 Early-Boot `PowerAttributionService` Lifecycle
 
-`SystemServer` (`frameworks/base/services/java/com/android/server/SystemServer.java`)
-starts `PowerAttributionService` (`frameworks/base/services/core/java/com/android/server/power/stats/attribution/PowerAttributionService.java`)
-**before `ActivityManagerService`** when `android.bpfprogs.flags.Flags.wattsonOnDevice()`
-is enabled. In Android 17 QPR2, `wattson_on_device` is enabled as a read-write
-flag in `trunk_staging` and stays off by default in `cp4a`.
+`SystemServer` (`frameworks/base/services/java/com/android/server/SystemServer.java`) starts
+`PowerAttributionService`
+(`frameworks/base/services/core/java/com/android/server/power/stats/attribution/PowerAttributionService.java`)
+**before `ActivityManagerService`** when `android.bpfprogs.flags.Flags.wattsonOnDevice()` is enabled. In
+Android 17 QPR2, `wattson_on_device` is enabled as a read-write flag in `trunk_staging` and stays off by
+default in `cp4a`.
 
 During `onStart()` (`PowerAttributionService.java`), the service
 publishes the `"power_attribution"` binder service and posts `initPolling()` to
@@ -4310,6 +4478,7 @@ coordinate updates: `global_soc_map`, `cpu_state_map` (`MAX_CPUS = 16`),
 `{tgid, start_time}` so recycled PIDs do not merge.
 
 #### Wattson on-device eBPF attribution pipeline
+
 ```mermaid
 flowchart TD
     BOOT["bpfloader-rs startup"] -->|"wattson_on_device &amp; !persist.bpf.wattson.disable"| LUT["Match ro.soc.model LUT &amp;<br/>patch .rodata gWattsonLut"]
@@ -4451,25 +4620,22 @@ Callers pass a submodule `tag` to `scheduleReboot(RebootParams, String tag)`,
 `cancelReboot(String tag)`, and `getScheduledReboot(String tag)` so multi-client
 processes such as GMS Core can manage independent requests.
 
-Public `RebootParams` (`RebootParams.java`) specifies
-`REBOOT_MODE_IMMEDIATE_WHEN_READY` or `REBOOT_MODE_WITHIN_WINDOW` and
-`REBOOT_MECHANISM_RESUME_ON_REBOOT` or `REBOOT_MECHANISM_REGULAR_REBOOT`. The
-internal `@hide` AIDL parcelable `RebootRequest` (`RebootRequest.aidl`) also
-carries a `RebootRequestUrgency` level.
-`RebootScheduler` (`packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootScheduler.java`)
-also exposes a global `RebootWindow` (`getUnifiedRebootWindow()` /
-`setUnifiedRebootWindow()`, defaulting to `02:00`–`04:00` local time) and
-randomizes scheduled evaluation inside the matching `RebootWindowGroup`.
+Public `RebootParams` (`RebootParams.java`) specifies `REBOOT_MODE_IMMEDIATE_WHEN_READY` or
+`REBOOT_MODE_WITHIN_WINDOW` and `REBOOT_MECHANISM_RESUME_ON_REBOOT` or `REBOOT_MECHANISM_REGULAR_REBOOT`. The
+internal `@hide` AIDL parcelable `RebootRequest` (`RebootRequest.aidl`) also carries a `RebootRequestUrgency`
+level. `RebootScheduler`
+(`packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootScheduler.java`)
+also exposes a global `RebootWindow` (`getUnifiedRebootWindow()` / `setUnifiedRebootWindow()`, defaulting to
+`02:00`–`04:00` local time) and randomizes scheduled evaluation inside the matching `RebootWindowGroup`.
 
 ### 29.19.2 Pluggable Preconditions, LSKF, and SIM PIN Replay
 
 Condition evaluation lives in
 `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/condition/Engine.java`.
-`Engine` separates mandatory checks (`DeviceNotInSosModeCondition`,
-`DeviceNotInCallCondition`) from configurable and urgency-aware monitors:
-`ChargingRequiredCondition`, `NetworkAvailabilityCondition`,
-`NoAlarmInTenMinutesCondition`, `DeviceIdleCondition`,
-`MinimumBatteryLevelMonitor`, and `MinimumStorageSpaceMonitor`.
+`Engine` separates mandatory checks (`DeviceNotInSosModeCondition`, `DeviceNotInCallCondition`) from
+configurable and urgency-aware monitors: `ChargingRequiredCondition`, `NetworkAvailabilityCondition`,
+`NoAlarmInTenMinutesCondition`, `DeviceIdleCondition`, `MinimumBatteryLevelMonitor`, and
+`MinimumStorageSpaceMonitor`.
 
 `RebootScheduler` currently schedules and fires evaluation only for
 `REBOOT_MODE_WITHIN_WINDOW` alarms (`RebootScheduler.java`,
@@ -4502,6 +4668,7 @@ hydrates persisted requests after soft reboots and clears them after full
 reboots.
 
 #### RebootScheduler evaluation and unattended reboot flow
+
 ```mermaid
 flowchart TD
     REQ["RebootSchedulerManager<br/>(scheduleReboot / setUnifiedRebootWindow)"] --> STORE["RebootSchedulerDataStore<br/>(reboot_scheduler_state.pb)"]
@@ -4523,6 +4690,7 @@ flowchart TD
 Legacy callers poll battery properties or listen to sticky `ACTION_BATTERY_CHANGED`
 broadcasts. To replace broadcast-heavy monitoring, Android adds a filtered push callback
 interface (`frameworks/base/core/java/android/os/IBatteryStateListener.aidl`):
+
 ```aidl
 // frameworks/base/core/java/android/os/IBatteryStateListener.aidl
 oneway interface IBatteryStateListener {
@@ -4650,6 +4818,7 @@ looks up `"performance_hint"` as `aidl::android::os::IHintManager`
 ### Experiment 1: Observe Wake Locks
 
 List all currently held wake locks:
+
 ```bash
 # On device (via adb shell)
 dumpsys power | grep -A 100 "Wake Locks:"
@@ -4658,6 +4827,7 @@ dumpsys power | grep -A 100 "Wake Locks:"
 This shows each wake lock's level, tag, owning package, and duration.
 
 To see the wake lock log (recent acquire/release events):
+
 ```bash
 dumpsys power | grep -A 200 "Wake Lock Log"
 ```
@@ -4665,6 +4835,7 @@ dumpsys power | grep -A 200 "Wake Lock Log"
 ### Experiment 2: Monitor Power State Transitions
 
 Watch power state changes in real-time:
+
 ```bash
 # In one terminal
 adb logcat -s PowerManagerService
@@ -4681,6 +4852,7 @@ Look for log entries like:
 ### Experiment 3: Force Device Idle (Doze)
 
 Manually trigger Doze mode without waiting for natural idle detection:
+
 ```bash
 # Ensure screen is off and device is not charging
 adb shell dumpsys deviceidle enable
@@ -4702,6 +4874,7 @@ ACTIVE -> INACTIVE -> IDLE_PENDING -> SENSING -> LOCATING -> IDLE
 ### Experiment 4: Check App Standby Buckets
 
 View the standby bucket for each app:
+
 ```bash
 # List all apps and their buckets
 adb shell am get-standby-bucket
@@ -4716,6 +4889,7 @@ adb shell am set-standby-bucket com.example.myapp rare
 ### Experiment 5: Examine Battery Stats
 
 Generate a battery stats report:
+
 ```bash
 # Reset stats
 adb shell dumpsys batterystats --reset
@@ -4737,6 +4911,7 @@ Key sections to look for in the dump:
 ### Experiment 6: Monitor Thermal Status
 
 Check current thermal status:
+
 ```bash
 # Dump thermal service state
 adb shell dumpsys thermalservice
@@ -4749,6 +4924,7 @@ adb logcat -s ThermalManagerService
 ```
 
 In an app, you can register for thermal callbacks:
+
 ```java
 PowerManager pm = getSystemService(PowerManager.class);
 
@@ -4771,12 +4947,14 @@ pm.addThermalStatusListener(executor, status -> {
 ### Experiment 7: Power HAL Interaction
 
 Check what power modes and boosts the HAL supports:
+
 ```bash
 # Dump the power HAL service
 adb shell dumpsys android.hardware.power.IPower/default
 ```
 
 Force specific modes via the shell:
+
 ```bash
 # Check current interactive state
 adb shell dumpsys power | grep "mHalInteractiveModeEnabled"
@@ -4787,16 +4965,19 @@ adb shell dumpsys power | grep "mHalInteractiveModeEnabled"
 ### Experiment 8: Examine Suspend Blockers
 
 See which suspend blockers are currently held:
+
 ```bash
 adb shell dumpsys power | grep -A 20 "Suspend Blockers"
 ```
 
 Check kernel wakeup sources:
+
 ```bash
 adb shell cat /sys/kernel/debug/wakeup_sources
 ```
 
 Or on newer kernels:
+
 ```bash
 adb shell cat /sys/power/wakeup_count
 ```
@@ -4804,6 +4985,7 @@ adb shell cat /sys/power/wakeup_count
 ### Experiment 9: ADPF Hint Session
 
 Create a performance hint session in your app:
+
 ```java
 PerformanceHintManager hintManager =
         getSystemService(PerformanceHintManager.class);
@@ -4831,6 +5013,7 @@ session.close();
 ### Experiment 10: CPU Frequency Observation
 
 Monitor CPU frequency in real-time:
+
 ```bash
 # Show current frequency for all CPUs
 for cpu in /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq; do
@@ -4850,6 +5033,7 @@ cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 ### Experiment 11: Trace Power Events
 
 Use `atrace` to capture power management traces:
+
 ```bash
 # Capture power traces
 adb shell atrace --async_start -c -b 65536 power
@@ -4858,7 +5042,8 @@ adb shell atrace --async_start -c -b 65536 power
 adb shell atrace --async_stop -c -b 65536 power > power_trace.txt
 ```
 
-Or use Perfetto for more comprehensive tracing:
+Or use Perfetto for ftrace-level power tracing:
+
 ```bash
 # Create trace config
 cat > /tmp/power_trace.cfg << 'EOF'
@@ -4892,6 +5077,7 @@ CPU frequency transitions, idle states, and suspend/resume events.
 ### Experiment 12: Simulate Battery Conditions
 
 Test your app's behavior under different battery conditions:
+
 ```bash
 # Unplug (simulate battery)
 adb shell dumpsys battery unplug
@@ -4913,6 +5099,7 @@ low battery warnings.
 ### Experiment 13: Battery Saver Testing
 
 Control battery saver mode programmatically:
+
 ```bash
 # Enable battery saver
 adb shell settings put global low_power 1
@@ -4928,6 +5115,7 @@ adb shell dumpsys power | grep -i "battery saver"
 ```
 
 Observe the effects:
+
 ```bash
 # Before enabling: note CPU frequencies
 adb shell cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_cur_freq
@@ -4942,6 +5130,7 @@ adb shell cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_cur_freq
 ### Experiment 14: Kernel Wakelock Analysis
 
 Compare framework and kernel wakelocks:
+
 ```bash
 # Framework wake locks
 adb shell dumpsys power | grep "Wake Locks:" -A 50
@@ -4958,6 +5147,7 @@ adb shell cat /proc/wakelocks
 ### Experiment 15: Display Power State
 
 Inspect display power state transitions:
+
 ```bash
 # Show display power state
 adb shell dumpsys display | grep -A 5 "mDisplayPowerRequest"
@@ -4975,6 +5165,7 @@ adb shell settings get system screen_off_timeout
 ### Experiment 16: Power Groups (Multi-Display)
 
 On devices with multiple displays or virtual displays:
+
 ```bash
 # List all power groups
 adb shell dumpsys power | grep "Power Group" -A 10
@@ -4989,7 +5180,8 @@ adb shell dumpsys power | grep "Power Group" -A 10
 
 ### Experiment 17: Explore DeviceIdleController Internals
 
-Deep-dive into doze state:
+Inspect full doze state:
+
 ```bash
 # Full DeviceIdleController dump
 adb shell dumpsys deviceidle
@@ -5020,6 +5212,7 @@ adb shell dumpsys deviceidle whitelist
 ### Experiment 18: Monitor Power HAL Interactions
 
 Trace Power HAL calls:
+
 ```bash
 # Enable power HAL tracing (if supported)
 adb shell atrace --async_start power hal
@@ -5036,6 +5229,7 @@ adb shell dumpsys android.hardware.power.IPower/default 2>/dev/null
 ### Experiment 19: ADPF Session Monitoring
 
 Monitor active hint sessions:
+
 ```bash
 # Check for active ADPF sessions (if exposed in dump)
 adb shell dumpsys power | grep -i "hint"
@@ -5050,6 +5244,7 @@ adb shell dumpsys power | grep "preferred rate"
 ### Experiment 20: Comprehensive Power Audit
 
 Perform a complete power audit of a running device:
+
 ```bash
 #!/bin/bash
 # power_audit.sh -- Run via: bash power_audit.sh
@@ -5091,6 +5286,7 @@ of the device.
 ### Experiment 21: Inspect PowerAttribution and DreamPolicy
 
 Query on-device Wattson energy attribution and `DreamPolicy` state:
+
 ```bash
 # Dump PowerAttribution service (or sort by power when wattson_on_device is enabled)
 adb shell dumpsys power_attribution
@@ -5107,8 +5303,8 @@ adb shell ls -l /sys/fs/bpf/wakeupsources/ 2>/dev/null
 
 ## Summary
 
-Android's power management is a multi-layered system that balances user
-experience against battery life:
+Android's power management spans five layers to balance responsiveness against
+battery life:
 
 | Layer | Key Components | Responsibility |
 |-------|---------------|----------------|
@@ -5118,7 +5314,7 @@ experience against battery life:
 | **HAL** | `IPower`, `IThermal` | Vendor hardware abstraction |
 | **Kernel** | suspend, cpufreq, cpuidle, EAS | Hardware control |
 
-The key architectural decisions that make this work:
+Core design mechanisms across those layers:
 
 1. **Dirty-bit update loop**: Only recalculate what changed
 2. **Multi-level suspend prevention**: Suspend blockers -> wake locks -> user activity
@@ -5126,9 +5322,6 @@ The key architectural decisions that make this work:
 4. **Per-UID attribution**: Every milliamp is charged to the responsible app
 5. **Cooperative hint system**: ADPF lets apps and HAL collaborate on performance
 6. **Thermal feedback loop**: Proactive throttling before the user feels the heat
-
-Understanding these mechanisms is essential for building power-efficient
-applications and for anyone modifying the Android platform.
 
 ### Key Source Files Reference
 
@@ -5189,7 +5382,7 @@ chapter:
 **Battery Stats:**
 
 - `frameworks/base/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java`
-  -- Comprehensive power accounting
+  -- System and per-UID power accounting
 - `frameworks/base/services/core/java/com/android/server/power/stats/CpuPowerStatsCollector.java`
   -- Per-UID CPU power consumption tracking
 - `frameworks/base/services/core/java/com/android/server/power/stats/CpuCyclePerUidCollector.java`
@@ -5294,8 +5487,6 @@ chapter:
   -- `enable_reboot_scheduler_implementation` feature flag
 
 ### Architecture Decision Records
-
-Several architectural decisions in Android's power management are worth noting:
 
 **ADR-1: Why dirty bits instead of event-driven updates?**
 The dirty-bit mechanism avoids redundant work when multiple properties change

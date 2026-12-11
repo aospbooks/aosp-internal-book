@@ -1,12 +1,10 @@
 # Chapter 64: Camera2 Pipeline Deep Dive
 
-The camera subsystem is among the most complex and performance-critical
-pipelines in AOSP.  A single photo capture can involve dozens of metadata
-keys, multiple output surfaces, 3A (auto-exposure, auto-focus,
-auto-white-balance) convergence loops, hardware ISP configuration, and
-multi-frame noise-reduction.  All of this work is orchestrated across Java
-framework code, a native C++ `CameraService`, AIDL/HIDL HAL interfaces, and
-vendor silicon.
+A single photo capture involves metadata keys, multiple output surfaces,
+hardware ISP configuration, and multi-frame noise-reduction.  It also runs 3A
+(auto-exposure, auto-focus, auto-white-balance) convergence loops.  Java
+framework code, the native C++ `CameraService`, AIDL/HIDL HAL interfaces, and
+vendor silicon share this work.
 
 This chapter traces the entire path from the application-facing `CameraManager`
 down through `CameraService`, `Camera3Device`, the camera HAL, and back up
@@ -38,6 +36,7 @@ The Camera2 subsystem spans four layers:
    silicon.
 
 ### 64.1.2 End-to-End Architecture Diagram
+
 ```mermaid
 graph TD
     subgraph "Application Process"
@@ -92,6 +91,7 @@ graph TD
 `CameraManager` is the system service that applications obtain via
 `Context.getSystemService(Context.CAMERA_SERVICE)`.  It is annotated with
 `@SystemService(Context.CAMERA_SERVICE)` in the source.
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraManager.java
 ```
@@ -108,6 +108,7 @@ Key responsibilities:
 
 Internally, `CameraManager` obtains a reference to `ICameraService` via
 `ServiceManager.getService("media.camera")` and caches it:
+
 ```java
 // Simplified from CameraManager.java
 private ICameraService getCameraServiceLocked() {
@@ -135,6 +136,7 @@ The `CameraManager` maintains three internal caches:
 
 `CameraDevice` is an abstract class representing an opened camera.  The
 concrete implementation is `CameraDeviceImpl` in the `impl/` package.
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraDevice.java
         frameworks/base/core/java/android/hardware/camera2/impl/CameraDeviceImpl.java
@@ -153,6 +155,7 @@ pre-configured capture requests:
 | `TEMPLATE_MANUAL` | 6 | Manual control with all auto disabled |
 
 The `StateCallback` abstract inner class provides the lifecycle notifications:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Opening: openCamera
@@ -177,6 +180,7 @@ stateDiagram-v2
 `CameraDevice` class.  It lives in the application process and communicates
 with `CameraDeviceClient` in the camera service via the `ICameraDeviceUser`
 Binder interface.
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/impl/CameraDeviceImpl.java
 ```
@@ -195,6 +199,7 @@ The `CameraDeviceCallbacks` inner class implements the
 `ICameraDeviceCallbacks` AIDL interface and is the primary result delivery
 path.  When the camera service completes processing a frame, it invokes
 methods on this callback object:
+
 ```java
 // Simplified from CameraDeviceImpl.CameraDeviceCallbacks
 public class CameraDeviceCallbacks extends ICameraDeviceCallbacks.Stub {
@@ -233,6 +238,7 @@ a device can provide.  These are queried via
 | `EXTERNAL` | Removable camera (e.g., USB), slightly less than LIMITED |
 | `FULL` | Full Camera2 feature set (manual control, per-frame control, RAW) |
 | `LEVEL_3` | YUV reprocessing + RAW + full manual + all of FULL |
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraCharacteristics.java
         frameworks/base/core/java/android/hardware/camera2/CameraMetadata.java
@@ -244,6 +250,7 @@ A `CameraCaptureSession` represents a configured set of output surfaces.
 Creating a session is expensive (hundreds of milliseconds) because the
 camera device must configure its internal pipelines and allocate memory
 buffers.
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraCaptureSession.java
         frameworks/base/core/java/android/hardware/camera2/impl/CameraCaptureSessionImpl.java
@@ -267,6 +274,7 @@ The session also supports:
   buffers to avoid first-frame allocation latency.
 
 Session lifecycle callbacks:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Configuring: createCaptureSession
@@ -288,6 +296,7 @@ stateDiagram-v2
 arrived in API 24; the `SessionConfiguration` wrapper and the
 `createCaptureSession(SessionConfiguration)` overload followed in API 28.
 Together they provide more control over how output streams are set up:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/params/OutputConfiguration.java
         frameworks/base/core/java/android/hardware/camera2/params/SessionConfiguration.java
@@ -303,6 +312,7 @@ Source: frameworks/base/core/java/android/hardware/camera2/params/OutputConfigur
 | Group ID | `OutputConfiguration(int, Surface)` | Group related outputs |
 
 `SessionConfiguration` wraps the complete configuration:
+
 ```java
 // Example: Creating a SessionConfiguration
 List<OutputConfiguration> outputs = new ArrayList<>();
@@ -330,10 +340,12 @@ non-sharing output meant tearing the session down and building a new one,
 which drops frames during the gap. Android 17 adds
 `updateOutputConfigurations()` (note the plural) on `CameraCaptureSession`,
 which replaces the surfaces of every configured output wholesale in one call:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraCaptureSession.java
         frameworks/base/core/java/android/hardware/camera2/impl/CameraDeviceImpl.java
 ```
+
 ```java
 @FlaggedApi(Flags.FLAG_SEAMLESS_TRANSITIONS)
 public void updateOutputConfigurations(@NonNull List<OutputConfiguration> configurations)
@@ -347,18 +359,20 @@ this call replaces surfaces, it does not add or remove streams. Each supplied
 carry a fresh surface added with `OutputConfiguration.addSurface()`.  It can
 also be marked deferred again with `makeDeferredAndRemoveSurfaces()`.
 
-The method is gated by the `FLAG_SEAMLESS_TRANSITIONS` flag.  It is the API
-behind seamless use-case transitions.  An app can swap the preview surface, or
-fill in a deferred capture surface, without re-running `createCaptureSession()`.
+The method is gated by the `FLAG_SEAMLESS_TRANSITIONS` flag.  It lets an app
+swap the preview surface, or fill in a deferred capture surface, without
+re-running `createCaptureSession()`.
 
 The implementation in `CameraDeviceImpl.updateOutputConfigurations()` builds two
 maps of the currently configured outputs.  One map is keyed by the configuration
 as-is and one is keyed by its deferred form.  Then it matches each new
 configuration to a stream id.  The matched stream ids and new configurations
 are forwarded over a single binder call:
+
 ```
 Source: frameworks/av/camera/aidl/android/hardware/camera2/ICameraDeviceUser.aidl
 ```
+
 ```aidl
 void updateOutputConfigurations(in int[] streamIds, in OutputConfiguration[] configurations);
 ```
@@ -376,6 +390,7 @@ Android 17 QPR2 removes `packages/apps/LegacyCamera` from the platform manifest.
 At the framework layer, `camera1_disable` prepares to block the legacy
 `android.hardware.Camera` (Camera1) API on apps targeting SDK 37 (`CINNAMON_BUN`)
 or higher:
+
 ```
 Source: frameworks/av/camera/camera_platform.aconfig
         frameworks/base/core/java/android/hardware/Camera.java
@@ -401,12 +416,14 @@ are true, Camera1 entry points stop working:
 `CameraService` is the central native service that mediates all camera
 access.  It runs in its own process (`cameraserver`) and is registered with
 the service manager under the name `"media.camera"`.
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/CameraService.h
         frameworks/av/services/camera/libcameraservice/CameraService.cpp
 ```
 
 The class hierarchy:
+
 ```mermaid
 classDiagram
     class BinderService~CameraService~ {
@@ -463,6 +480,7 @@ classDiagram
 When `cameraserver` starts, `CameraService` enumerates camera providers
 through `CameraProviderManager`.  The provider manager discovers camera
 HAL implementations via the VINTF manifest and establishes connections:
+
 ```mermaid
 sequenceDiagram
     participant CS as CameraService
@@ -483,6 +501,7 @@ sequenceDiagram
     CPM-->>CS: onNewProviderRegistered()
     CS->>CS: updateCameraNumAndIds()
 ```
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/common/CameraProviderManager.h
         frameworks/av/services/camera/libcameraservice/common/CameraProviderManager.cpp
@@ -493,6 +512,7 @@ Source: frameworks/av/services/camera/libcameraservice/common/CameraProviderMana
 When an application calls `CameraManager.openCamera()`, the Java framework
 connects to `CameraService` via AIDL.  The service performs several checks
 and may evict existing camera clients:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -528,6 +548,7 @@ The eviction policy is priority-based:
 When a higher-priority client requests a camera already in use, the
 `ClientManager` evicts the lower-priority client.  The evicted client
 receives `CameraDevice.StateCallback.onDisconnected()`.
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/utils/ClientManager.h
 ```
@@ -537,6 +558,7 @@ Source: frameworks/av/services/camera/libcameraservice/utils/ClientManager.h
 `CameraDeviceClient` is the per-client object that implements the
 `ICameraDeviceUser` AIDL interface.  It receives capture requests from the
 Java framework and translates them into `Camera3Device` operations.
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/api2/CameraDeviceClient.h
         frameworks/av/services/camera/libcameraservice/api2/CameraDeviceClient.cpp
@@ -559,6 +581,7 @@ Key operations:
 `Camera3Device` is the core engine that manages the Camera HAL v3+
 interface.  It translates framework requests into HAL capture requests and
 routes HAL results back to the framework.
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/device3/Camera3Device.h
         frameworks/av/services/camera/libcameraservice/device3/Camera3Device.cpp
@@ -566,6 +589,7 @@ Source: frameworks/av/services/camera/libcameraservice/device3/Camera3Device.h
 
 Camera3Device inherits from `CameraDeviceBase` and implements multiple
 interfaces:
+
 ```cpp
 // From Camera3Device.h
 class Camera3Device :
@@ -593,6 +617,7 @@ Camera3Device owns two internal threads, `RequestThread` and
 `CameraDeviceClient` rather than Camera3Device.  It polls the Camera3Device
 (through the `FrameProducer` interface) for new result metadata.  It
 dispatches that metadata to registered listeners:
+
 ```mermaid
 graph LR
     subgraph C3T["Camera3Device Threads"]
@@ -660,15 +685,17 @@ On result delivery, HAL coordinates are converted back to app coordinates.
 
 ### 64.2.8 CameraProviderManager -- HAL Discovery
 
-`CameraProviderManager` is responsible for discovering, connecting to, and
-managing camera HAL provider services.  It maintains the mapping between
+`CameraProviderManager` discovers, connects to, and manages camera HAL provider
+services.  It maintains the mapping between
 camera IDs and their underlying HAL implementations.
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/common/CameraProviderManager.h
         frameworks/av/services/camera/libcameraservice/common/CameraProviderManager.cpp
 ```
 
 The provider manager handles both AIDL and HIDL HAL providers:
+
 ```mermaid
 graph TD
     subgraph CameraProviderManager
@@ -708,6 +735,7 @@ For each discovered camera, the provider manager caches:
 
 `CameraFlashlight` manages the camera flashlight (torch mode) independently
 of the camera capture pipeline:
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/CameraFlashlight.h
         frameworks/av/services/camera/libcameraservice/CameraFlashlight.cpp
@@ -726,6 +754,7 @@ of the flash LED.
 `CameraServiceWatchdog` is a dedicated thread that monitors camera
 operations for timeouts.  If a camera HAL call takes longer than the
 configured timeout, the watchdog can trigger recovery actions:
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/CameraServiceWatchdog.h
         frameworks/av/services/camera/libcameraservice/CameraServiceWatchdog.cpp
@@ -740,6 +769,7 @@ Devices without built-in cameras, such as Android TV boxes, do not need
 `cameraserver` running at boot. Android 17 QPR2 introduces build-time and
 runtime support for launching `cameraserver` on demand when a USB camera is
 attached:
+
 ```
 Source: frameworks/av/camera/cameraserver/Android.bp
         frameworks/av/camera/cameraserver/cameraserver_lazy.rc
@@ -779,6 +809,7 @@ callbacks to its `ICameraServiceListener` can queue transactions or wake the
 client unnecessarily. Android 17 QPR2 adds freeze-aware listener filtering
 gated by `com.android.internal.camera.flags.camera_freeze_aware` (enabled in
 `cp4a`):
+
 ```
 Source: frameworks/av/camera/camera_platform.aconfig
         frameworks/av/services/camera/libcameraservice/CameraService.h
@@ -810,6 +841,7 @@ torch strength levels and calls `notifyMonitoredUids()`. Both Java
 Android 17 QPR2 adds persistent caching for injected camera session parameters.
 This feature is gated by `com.android.internal.camera.flags.cache_injected_session_params`, which
 ships enabled `READ_ONLY` in `cp4a`.
+
 ```
 Source: frameworks/av/camera/camera_platform.aconfig
         frameworks/av/services/camera/libcameraservice/CameraService.cpp
@@ -843,6 +875,7 @@ Camera2 uses a fully asynchronous **request-result pipeline**.  Every frame
 captured by the camera is the result of a `CaptureRequest` submitted by the
 application.  The application never "pulls" frames -- it configures the
 desired output parameters and the camera pushes results back.
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -884,11 +917,13 @@ A `CaptureRequest` is an immutable bundle of:
 3. **Tag** -- An optional application-defined tag for tracking.
 4. **Physical Camera Settings** -- Per-physical-camera overrides for logical
    multi-camera devices.
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CaptureRequest.java
 ```
 
 The `CaptureRequest.Builder` is obtained from `CameraDevice`:
+
 ```java
 // Creating a capture request
 CaptureRequest.Builder builder = cameraDevice.createCaptureRequest(
@@ -920,6 +955,7 @@ Key metadata categories in CaptureRequest:
 
 A `CaptureResult` contains the actual settings used by the camera device for
 a particular frame, plus additional read-only metadata about the capture:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CaptureResult.java
         frameworks/base/core/java/android/hardware/camera2/TotalCaptureResult.java
@@ -962,9 +998,11 @@ increasing **frame number**.  This number ties together:
 
 `CameraDeviceImpl` maintains a `FrameNumberTracker` that ensures results
 are delivered to the application in order:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/impl/FrameNumberTracker.java
 ```
+
 ```mermaid
 graph LR
     subgraph FNF["Frame Number Flow"]
@@ -989,6 +1027,7 @@ One of the most critical aspects of the capture pipeline is the
 **3A convergence loop**.  In this process, the auto-exposure (AE),
 auto-focus (AF), and auto-white-balance (AWB) algorithms reach stable
 settings before a photo is taken.
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1048,6 +1087,7 @@ The 3A state machines are defined in `CameraMetadata`:
 
 `Camera3Device` maintains an `InFlightRequest` map that tracks every
 request currently being processed by the HAL:
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/device3/InFlightRequest.h
 ```
@@ -1092,6 +1132,7 @@ The camera HAL must satisfy a strict ordering contract:
    stages a frame traverses from exposure to result availability.  The
    framework uses it to bound how many requests it keeps in flight.
    `processCaptureRequest()` may block when the pipeline is full.
+
 ```
 Source: hardware/interfaces/camera/device/aidl/android/hardware/camera/device/ICameraDeviceCallback.aidl
         hardware/interfaces/camera/device/aidl/android/hardware/camera/device/ICameraDeviceSession.aidl
@@ -1101,6 +1142,7 @@ Source: hardware/interfaces/camera/device/aidl/android/hardware/camera/device/IC
 
 Camera2 supports reprocessing -- sending a previously captured image back
 through the ISP for additional processing (e.g., ZSL capture):
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1130,9 +1172,11 @@ configurations (for the reprocessed results).
 
 Camera2 supports capturing DNG (Digital Negative) raw images for
 professional photography workflows:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/DngCreator.java
 ```
+
 ```java
 // Check RAW capability
 int[] capabilities = characteristics.get(
@@ -1163,18 +1207,20 @@ if (hasRaw) {
 
 `DngCreator` embeds the camera calibration data, lens correction profiles,
 color matrices, and noise model from `CameraCharacteristics` and
-`CaptureResult` into the DNG file.  This enables desktop RAW processors
-(Lightroom, RawTherapee) to correctly develop the image.
+`CaptureResult` into the DNG file.  Desktop RAW processors (Lightroom,
+RawTherapee) use that metadata to develop the image.
 
 ### 64.3.10 JPEG/R HDR Photos
 
 Android 14 introduced JPEG/R (also called Ultra HDR), which embeds an
 HDR gain map inside a standard JPEG file.  The camera service implements
 this through `JpegRCompositeStream`:
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/api2/JpegRCompositeStream.h
         frameworks/av/services/camera/libcameraservice/api2/JpegRCompositeStream.cpp
 ```
+
 ```mermaid
 graph LR
     subgraph CHO["Camera HAL Output"]
@@ -1211,6 +1257,7 @@ Applications can drain the pipeline using two mechanisms:
 
 - **`waitUntilIdle()`** -- Blocks until all submitted requests have completed
   normally.  Cannot be called while a repeating request is active.
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/device3/Camera3Device.cpp
   → Camera3Device::flush()
@@ -1226,6 +1273,7 @@ Source: frameworks/av/services/camera/libcameraservice/device3/Camera3Device.cpp
 Camera2 delivers image data through **streams**.  Each stream is backed by a
 BufferQueue (producer-consumer pair) and is represented by a
 `Camera3Stream` subclass in the camera service:
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/device3/Camera3Stream.h
         frameworks/av/services/camera/libcameraservice/device3/Camera3Stream.cpp
@@ -1236,6 +1284,7 @@ Source: frameworks/av/services/camera/libcameraservice/device3/Camera3Stream.h
 ```
 
 Stream types:
+
 ```mermaid
 classDiagram
     class Camera3StreamInterface {
@@ -1277,6 +1326,7 @@ classDiagram
 
 `ImageReader` is the primary mechanism for applications to receive camera
 image data for processing (as opposed to display):
+
 ```java
 // Creating an ImageReader for JPEG capture
 ImageReader imageReader = ImageReader.newInstance(
@@ -1310,6 +1360,7 @@ ImageReader supports multiple pixel formats:
 | HEIC | `HEIC` | HEIF-encoded still photos |
 | JPEG_R | `JPEG_R` | JPEG with embedded gain map (HDR) |
 | PRIVATE | `PRIVATE` | Opaque format for preview/video |
+
 ```
 Source: frameworks/base/core/java/android/media/ImageReader.java
         frameworks/base/core/jni/android_media_ImageReader.cpp
@@ -1320,6 +1371,7 @@ Source: frameworks/base/core/java/android/media/ImageReader.java
 For camera preview, applications typically use `SurfaceTexture` (accessed via
 `TextureView`) or `SurfaceView`.  The camera streams frames in `PRIVATE`
 format, which the GPU can composite directly:
+
 ```mermaid
 graph LR
     subgraph CS["Camera Service"]
@@ -1366,6 +1418,7 @@ the minimum guaranteed combinations include:
 
 Applications can query the exact supported combinations via
 `CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP`:
+
 ```java
 StreamConfigurationMap map = characteristics.get(
     CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
@@ -1384,6 +1437,7 @@ long minDuration = map.getOutputMinFrameDuration(ImageFormat.JPEG, jpegSizes[0])
 
 Camera2 supports high-speed video capture (120fps or 240fps) through
 `CameraConstrainedHighSpeedCaptureSession`:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraConstrainedHighSpeedCaptureSession.java
         frameworks/base/core/java/android/hardware/camera2/impl/CameraConstrainedHighSpeedCaptureSessionImpl.java
@@ -1398,6 +1452,7 @@ High-speed sessions have significant constraints:
 | No per-frame control | Most metadata settings are fixed across the burst |
 | No still capture | Cannot capture JPEG during high-speed recording |
 | Batch requests | Multiple requests submitted as a single batch |
+
 ```java
 // Query high-speed capabilities
 StreamConfigurationMap map = characteristics.get(
@@ -1425,6 +1480,7 @@ cameraDevice.createCaptureSession(config);
 
 The `createHighSpeedRequestList()` method generates a batch of requests
 that the HAL processes as a group, enabling the high frame rate:
+
 ```java
 CaptureRequest.Builder builder =
     cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
@@ -1457,11 +1513,11 @@ optimize stream configuration:
 
 ### 64.4.7 Buffer Management
 
-Two separate mechanisms fall under "buffer management" in the camera
-service.  The first is `Camera3BufferManager`, a service-side graphic-buffer
-pool. It allocates and hands out Gralloc buffers to output streams that
-belong to the same stream set. It can also dynamically deallocate buffers. It does this so that the streams that share
-the set do not all hold their worst-case buffer count at once:
+Two separate mechanisms fall under "buffer management" in the camera service. The first is
+`Camera3BufferManager`, a service-side graphic-buffer pool. It allocates and hands out Gralloc buffers to
+output streams that belong to the same stream set. It can also dynamically deallocate buffers. It does this so
+that the streams that share the set do not all hold their worst-case buffer count at once:
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/device3/Camera3BufferManager.h
         frameworks/av/services/camera/libcameraservice/device3/Camera3BufferManager.cpp
@@ -1483,6 +1539,7 @@ drives buffer delivery, a Camera3Device mode negotiated with the HAL:
 
 - Reduces buffer allocation overhead
 - Allows the HAL to optimize buffer usage across streams
+
 ```mermaid
 sequenceDiagram
     participant RT as RequestThread
@@ -1533,6 +1590,7 @@ transactions pass through the app's host `BLASTBufferQueue` before reaching
 SurfaceFlinger. Behind `com.android.graphics.libgui.flags.use_remote_blast_buffer_queue`
 (enabled in `cp4a`) and `use_blast_buffer_queue_aidl`, Android 17 QPR2 lets a
 cross-process producer hand buffer submission off directly to SurfaceFlinger:
+
 ```
 Source: frameworks/native/libs/gui/aidl/android/gui/IBLASTBufferQueue.aidl
         frameworks/native/libs/gui/Surface.cpp
@@ -1540,6 +1598,7 @@ Source: frameworks/native/libs/gui/aidl/android/gui/IBLASTBufferQueue.aidl
 ```
 
 #### Remote BLASTBufferQueue handoff for SurfaceView producers
+
 ```mermaid
 flowchart LR
     PROD["cameraserver Surface<br/>(mLocalBLASTBufferQueue)"] -->|"direct buffer transactions"| SF["SurfaceFlinger"]
@@ -1572,6 +1631,7 @@ resumes cleanly. The host can also call `getSurfaceForPixelCopy()` on
 Starting with Android 9 (API 28), Camera2 introduced the **logical
 multi-camera** model.  A logical camera is a virtual camera backed by two or
 more physical cameras:
+
 ```mermaid
 graph TD
     subgraph LCI["Logical Camera ID 0"]
@@ -1600,6 +1660,7 @@ The logical camera:
 - Has its own `CameraCharacteristics` that represent the combined capabilities
 - Automatically switches between physical cameras based on zoom ratio
 - Handles ISP transitions, white balance matching, and exposure synchronization
+
 ```java
 // Query physical camera IDs
 Set<String> physicalCameraIds = characteristics.getPhysicalCameraIds();
@@ -1616,6 +1677,7 @@ boolean isLogicalMultiCamera = Arrays.stream(capabilities)
 
 Applications can access individual physical cameras through the logical
 camera for specialized use cases:
+
 ```java
 // Route a specific stream to a physical camera
 OutputConfiguration ultraWideConfig = new OutputConfiguration(ultraWideSurface);
@@ -1643,9 +1705,11 @@ code used `getPhysicalCameraResults()`, which returns a `Map<String,
 CaptureResult>`. Android 17 deprecates that method in favor of
 `getPhysicalCameraTotalResults()`, which returns full `TotalCaptureResult`
 objects per physical camera instead of plain `CaptureResult`:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/TotalCaptureResult.java (deprecated) and 213
 ```
+
 ```java
 // Android 17: get the full TotalCaptureResult for a physical camera
 Map<String, TotalCaptureResult> physResults = totalResult.getPhysicalCameraTotalResults();
@@ -1667,10 +1731,12 @@ the request actually targeted. Android 17 adds the
 the backing physical cameras' metadata in the result, even when no physical
 stream was requested. The app then reads it back through
 `getPhysicalCameraTotalResults()`:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CaptureRequest.java
         frameworks/base/core/java/android/hardware/camera2/CaptureResult.java
 ```
+
 ```java
 // Request additional physical metadata (gated by FLAG_LOGICAL_MULTI_CAMERA_ADDITIONAL_RESULTS)
 builder.set(CaptureRequest.LOGICAL_MULTI_CAMERA_ADDITIONAL_RESULTS, true);
@@ -1696,6 +1762,7 @@ the multi-camera relationship:
 | `LENS_POSE_TRANSLATION` | Translation relative to reference |
 | `LENS_INTRINSIC_CALIBRATION` | Focal length and principal point |
 | `LENS_DISTORTION` | Radial and tangential distortion coefficients |
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraCharacteristics.java
 ```
@@ -1704,9 +1771,11 @@ Source: frameworks/base/core/java/android/hardware/camera2/CameraCharacteristics
 
 For logical multi-cameras where physical cameras have different maximum
 resolutions, `MultiResolutionImageReader` provides a unified interface:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/MultiResolutionImageReader.java
 ```
+
 ```java
 // Get multi-resolution stream configurations
 MultiResolutionStreamConfigurationMap multiResMap = characteristics.get(
@@ -1730,6 +1799,7 @@ multiResReader.setOnImageAvailableListener(reader -> {
 
 When physical camera streams are requested, the camera service configures
 the HAL with annotated stream configurations:
+
 ```mermaid
 graph TD
     subgraph AR["Application Requests"]
@@ -1757,7 +1827,7 @@ graph TD
 ```
 
 The HAL receives `StreamConfiguration` entries with the `physicalCameraId`
-field set for physical streams.  The HAL is responsible for:
+field set for physical streams.  The HAL handles four tasks:
 
 1. Routing each stream to the correct physical sensor
 2. Synchronizing exposures across physical cameras when
@@ -1791,6 +1861,7 @@ These values enable applications to:
 
 Android 11 (API 30) introduced concurrent camera access, allowing
 applications to open multiple cameras simultaneously:
+
 ```java
 // Query which cameras can operate concurrently
 Set<Set<String>> concurrentCameraIds = cameraManager.getConcurrentCameraIds();
@@ -1806,6 +1877,7 @@ boolean supported = cameraManager.isConcurrentSessionConfigurationSupported(
 ```
 
 ### 64.5.8 Multi-Camera Data Flow
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1833,12 +1905,14 @@ Android 11 introduced `CameraOfflineSession`, which allows an application
 to disconnect from the camera device while preserving in-flight capture
 requests.  This is useful for long-running multi-frame captures (like night
 mode) where the application wants to release the camera for other apps:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraOfflineSession.java
         frameworks/av/services/camera/libcameraservice/device3/Camera3OfflineSession.h
         frameworks/av/services/camera/libcameraservice/device3/Camera3OfflineSession.cpp
         frameworks/av/services/camera/libcameraservice/api2/CameraOfflineSessionClient.h
 ```
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1876,6 +1950,7 @@ Camera Extensions (introduced in Android 12, `CameraExtensionSession`)
 provide access to device-specific image processing algorithms that go
 beyond standard Camera2 capabilities.  Extensions typically use multi-frame
 capture and sophisticated post-processing.
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraExtensionSession.java
         frameworks/base/core/java/android/hardware/camera2/CameraExtensionCharacteristics.java
@@ -1897,6 +1972,7 @@ These five public constants are defined in `CameraExtensionCharacteristics.java`
 OEM-defined extensions start at `EXTENSION_VENDOR_START` (`0x4000`). Android 17
 QPR2 also adds `@SystemApi` `EXTENSION_SUBJECT_SEGMENTATION = 5`, gated by
 `Flags.extensionGreenScreen()` (`cp4a` enabled).
+
 ```java
 // Query supported extensions
 CameraExtensionCharacteristics extChars =
@@ -1913,6 +1989,7 @@ for (int extension : supportedExtensions) {
 ### 64.6.3 Extension Session Lifecycle
 
 Creating an extension session replaces the standard `CameraCaptureSession`:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1957,6 +2034,7 @@ Extensions have two implementation models:
 - Extension controls the entire camera pipeline
 - Can issue its own capture requests
 - More flexible, preferred for complex algorithms
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/extension/IAdvancedExtenderImpl.aidl
         frameworks/base/core/java/android/hardware/camera2/extension/IImageCaptureExtenderImpl.aidl
@@ -1967,11 +2045,13 @@ Source: frameworks/base/core/java/android/hardware/camera2/extension/IAdvancedEx
 
 Camera extensions are delivered by OEM-provided APKs that expose their
 functionality through a proxy service:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/extension/ICameraExtensionsProxyService.aidl
 ```
 
 The extension discovery process:
+
 ```mermaid
 graph TD
     A[CameraExtensionCharacteristics] -->|bind to| B[ICameraExtensionsProxyService]
@@ -1988,6 +2068,7 @@ graph TD
 
 `CameraExtensionSession.ExtensionCaptureCallback` provides extension-specific
 lifecycle callbacks:
+
 ```java
 ExtensionCaptureCallback callback = new ExtensionCaptureCallback() {
     @Override
@@ -2021,6 +2102,7 @@ ExtensionCaptureCallback callback = new ExtensionCaptureCallback() {
 
 Starting with Android 14, extensions can report and accept a subset of
 Camera2 metadata keys:
+
 ```java
 // Query supported request keys for an extension
 Set<CaptureRequest.Key> requestKeys =
@@ -2047,10 +2129,12 @@ range `0` to `100`. The value `0` means "apply no post-processing, return a
 regular frame" and `100` is the maximum effect.  It is only available when the
 key appears in the extension's `getAvailableCaptureRequestKeys()` list. For that reason, an
 application must check that list rather than assume the control exists:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CaptureRequest.java
   → EXTENSION_STRENGTH ("android.extension.strength")
 ```
+
 ```java
 // Check whether the chosen extension accepts a strength control
 Set<CaptureRequest.Key> requestKeys =
@@ -2082,6 +2166,7 @@ surface through
 image is then delivered to that surface. Separately,
 `onCaptureProcessProgressed()` reports incremental
 post-processing progress from 0 to 100:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2105,6 +2190,7 @@ blurred preview appears immediately, then sharpens when processing completes.
 ### 64.6.10 Extension Latency
 
 Extensions can report their expected capture latency:
+
 ```java
 // Get estimated capture latency range (milliseconds)
 Range<Long> latencyRange = extChars.getEstimatedCaptureLatencyRangeMillis(
@@ -2113,8 +2199,8 @@ Range<Long> latencyRange = extChars.getEstimatedCaptureLatencyRangeMillis(
 // e.g., Range(2000, 5000) means 2-5 seconds for night mode
 ```
 
-This allows the application to display a progress indicator during the
-multi-frame capture and post-processing phase.
+The application can use that estimate to display a progress indicator during
+the multi-frame capture and post-processing phase.
 
 ### 64.6.11 Subject Segmentation and Dynamic-Key Filtering (Android 17 QPR2)
 
@@ -2123,6 +2209,7 @@ Android 17 QPR2 adds `EXTENSION_SUBJECT_SEGMENTATION` (`5`, `@SystemApi`) and
 `com.android.internal.camera.flags.extension_green_screen` (enabled in `cp4a`).
 This extension provides a real-time preview stream with an alpha channel and a
 vector contour for green-screen overlays during screen recording:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraExtensionCharacteristics.java
         frameworks/base/core/java/android/hardware/camera2/CaptureResult.java
@@ -2163,6 +2250,7 @@ result path, `insertResultLocked()` in `Camera3OutputUtils.cpp` strips
 The Camera NDK (`libcamera2ndk.so`) provides C-language access to the
 Camera2 pipeline for native applications.  It mirrors the Java API structure
 with C function prefixes:
+
 ```
 Source: frameworks/av/camera/ndk/NdkCameraManager.cpp
         frameworks/av/camera/ndk/NdkCameraDevice.cpp
@@ -2172,6 +2260,7 @@ Source: frameworks/av/camera/ndk/NdkCameraManager.cpp
 ```
 
 Headers:
+
 ```
 Source: frameworks/av/camera/ndk/include/camera/NdkCameraManager.h
         frameworks/av/camera/ndk/include/camera/NdkCameraDevice.h
@@ -2193,6 +2282,7 @@ Source: frameworks/av/camera/ndk/include/camera/NdkCameraManager.h
 | `CaptureResult` | Uses `ACameraMetadata` | `NdkCameraMetadata.h` |
 
 ### 64.7.3 NDK Camera Lifecycle
+
 ```c
 // 1. Get camera manager
 ACameraManager* manager = ACameraManager_create();
@@ -2246,6 +2336,7 @@ ACameraCaptureSession_setRepeatingRequest(session, NULL, 1, &request, NULL);
 ```
 
 ### 64.7.4 NDK Capture Callbacks
+
 ```c
 ACameraCaptureSession_captureCallbacks captureCallbacks = {
     .context = myContext,
@@ -2273,6 +2364,7 @@ void onCaptureCompleted(void* context,
 
 Internally, the NDK camera calls go through the same `CameraService` as the
 Java API.  The NDK implementation wraps `ICameraDeviceUser`:
+
 ```mermaid
 graph TD
     subgraph NDKL["NDK Layer"]
@@ -2307,6 +2399,7 @@ typically obtained from:
 - `ANativeWindow_fromSurface()` -- from a Java `Surface` passed via JNI
 - `ASurfaceTexture_acquireANativeWindow()` -- from an `ASurfaceTexture`
 - `AImageReader_getWindow()` -- from an `AImageReader` for CPU processing
+
 ```c
 // Using AImageReader with NDK camera
 AImageReader* imageReader = NULL;
@@ -2326,6 +2419,7 @@ AImageReader_getWindow(imageReader, &readerWindow);
 ### 64.7.7 NDK Physical Camera Access
 
 The NDK camera API also supports multi-camera features (API level 29+):
+
 ```c
 // Get physical camera IDs
 ACameraMetadata* chars = NULL;
@@ -2363,6 +2457,7 @@ stream routing.
 ### 64.7.8 NDK Metadata Access
 
 The NDK provides typed metadata access through tag constants:
+
 ```c
 // Read characteristics
 ACameraMetadata_const_entry entry;
@@ -2421,6 +2516,7 @@ The NDK camera returns `camera_status_t` error codes:
 | `ACAMERA_ERROR_CAMERA_DISABLED` | -10012 | Camera disabled by policy |
 | `ACAMERA_ERROR_PERMISSION_DENIED` | -10013 | No camera permission |
 | `ACAMERA_ERROR_UNSUPPORTED_OPERATION` | -10014 | Operation not supported |
+
 ```
 Source: frameworks/av/camera/ndk/include/camera/NdkCameraError.h
 ```
@@ -2442,11 +2538,13 @@ the same sensor frames simultaneously.
 Shared mode is a privileged, opt-in capability.  An application first asks
 whether the device supports it, then opens with the shared variant of
 `openCamera`:
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraManager.java
   → isCameraDeviceSharingSupported(String)
   → openSharedCamera(String, Executor, CameraDevice.StateCallback)
 ```
+
 ```java
 // Both APIs are @SystemApi and require SYSTEM_CAMERA + CAMERA permissions.
 if (cameraManager.isCameraDeviceSharingSupported(cameraId)) {
@@ -2495,6 +2593,7 @@ The capabilities differ sharply between the two roles:
 Secondary clients cannot author capture requests.  They can only ask the
 session to stream frames to their own surfaces with default parameters via
 `startStreaming(List<Surface>)`, and stop with `stopStreaming()`.
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraSharedCaptureSession.java
   → startStreaming(List<Surface>, ...) / stopStreaming()
@@ -2506,17 +2605,19 @@ When a camera is opened in shared mode, the only legal session type is
 `SessionConfiguration.SESSION_SHARED`; any other value throws
 `IllegalArgumentException`.  The resulting `CameraCaptureSession` is castable
 to `CameraSharedCaptureSession`.
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/params/SessionConfiguration.java
   → SESSION_SHARED = CameraDevice.SESSION_OPERATION_MODE_SHARED
 ```
 
-Crucially, a shared session does not let each client pick its own stream
-geometry.  Every client must use the single, device-published configuration
+A shared session does not let each client pick its own stream geometry.  Every
+client must use the single, device-published configuration
 exposed through `CameraCharacteristics.SHARED_SESSION_CONFIGURATION`
 (Section 64.9.1); supplying any other output configuration fails session
 creation.  The framework synthesizes that key from a vendor XML file parsed by
 the camera service:
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/config/SharedSessionConfigReader.h
         frameworks/av/services/camera/libcameraservice/config/SharedSessionConfigUtils.h
@@ -2536,6 +2637,7 @@ The Binder surface gained an explicit `sharedMode` flag.
 role.  `ICameraDeviceCallbacks` carries the
 `onClientSharedAccessPriorityChanged(boolean primaryClient)` notification back
 to the framework.
+
 ```
 Source: frameworks/av/camera/aidl/android/hardware/ICameraService.aidl
   → connectDevice(..., boolean sharedMode)
@@ -2549,6 +2651,7 @@ Inside the camera service, `CameraService` threads the `sharedMode` flag
 through every connect path.  It also tracks the set of PIDs sharing each
 camera and keeps their relative priorities in sync.  The diagram below shows the full
 shared-mode connect with a secondary client joining later:
+
 ```mermaid
 sequenceDiagram
     participant A1 as Primary App
@@ -2583,6 +2686,7 @@ sequenceDiagram
 per-client side, `CameraDeviceClient` tracks the shared streaming request and
 the shared request map (`mSharedStreamingRequest`, `mSharedRequestMap`) and
 implements `isPrimaryClient()`.
+
 ```
 Source: frameworks/av/services/camera/libcameraservice/api2/CameraDeviceClient.h
   → isPrimaryClient(), matchSharedStreamingRequest(), matchSharedCaptureRequest()
@@ -2596,6 +2700,7 @@ The native API mirrors the Java surface.
 clients drive frames with `ACameraCaptureSessionShared_startStreaming()` /
 `ACameraCaptureSessionShared_stopStreaming()` (with a logical-multi-camera
 variant, `ACameraCaptureSessionShared_logicalCamera_startStreaming()`).
+
 ```
 Source: frameworks/av/camera/ndk/include/camera/NdkCameraManager.h
   → ACameraManager_openSharedCamera, ACameraManager_isCameraDeviceSharingSupported
@@ -2613,6 +2718,7 @@ and occupies a 16-bit slice of the tag namespace.  Android 17 appends two new se
 master enumeration in
 `system/media/camera/include/system/camera_metadata_tags.h`, immediately
 before `ANDROID_SECTION_COUNT`:
+
 ```
 Source: system/media/camera/include/system/camera_metadata_tags.h
   → ANDROID_SHARED_SESSION, ANDROID_DESKTOP_EFFECTS (then ANDROID_SECTION_COUNT)
@@ -2640,6 +2746,7 @@ to system clients as the synthetic, `@SystemApi` key
 `CameraCharacteristics.SHARED_SESSION_CONFIGURATION`, whose value is a
 `SharedSessionConfiguration` object that enumerates the permitted output
 configurations.
+
 ```
 Source: frameworks/base/core/java/android/hardware/camera2/CameraCharacteristics.java
   → SHARED_SESSION_COLOR_SPACE, SHARED_SESSION_OUTPUT_CONFIGURATIONS,
@@ -2665,6 +2772,7 @@ The static `ANDROID_DESKTOP_EFFECTS_BACKGROUND_BLUR_MODES` array lists which
 blur modes a device supports; that key only exists when `BACKGROUND_BLUR`
 appears in the capabilities list.  Face retouch carries an optional
 `ANDROID_DESKTOP_EFFECTS_FACE_RETOUCH_STRENGTH` byte.
+
 ```
 Source: system/media/camera/docs/metadata_definitions.xml
   → <section name="desktopEffects"> (aconfig_flag="desktop_effects")
@@ -2687,6 +2795,7 @@ conferencing surfaces.
 
 In `hardware/google/camera`, Android 17 QPR2 updates stream configuration mode
 handling and decouples the EmulatedCamera and Lyric HAL binaries:
+
 ```
 Source: hardware/google/camera/common/hal/common/hal_types.h
         hardware/google/camera/common/hal/aidl_service/aidl_utils.cc
@@ -2713,6 +2822,7 @@ without a disallowed vendor dependency.
 Cuttlefish adds an AIDL V4L2 camera HAL under
 `device/google/cuttlefish/guest/hals/virtio_media/`, packaged as the
 `com.google.emulated.camera.provider.hal.v4l2` vendor APEX:
+
 ```
 Source: device/google/cuttlefish/guest/hals/virtio_media/Android.bp
         device/google/cuttlefish/guest/hals/virtio_media/manifest.xml
@@ -2748,6 +2858,7 @@ camera combinations across the virtualized V4L2 devices.
 ### Exercise 64.1: Camera Device Enumeration
 
 Enumerate all cameras on the device and print their characteristics:
+
 ```java
 import android.hardware.camera2.*;
 import android.util.Size;
@@ -2823,6 +2934,7 @@ public class CameraEnumerator {
 ### Exercise 64.2: Preview + Still Capture Pipeline
 
 Build a minimal preview + still capture pipeline:
+
 ```java
 import android.hardware.camera2.*;
 import android.media.ImageReader;
@@ -2958,6 +3070,7 @@ public class MinimalCameraCapture {
 ### Exercise 64.3: YUV Frame Analysis Pipeline
 
 Add real-time frame analysis using a YUV stream alongside preview:
+
 ```java
 // Create YUV ImageReader for real-time analysis
 ImageReader analysisReader = ImageReader.newInstance(
@@ -3007,6 +3120,7 @@ analysisReader.setOnImageAvailableListener(reader -> {
 ### Exercise 64.4: Manual Exposure Control
 
 Implement a manual exposure control demonstrating per-frame metadata:
+
 ```java
 // Check if manual sensor control is available
 int[] capabilities = characteristics.get(
@@ -3068,6 +3182,7 @@ if (hasManualSensor) {
 ### Exercise 64.5: Multi-Camera Zoom
 
 Demonstrate smooth zoom across physical cameras:
+
 ```java
 // Get zoom ratio range
 Range<Float> zoomRange = characteristics.get(
@@ -3110,7 +3225,7 @@ for (int i = 0; i <= steps; i++) {
 
 - The logical camera automatically switches physical cameras as zoom changes
 - `LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID` reveals which sensor is active
-- The transition between cameras is seamless (ISP handles color/exposure matching)
+- The ISP matches color and exposure across camera switches
 - Zoom ratios below 1.0 indicate ultra-wide (if supported)
 
 ---
@@ -3118,6 +3233,7 @@ for (int i = 0; i <= steps; i++) {
 ### Exercise 64.6: Camera Extensions -- Night Mode
 
 Use camera extensions to capture a night mode photo:
+
 ```java
 // Check if night mode extension is available
 CameraExtensionCharacteristics extChars =
@@ -3190,6 +3306,7 @@ if (extChars.getSupportedExtensions().contains(
 ### Exercise 64.7: NDK Camera Preview
 
 Implement a minimal NDK camera preview using the C API:
+
 ```c
 #include <camera/NdkCameraManager.h>
 #include <camera/NdkCameraDevice.h>
@@ -3301,13 +3418,14 @@ void stopNdkPreview() {
 - The NDK API mirrors the Java API pattern exactly
 - Resource cleanup is manual (no garbage collection)
 - All operations are still asynchronous via callbacks
-- The same `CameraService` is used under the hood
+- Both APIs talk to the same `CameraService`
 
 ---
 
 ### Exercise 64.8: Tracing the Camera Pipeline with dumpsys
 
 Use `dumpsys` to inspect the running camera state:
+
 ```bash
 # List camera devices and their status
 adb shell dumpsys media.camera
@@ -3349,6 +3467,7 @@ adb shell dumpsys SurfaceFlinger --latency <surface-name>
 ### Exercise 64.9: Source Code Exploration
 
 Explore the camera source code to understand the architecture:
+
 ```bash
 # Count classes in the Camera2 framework API
 find frameworks/base/core/java/android/hardware/camera2/ \
@@ -3385,8 +3504,7 @@ ls frameworks/av/services/camera/libcameraservice/api2/*CompositeStream*
 
 ## Summary
 
-The Camera2 pipeline is one of AOSP's most sophisticated subsystems.  The
-key architectural insights from this chapter:
+Summary of the Camera2 pipeline architecture covered in this chapter:
 
 1. **Request-result model** -- Every frame is explicitly requested, and results
    arrive asynchronously with precise per-frame metadata.
@@ -3402,8 +3520,8 @@ key architectural insights from this chapter:
 4. **Streams are BufferQueues** -- Every output surface maps to a
    Camera3OutputStream backed by a producer-consumer buffer queue.
 
-5. **Metadata mappers** -- Coordinate space transformations (distortion,
-   zoom, rotation) are applied transparently between the app and HAL.
+5. **Metadata mappers** -- Mappers convert coordinate spaces (distortion,
+   zoom, rotation) automatically between the app and HAL.
 
 6. **Extensions extend without replacing** -- Camera Extensions build on top
    of Camera2, using the same infrastructure but adding OEM-specific
@@ -3434,6 +3552,5 @@ key architectural insights from this chapter:
     splits EmulatedCamera from Lyric, while Cuttlefish adds a `virtio-media`
     V4L2 camera provider.
 
-The next chapter is the Custom ROM Guide -- the capstone that ties
-together everything in the book.  It shows how to build, customize, and ship
-your own Android distribution.
+The next chapter is the Custom ROM Guide, which shows how to build, customize,
+and ship your own Android distribution.

@@ -1,0 +1,50 @@
+// ProperDocs / Python-Markdown compatible markdownlint-cli2 configuration.
+// Run `markdownlint-cli2` to check, or `markdownlint-cli2 --fix` to auto-format.
+{
+  "config": {
+    "default": true,
+    // Allow `####` diagram headings directly under `##` sections (CLAUDE.md rule 5).
+    "MD001": false,
+    // Standardize unordered list markers to `-`.
+    "MD004": { "style": "dash" },
+    // Python-Markdown requires 4-space indentation for nested lists.
+    "MD007": { "indent": 4 },
+    // Allow hard tabs inside fenced code blocks (Makefiles, assembly, Go).
+    "MD010": { "code_blocks": false },
+    // Enforce max 110-character line length on prose and headings (code blocks and tables exempt).
+    "MD013": {
+      "line_length": 110,
+      "code_blocks": false,
+      "tables": false
+    },
+    // Shell examples use `$ cmd` without forcing sample output.
+    "MD014": false,
+    // Allow repeated subheadings (e.g., `#### Key APIs`) under different sections.
+    "MD024": { "siblings_only": true },
+    // Allow consecutive distinct blockquotes (e.g., stacked callout examples).
+    "MD028": false,
+    // Do not renumber ordered lists interrupted by unindented code/prose blocks.
+    "MD029": false,
+    // Allow standalone bold/italic lines (e.g., Part labels in frontmatter).
+    "MD036": false,
+    // Allow bare fences for plain-text directory trees and diagrams.
+    "MD040": false,
+    // `index.md` starts with a PyMdown Snippets include (`--8<-- "README.md:coverage"`).
+    "MD041": false,
+    // Standardize emphasis markers to `*`.
+    "MD049": { "style": "asterisk" },
+    // Disabled because Python-Markdown requires raw `|` inside table code spans
+    // (`| `A | B` |`), which GFM table parsing counts as extra columns.
+    "MD056": false
+  },
+  "globs": ["*.md"],
+  "ignores": [
+    "docs/**",
+    "site/**",
+    ".claude/**",
+    ".pytest_cache/**",
+    ".superpowers/**",
+    "manifest-snapshots/**",
+    "mkdocs-mermaid-renderer/**"
+  ]
+}

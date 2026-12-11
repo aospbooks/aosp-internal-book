@@ -1,9 +1,8 @@
 # Chapter 45: WebView
 
-WebView is Android's embeddable browser component, allowing applications to display web
-content directly within their UI. Under the surface, it is a remarkably complex subsystem.
-It is a thin Android framework facade that delegates every operation to an updatable,
-Chromium-based provider package. The provider package runs in its own set of processes.
+WebView is Android's embeddable browser component for displaying web content inside an app's UI.
+In the framework, it is a thin facade. It delegates every operation to an updatable,
+Chromium-based provider package that runs across multiple processes.
 
 This chapter traces the entire stack. It starts at the XML `<WebView>` tag that an application
 developer writes. It then goes through the factory and provider abstraction into the
@@ -33,9 +32,9 @@ Android's WebView has undergone three major architectural eras:
    (typically `com.google.android.webview` or `com.android.webview`).
 
 4. **APEX-shelled provider selection (Android 17)**: Android 17 introduces a launched APEX
-   shell, `com.android.webview.bootstrap`. It is reserved for the WebView provider-selection
-   logic. This lets the logic eventually ship and update as a Mainline module instead of as
-   part of the platform image. The APEX currently ships as an empty shell. The
+   shell, `com.android.webview.bootstrap`, for WebView provider-selection logic. Packaging it
+   this way lets the logic later ship as an updatable Mainline module instead of in the
+   platform image. The APEX currently ships as an empty shell. The
    `WebViewUpdateService` machinery and its client wrappers still live in the platform
    (`frameworks/base`). The code has been refactored around a `SystemInterface` boundary in
    preparation for the move.
@@ -46,6 +45,7 @@ Android's WebView has undergone three major architectural eras:
 ### 45.1.2 High-Level Component Map
 
 The following diagram shows the major components involved when an application uses WebView:
+
 ```mermaid
 graph TB
     subgraph "Application Process"
@@ -113,6 +113,7 @@ Modern Android WebView uses a multi-process architecture derived from Chromium:
 
 The multi-process model is controlled by the framework. The `WebViewDelegate.isMultiProcessEnabled()`
 method currently returns `true` unconditionally:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewDelegate.java
 
@@ -125,6 +126,7 @@ Source: frameworks/base/core/java/android/webkit/WebViewDelegate.java
 
 Renderer processes are created through a dedicated **WebView Zygote** rather than the main
 application Zygote. This child zygote is specialized for WebView:
+
 ```mermaid
 sequenceDiagram
     participant SysSrv as System Server
@@ -139,7 +141,10 @@ sequenceDiagram
     Note over Renderer: Sandboxed renderer<br/>with seccomp-bpf
 ```
 
-The `WebViewZygote` class manages the lifecycle of this child zygote. When `native_webview_zygote` is enabled and ABI bitness matches, it selects `Process.NATIVE_ZYGOTE_PROCESS` and `"native_webview_zygote"` (Section 45.10):
+The `WebViewZygote` class manages the lifecycle of this child zygote. When `native_webview_zygote` is enabled
+and ABI bitness matches, it selects `Process.NATIVE_ZYGOTE_PROCESS` and `"native_webview_zygote"` (Section
+45.10):
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewZygote.java
 
@@ -176,6 +181,7 @@ Key observations:
 WebView integrates with Android's hardware-accelerated rendering pipeline through a
 **draw functor** mechanism. Instead of the standard `View.onDraw()` path that records
 display list operations, WebView registers a native functor with the `RenderThread`:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewDelegate.java
 
@@ -261,8 +267,11 @@ WebView behavior is influenced by several flag mechanisms:
    - `user_agent_reduction` (`FLAG_USER_AGENT_REDUCTION`): Enables User-Agent string reduction
    - `deprecate_start_safe_browsing` (`FLAG_DEPRECATE_START_SAFE_BROWSING`): Deprecates the
      explicit `startSafeBrowsing()` call now that it is a no-op
-   - `native_webview_zygote`: Enables the Native WebView Zygote and native renderers in Android 17 QPR2 (enabled in `trunk_staging`; off in `cp4a`)
-   - `native_webview_zygote_api` (`FLAG_NATIVE_WEBVIEW_ZYGOTE_API`): Exposes `WebViewDelegate.isNativeWebViewZygoteEnabled()` as `@SystemApi` (enabled in `trunk_staging`; off in `cp4a`)
+   - `native_webview_zygote`: Enables the Native WebView Zygote and native renderers in Android 17 QPR2
+     (enabled in `trunk_staging`; off in `cp4a`)
+   - `native_webview_zygote_api` (`FLAG_NATIVE_WEBVIEW_ZYGOTE_API`): Exposes
+     `WebViewDelegate.isNativeWebViewZygoteEnabled()` as `@SystemApi` (enabled in `trunk_staging`; off in
+     `cp4a`)
 
    The service side declares one flag in
    `frameworks/base/services/core/java/com/android/server/webkit/flags.aconfig`,
@@ -276,6 +285,7 @@ WebView behavior is influenced by several flag mechanisms:
 
 3. **Chromium command-line flags**: The provider can accept Chromium-style flags for
    testing and debugging. These are typically set via developer options or `adb`:
+
    ```bash
    adb shell "echo 'chrome --enable-features=SomeFeature' > \
        /data/local/tmp/webview-command-line"
@@ -292,6 +302,7 @@ The `WebViewFactory` class is the entry point for creating and loading the WebVi
 implementation. It is a `@SystemApi` class hidden from regular application developers,
 but it is the central coordinator that bridges the Android framework and the Chromium
 provider.
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewFactory.java
 ```
@@ -313,6 +324,7 @@ Source: frameworks/base/core/java/android/webkit/WebViewFactory.java
 ### 45.2.2 The Chromium Factory Class
 
 The factory hardcodes the name of the Chromium provider implementation class:
+
 ```java
 private static final String CHROMIUM_WEBVIEW_FACTORY =
         "com.android.webview.chromium.WebViewChromiumFactoryProviderForT";
@@ -326,6 +338,7 @@ must implement, not the OS release. Android 17 still loads
 `WebViewChromiumFactoryProviderForT`: the suffix only advances when the framework adds a new
 mandatory provider entry point, which has not happened since Tiramisu. A new provider APK
 running on Android 17 implements this same `create(WebViewDelegate)` contract.
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewFactory.java
 ```
@@ -334,6 +347,7 @@ Source: frameworks/base/core/java/android/webkit/WebViewFactory.java
 
 The full initialization sequence when an application first creates a `WebView` involves
 multiple coordinated steps:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -376,9 +390,11 @@ sequenceDiagram
 
 WebView explicitly refuses to load in privileged system processes. The `getProvider()`
 method checks the caller's UID (Android 17 keeps the same five-UID denylist):
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewFactory.java
 ```
+
 ```java
 final int appId = UserHandle.getAppId(android.os.Process.myUid());
 if (appId == android.os.Process.ROOT_UID
@@ -411,6 +427,7 @@ WebView package:
 
 4. **Library flag check**: The package must declare a
    `com.android.webview.WebViewLibrary` meta-data entry pointing to the native `.so` file.
+
 ```java
 private static void verifyPackageInfo(PackageInfo chosen, PackageInfo toUse)
         throws MissingWebViewPackageException {
@@ -445,11 +462,13 @@ addresses in the shared library. These relocations produce identical results in 
 process because the library is loaded at the same pre-reserved address.
 
 The `WebViewLibraryLoader` class coordinates this optimization:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewLibraryLoader.java
 ```
 
 1. **Address space reservation** happens in the Zygote before any app is forked:
+
    ```java
    static void reserveAddressSpaceInZygote() {
        System.loadLibrary("webviewchromium_loader");
@@ -473,6 +492,7 @@ Source: frameworks/base/core/java/android/webkit/WebViewLibraryLoader.java
 3. **RELRO file consumption**: When an app loads WebView, it maps the pre-computed RELRO
    file instead of reprocessing relocations. This saves both time and memory. The RELRO pages
    are shared read-only across all processes that use WebView.
+
 ```mermaid
 graph LR
     subgraph "Boot / Provider Change"
@@ -493,7 +513,10 @@ graph LR
     style RF fill:#ffd43b,color:#000
 ```
 
-In Android 17 QPR2, `DoReserveAddressSpace()` (`frameworks/base/native/webview/loader/loader.cpp`) passes a 64-bit hint address when `android::webkit::native_webview_zygote()` is enabled. That hint places `gReservedAddress` near `(1ULL << 38)` so `native_webview_zygote` can map the same RELRO file with `MAP_FIXED_NOREPLACE` (Section 45.10.3).
+In Android 17 QPR2, `DoReserveAddressSpace()` (`frameworks/base/native/webview/loader/loader.cpp`) passes a
+64-bit hint address when `android::webkit::native_webview_zygote()` is enabled. That hint places
+`gReservedAddress` near `(1ULL << 38)` so `native_webview_zygote` can map the same RELRO file with
+`MAP_FIXED_NOREPLACE` (Section 45.10.3).
 
 ---
 
@@ -503,6 +526,7 @@ In Android 17 QPR2, `DoReserveAddressSpace()` (`frameworks/base/native/webview/l
 
 Android's WebView architecture uses a **provider pattern** to decouple the public API
 from the implementation. Three interfaces define this contract:
+
 ```mermaid
 classDiagram
     class WebViewFactoryProvider {
@@ -564,6 +588,7 @@ delegates to a corresponding method on this interface. It also contains two sub-
 The `android.webkit.WebView` class is a thin proxy. Its constructor calls
 `ensureProviderCreated()`, which triggers the entire factory loading sequence described
 in Section 45.2:
+
 ```java
 private void ensureProviderCreated() {
     checkThread();
@@ -574,6 +599,7 @@ private void ensureProviderCreated() {
 ```
 
 Every public method then delegates directly:
+
 ```java
 public void loadUrl(@NonNull String url) {
     checkThread();
@@ -595,6 +621,7 @@ regardless of the app's `targetSdkVersion`. Earlier releases gated the throw beh
 merely logged a warning). Android 17 removed that field and the `always_enforce_thread_checking`
 flag that backed it, so there is no longer a compatibility escape hatch. Android 17 QPR2
 also annotates UI-thread `WebView` methods with `@UiThread`:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebView.java (checkThread())
 ```
@@ -624,6 +651,7 @@ The WebView provider can come from two sources:
 On devices with Google Play Services, the system typically ships with
 `com.google.android.webview` as the default provider and `com.android.webview` as the
 fallback. The `WebViewProviderInfo` class describes each candidate:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewProviderInfo.java
 
@@ -643,6 +671,7 @@ can serve as WebView providers.
 
 The `WebViewDelegate` class provides the Chromium implementation with controlled access
 to Android framework internals that are not part of the public SDK:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewDelegate.java
 ```
@@ -658,7 +687,9 @@ Key capabilities exposed through this delegate:
 - **Application context**: `getApplication()` provides access to the embedding app
 - **Data directory**: `getDataDirectorySuffix()` supports multi-process data isolation
 - **Startup metrics**: `getStartupTimestamps()` provides timing data for performance analysis
-- **Native WebView Zygote status**: `isNativeWebViewZygoteEnabled()` (`@FlaggedApi(Flags.FLAG_NATIVE_WEBVIEW_ZYGOTE_API)`) reports whether Java-less native renderers are enabled for the current WebView package
+- **Native WebView Zygote status**: `isNativeWebViewZygoteEnabled()`
+  (`@FlaggedApi(Flags.FLAG_NATIVE_WEBVIEW_ZYGOTE_API)`) reports whether Java-less native renderers are enabled
+  for the current WebView package
 
 ---
 
@@ -669,6 +700,7 @@ Key capabilities exposed through this delegate:
 The `WebViewUpdateService` is a system service that manages which WebView provider is
 active and coordinates the transition when providers are updated. It runs in `system_server`
 and is accessed via Binder IPC.
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java
 ```
@@ -684,6 +716,7 @@ The service implementation (`WebViewUpdateServiceImpl2`) tracks:
 behind the `android.webkit.update_service_v2` aconfig flag, which has since been cleaned up.
 `WebViewUpdateService` now constructs `new WebViewUpdateServiceImpl2(new SystemImpl(context))`
 unconditionally, so there is no longer an older `WebViewUpdateServiceImpl` fallback.
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateService.java
 ```
@@ -691,6 +724,7 @@ Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpda
 The service delegates all platform queries through a `SystemInterface` (implemented by
 `SystemImpl`). This is what makes the update logic testable. It also lets the logic be packaged
 into the Mainline shell described in Section 45.9.1:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/webkit/SystemInterface.java
 Source: frameworks/base/services/core/java/com/android/server/webkit/SystemImpl.java
@@ -701,6 +735,7 @@ Source: frameworks/base/services/core/java/com/android/server/webkit/SystemImpl.
 When the system needs to choose a WebView provider (at boot or after a package change),
 the `WebViewUpdateServiceImpl2.findPreferredWebViewPackage()` method selects the best
 available package:
+
 ```mermaid
 flowchart TD
     START([Provider Selection]) --> CHECK_USER["Check user's explicit<br/>provider choice"]
@@ -729,11 +764,13 @@ The validation checks include:
 
 Applications interact with the update service through `WebViewUpdateManager`, a modern
 wrapper that uses `Context.getSystemService()`:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewUpdateManager.java
 ```
 
 Key operations:
+
 ```java
 // Block until the WebView provider is ready
 WebViewProviderResponse waitForAndGetProvider();
@@ -755,6 +792,7 @@ WebViewProviderInfo getDefaultWebViewPackage();
 ```
 
 The service registration happens in `WebViewBootstrapFrameworkInitializer`:
+
 ```java
 SystemServiceRegistry.registerForeverStaticService(
         Context.WEBVIEW_UPDATE_SERVICE,
@@ -767,6 +805,7 @@ SystemServiceRegistry.registerForeverStaticService(
 
 When a WebView provider package is installed, updated, or removed, the update service
 receives a package broadcast and processes it:
+
 ```mermaid
 sequenceDiagram
     participant PM as PackageManager
@@ -838,9 +877,11 @@ The update service includes a repair mechanism. If the current provider becomes 
 
 `android.webkit.WebView` extends `AbsoluteLayout` (for historical backward-compatibility
 reasons) and implements several listener interfaces:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebView.java
 ```
+
 ```mermaid
 classDiagram
     class AbsoluteLayout
@@ -901,6 +942,7 @@ Two mechanisms exist for JavaScript interaction:
 
 1. **evaluateJavascript()**: Execute arbitrary JavaScript in the current page context
    and optionally receive the result:
+
    ```java
    webView.evaluateJavascript("document.title", value -> {
        // value is the JSON-encoded result
@@ -933,6 +975,7 @@ WebView follows Android's activity lifecycle:
 
 `WebSettings` controls the behavior of a WebView instance. It is an abstract class whose
 concrete implementation is provided by the Chromium backend.
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebSettings.java
 ```
@@ -981,15 +1024,16 @@ The `setMixedContentMode()` method controls how HTTPS pages handle HTTP sub-reso
 | Compatibility | `MIXED_CONTENT_COMPATIBILITY_MODE` | Follows browser defaults |
 
 #### Dark Mode
+
 ```java
 public static final long ENABLE_SIMPLIFIED_DARK_MODE = 214741472L;
 ```
 
-Starting from Android 13 (Tiramisu), WebView supports algorithmic darkening of web content
-through `setAlgorithmicDarkeningAllowed()`. This enables WebView to automatically apply
-dark themes to web pages that do not natively support `prefers-color-scheme`.
+Starting from Android 13 (Tiramisu), `setAlgorithmicDarkeningAllowed()` lets WebView apply
+dark themes automatically to web pages that do not natively support `prefers-color-scheme`.
 
 #### User-Agent Reduction
+
 ```java
 @ChangeId
 @EnabledAfter(targetSdkVersion = android.os.Build.VERSION_CODES.BAKLAVA)
@@ -1005,11 +1049,13 @@ Reduction initiative across Chromium.
 `WebViewClient` handles navigation events and errors. An application sets it via
 `WebView.setWebViewClient()`. If no client is set, the default behavior delegates URL
 handling to the system (via `ActivityManager`).
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewClient.java
 ```
 
 Key callbacks organized by lifecycle:
+
 ```mermaid
 stateDiagram-v2
     [*] --> shouldOverrideUrlLoading : Navigation initiated
@@ -1028,6 +1074,7 @@ stateDiagram-v2
 ```
 
 #### Navigation Control
+
 ```java
 // Modern version (API 24+)
 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -1045,6 +1092,7 @@ Important caveats from the source:
 - May be called for subframes and non-HTTP schemes
 
 #### Resource Interception
+
 ```java
 public WebResourceResponse shouldInterceptRequest(WebView view,
         WebResourceRequest request) {
@@ -1052,8 +1100,8 @@ public WebResourceResponse shouldInterceptRequest(WebView view,
 }
 ```
 
-This powerful callback allows the application to intercept any resource request and return
-custom data. Use cases include:
+Through this callback, the application can intercept any resource request and return
+custom data. Common uses include:
 
 - Serving local assets for offline support
 - Injecting custom CSS or JavaScript
@@ -1078,6 +1126,7 @@ which is the secure choice. The source code explicitly warns:
 > of the error in a meaningful way.
 
 #### Render Process Management
+
 ```java
 public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
     return false;
@@ -1091,6 +1140,7 @@ Returning `true` indicates that the app has handled the situation (e.g., by clea
 the WebView and recreating it).
 
 #### Safe Browsing
+
 ```java
 public void onSafeBrowsingHit(WebView view, WebResourceRequest request,
         @SafeBrowsingThreat int threatType, SafeBrowsingResponse callback) {
@@ -1113,6 +1163,7 @@ respond. Threat types include:
 
 `WebChromeClient` handles browser-chrome events -- UI elements and interactions that are
 outside the web content area itself.
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebChromeClient.java
 ```
@@ -1130,6 +1181,7 @@ Key callback categories:
 #### JavaScript Dialogs
 
 WebChromeClient handles JavaScript's `alert()`, `confirm()`, and `prompt()` dialogs:
+
 ```java
 public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
     return false; // false = show default dialog
@@ -1151,6 +1203,7 @@ the app must call `result.confirm()` or `result.cancel()` to resume JavaScript e
 If no `WebChromeClient` is set at all, JavaScript dialogs are silently suppressed.
 
 #### Fullscreen Video
+
 ```java
 public void onShowCustomView(View view, CustomViewCallback callback) {}
 public void onHideCustomView() {}
@@ -1163,6 +1216,7 @@ application should add this view to a fullscreen window. When fullscreen exits,
 `onHideCustomView()` is called.
 
 #### Window Management
+
 ```java
 public boolean onCreateWindow(WebView view, boolean isDialog,
         boolean isUserGesture, Message resultMsg) {
@@ -1174,6 +1228,7 @@ When JavaScript calls `window.open()`, this callback asks the app to create a ne
 The app should check `isUserGesture` to block popup windows not initiated by user action.
 
 #### Permissions
+
 ```java
 public void onGeolocationPermissionsShowPrompt(String origin,
         GeolocationPermissions.Callback callback) {}
@@ -1187,6 +1242,7 @@ The `onPermissionRequest` callback handles requests for camera, microphone, and 
 sensitive capabilities. The default behavior denies all such requests.
 
 #### File Chooser
+
 ```java
 public boolean onShowFileChooser(WebView webView,
         ValueCallback<Uri[]> filePathCallback,
@@ -1209,6 +1265,7 @@ support, gated behind the `ENABLE_FILE_SYSTEM_ACCESS` change ID for apps targeti
 post-Baklava.
 
 #### Console Messages
+
 ```java
 public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
     onConsoleMessage(consoleMessage.message(), consoleMessage.lineNumber(),
@@ -1224,6 +1281,7 @@ to this callback, enabling the host application to capture and process web conso
 
 The `@JavascriptInterface` annotation marks Java methods that should be exposed to
 JavaScript running in the WebView:
+
 ```
 Source: frameworks/base/core/java/android/webkit/JavascriptInterface.java
 
@@ -1239,6 +1297,7 @@ are accessible from JavaScript. This is a critical security fix. It prevents Jav
 from calling arbitrary Java methods via reflection.
 
 Usage pattern:
+
 ```java
 class WebAppInterface {
     @JavascriptInterface
@@ -1268,6 +1327,7 @@ Security considerations documented in the `WebView.addJavascriptInterface()` sou
 ### 45.5.6 Web Messaging API
 
 WebView also supports the HTML5 MessageChannel API for structured communication:
+
 ```java
 // Create a message channel
 WebMessagePort[] ports = webView.createWebMessageChannel();
@@ -1294,6 +1354,7 @@ messages can be validated and the channel endpoints are explicitly controlled.
 The `WebResourceRequest` class provides detailed information about incoming resource
 requests in `WebViewClient.shouldInterceptRequest()` and
 `WebViewClient.shouldOverrideUrlLoading()`:
+
 ```java
 public interface WebResourceRequest {
     Uri getUrl();                        // The request URL
@@ -1307,6 +1368,7 @@ public interface WebResourceRequest {
 
 `WebResourceResponse` allows applications to provide custom responses for intercepted
 requests:
+
 ```java
 WebResourceResponse response = new WebResourceResponse(
     "text/html",           // MIME type
@@ -1320,16 +1382,16 @@ response.setResponseHeaders(Map.of(
 ));
 ```
 
-This enables powerful patterns:
+Custom responses support four common patterns:
 
 1. **Offline-first**: Serve cached content when the network is unavailable
 2. **Asset loading**: Serve local assets through HTTP-like URLs for same-origin compliance
 3. **Content filtering**: Block or replace specific resources (ads, trackers)
-4. **URL rewriting**: Redirect requests to different servers transparently
+4. **URL rewriting**: Redirect requests to different servers
 
 #### Error Types and Error Codes
 
-`WebViewClient` defines a comprehensive set of error codes for resource loading failures:
+`WebViewClient` defines these error codes for resource loading failures:
 
 | Constant | Value | Description |
 |---|---|---|
@@ -1352,8 +1414,8 @@ This enables powerful patterns:
 
 ### 45.5.8 WebView Lifecycle Best Practices
 
-Proper lifecycle management is critical for WebView applications. The framework documentation
-and source code reveal several patterns:
+WebView requires explicit lifecycle calls to avoid leaks and crashes:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Created : new WebView with context
@@ -1400,9 +1462,11 @@ Key lifecycle rules:
 ### 45.5.9 CookieManager
 
 The `CookieManager` singleton manages cookies across all `WebView` instances in a process:
+
 ```
 Source: frameworks/base/core/java/android/webkit/CookieManager.java
 ```
+
 ```java
 // Get the singleton
 CookieManager cookieManager = CookieManager.getInstance();
@@ -1428,17 +1492,20 @@ Third-party cookie policy defaults:
 ### 45.5.10 WebViewRenderProcess and WebViewRenderProcessClient
 
 These classes provide programmatic control over the renderer process:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewRenderProcess.java
 Source: frameworks/base/core/java/android/webkit/WebViewRenderProcessClient.java
 ```
 
 **WebViewRenderProcess** provides a handle to terminate a renderer:
+
 ```java
 public abstract boolean terminate();
 ```
 
 **WebViewRenderProcessClient** receives responsiveness notifications:
+
 ```java
 public abstract void onRenderProcessUnresponsive(
         @NonNull WebView view, @Nullable WebViewRenderProcess renderer);
@@ -1466,6 +1533,7 @@ the platform-specific shell but below Chrome's browser UI. The content layer pro
 - Network stack (Chromium's own, not Android's `HttpURLConnection`)
 - Compositor for GPU-accelerated rendering
 - Mojo IPC for inter-process communication
+
 ```mermaid
 graph TB
     subgraph "Chrome Browser"
@@ -1502,6 +1570,7 @@ integration, manages the WebView-specific compositor mode, and bridges Android's
 WebView's GPU integration is unique among Chromium embedders because it must share the
 application's GPU context. Unlike Chrome (which has its own GPU process), WebView hooks
 into Android's `RenderThread`:
+
 ```mermaid
 sequenceDiagram
     participant UI as UI Thread
@@ -1520,9 +1589,9 @@ sequenceDiagram
 
 The draw functor (`AwDrawFn_CreateFunctor` / `AwDrawFn_DrawGL`, or `AwDrawFn_DrawVk`
 on the Vulkan path; see `frameworks/base/native/webview/plat_support/draw_fn.h`) is a
-native callback registered through `WebViewDelegate.drawWebViewFunctor()`. This avoids the overhead of
-a separate GPU process and allows WebView content to be composited in the same pass as
-native Android views.
+native callback registered through `WebViewDelegate.drawWebViewFunctor()`. Registering a functor
+avoids a separate GPU process and composites WebView content in the same pass as native
+Android views.
 
 ### 45.6.3 Renderer Process Sandboxing
 
@@ -1551,6 +1620,7 @@ The renderer process runs in a restricted sandbox with multiple layers of isolat
    give it separate PID or network namespaces. Network isolation comes from the
    isolated UID, which lacks network group membership. It does not come from a network
    namespace.
+
 ```mermaid
 graph TB
     subgraph "Sandbox Layers"
@@ -1628,6 +1698,7 @@ renderer process and provides:
 The JavaScript-to-Java bridge (via `addJavascriptInterface()`) crosses the process boundary
 twice. First it goes from V8 in the renderer to the browser process via Mojo IPC. Then it
 goes from the Chromium browser-side code to the Java bridge object via JNI.
+
 ```mermaid
 sequenceDiagram
     participant JS as JavaScript (V8)
@@ -1654,6 +1725,7 @@ sequenceDiagram
 WebView's compositor operates differently from Chrome's. In Chrome, the compositor runs
 in a dedicated GPU process and produces frames independently. In WebView, the compositor
 must integrate with Android's `RenderThread`:
+
 ```mermaid
 graph TB
     subgraph "UI Thread"
@@ -1715,14 +1787,14 @@ WebView uses multiple threads within the application process:
 
 The UI thread serves dual duty as both the Android main thread and Chromium's browser
 main thread. This is a key constraint: long-running Chromium operations on the browser
-main thread can cause ANRs in the Android application. The Chromium code is designed to
-avoid blocking the main thread, but complex page loads with many frames can still cause
-jank.
+main thread can cause ANRs in the Android application. The Chromium code avoids blocking
+the main thread, though complex page loads with many frames can still cause jank.
 
 ### 45.6.9 Service Worker Support
 
 WebView supports Service Workers through the `ServiceWorkerController` and
 `ServiceWorkerClient` classes:
+
 ```java
 ServiceWorkerController swController = ServiceWorkerController.getInstance();
 swController.setServiceWorkerClient(new ServiceWorkerClient() {
@@ -1789,6 +1861,7 @@ Special considerations for Android WebView:
 
 WebView provides three modes for handling mixed content (HTTP resources loaded from an
 HTTPS page):
+
 ```java
 // Most secure: block all mixed content
 webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -1808,6 +1881,7 @@ blocks mixed content by default.
 
 WebView integrates Google Safe Browsing to protect users from malicious websites. The
 Safe Browsing system checks URLs against a regularly-updated database of known threats.
+
 ```mermaid
 sequenceDiagram
     participant WV as WebView
@@ -1853,6 +1927,7 @@ WebView uses Chromium's TLS implementation, which provides:
 
 When an SSL error occurs, the `WebViewClient.onReceivedSslError()` callback is invoked.
 The default behavior cancels the load:
+
 ```java
 public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
     handler.cancel(); // Secure default: reject
@@ -1861,6 +1936,7 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 
 Client certificate authentication is handled through `onReceivedClientCertRequest()`,
 which defaults to canceling (no client certificate sent):
+
 ```java
 public void onReceivedClientCertRequest(WebView view, ClientCertRequest request) {
     request.cancel(); // Default: no client cert
@@ -1883,8 +1959,8 @@ vulnerabilities. Key mitigations:
    trusted.
 
 4. **Thread isolation**: JavaScript calls to Java objects execute on a private background
-   thread, not the UI thread. This prevents UI-thread blocking but requires thread-safe
-   implementations.
+   thread, not the UI thread. Running off the UI thread prevents blocking, so exposed
+   methods must be thread-safe.
 
 ### 45.7.6 File Access Controls
 
@@ -1904,6 +1980,7 @@ The recommendation in the source code is clear:
 > including assets and resources over http(s):// schemes, instead of file:// URLs.
 
 File-scheme cookies are also disabled by default and deprecated:
+
 ```java
 @Deprecated
 public static void setAcceptFileSchemeCookies(boolean accept) {
@@ -1916,6 +1993,7 @@ public static void setAcceptFileSchemeCookies(boolean accept) {
 WebView respects Content Security Policy (CSP) headers and meta tags set by web pages.
 CSP provides an additional layer of defense by specifying which sources of content are
 permitted. For example:
+
 ```
 Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.com
 ```
@@ -1934,6 +2012,7 @@ loaded via `loadUrl()`.
 Android's Network Security Configuration (NSC) applies to WebView's network stack.
 Applications can customize trust anchors, certificate pinning, and cleartext traffic
 policy through their `network_security_config.xml`:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
@@ -1956,6 +2035,7 @@ Chromium's built-in certificate verification.
 WebView supports data directory isolation for multi-process applications. The
 `WebViewFactory.setDataDirectorySuffix()` method must be called before any WebView is
 created:
+
 ```java
 // In Application.onCreate(), before any WebView creation
 WebView.setDataDirectorySuffix("process_name");
@@ -1965,6 +2045,7 @@ This is critical for applications that use WebView in multiple processes. Withou
 unique suffixes, multiple processes would contend for the same data directory (cookies,
 cache, local storage), potentially causing data corruption. The implementation validates
 the suffix to prevent path traversal:
+
 ```java
 static void setDataDirectorySuffix(String suffix) {
     synchronized (sProviderLock) {
@@ -1985,6 +2066,7 @@ static void setDataDirectorySuffix(String suffix) {
 
 Applications can influence how aggressively the system reclaims renderer process
 memory:
+
 ```java
 // Keep the renderer alive even when WebView is not visible
 webView.setRendererPriorityPolicy(
@@ -2005,13 +2087,13 @@ Priority levels:
 | Bound | `RENDERER_PRIORITY_BOUND` | Renderer treated like a bound service |
 | Waived | `RENDERER_PRIORITY_WAIVED` | Renderer has low priority, easily killed |
 
-When `waivedWhenNotVisible` is `true`, the priority drops to `WAIVED` whenever the WebView
-is not attached to the window or is not visible. This lets the system reclaim memory
-more aggressively for background WebViews.
+When `waivedWhenNotVisible` is `true`, priority drops to `WAIVED` whenever the WebView
+is detached or hidden, allowing earlier memory reclamation for background WebViews.
 
 ### 45.7.11 WebView Disabling
 
 The framework provides a mechanism to completely disable WebView in a process:
+
 ```java
 static void disableWebView() {
     synchronized (sProviderLock) {
@@ -2031,6 +2113,7 @@ It makes sure that nothing can trigger WebView by accident.
 ### 45.7.12 Feature Detection
 
 Before attempting to use WebView, applications should verify that the device supports it:
+
 ```java
 static boolean isWebViewSupported() {
     if (sWebViewSupported == null) {
@@ -2052,11 +2135,13 @@ WebView on such devices throws `UnsupportedOperationException`.
 ### 45.8.1 Enabling Remote Debugging
 
 WebView supports Chrome DevTools remote debugging. It is enabled programmatically:
+
 ```java
 WebView.setWebContentsDebuggingEnabled(true);
 ```
 
 This static method delegates to the provider:
+
 ```java
 public static void setWebContentsDebuggingEnabled(boolean enabled) {
     getFactory().getStatics().setWebContentsDebuggingEnabled(enabled);
@@ -2080,6 +2165,7 @@ The primary debugging workflow:
 4. The WebView instances appear under the device listing
 
 5. Click "inspect" to open a full DevTools window for the WebView
+
 ```mermaid
 graph LR
     subgraph "Android Device"
@@ -2118,6 +2204,7 @@ Once connected, the full Chrome DevTools suite is available:
 
 Even without DevTools attached, JavaScript console messages can be captured via
 `WebChromeClient.onConsoleMessage()`:
+
 ```java
 webView.setWebChromeClient(new WebChromeClient() {
     @Override
@@ -2141,9 +2228,11 @@ webView.setWebChromeClient(new WebChromeClient() {
 
 For performance analysis, WebView provides a `TracingController` API that integrates
 with Chromium's tracing infrastructure:
+
 ```
 Source: frameworks/base/core/java/android/webkit/TracingController.java
 ```
+
 ```java
 TracingController tracingController = TracingController.getInstance();
 
@@ -2162,7 +2251,7 @@ tracingController.stop(new FileOutputStream("trace.json"),
 The trace output is in Chromium's JSON trace format, which can be loaded in:
 
 - `chrome://tracing` in Chrome
-- Perfetto UI (https://ui.perfetto.dev)
+- Perfetto UI (<https://ui.perfetto.dev>)
 - Android Studio Profiler
 
 `TracingConfig` supports multiple category presets:
@@ -2176,6 +2265,7 @@ The trace output is in Chromium's JSON trace format, which can be loaded in:
 - `CATEGORIES_JAVASCRIPT_AND_RENDERING` -- JS and rendering combined
 
 The tracing system also integrates with Android's systrace via the `WebViewDelegate`:
+
 ```java
 public boolean isTraceTagEnabled() {
     return Trace.isTagEnabled(Trace.TRACE_TAG_WEBVIEW);
@@ -2186,9 +2276,11 @@ public boolean isTraceTagEnabled() {
 
 When a renderer process crashes, the application receives information through
 `RenderProcessGoneDetail`:
+
 ```
 Source: frameworks/base/core/java/android/webkit/RenderProcessGoneDetail.java
 ```
+
 ```java
 public abstract boolean didCrash();          // true = crash, false = killed by system
 public abstract int rendererPriorityAtExit(); // Priority at time of exit
@@ -2217,12 +2309,13 @@ image, as Tethering, ART, and other Mainline modules do. As of the current sourc
 it is an empty shell. The `apex` rule declares only a manifest, key, and certificate,
 with no Java libraries or apps in its payload. The update-service code still lives in
 `frameworks/base`.
+
 ```
 Source: packages/modules/WebViewBootstrap/apex/Android.bp
 Source: packages/modules/WebViewBootstrap/apex/manifest.json
 ```
 
-It is important to keep two things separate:
+Two packaging pieces stay distinct:
 
 - The **WebView provider** (the Chromium-backed implementation APK, e.g.
   `com.google.android.webview`) was already independently updatable. That does not change.
@@ -2234,6 +2327,7 @@ It is important to keep two things separate:
 
 The APEX is built with the shared `v-launched-apex-module` default. This default marks it as a module
 that launched (became loadable) in the V (Android 15 / VanillaIceCream) cycle and is carried forward:
+
 ```
 Source: packages/modules/WebViewBootstrap/apex/Android.bp (apex "com.android.webview.bootstrap", defaults: ["v-launched-apex-module"])
 Source: packages/modules/common/sdk/Android.bp (v-launched-apex-module default)
@@ -2242,6 +2336,7 @@ Source: packages/modules/common/sdk/Android.bp (v-launched-apex-module default)
 The module is gated by a release flag and is **off by default** in AOSP. The
 `base_system.mk` build logic only adds the APEX to the image when
 `RELEASE_USE_WEBVIEW_BOOTSTRAP_MODULE` is `true`, and the flag's declared value is `false`:
+
 ```
 Source: build/make/target/product/base_system.mk (RELEASE_USE_WEBVIEW_BOOTSTRAP_MODULE guard)
 Source: build/release/flag_declarations/RELEASE_USE_WEBVIEW_BOOTSTRAP_MODULE.textproto
@@ -2253,6 +2348,7 @@ APEX, the signing keys, and the build plumbing are all present. They are ready t
 The following diagram shows what the bootstrap APEX is meant to carry and what
 stays as a separately updatable provider APK. Today all of the APEX box's contents still
 ship in the platform:
+
 ```mermaid
 graph TB
     subgraph PLATFORM["System Image / Platform"]
@@ -2282,6 +2378,7 @@ The framework code was deliberately restructured to support this packaging. The 
 talks to the rest of the platform only through a `SystemInterface` abstraction implemented by
 `SystemImpl`. So the selection logic has a clean, mockable boundary that can live inside a
 module:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/webkit/SystemInterface.java
 Source: frameworks/base/services/core/java/com/android/server/webkit/SystemImpl.java
@@ -2289,7 +2386,8 @@ Source: frameworks/base/services/core/java/com/android/server/webkit/SystemImpl.
 
 The client-facing APIs the module needs are declared behind the `mainline_apis` aconfig flag in
 `android.webkit`. `WebViewBootstrapFrameworkInitializer` registers the
-`WebViewUpdateManager` system service. This lets apps reach it via `Context.getSystemService()`:
+`WebViewUpdateManager` system service so apps can reach it via `Context.getSystemService()`:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewBootstrapFrameworkInitializer.java
 Source: frameworks/base/core/java/android/webkit/flags.aconfig (flag "mainline_apis")
@@ -2301,6 +2399,7 @@ The second-generation update service, `WebViewUpdateServiceImpl2`, used to be se
 the `android.webkit.update_service_v2` aconfig flag. In Android 17 that flag is fully rolled
 out. The old implementation is removed, so `WebViewUpdateService` constructs the new
 implementation unconditionally:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateService.java
 Source: frameworks/base/services/core/java/com/android/server/webkit/flags.aconfig (flag "update_service_v2")
@@ -2309,6 +2408,7 @@ Source: frameworks/base/services/core/java/com/android/server/webkit/flags.aconf
 The provider-selection algorithm and the validity checks (`VALIDITY_INCORRECT_SDK_VERSION`,
 `VALIDITY_INCORRECT_VERSION_CODE`, `VALIDITY_INCORRECT_SIGNATURE`, `VALIDITY_NO_LIBRARY_FLAG`)
 described in Section 45.4 all live in this implementation:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java (validityResult(); findPreferredWebViewPackage())
 ```
@@ -2316,6 +2416,7 @@ Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpda
 Note one subtlety in the signature check. On debuggable builds signatures are skipped (for
 development). System apps are accepted as providers regardless of signature, before the
 configured-signature comparison runs:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java (providerHasValidSignature())
 ```
@@ -2329,6 +2430,7 @@ As noted in Section 45.3.2, Android 17 removed the `sEnforceThreadChecking` fiel
 closes a long-standing compatibility gap where stale apps could quietly call WebView from the
 wrong thread and trigger hard-to-diagnose corruption. Android 17 QPR2 also adds `@UiThread`
 annotations to UI-thread `WebView` methods:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebView.java (checkThread())
 ```
@@ -2338,6 +2440,7 @@ Source: frameworks/base/core/java/android/webkit/WebView.java (checkThread())
 Android 17 adds `SelectionActionMenuClient`, a `@SystemApi` class. An OEM implements it to
 customize the text-selection menu. This is the floating/dropdown menu shown when the user
 selects text in a WebView. It is gated by the `selection_action_menu_client` aconfig flag:
+
 ```
 Source: frameworks/base/core/java/android/webkit/SelectionActionMenuClient.java
 Source: frameworks/base/core/java/android/webkit/flags.aconfig (flag "selection_action_menu_client")
@@ -2347,6 +2450,7 @@ The client is a process-global object. WebView requests it once through the
 `WebViewDelegate.getSelectionActionMenuClient()` bridge, which instantiates the class named by
 the `config_webViewSelectionActionMenuClientPackage` framework resource. The same instance
 is reused across all WebView instances in the process:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewDelegate.java (getSelectionActionMenuClient())
 ```
@@ -2375,6 +2479,7 @@ flags are enabled in `trunk_staging`, while the `cp4a` release config leaves the
 off by default. Instead of forking from a Java child zygote with an ART runtime,
 `WebViewZygote` can use `zygote_next`. That native child zygote hosts Java-less WebView renderer
 processes.
+
 ```
 Source: frameworks/base/core/java/android/webkit/flags.aconfig
 Source: build/release/aconfig/trunk_staging/android.webkit/native_webview_zygote_flag_values.textproto
@@ -2387,6 +2492,7 @@ Source: build/release/aconfig/trunk_staging/android.webkit/native_webview_zygote
 ABI bitness parity. It returns `false` if `Flags.nativeWebviewZygote()` is disabled or `pkg` is
 `null`. Otherwise, `Build.is64BitAbi()` must return the same result for
 `pkg.applicationInfo.primaryCpuAbi` and `ro.product.cpu.abi`:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewZygote.java
 ```
@@ -2395,6 +2501,7 @@ When `WebViewZygote.onWebViewProviderChanged()` receives an eligible package, it
 `NativeZygoteProcess.prewarmNativeZygote()` before stopping the previous child zygote.
 `ServiceRecord` also calls `prewarmNativeZygote()` when creating a service that sets both
 `ServiceInfo.FLAG_NATIVE_SERVICE` and `ServiceInfo.FLAG_ISOLATED_PROCESS`:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewZygote.java
 Source: frameworks/base/services/core/java/com/android/server/am/ServiceRecord.java
@@ -2404,6 +2511,7 @@ In JNI, `android_os_NativeZygoteProcess_prewarmNativeZygote()` checks the
 `zygote.zygote_next.server_ready` property. If `zygote_next` is not ready, it starts the
 `zygote_next` service via `ctl.start` and sets `persist.zygote.zygote_next.start_on_boot` to
 `"true"`:
+
 ```
 Source: frameworks/base/core/jni/android_os_NativeZygoteProcess.cpp
 ```
@@ -2414,11 +2522,13 @@ When connecting to the child zygote, `WebViewZygote.connectToZygoteIfNeededLocke
 its target from `Process.ZYGOTE_PROCESS` to `Process.NATIVE_ZYGOTE_PROCESS`. It also sets
 `zygoteName` (passed as both `niceName` and `seInfo`) to `"native_webview_zygote"`. It then
 gathers the provider's native library name, reserved address, reserved size, and RELRO path:
+
 ```
 Source: frameworks/base/core/java/android/webkit/WebViewZygote.java
 ```
 
 #### Native WebView Zygote Spawn and RELRO Architecture
+
 ```mermaid
 flowchart LR
     WVZ["WebViewZygote<br/>(system_server)"] -->|"startChildZygote()<br/>(SpawnSubspeciesAndroidNative)"| NZP["NativeZygoteProcess<br/>(FlatBuffers over socket)"]
@@ -2433,6 +2543,7 @@ flowchart LR
 provider APK and calls `nativeStartNativeChildZygote()`. That JNI helper serializes a
 FlatBuffers `SpawnSubspeciesAndroidNative` payload and sends it to `zygote_next`. It then
 returns a native `ChildZygoteProcess` bound to an abstract `LocalSocket`:
+
 ```
 Source: frameworks/base/core/java/android/os/NativeZygoteProcess.java
 Source: frameworks/base/core/jni/android_os_NativeZygoteProcess.cpp
@@ -2447,6 +2558,7 @@ transitions the SELinux context into `native_webview_zygote`. Next, `speciate()`
 `RelroInfo::new()`, and invokes `native_activity_thread::preload_lib()`. Finally,
 `re_initialize_as_subspecies()` opens the subspecies socket before `WebViewZygote` connects via
 `ZygoteProcess.waitForConnectionToNativeZygote()`:
+
 ```
 Source: system/zygote/zygote/src/server.rs
 Source: system/zygote/zygote/src/child_process.rs
@@ -2489,6 +2601,7 @@ is enabled, `DoReserveAddressSpace()` supplies a `hint_addr` to `mmap()`. It sta
 `1ULL << 38` (the midpoint of a 39-bit address space) plus
 `(arc4random() & 0xFFFFF) * getpagesize()`. This places the reservation away from standard ASLR
 library and stack regions while preserving entropy:
+
 ```
 Source: frameworks/base/native/webview/loader/loader.cpp
 Source: frameworks/base/core/java/android/webkit/WebViewLibraryLoader.java
@@ -2502,6 +2615,7 @@ Source: frameworks/base/core/java/android/webkit/WebViewLibraryLoader.java
 overwrites, and logs `NativeRelroReservationReported`. `LinkerNamespace::load_library()` then
 passes `ANDROID_DLEXT_RESERVED_ADDRESS`, `ANDROID_DLEXT_USE_RELRO`, and
 `ANDROID_DLEXT_RESERVED_ADDRESS_RECURSIVE` to `android_dlopen_ext()`:
+
 ```
 Source: frameworks/base/libs/native_activity_thread/src/library_loader.rs
 Source: frameworks/base/libs/native_activity_thread/src/library_loader/namespace.rs
@@ -2513,6 +2627,7 @@ SELinux isolates the native child zygote in its own `native_webview_zygote` doma
 `seapp_contexts` assigns `user=webview_zygote seinfo=native_webview_zygote` to
 `domain=native_webview_zygote`, and `zygote_next.te` enforces that only `zygote_next` can
 `dyntransition` or `transition` into `native_webview_zygote`:
+
 ```
 Source: system/sepolicy/private/seapp_contexts
 Source: system/sepolicy/private/zygote_next.te
@@ -2526,6 +2641,7 @@ read access to `shared_relro_file`, UID/GID capability transitions, and `dyntran
 `system_unsolzygote` socket sends to `system_server`. Strict `neverallow` rules block app data
 files, GPU device nodes, network sockets, property writes, non-`crash_dump` exec transitions,
 and `service_manager` lookups other than `activity_service` and `webviewupdate_service`:
+
 ```
 Source: system/sepolicy/private/native_webview_zygote.te
 Source: system/sepolicy/private/isolated_app.te
@@ -2540,6 +2656,7 @@ or emulator.
 ### Exercise 45.1: Inspect the Active WebView Provider
 
 Query the system to see which WebView provider is currently active:
+
 ```bash
 # Show the update service state: the current provider package plus the full
 # "WebView packages:" list of configured providers
@@ -2554,6 +2671,7 @@ chosen by default or user preference.
 ### Exercise 45.2: Switch WebView Provider
 
 On devices with multiple providers (e.g., standalone WebView and Chrome):
+
 ```bash
 # List available providers (see the "WebView packages:" section of the dump)
 adb shell dumpsys webviewupdate
@@ -2568,6 +2686,7 @@ adb shell cmd webviewupdate set-webview-implementation com.google.android.webvie
 You can also switch providers from Settings > Developer Options > WebView Implementation.
 
 ### Exercise 45.3: Observe the WebView Zygote
+
 ```bash
 # Find the WebView Zygote process
 adb shell ps -A | grep webview_zygote
@@ -2580,6 +2699,7 @@ adb shell ps -AZ | grep webview_zygote
 ```
 
 ### Exercise 45.4: Monitor RELRO File Creation
+
 ```bash
 # Watch for RELRO file changes
 adb shell ls -la /data/misc/shared_relro/
@@ -2594,6 +2714,7 @@ adb shell ls -la /data/misc/shared_relro/
 ### Exercise 45.5: Build a Minimal WebView App
 
 Create a minimal application that exercises the key WebView APIs:
+
 ```java
 public class WebViewExplorerActivity extends Activity {
     private WebView webView;
@@ -2704,6 +2825,7 @@ public class WebViewExplorerActivity extends Activity {
 4. Click "inspect" to open DevTools.
 
 5. In the DevTools Console, try:
+
    ```javascript
    // Call the Java bridge
    AndroidBridge.getDeviceInfo()
@@ -2718,23 +2840,27 @@ public class WebViewExplorerActivity extends Activity {
 ### Exercise 45.7: Test Renderer Crash Handling
 
 With the app from Exercise 45.5 running:
+
 ```bash
 # Trigger a renderer crash
 adb shell "echo 'javascript:void(0)' | am start -a android.intent.action.VIEW -d 'chrome://crash'"
 ```
 
 Or, in the DevTools console:
+
 ```javascript
 // This navigates to a special URL that crashes the renderer
 location.href = "chrome://crash";
 ```
 
 Observe the `onRenderProcessGone` callback firing in logcat:
+
 ```bash
 adb logcat -s WebViewExplorer
 ```
 
 ### Exercise 45.8: Trace WebView Performance
+
 ```java
 // In your app, add tracing:
 TracingController tc = TracingController.getInstance();
@@ -2755,11 +2881,13 @@ tc.stop(new FileOutputStream(
 ```
 
 Then pull the trace file and load it in `chrome://tracing`:
+
 ```bash
 adb pull /sdcard/Android/data/<your.package>/files/webview_trace.json
 ```
 
 ### Exercise 45.9: Examine WebView Memory Usage
+
 ```bash
 # Find the WebView-using app's PID
 adb shell pidof <your.package.name>
@@ -2779,6 +2907,7 @@ from the shared file. It should appear as a file-backed mapping to
 `/data/misc/shared_relro/libwebviewchromium64.relro`.
 
 ### Exercise 45.10: Inspect WebView Provider Package
+
 ```bash
 # Get the current provider package name from the dumpsys output, which prints
 # "Current WebView package (name, version): (<package>, <version>)"
@@ -2800,6 +2929,7 @@ adb shell "unzip -l $(pm path $PROVIDER | sed 's/package://') | grep .so"
 ### Exercise 45.11: Monitor WebView IPC
 
 Use `strace` to observe the system calls made during WebView initialization:
+
 ```bash
 # Attach strace to the app process during WebView creation
 # (requires root or debuggable app)
@@ -2812,6 +2942,7 @@ This reveals the RELRO file mapping, native library loading, and zygote communic
 ### Exercise 45.12: Intercept and Modify Web Requests
 
 Build on Exercise 45.5 to intercept and modify resource requests:
+
 ```java
 webView.setWebViewClient(new WebViewClient() {
     @Override
@@ -2853,6 +2984,7 @@ Then load a page and observe the intercepted requests in logcat.
 ### Exercise 45.13: Web Messaging Channel
 
 Demonstrate the HTML5 MessageChannel API:
+
 ```java
 // In the Activity
 WebMessagePort[] channel = webView.createWebMessageChannel();
@@ -2897,6 +3029,7 @@ webView.postWebMessage(
 ### Exercise 45.14: Investigate WebView Provider Internals
 
 Explore the internal structure of the WebView provider APK:
+
 ```bash
 # Find the provider APK path (parse the package name out of the
 # "Current WebView package (name, version): (<package>, <version>)" line)
@@ -2923,6 +3056,7 @@ adb shell dumpsys package $PROVIDER_PKG | grep -E "(versionCode|versionName)"
 ### Exercise 45.15: Monitor Multi-Process WebView
 
 Observe the multi-process nature of WebView during page loads:
+
 ```bash
 # Start monitoring processes
 adb shell "while true; do
@@ -2939,6 +3073,7 @@ In a second terminal, launch your WebView app and load a page. You should observ
 3. The `webview_zygote` process may be visible as the parent of isolated processes
 
 To see the process relationships:
+
 ```bash
 # Show process tree including WebView processes
 adb shell ps -A -o PID,PPID,NAME | grep -E "(webview|isolated|zygote)"
@@ -2947,6 +3082,7 @@ adb shell ps -A -o PID,PPID,NAME | grep -E "(webview|isolated|zygote)"
 ### Exercise 45.16: Cookie Inspection
 
 Examine how cookies are managed across WebView instances:
+
 ```java
 CookieManager cm = CookieManager.getInstance();
 
@@ -2971,6 +3107,7 @@ Use it to verify that cookies set via `CookieManager` are properly sent with req
 ### Exercise 45.17: Safe Browsing Testing
 
 Test Safe Browsing integration with known test URLs:
+
 ```java
 webView.setWebViewClient(new WebViewClient() {
     @Override
@@ -3008,6 +3145,7 @@ webView.loadUrl("https://testsafebrowsing.appspot.com/");
 
 On an Android 17 build, check whether the bootstrap APEX is present. Then observe the update
 service that the APEX is meant to carry:
+
 ```bash
 # Is the WebViewBootstrap APEX installed? (only on builds with the release flag on)
 adb shell pm list packages --apex-only | grep webview.bootstrap
@@ -3028,6 +3166,7 @@ the `SystemInterface` boundary.
 ### Exercise 45.19: Inspect the Native WebView Zygote
 
 On a build with `native_webview_zygote` enabled (such as `trunk_staging`):
+
 ```bash
 # Check whether zygote_next is ready
 adb shell getprop zygote.zygote_next.server_ready
@@ -3044,7 +3183,7 @@ domain as a child of `zygote_next`.
 
 ## Summary
 
-Android's WebView is a study in architectural layering. A thin framework proxy delegates
+Android's WebView separates its API from its engine across multiple layers. A thin framework proxy delegates
 to an updatable Chromium-based provider. The provider runs web content in sandboxed renderer
 processes. The key components are:
 
@@ -3093,8 +3232,7 @@ processes. The key components are:
   `frameworks/base/libs/native_activity_thread/src/library_loader.rs`,
   `system/sepolicy/private/native_webview_zygote.te`).
 
-The updatable nature of WebView -- independent of the platform OS version -- is one of
-Android's most significant architectural decisions for security and web compatibility.
-It makes sure that web rendering stays current even on devices that no longer receive full
-OS updates. Android 17 extends that philosophy by moving the provider-selection logic itself
-toward a Mainline module.
+Decoupling WebView updates from the platform OS version keeps web rendering and security
+patches current on devices that no longer receive full OS updates. Android 17 extends
+that separation by preparing the provider-selection logic itself to move into a Mainline
+module.

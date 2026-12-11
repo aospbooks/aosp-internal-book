@@ -1,16 +1,13 @@
 # Chapter 32: Account and Sync Framework
 
-Android's Account and Sync framework provides two tightly coupled
-subsystems.  **AccountManager** stores credentials and manages
-authentication tokens.  **SyncManager** schedules and runs background data
-synchronization.  Together they form the backbone of every application that
-synchronizes data with a remote server.  Examples are email, contacts,
-enterprise MDM and third-party cloud services.
+Android's Account and Sync framework pairs two subsystems. **AccountManager**
+stores credentials and manages authentication tokens. **SyncManager** schedules
+and runs background data synchronization for apps such as email, contacts,
+enterprise MDM, and cloud clients.
 
-This chapter traces the entire architecture.  It starts at the
-application-facing `AccountManager` and `ContentResolver.requestSync()` APIs.
-It continues through the system server implementations (`AccountManagerService`
-and `SyncManager`).  It ends at the underlying database storage and the
+This chapter traces both subsystems from the `AccountManager` and
+`ContentResolver.requestSync()` APIs through `AccountManagerService` and
+`SyncManager` in system server. It finishes with database storage and
 JobScheduler integration.
 
 ---
@@ -32,6 +29,7 @@ The account subsystem follows AOSP's standard layered architecture:
 3. **Authenticator Plugins** -- Third-party or OEM-supplied
    `AbstractAccountAuthenticator` implementations that handle the actual
    credential validation and token generation for each account type.
+
 ```
 Source paths (key files):
   AccountManager ................. frameworks/base/core/java/android/accounts/AccountManager.java
@@ -46,6 +44,7 @@ Source paths (key files):
 ```
 
 ### 32.1.2 Architecture Diagram
+
 ```mermaid
 graph TD
     subgraph "Application Process"
@@ -81,6 +80,7 @@ graph TD
 
 `AccountManager` is obtained via `Context.getSystemService(Context.ACCOUNT_SERVICE)`.
 It is annotated with `@SystemService(Context.ACCOUNT_SERVICE)`:
+
 ```
 Source: frameworks/base/core/java/android/accounts/AccountManager.java
 ```
@@ -109,6 +109,7 @@ callbacks or blocking `getResult()`:
 ### 32.1.4 Account Data Model
 
 The `Account` class is a simple value type with two fields:
+
 ```java
 // From frameworks/base/core/java/android/accounts/Account.java
 public class Account implements Parcelable {
@@ -143,6 +144,7 @@ applications can see which accounts.  This replaced the blanket
 | User-managed not visible | `VISIBILITY_USER_MANAGED_NOT_VISIBLE` | Not visible, but the user can reveal it (e.g., via `newChooseAccountIntent`) |
 | Visible | `VISIBILITY_VISIBLE` | Always visible to this app |
 | Undefined | `VISIBILITY_UNDEFINED` | Falls back to authenticator default |
+
 ```java
 // Set visibility for a specific account + package
 accountManager.setAccountVisibility(
@@ -162,10 +164,12 @@ int visibility = accountManager.getAccountVisibility(
 
 Most `AccountManager` methods return an `AccountManagerFuture<Bundle>`,
 which encapsulates an asynchronous operation:
+
 ```
 Source: frameworks/base/core/java/android/accounts/AccountManagerFuture.java
         frameworks/base/core/java/android/accounts/AccountManagerCallback.java
 ```
+
 ```java
 // Callback-based usage
 accountManager.getAuthToken(
@@ -211,6 +215,7 @@ The result `Bundle` uses standard key constants:
 ### 32.1.7 Account Change Listeners
 
 Applications can register to receive notifications when accounts change:
+
 ```java
 // Register for account changes
 accountManager.addOnAccountsUpdatedListener(
@@ -269,11 +274,13 @@ account changes without polling.
 `AccountManagerService` is a system service that starts during
 `system_server` boot.  It implements the `IAccountManager` AIDL
 interface:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountManagerService.java
 ```
 
 The service is registered as a `SystemService` lifecycle participant:
+
 ```java
 // Simplified registration flow in SystemServer
 public final class AccountManagerService extends IAccountManager.Stub
@@ -300,6 +307,7 @@ public final class AccountManagerService extends IAccountManager.Stub
 
 `AccountManagerService` maintains separate account data for each Android
 user.  The data is stored in two databases per user:
+
 ```mermaid
 graph TD
     subgraph "User 0 (Owner)"
@@ -325,6 +333,7 @@ storage follows Android's Direct Boot model:
 |---------|-----------|----------|
 | **DE** (`accounts_de.db`) | After device boot | Account names, types, grants, visibility |
 | **CE** (`accounts_ce.db`) | After user unlock | Passwords, auth tokens, user data |
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountsDb.java
 ```
@@ -332,6 +341,7 @@ Source: frameworks/base/services/core/java/com/android/server/accounts/AccountsD
 ### 32.2.3 AccountsDb Schema
 
 The `AccountsDb` class manages the SQLite databases.  Key tables:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountsDb.java
 ```
@@ -359,6 +369,7 @@ Source: frameworks/base/services/core/java/com/android/server/accounts/AccountsD
 
 Internally, `AccountManagerService` maintains a `UserAccounts` object for
 each user.  This object holds:
+
 ```java
 // Simplified from AccountManagerService.java
 static class UserAccounts {
@@ -378,9 +389,11 @@ static class UserAccounts {
 
 The `TokenCache` provides an in-memory LRU cache for authentication tokens
 to avoid repeated calls to authenticators:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/TokenCache.java
 ```
+
 ```java
 // From TokenCache.java
 class TokenCache {
@@ -410,12 +423,14 @@ it has the same package name.  This protects against signature spoofing.
 
 `AccountManagerService` discovers authenticators through
 `AccountAuthenticatorCache`, which extends `RegisteredServicesCache`:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountAuthenticatorCache.java
         frameworks/base/services/core/java/com/android/server/accounts/IAccountAuthenticatorCache.java
 ```
 
 The discovery process scans for services that declare:
+
 ```xml
 <service android:name=".auth.AuthService"
          android:exported="true">
@@ -432,6 +447,7 @@ When `AccountManagerService` needs to interact with an authenticator
 (e.g., to get a token or add an account), it binds to the authenticator
 service.  It communicates through the `IAccountAuthenticator` AIDL
 interface:
+
 ```mermaid
 sequenceDiagram
     participant AMS as AccountManagerService
@@ -456,6 +472,7 @@ sequenceDiagram
 
 `CryptoHelper` is used by `AccountManagerService` to encrypt and decrypt
 session bundles for the session-based account addition flow:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/CryptoHelper.java
 ```
@@ -470,6 +487,7 @@ transferred to another device.  It does not survive a reboot.
 ### 32.2.8 AccountManagerService Shell Command
 
 `AccountManagerService` supports shell commands for debugging:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountManagerServiceShellCommand.java
 ```
@@ -478,6 +496,7 @@ The shell command surface is narrow: `onCommand()` handles only
 `get-bind-instant-service-allowed` and `set-bind-instant-service-allowed` (plus
 `help`). There is no subcommand for listing accounts; use `dumpsys account` for
 that.
+
 ```bash
 # Read/write the instant-app bind policy for a user
 adb shell cmd account get-bind-instant-service-allowed --user 0
@@ -492,6 +511,7 @@ adb shell dumpsys account
 Android 7.0 introduced session-based account addition for improved security.
 Instead of directly creating accounts, authenticators can use a two-phase
 flow:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -540,6 +560,7 @@ a signature-level permission held only by the system.
 `AbstractAccountAuthenticator` is the base class that third-party
 authenticators must extend.  It defines the contract between the system and
 the authentication logic:
+
 ```
 Source: frameworks/base/core/java/android/accounts/AbstractAccountAuthenticator.java
 ```
@@ -547,6 +568,7 @@ Source: frameworks/base/core/java/android/accounts/AbstractAccountAuthenticator.
 The class uses the **Transport** pattern.  It contains an inner class
 `Transport` that extends `IAccountAuthenticator.Stub` and delegates to the
 abstract methods.  This inner class adds error handling and logging:
+
 ```java
 // Simplified from AbstractAccountAuthenticator.java
 public abstract class AbstractAccountAuthenticator {
@@ -580,6 +602,7 @@ public abstract class AbstractAccountAuthenticator {
 ### 32.3.2 The Auth Token Flow
 
 The auth token retrieval flow is the most common authenticator interaction:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -641,6 +664,7 @@ mutually exclusive.
 ### 32.3.3 Token Invalidation
 
 When a server rejects a cached token, the application must invalidate it:
+
 ```java
 // Application discovers token is invalid
 accountManager.invalidateAuthToken(accountType, staleToken);
@@ -662,6 +686,7 @@ a fresh token.
 
 Authenticators can set token expiry using the
 `AbstractAccountAuthenticator.KEY_CUSTOM_TOKEN_EXPIRY` bundle key:
+
 ```java
 // In your authenticator's getAuthToken():
 Bundle result = new Bundle();
@@ -675,6 +700,7 @@ return result;
 ```
 
 The `TokenCache` checks expiry before returning cached tokens:
+
 ```java
 // Simplified from TokenCache logic in AccountManagerService
 TokenCache.Value tokenValue = accounts.accountTokenCaches.get(cacheKey);
@@ -692,6 +718,7 @@ if (tokenValue != null) {
 A complete authenticator requires three components:
 
 **1. The Authenticator class:**
+
 ```java
 public class MyAuthenticator extends AbstractAccountAuthenticator {
 
@@ -753,6 +780,7 @@ public class MyAuthenticator extends AbstractAccountAuthenticator {
 ```
 
 **2. The Service:**
+
 ```java
 public class AuthenticatorService extends Service {
     private MyAuthenticator authenticator;
@@ -770,6 +798,7 @@ public class AuthenticatorService extends Service {
 ```
 
 **3. The XML metadata** (`res/xml/authenticator.xml`):
+
 ```xml
 <account-authenticator
     xmlns:android="http://schemas.android.com/apk/res/android"
@@ -784,6 +813,7 @@ public class AuthenticatorService extends Service {
 
 `AccountAuthenticatorActivity` is a base class for activities that handle
 authenticator UI flows (login screens, credential entry):
+
 ```
 Source: frameworks/base/core/java/android/accounts/AccountAuthenticatorActivity.java
 ```
@@ -794,6 +824,7 @@ with AppCompat.  Also, the behavior it provides (stashing the
 `AccountAuthenticatorResponse` and finishing with a result) is small enough
 to implement by hand. The pattern below is still instructive, but new
 authenticators typically wire the response into a plain `Activity`.
+
 ```java
 public class LoginActivity extends AccountAuthenticatorActivity {
 
@@ -835,6 +866,7 @@ complete.
 
 In managed profile (work profile) scenarios, accounts can be shared between
 the personal and work profiles:
+
 ```mermaid
 graph TD
     subgraph "Personal Profile (User 0)"
@@ -859,6 +891,7 @@ The Device Policy Controller (DPC) can trigger account migration through
 `shared_accounts` table in the DE database.
 
 ### 32.3.8 Authentication Flow Diagram
+
 ```mermaid
 graph TD
     A[App calls addAccount] --> B{"Authenticator<br/>has credentials?"}
@@ -881,9 +914,10 @@ graph TD
 
 ### 32.4.1 SyncManager Architecture
 
-`SyncManager` is responsible for scheduling and executing background data
-synchronization.  It does not perform sync operations itself -- it
-orchestrates **sync adapters** that do the actual work.
+`SyncManager` schedules and triggers background data synchronization. It does
+not transfer data itself; instead, it invokes **sync adapters** that run the
+actual sync.
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncManager.java
 ```
@@ -894,6 +928,7 @@ Key design principles from the source comments:
 > Each periodic sync is scheduled as a periodic job.  If a periodic sync
 > fails, we create a new one-off SyncOperation and set its sourcePeriodicId
 > field to the jobId of the periodic sync.
+
 ```mermaid
 graph TD
     subgraph "Application Layer"
@@ -934,6 +969,7 @@ graph TD
 
 SyncManager initializes during system server boot and sets up several
 subsystems:
+
 ```mermaid
 sequenceDiagram
     participant SS as SystemServer
@@ -958,9 +994,11 @@ sequenceDiagram
 ### 32.4.3 SyncOperation -- The Sync Unit
 
 Every sync request is represented by a `SyncOperation`:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncOperation.java
 ```
+
 ```java
 // Key fields from SyncOperation.java
 public class SyncOperation {
@@ -996,6 +1034,7 @@ Sync reasons are defined as constants:
 
 SyncManager delegates all scheduling to `JobScheduler`.  Each
 `SyncOperation` is converted to a `JobInfo`:
+
 ```mermaid
 sequenceDiagram
     participant SM as SyncManager
@@ -1020,9 +1059,11 @@ Note that retry backoff is not delegated to JobScheduler: there is no
 jobs with the computed delay.
 
 The `SyncJobService` is the bridge between JobScheduler and SyncManager:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncJobService.java
 ```
+
 ```java
 // From SyncJobService.java
 public class SyncJobService extends JobService {
@@ -1045,6 +1086,7 @@ public class SyncJobService extends JobService {
 
 When a sync job fires, SyncManager binds to the appropriate sync adapter
 service and executes the sync:
+
 ```mermaid
 sequenceDiagram
     participant SM as SyncManager
@@ -1079,11 +1121,13 @@ sequenceDiagram
 
 SyncManager discovers registered sync adapters through `SyncAdaptersCache`,
 which extends `RegisteredServicesCache`:
+
 ```
 Source: frameworks/base/core/java/android/content/SyncAdaptersCache.java
 ```
 
 Sync adapters are discovered by scanning for services that declare:
+
 ```xml
 <intent-filter>
     <action android:name="android.content.SyncAdapter" />
@@ -1104,6 +1148,7 @@ The sync adapter XML resource declares:
 | `allowParallelSyncs` | Whether multiple instances can run simultaneously |
 | `isAlwaysSyncable` | Whether sync is enabled by default |
 | `settingsActivity` | Activity for sync adapter settings |
+
 ```mermaid
 graph TD
     subgraph PM_GROUP["Package Manager"]
@@ -1132,6 +1177,7 @@ graph TD
 
 When multiple sync operations target the same authority and account,
 SyncManager applies deduplication logic:
+
 ```java
 // From SyncManager.java -- simplified scheduling logic
 void scheduleSyncOperationH(SyncOperation op, long delay) {
@@ -1162,6 +1208,7 @@ The deduplication key is constructed from:
 
 Starting with Android 6.0, App Standby affects sync scheduling.  Apps in
 standby buckets receive reduced sync frequency:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncManager.java
 ```
@@ -1176,6 +1223,7 @@ Source: frameworks/base/services/core/java/com/android/server/content/SyncManage
 | Exempted | Not affected by standby (system apps) |
 
 SyncManager checks the app's standby bucket before scheduling:
+
 ```java
 // From SyncManager constants
 private static final int DEF_MAX_RETRIES_WITH_APP_STANDBY_EXEMPTION = 5;
@@ -1187,6 +1235,7 @@ and is subject to normal standby throttling.
 ### 32.4.9 Backoff and Retry
 
 SyncManager implements exponential backoff for failed syncs:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncManagerConstants.java
 ```
@@ -1205,6 +1254,7 @@ up to 3600s.
 
 SyncManager monitors running syncs for progress.  If a sync adapter appears
 hung (no network traffic), it may be canceled:
+
 ```java
 // From SyncManager.java
 private static final long SYNC_MONITOR_WINDOW_LENGTH_MILLIS = 60 * 1000; // 60 seconds
@@ -1219,6 +1269,7 @@ stalled.
 
 SyncManager acquires wake locks during sync execution to prevent the device
 from sleeping mid-sync:
+
 ```java
 // From SyncManager.java
 private static final String SYNC_WAKE_LOCK_PREFIX = "*sync*/";
@@ -1226,14 +1277,15 @@ private static final String HANDLE_SYNC_ALARM_WAKE_LOCK = "SyncManagerHandleSync
 private static final String SYNC_LOOP_WAKE_LOCK = "SyncLoopWakeLock";
 ```
 
-Each running sync gets its own named wake lock (`*sync*/authority`), which
-appears in `dumpsys power` output and battery stats.  This allows battery
-analysis to attribute power consumption to specific sync adapters.
+Each running sync gets a named wake lock (`*sync*/authority`) that appears in
+`dumpsys power` and battery stats, attributing power use to individual sync
+adapters.
 
 ### 32.4.12 Sync Logging
 
 `SyncLogger` provides detailed operational logging that can be retrieved
 via `dumpsys content`:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncLogger.java
 ```
@@ -1249,6 +1301,7 @@ The logger records:
 ### 32.4.13 SyncStorageEngine -- Persistent State
 
 `SyncStorageEngine` persists sync configuration and history to disk:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncStorageEngine.java
 ```
@@ -1264,6 +1317,7 @@ It stores:
 | Per-authority auto-sync | XML attr | Per-account/authority auto-sync toggle |
 
 The `EndPoint` class identifies a sync target:
+
 ```java
 // From SyncStorageEngine.java
 public static class EndPoint {
@@ -1294,6 +1348,7 @@ public static class AuthorityInfo {
 
 Applications typically interact with the sync framework through
 `ContentResolver` static methods rather than `SyncManager` directly:
+
 ```java
 // Request an immediate sync
 Bundle extras = new Bundle();
@@ -1330,6 +1385,7 @@ Sync extras are Bundle keys that control sync behavior:
 ### 32.5.3 Periodic Sync
 
 Applications can schedule periodic background syncs:
+
 ```java
 // Add a periodic sync every 60 minutes with 10 minute flex
 ContentResolver.addPeriodicSync(
@@ -1357,6 +1413,7 @@ apps, reducing battery impact.  The sync will execute within the window
 ### 32.5.4 Auto-Sync Control
 
 Auto-sync has two levels of control:
+
 ```java
 // Global auto-sync master toggle
 ContentResolver.setMasterSyncAutomatically(true);
@@ -1373,6 +1430,7 @@ unless both the master toggle AND the per-authority toggle are enabled.
 ### 32.5.5 Sync Status Observation
 
 Applications can observe sync state:
+
 ```java
 // Check if any sync is currently active
 boolean syncing = ContentResolver.isSyncActive(account, authority);
@@ -1411,6 +1469,7 @@ ContentResolver.removeStatusChangeListener(handle);
 
 ContentResolver supports triggering a sync when data changes through
 `ContentObserver` integration:
+
 ```java
 // When local data changes, notify the sync framework
 ContentResolver resolver = context.getContentResolver();
@@ -1426,6 +1485,7 @@ When `notifyChange()` is called with `syncToNetwork = true`, the
 schedules a sync for all adapters registered for that authority.  The
 sync is delayed by `LOCAL_SYNC_DELAY` (default 30 seconds) to batch
 rapid consecutive changes.
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1451,6 +1511,7 @@ The sync framework uses exemption levels to determine priority:
 | `SYNC_EXEMPTION_NONE` | 0 | Normal sync | Subject to all restrictions |
 | `SYNC_EXEMPTION_PROMOTE_BUCKET` | 1 | Temporary bucket promotion | Moves app to higher standby bucket (shown as `STANDBY-EXEMPTED` in `dumpsys content`) |
 | `SYNC_EXEMPTION_PROMOTE_BUCKET_WITH_TEMP` | 2 | Promotion + temp allowlist | Also grants a temporary power allowlist / FGS start (shown as `STANDBY-EXEMPTED(TOP)`) |
+
 ```
 Source: frameworks/base/core/java/android/content/ContentResolver.java
         frameworks/base/services/core/java/com/android/server/content/SyncManager.md
@@ -1464,6 +1525,7 @@ throttle a sync that a foreground app requests on behalf of a background sync
 adapter. The `SyncManager.md` design note describes the two levels in detail.
 
 ### 32.5.8 ContentResolver to SyncManager Flow
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -1494,9 +1556,11 @@ sequenceDiagram
 
 `ContentService` is the Binder service that receives sync requests from
 applications.  It implements `IContentService` and delegates to `SyncManager`:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/ContentService.java
 ```
+
 ```mermaid
 graph TD
     subgraph APP_PROC["Application Process"]
@@ -1527,6 +1591,7 @@ Sync is used for network synchronization.
 ### 32.5.10 Sync Configuration Matrix
 
 The decision to execute a sync depends on multiple configuration factors:
+
 ```mermaid
 graph TD
     START[Sync Requested] --> CHECK_MASTER{"Master Sync<br/>Enabled?"}
@@ -1549,6 +1614,7 @@ graph TD
 A sync adapter requires three components:
 
 **1. The Sync Adapter class:**
+
 ```java
 public class MySyncAdapter extends AbstractThreadedSyncAdapter {
 
@@ -1597,6 +1663,7 @@ public class MySyncAdapter extends AbstractThreadedSyncAdapter {
 ```
 
 **2. The Service:**
+
 ```java
 public class SyncService extends Service {
     private static MySyncAdapter syncAdapter;
@@ -1619,6 +1686,7 @@ public class SyncService extends Service {
 ```
 
 **3. The XML metadata** (`res/xml/syncadapter.xml`):
+
 ```xml
 <sync-adapter
     xmlns:android="http://schemas.android.com/apk/res/android"
@@ -1631,6 +1699,7 @@ public class SyncService extends Service {
 ```
 
 **4. AndroidManifest.xml declarations:**
+
 ```xml
 <service
     android:name=".sync.SyncService"
@@ -1648,6 +1717,7 @@ public class SyncService extends Service {
 
 The `SyncResult` object is the return channel from the sync adapter to
 SyncManager:
+
 ```java
 public final class SyncResult implements Parcelable {
     // Hard-error flags (see hasHardError)
@@ -1710,6 +1780,7 @@ the DE database with SQLite's `ATTACH DATABASE`. Writes that touched both ran
 inside a single DE-rooted transaction. Android 17 removes that
 coupling. The two databases now have independent `SQLiteOpenHelper` instances
 and are no longer attached for normal operation:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountsDb.java
 ```
@@ -1733,6 +1804,7 @@ the "CE available" flag on the DE helper. The pre-N (Nougat) migration
 into the split layout survives only as a conditional branch inside
 `CeDatabaseHelper.create()`. The branch runs when an old single-database file
 exists and the CE database does not.
+
 ```mermaid
 graph TD
     subgraph "Before: attached + shared transaction"
@@ -1756,6 +1828,7 @@ tokens to delete now returns the token type and the owning account name in the
 same query. So the service no longer issues a second round of queries to map
 account IDs back to names. The net effect is fewer database round-trips on a hot
 path that every credential refresh hits.
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountsDb.java
 ```
@@ -1767,9 +1840,11 @@ When an account is removed, `AccountManagerService` sends the targeted
 A burst of removals (for example tearing down a work profile, or removing
 several accounts of one type) could previously generate a storm of broadcasts.
 Android 17 coalesces them using the broadcast delivery-group mechanism:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountManagerService.java
 ```
+
 ```java
 // sendAccountRemovedBroadcast() in AccountManagerService
 final Bundle options = BroadcastOptions.makeBasic()
@@ -1795,9 +1870,11 @@ pass an arbitrary extras `Bundle`. Because those extras are persisted by
 `SyncStorageEngine` and replayed later, a malicious or buggy caller could push
 oversized or deeply nested data into system state. Android 17 sanitizes and
 bounds the extras when a `SyncOperation` is constructed:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncOperation.java
 ```
+
 ```java
 private static final int MAX_SYNC_EXTRA_STRING_LENGTH = 127;
 private static final int MAX_SYNC_EXTRA_ARRAY_LENGTH = 10;
@@ -1841,9 +1918,11 @@ Earlier releases dispatched these on the main thread, where the handler could
 block on locks held by other system services. Android 17 moves the hot
 receivers and the scheduling work onto `SyncManager`'s own dedicated handler
 thread instead:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncManager.java
 ```
+
 ```java
 mThread = new HandlerThread("SyncManager",
         android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -1868,6 +1947,7 @@ Android 17 also fixed a cluster of lock-ordering bugs in
 shared-account rename path (`renameSharedAccountAsUser`) and the permission-grant
 path (`grantAppPermission`). A separate fix prevents a crash when a user is
 removed while account work is in flight:
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountManagerService.java
 ```
@@ -1884,6 +1964,7 @@ Android 17 QPR2 (`android17-qpr2-release`) adds security, StrictMode, and
 concurrency fixes across `AccountManagerService`, `AccountsDb`, `SyncManager`,
 and `ContentService`. None of these changes alter public app APIs, though three
 behavioral changes remain flag-gated.
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/accounts/AccountManagerService.java
         frameworks/base/services/core/java/com/android/server/accounts/AccountsDb.java
@@ -1898,7 +1979,7 @@ Source: frameworks/base/services/core/java/com/android/server/accounts/AccountMa
 - **Deferred `removeAccount` lookup**: `removeAccountAsUser()`
   (`AccountManagerService.java`) moves `AccountsDb.findDeAccountId`
   and `logRecord()` into `RemoveAccountSession.run()`
-  (`AccountManagerService.java`). This prevents synchronous
+  (`AccountManagerService.java`). Deferring the lookup avoids synchronous
   `StrictMode` disk-read violations while passing `mCallingUid` for accurate
   removal attribution.
 
@@ -1933,6 +2014,7 @@ Source: frameworks/base/services/core/java/com/android/server/accounts/AccountMa
   (`AccountsDb.java`) as well, and `findMetaAuthUid`
   (`AccountsDb.java`) strips the `auth_uid_for_type:` prefix by
   length instead of splitting on `:`.
+
 ```
 Source: frameworks/base/services/core/java/com/android/server/content/SyncManager.java
         frameworks/base/services/core/java/com/android/server/content/SyncStorageEngine.java
@@ -1967,6 +2049,7 @@ Source: frameworks/base/services/core/java/com/android/server/content/SyncManage
 ### Exercise 32.1: List All Accounts
 
 Enumerate all accounts on the device:
+
 ```java
 import android.accounts.Account;
 import android.accounts.AccountManager;
@@ -2010,6 +2093,7 @@ public class AccountLister {
 ### Exercise 32.2: Custom Authenticator
 
 Build a minimal account authenticator:
+
 ```java
 // 1. Authenticator
 public class DemoAuthenticator extends AbstractAccountAuthenticator {
@@ -2100,6 +2184,7 @@ public class AuthService extends Service {
     }
 }
 ```
+
 ```xml
 <!-- AndroidManifest.xml -->
 <service android:name=".AuthService" android:exported="true">
@@ -2132,6 +2217,7 @@ public class AuthService extends Service {
 ### Exercise 32.3: Custom Sync Adapter
 
 Build a sync adapter that pairs with the authenticator above:
+
 ```java
 // 1. Sync Adapter
 public class DemoSyncAdapter extends AbstractThreadedSyncAdapter {
@@ -2185,6 +2271,7 @@ public class SyncService extends Service {
     }
 }
 ```
+
 ```xml
 <!-- AndroidManifest.xml -->
 <service android:name=".SyncService" android:exported="true">
@@ -2215,6 +2302,7 @@ public class SyncService extends Service {
 ```
 
 Trigger a sync manually:
+
 ```java
 Account account = new Account("demo@example.com", "com.example.demo");
 Bundle extras = new Bundle();
@@ -2235,6 +2323,7 @@ ContentResolver.requestSync(account, "com.example.demo.provider", extras);
 ### Exercise 32.4: Periodic Sync Configuration
 
 Set up and monitor periodic sync:
+
 ```java
 // Schedule periodic sync every 15 minutes with 5 minute flex
 Account account = new Account("demo@example.com", "com.example.demo");
@@ -2281,6 +2370,7 @@ new Handler(Looper.getMainLooper()).postDelayed(() -> {
 ### Exercise 32.5: Debugging with dumpsys
 
 Use `dumpsys` to inspect the account and sync state:
+
 ```bash
 # Dump account information
 adb shell dumpsys account
@@ -2331,6 +2421,7 @@ adb logcat -s SyncManager:V SyncJobService:V
 ### Exercise 32.6: Source Code Exploration
 
 Explore the account and sync source code:
+
 ```bash
 # Count AccountManagerService lines -- expect a very large file
 wc -l frameworks/base/services/core/java/com/android/server/accounts/AccountManagerService.java
@@ -2377,13 +2468,12 @@ grep "DEF_" \
 
 ## Summary
 
-The Account and Sync framework is one of AOSP's oldest and most stable
-subsystems, having been part of Android since API level 5.  The key
-architectural insights from this chapter:
+The Account and Sync framework has been part of Android since API level 5. Its
+architecture rests on seven mechanisms:
 
-1. **Pluggable authenticators** -- The account system is fully extensible
-   through `AbstractAccountAuthenticator`.  Each account type brings its own
-   credential management and token generation logic.
+1. **Pluggable authenticators** -- Account types extend
+   `AbstractAccountAuthenticator` with their own credential management and token
+   generation logic.
 
 2. **Two-database per-user storage** -- Account data is split between
    Device-Encrypted and Credential-Encrypted databases to support Direct
@@ -2405,9 +2495,3 @@ architectural insights from this chapter:
 
 7. **Two-level auto-sync** -- Both a global master toggle and per-authority
    toggles must be enabled for automatic syncs to fire.
-
-The Account and Sync framework demonstrates a mature Android subsystem
-pattern. It has a clean application API. A system service backs this API and
-delegates heavy lifting to pluggable components (authenticators and sync
-adapters). The framework also provides persistent state management and
-integration with platform scheduling infrastructure.

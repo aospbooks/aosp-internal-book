@@ -2,13 +2,18 @@
 
 **A Developer's Guide to the Android Open Source Project**
 
-A comprehensive technical book covering the full AOSP stack — from kernel to apps — with every claim referencing real source code file paths and symbols.
+A technical book covering the full AOSP stack from kernel to apps, with every claim referencing real source
+code file paths and symbols.
 
 **Read online:** <https://aospbooks.github.io/aosp-internal-book/>
 
-**Using AI?** No plugin or skill pack is needed. Give your coding agent the short prompt in [Using the Book with AI Agents](#using-the-book-with-ai-agents); it reads [`llms.txt`](https://aospbooks.github.io/aosp-internal-book/llms.txt) and fetches only the chapters it needs.
+**Using AI?** No plugin or skill pack is needed. Give your coding agent the short prompt in
+[Using the Book with AI Agents](#using-the-book-with-ai-agents); it reads
+[`llms.txt`](https://aospbooks.github.io/aosp-internal-book/llms.txt) and fetches only the chapters it needs.
 
-> If you spot errors, missing details, or have suggestions, please [open an issue](https://github.com/aospbooks/aosp-internal-book/issues) or submit a pull request — feedback from AOSP developers and enthusiasts is very welcome.
+> If you spot errors or missing details, please
+> [open an issue](https://github.com/aospbooks/aosp-internal-book/issues) or submit a pull request. Feedback
+> from AOSP developers is welcome.
 
 <!-- --8<-- [start:coverage] -->
 ## What This Book Covers
@@ -167,11 +172,14 @@ properdocs serve                   # http://127.0.0.1:8000
 properdocs build                   # output in site/
 ```
 
-Open **http://localhost:8000** — chapters in the sidebar, Mermaid renders live, hot-reload on edits.
+Open **<http://localhost:8000>** — chapters in the sidebar, Mermaid renders live, hot-reload on edits.
 
 ## AOSP Manifest Snapshots
 
-A companion tool captures point-in-time, fully-pinned `repo manifest` snapshots of the AOSP source tree and diffs two of them into four branch-named files: a Markdown navigator, a kernel-changelog of per-repository commits, an added/removed-projects file with full history, and an LLM analysis prompt. Shallow (`clone-depth`) and ignore-globbed projects are skipped. Useful for "what changed between two AOSP releases."
+A companion tool captures pinned `repo manifest` snapshots of an AOSP source tree. It diffs two snapshots into
+four branch-named files: a Markdown report, a per-repository commit log, an added/removed-projects history
+file, and an LLM prompt. Shallow (`clone-depth`) and ignore-globbed projects are skipped. Useful for "what
+changed between two AOSP releases."
 
 ```bash
 # Take a snapshot (resolves every <project> to a HEAD SHA, prompts for label/notes)
@@ -184,7 +192,9 @@ python3 tools/manifest_snapshot.py compare \
     --aosp-root /path/to/aosp
 ```
 
-The tool is read-only against `.repo/` — it never writes inside the AOSP checkout. See [`manifest-snapshots/README.md`](manifest-snapshots/README.md) for the full guide, flag reference, and the read-only guarantee.
+The tool is read-only against `.repo/` — it never writes inside the AOSP checkout. See
+[`manifest-snapshots/README.md`](manifest-snapshots/README.md) for the full guide, flag reference, and the
+read-only guarantee.
 
 ## GitHub Actions
 
@@ -211,4 +221,5 @@ llms.txt                   llmstxt.org index of every chapter, for AI agents
 
 ## License
 
-This project is licensed under the [Apache License 2.0](LICENSE), matching the license of the Android Open Source Project it analyzes.
+This project is licensed under the [Apache License 2.0](LICENSE), matching the license of the Android Open
+Source Project it analyzes.

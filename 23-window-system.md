@@ -1,8 +1,13 @@
 # Chapter 23: Window System
 
-The Android window system is a multi-layered architecture. It spans from native composition (SurfaceFlinger), through Java framework services (WindowManagerService), to a presentation library (WM Shell) that orchestrates animations and feature UIs. This chapter provides a comprehensive analysis of the window management layer. This layer is the policy engine between the applications that request screen real estate and the compositor that paints pixels to the display.
+The Android window system spans native composition (SurfaceFlinger), Java framework policy
+(WindowManagerService), and the WM Shell presentation library. Window management sits between applications
+requesting screen space and the compositor drawing pixels to the display.
 
-Chapter 13 (Graphics & Render Pipeline) covered how buffers flow from application through HWUI to SurfaceFlinger. This chapter covers the layer above that. It explains how windows are created, tracked, organized into a hierarchy, and animated through transitions. It also explains how windows are managed across multiple displays and windowing modes. A companion three-part detailed report (referenced in section 23.11) provides a 100-section deep dive. This chapter provides the architectural foundation that is needed to read that report productively.
+Chapter 13 (Graphics & Render Pipeline) covered how buffers flow from applications through HWUI to
+SurfaceFlinger. This chapter covers window creation, hierarchy tracking, transitions, multi-display layout,
+and windowing modes. Section 23.11 indexes a 100-section companion report covering subsystem implementation
+details.
 
 ---
 
@@ -11,6 +16,7 @@ Chapter 13 (Graphics & Render Pipeline) covered how buffers flow from applicatio
 ### 23.1.1 Architectural Overview
 
 The window management system is organized into four distinct layers, each with a clear separation of concerns:
+
 ```mermaid
 graph TB
     subgraph "Application Layer"
@@ -55,37 +61,48 @@ graph TB
     style SF fill:#fff3e0
 ```
 
-The key insight is that all three Java layers (App, WM Core, WM Shell) can issue `SurfaceControl.Transaction` commands directly to SurfaceFlinger. This is not a strict pipeline but a collaborative model: WM Core sets policy, Shell sets presentation, and both push surface operations to the compositor.
+All three Java layers (App, WM Core, and WM Shell) can submit `SurfaceControl.Transaction` commands directly
+to SurfaceFlinger. Rather than forming a strict pipeline, WM Core sets policy, Shell sets presentation, and
+both send surface operations to the compositor.
 
 ### 23.1.2 WindowManagerService
 
 `WindowManagerService` (WMS) is the central policy engine of the window system. Located at:
+
 ```
 frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 ```
 
-It is one of the largest classes in the Android framework. WMS extends `IWindowManager.Stub` and implements `Watchdog.Monitor` and `WindowManagerPolicy.WindowManagerFuncs`:
+It is one of the largest classes in the Android framework. WMS extends `IWindowManager.Stub` and implements
+`Watchdog.Monitor` and `WindowManagerPolicy.WindowManagerFuncs`:
+
 ```java
 public class WindowManagerService extends IWindowManager.Stub
         implements Watchdog.Monitor, WindowManagerPolicy.WindowManagerFuncs {
 ```
 
-WMS is responsible for:
+WMS handles six core areas:
 
 1. **Window lifecycle management** -- Adding, removing, and relaying out windows via `IWindowSession`
-2. **Focus management** -- Determining which window receives input focus, with five update modes (`UPDATE_FOCUS_NORMAL`, `UPDATE_FOCUS_WILL_ASSIGN_LAYERS`, `UPDATE_FOCUS_PLACING_SURFACES`, `UPDATE_FOCUS_WILL_PLACE_SURFACES`, `UPDATE_FOCUS_REMOVING_FOCUS`)
+2. **Focus management** -- Determining which window receives input focus, with five update modes
+   (`UPDATE_FOCUS_NORMAL`, `UPDATE_FOCUS_WILL_ASSIGN_LAYERS`, `UPDATE_FOCUS_PLACING_SURFACES`,
+   `UPDATE_FOCUS_WILL_PLACE_SURFACES`, `UPDATE_FOCUS_REMOVING_FOCUS`)
 3. **Policy enforcement** -- Window type permissions, secure content flags, overlay restrictions
-4. **Surface synchronization** -- The global lock (`mGlobalLock`) that protects all window state, shared with `ActivityTaskManagerService`
+4. **Surface synchronization** -- The global lock (`mGlobalLock`) that protects all window state, shared with
+   `ActivityTaskManagerService`
 5. **Display configuration** -- DPI overrides, forced scaling modes, display settings
 6. **Animation coordination** -- Window animation scales, transition timeouts
 
 Key constants define the operational boundaries:
+
 ```java
 static final int WINDOW_FREEZE_TIMEOUT_DURATION = 2000;        // 2 seconds
 static final int LAST_ANR_LIFETIME_DURATION_MSECS = 2 * 60 * 60 * 1000; // 2 hours
 ```
 
-(The per-animation duration cap is `TransitionAnimation.MAX_ANIMATION_DURATION`, applied in `WindowState.startAnimation()` -- called from `WindowStateAnimator.applyAnimationLocked()` -- via `restrictDuration()`, rather than a WMS field.)
+(The per-animation duration cap is `TransitionAnimation.MAX_ANIMATION_DURATION`, which
+`WindowState.startAnimation()` applies via `restrictDuration()` when called from
+`WindowStateAnimator.applyAnimationLocked()`, rather than a WMS field.)
 
 WMS holds references to critical subsystem controllers:
 
@@ -95,9 +112,12 @@ WMS holds references to critical subsystem controllers:
 
 ### 23.1.3 The WindowContainer Hierarchy
 
-The window system models all window-related objects as a tree of `WindowContainer` nodes. Every node maintains a parent reference, a list of children in z-order, and a 1:1 mapping to a `SurfaceControl` in the SurfaceFlinger layer tree.
+The window system models all window-related objects as a tree of `WindowContainer` nodes. Every node maintains
+a parent reference, a list of children in z-order, and a 1:1 mapping to a `SurfaceControl` in the
+SurfaceFlinger layer tree.
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/WindowContainer.java`
+
 ```java
 class WindowContainer<E extends WindowContainer> extends ConfigurationContainer<E>
         implements Comparable<WindowContainer>, Animatable {
@@ -112,19 +132,28 @@ class WindowContainer<E extends WindowContainer> extends ConfigurationContainer<
 
 Key properties of `WindowContainer`:
 
-- **Children are z-ordered**: The `mChildren` list is maintained in z-order, with the top-most child at the tail (highest index). The `POSITION_TOP` and `POSITION_BOTTOM` constants (`Integer.MAX_VALUE` and `Integer.MIN_VALUE`) enable explicit ordering.
+- **Children are z-ordered**: The `mChildren` list is maintained in z-order, with the top-most child at the
+  tail (highest index). The `POSITION_TOP` and `POSITION_BOTTOM` constants (`Integer.MAX_VALUE` and
+  `Integer.MIN_VALUE`) enable explicit ordering.
 
-- **Surface 1:1 mapping**: `mSurfaceControl` mirrors this node in the SurfaceFlinger layer tree. Every hierarchy change (reparent, reorder) produces a corresponding `SurfaceControl.Transaction`.
+- **Surface 1:1 mapping**: `mSurfaceControl` mirrors this node in the SurfaceFlinger layer tree. Every
+  hierarchy change (reparent, reorder) produces a corresponding `SurfaceControl.Transaction`.
 
-- **Animation via leash**: `mSurfaceAnimator` manages a separate `SurfaceControl` (the "leash") that is interposed between this node and its parent during animations. All children are reparented to the leash so animations can transform the entire subtree.
+- **Animation via leash**: `mSurfaceAnimator` manages a separate `SurfaceControl` (the "leash") that is
+  interposed between this node and its parent during animations. All children are reparented to the leash so
+  animations can transform the entire subtree.
 
-- **Sync state machine**: `mSyncState` tracks whether this container is participating in a BLAST sync group (`SYNC_STATE_NONE`, `SYNC_STATE_WAITING_FOR_DRAW`, `SYNC_STATE_READY`).
+- **Sync state machine**: `mSyncState` tracks whether this container is participating in a BLAST sync group
+  (`SYNC_STATE_NONE`, `SYNC_STATE_WAITING_FOR_DRAW`, `SYNC_STATE_READY`).
 
-- **Configuration propagation**: Extends `ConfigurationContainer`, so configuration changes (rotation, density, windowing mode) cascade down the tree.
+- **Configuration propagation**: Extends `ConfigurationContainer`, so configuration changes (rotation,
+  density, windowing mode) cascade down the tree.
 
 ### 23.1.4 Complete Class Hierarchy
 
-The following diagram shows the complete inheritance hierarchy from `WindowContainer` down to concrete leaf types:
+The following diagram shows the complete inheritance hierarchy from `WindowContainer` down to concrete leaf
+types:
+
 ```mermaid
 classDiagram
     class ConfigurationContainer {
@@ -219,6 +248,7 @@ classDiagram
 ```
 
 The hierarchy from root to leaf for a typical display is:
+
 ```
 RootWindowContainer
   └── DisplayContent (display 0)
@@ -251,9 +281,11 @@ RootWindowContainer
 
 ### 23.1.5 WindowState
 
-`WindowState` is the server-side representation of a single window. It extends `WindowContainer<WindowState>`, meaning its children are sub-windows (TYPE_APPLICATION_PANEL, TYPE_APPLICATION_MEDIA, etc.).
+`WindowState` is the server-side representation of a single window. It extends `WindowContainer<WindowState>`,
+meaning its children are sub-windows (TYPE_APPLICATION_PANEL, TYPE_APPLICATION_MEDIA, etc.).
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/WindowState.java`
+
 ```java
 class WindowState extends WindowContainer<WindowState>
         implements WindowManagerPolicy.WindowState,
@@ -282,9 +314,11 @@ Key fields:
 
 ### 23.1.6 DisplayContent
 
-`DisplayContent` represents one logical display in the window hierarchy. It extends `RootDisplayArea`, which itself extends `DisplayArea.Dimmable`, which extends `DisplayArea`, which extends `WindowContainer`.
+`DisplayContent` represents one logical display in the window hierarchy. It extends `RootDisplayArea`, which
+itself extends `DisplayArea.Dimmable`, which extends `DisplayArea`, which extends `WindowContainer`.
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java`
+
 ```java
 class DisplayContent extends RootDisplayArea
         implements WindowManagerPolicy.DisplayContentInfo {
@@ -305,17 +339,20 @@ DisplayContent maintains several special surface layers:
 - `mPointerEventDispatcherOverlayLayer` -- Receives all pointer input on the display
 - `mA11yOverlayLayer` -- Accessibility overlay surfaces
 
-Each DisplayContent creates its own `InsetsStateController` to manage system bar insets, its own `InputMonitor` for input dispatch, and its own `DisplayFrames` for layout computation.
+Each DisplayContent creates its own `InsetsStateController` to manage system bar insets, its own
+`InputMonitor` for input dispatch, and its own `DisplayFrames` for layout computation.
 
 ### 23.1.7 RootWindowContainer
 
-`RootWindowContainer` is the absolute root of the window hierarchy. It is a direct child of `WindowManagerService` and contains all `DisplayContent` instances.
+`RootWindowContainer` is the absolute root of the window hierarchy. It is a direct child of
+`WindowManagerService` and contains all `DisplayContent` instances.
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java`
 
 Its primary responsibilities are:
 
-- `performSurfacePlacement()` -- The main layout pass that computes window positions and pushes surface transactions
+- `performSurfacePlacement()` -- The main layout pass that computes window positions and pushes surface
+  transactions
 - `updateFocusedWindowLocked()` -- Determines the globally focused window across all displays
 - Managing display addition/removal as displays connect/disconnect
 - Routing intents and activities to appropriate displays
@@ -323,6 +360,7 @@ Its primary responsibilities are:
 ### 23.1.8 The Surface Placement Cycle
 
 Window layout follows a cyclic pattern driven by `RootWindowContainer.performSurfacePlacement()`:
+
 ```mermaid
 sequenceDiagram
     participant WMS as WindowManagerService
@@ -344,11 +382,14 @@ sequenceDiagram
     Note over SF: Atomic commit of all<br/>surface changes
 ```
 
-The `LAYOUT_REPEAT_THRESHOLD` (4) limits how many times the layout pass can re-run within a single placement cycle. This prevents infinite loops when layout changes trigger further layout changes.
+`LAYOUT_REPEAT_THRESHOLD` (4) caps how many times the layout pass can re-run within one placement cycle to
+prevent layout-triggered infinite loops.
 
 ### 23.1.9 WMS Internal Data Structures
 
-WindowManagerService maintains several critical collections that enable fast window lookup and lifecycle management:
+WindowManagerService maintains several critical collections that enable fast window lookup and lifecycle
+management:
+
 ```java
 // Active client sessions (one per connected process)
 final ArraySet<Session> mSessions = new ArraySet<>();
@@ -386,11 +427,13 @@ volatile Map<Integer, Integer> mDisplayImePolicyCache =
         Collections.unmodifiableMap(new ArrayMap<>());
 ```
 
-The `mGlobalLock` (`WindowManagerGlobalLock`) is the central synchronization primitive shared between WMS and `ActivityTaskManagerService`. All window hierarchy modifications must hold this lock.
+The `mGlobalLock` (`WindowManagerGlobalLock`) is the central synchronization primitive shared between WMS and
+`ActivityTaskManagerService`. All window hierarchy modifications must hold this lock.
 
 ### 23.1.10 Window Session
 
-Each application process that creates windows establishes a `Session` with WMS via `IWindowSession`. The session is a per-process Binder connection that provides the API for:
+Each application process that creates windows establishes a `Session` with WMS via `IWindowSession`. The
+session is a per-process Binder connection that provides the API for:
 
 - Adding windows (`addToDisplayAsUser`)
 - Removing windows (`remove`)
@@ -398,6 +441,7 @@ Each application process that creates windows establishes a `Session` with WMS v
 - Finishing drawing (`finishDrawing`)
 - Window positioning updates
 - Input event delivery setup
+
 ```mermaid
 sequenceDiagram
     participant App as Application Process
@@ -425,26 +469,33 @@ sequenceDiagram
 
 ### 23.1.11 The Global Lock and Thread Safety
 
-The `WindowManagerGlobalLock` (`mGlobalLock`) is one of the most contended locks in the system server. It protects:
+The `WindowManagerGlobalLock` (`mGlobalLock`) is one of the most contended locks in the system server. It
+protects:
 
 - All `WindowContainer` hierarchy operations
 - Window state changes (visibility, focus, configuration)
 - Surface transaction preparation
 - Display configuration changes
 
-The lock is shared between WMS and ATMS to avoid deadlocks when operations span both services. In the animation system, a separate `SurfaceAnimationThread` is used for posting animation callbacks to avoid holding `mGlobalLock` during frame callbacks.
+The lock is shared between WMS and ATMS to avoid deadlocks when operations span both services. In the
+animation system, a separate `SurfaceAnimationThread` is used for posting animation callbacks to avoid holding
+`mGlobalLock` during frame callbacks.
 
 WMS also uses several specialized mechanisms to reduce lock contention:
 
 1. **Volatile caches**: `mDisplayImePolicyCache` is a volatile `Map` that can be read without the lock
-2. **Handler posting**: Operations that need the lock but are not urgent are posted to the `WindowManagerService.H` handler
-3. **Read-only snapshots**: `InsetsState`, `TransitionInfo`, and `TaskInfo` are snapshot objects that can be sent to other threads/processes without holding the lock
+2. **Handler posting**: Operations that need the lock but are not urgent are posted to the
+   `WindowManagerService.H` handler
+3. **Read-only snapshots**: `InsetsState`, `TransitionInfo`, and `TaskInfo` are snapshot objects that can be
+   sent to other threads/processes without holding the lock
 
 ### 23.1.12 BLASTSyncEngine
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/BLASTSyncEngine.java`
 
-`BLASTSyncEngine` is the synchronization mechanism that ensures all windows participating in a transition have redrawn their content before the transition animates. Its name comes from BLAST ("Buffer as LayerState"), the buffer delivery mechanism that replaced the legacy `BufferQueue` consumer-side model.
+`BLASTSyncEngine` is the synchronization mechanism that ensures all windows participating in a transition have
+redrawn their content before the transition animates. Its name comes from BLAST ("Buffer as LayerState"), the
+buffer delivery mechanism that replaced the legacy `BufferQueue` consumer-side model.
 
 The sync engine operates in five steps, as documented in the source:
 
@@ -455,17 +506,21 @@ The sync engine operates in five steps, as documented in the source:
 5. **Wait for draw**: Each participant redraws; when all are done, `transactionReady` fires
 
 Sync methods:
+
 ```java
 METHOD_UNDEFINED = -1; // No method specified
 METHOD_NONE = 0;       // Apps draw internally, just report completion
 METHOD_BLAST = 1;      // Apps send buffers to be applied in sync
 ```
 
-The parallel sync system prevents dependency cycles. Suppose sync B depends on sync A, and a container is added to A that B already watches. Then the container is moved from B to A. This does not create a cycle.
+The parallel sync system prevents dependency cycles. Suppose sync B depends on sync A, and a container is
+added to A that B already watches. Then the container is moved from B to A. This does not create a cycle.
 
 ### 23.1.13 DisplayContent Internals
 
-`DisplayContent` maintains extensive state for its display. Key internal structures beyond those already discussed:
+`DisplayContent` maintains extensive state for its display. Key internal structures beyond those already
+discussed:
+
 ```java
 // Display metrics and configuration
 int mInitialDisplayWidth, mInitialDisplayHeight;
@@ -511,7 +566,9 @@ final DisplayAreaPolicy mDisplayAreaPolicy;
 @Nullable ContentRecorder mContentRecorder;
 ```
 
-The `mDisplayAreaPolicy` is critical: it is created by the `DisplayAreaPolicy.Provider` (configured in WMS) and determines how the `DisplayArea` hierarchy is structured for this display. Different device types can provide different policies.
+The `mDisplayAreaPolicy` is critical: it is created by the `DisplayAreaPolicy.Provider` (configured in WMS)
+and determines how the `DisplayArea` hierarchy is structured for this display. Different device types can
+provide different policies.
 
 The display tracks rotation through `mDisplayRotation` and maintains rotation-dependent caches for:
 
@@ -520,7 +577,8 @@ The display tracks rotation through `mDisplayRotation` and maintains rotation-de
 - Privacy indicator bounds (`mPrivacyIndicatorBoundsCache`)
 - Display shape (`mDisplayShapeCache`)
 
-These caches use `RotationCache` to avoid recomputing geometry on every rotation change, only recalculating when the rotation actually differs.
+These caches use `RotationCache` to avoid recomputing geometry on every rotation change, only recalculating
+when the rotation actually differs.
 
 ---
 
@@ -534,16 +592,22 @@ The window system is split into two halves:
 |--------|---------|----------|
 | **Location** | `frameworks/base/services/core/.../server/wm/` | `frameworks/base/libs/WindowManager/Shell/` |
 | **Process** | System server (main WM thread) | SystemUI process (Shell main thread) |
-| **Role** | Policy engine -- decides *what* happens | Presentation engine -- decides *how* it looks |
+| **Role** | Policy engine: decides *what* happens | Presentation engine: decides *how* it looks |
 | **API Surface** | Internal to system server | Exports via AIDL to SystemUI and Launcher |
 | **Window access** | Direct WindowState/Task manipulation | TaskOrganizer callbacks, SurfaceControl |
 | **Animation** | Triggers transitions, manages sync | Receives TransitionInfo, animates surfaces |
 
-The split was introduced to allow OEMs and system components (SystemUI, Launcher) to customize window behavior without modifying core WM policy. WM Core signals intent ("this task is entering PiP"), and Shell decides presentation ("animate with this curve to this corner"). Note that the two halves live in different processes. WM Core runs in `system_server`, while WM Shell is a static library (`WindowManager-Shell`) linked into the SystemUI app. So every Core-Shell interaction crosses a Binder boundary through the `WindowOrganizer`/`TaskOrganizer` AIDL interfaces.
+The split was introduced to allow OEMs and system components (SystemUI, Launcher) to customize window behavior
+without modifying core WM policy. WM Core signals intent ("this task is entering PiP"), and Shell decides
+presentation ("animate with this curve to this corner"). Note that the two halves live in different processes.
+WM Core runs in `system_server`, while WM Shell is a static library (`WindowManager-Shell`) linked into the
+SystemUI app. So every Core-Shell interaction crosses a Binder boundary through the
+`WindowOrganizer`/`TaskOrganizer` AIDL interfaces.
 
 ### 23.2.2 Shell Directory Structure
 
 The Shell library is organized into feature modules:
+
 ```
 frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/
 ├── ShellTaskOrganizer.java          — Central task lifecycle listener
@@ -601,11 +665,13 @@ frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/
 
 ### 23.2.3 ShellTaskOrganizer
 
-`ShellTaskOrganizer` is the central hub through which Shell receives task lifecycle events from WM Core. It extends `TaskOrganizer` and dispatches events to registered listeners based on windowing mode.
+`ShellTaskOrganizer` is the central hub through which Shell receives task lifecycle events from WM Core. It
+extends `TaskOrganizer` and dispatches events to registered listeners based on windowing mode.
 
 **Source file:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/ShellTaskOrganizer.java`
 
 The listener type system routes tasks to the appropriate feature module:
+
 ```java
 // Listener types registered with ShellTaskOrganizer
 TASK_LISTENER_TYPE_FULLSCREEN  → FullscreenTaskListener
@@ -614,13 +680,17 @@ TASK_LISTENER_TYPE_PIP         → PipTaskOrganizer
 TASK_LISTENER_TYPE_FREEFORM    → FreeformTaskListener
 ```
 
-There is no desktop-specific listener type: desktop-mode tasks use `WINDOWING_MODE_FREEFORM` and are routed through `TASK_LISTENER_TYPE_FREEFORM`.
+There is no desktop-specific listener type: desktop-mode tasks use `WINDOWING_MODE_FREEFORM` and are routed
+through `TASK_LISTENER_TYPE_FREEFORM`.
 
-When WM Core changes a task's windowing mode, `ShellTaskOrganizer` automatically reroutes the task to the appropriate listener. This is the mechanism by which, for example, entering PiP transfers task management from the fullscreen listener to `PipTaskOrganizer`.
+When WM Core changes a task's windowing mode, `ShellTaskOrganizer` automatically reroutes the task to the
+appropriate listener. This is the mechanism by which, for example, entering PiP transfers task management from
+the fullscreen listener to `PipTaskOrganizer`.
 
 ### 23.2.4 Dependency Injection Architecture
 
 Shell uses Dagger 2 for dependency injection, organized into a layered module hierarchy:
+
 ```mermaid
 graph TB
     subgraph "DI Module Hierarchy"
@@ -661,19 +731,25 @@ graph TB
 
 **Source files:**
 
-- `WMShellBaseModule.java` -- Provides components shared across all variants (ShellTaskOrganizer, Transitions, DisplayController, SyncTransactionQueue)
-- `WMShellModule.java` -- Phone/tablet-specific components (PIP phone implementation, Bubbles, Desktop mode, Split-screen)
+- `WMShellBaseModule.java` -- Provides components shared across all variants (ShellTaskOrganizer, Transitions,
+  DisplayController, SyncTransactionQueue)
+- `WMShellModule.java` -- Phone/tablet-specific components (PIP phone implementation, Bubbles, Desktop mode,
+  Split-screen)
 - `TvWMShellModule.java` -- TV-specific components (PIP TV implementation, no Bubbles)
 - `WMShellConcurrencyModule.java` -- Threading infrastructure
 
-The `@WMSingleton` scope annotation ensures that components like `ShellTaskOrganizer` and `Transitions` are singletons within the Shell component:
+The `@WMSingleton` scope annotation ensures that components like `ShellTaskOrganizer` and `Transitions` are
+singletons within the Shell component:
+
 ```java
 @WMSingleton
 @Subcomponent(modules = {WMShellModule.class})
 public interface WMComponent { ... }
 ```
 
-`WMComponent` itself names only the device-specific module; that module pulls in the shared and feature modules through its `@Module(includes = ...)` annotation:
+`WMComponent` itself names only the device-specific module; that module pulls in the shared and feature
+modules through its `@Module(includes = ...)` annotation:
+
 ```java
 // WMShellModule.java
 @Module(
@@ -689,11 +765,14 @@ public interface WMComponent { ... }
 public abstract class WMShellModule { ... }
 ```
 
-Per-variant customization is achieved by swapping the device-specific module. For example, TV replaces `WMShellModule` with `TvWMShellModule`, which provides a TV-specific PIP implementation and omits Bubbles entirely.
+Per-variant customization is achieved by swapping the device-specific module. For example, TV replaces
+`WMShellModule` with `TvWMShellModule`, which provides a TV-specific PIP implementation and omits Bubbles
+entirely.
 
 ### 23.2.5 Shell Communication Model
 
 Shell communicates with external components via multiple channels:
+
 ```mermaid
 graph TB
     subgraph "System Server Process — WM Core"
@@ -728,9 +807,13 @@ graph TB
 
 **Cross-process communication (Shell to WM Core)**:
 
-- Shell applies hierarchy changes by sending `WindowContainerTransaction`s over the `WindowOrganizer`/`ITaskOrganizerController` AIDL interfaces (e.g., `TaskOrganizer.applyTransaction()` wraps a Binder call into `WindowOrganizerController`)
-- WM Core calls Shell via organizer callbacks (`ITaskOrganizer.onTaskAppeared()`, `ITransitionPlayer.onTransitionReady()`), dispatched from a binder thread onto the Shell main thread
-- Every Core-Shell interaction therefore crosses both a process boundary (Binder) and a thread boundary (binder thread to Shell thread)
+- Shell applies hierarchy changes by sending `WindowContainerTransaction`s over the
+  `WindowOrganizer`/`ITaskOrganizerController` AIDL interfaces (e.g., `TaskOrganizer.applyTransaction()` wraps
+  a Binder call into `WindowOrganizerController`)
+- WM Core calls Shell via organizer callbacks (`ITaskOrganizer.onTaskAppeared()`,
+  `ITransitionPlayer.onTransitionReady()`), dispatched from a binder thread onto the Shell main thread
+- Every Core-Shell interaction therefore crosses both a process boundary (Binder) and a thread boundary
+  (binder thread to Shell thread)
 
 **In-process communication (Shell to SystemUI)**:
 
@@ -740,7 +823,8 @@ graph TB
 
 **Cross-process communication (Shell to Launcher)**:
 
-- Launcher communicates via AIDL binder interfaces (`IShellTransitions`, `ISplitScreen`, `IBackAnimation`, etc.)
+- Launcher communicates via AIDL binder interfaces (`IShellTransitions`, `ISplitScreen`, `IBackAnimation`,
+  etc.)
 - Shell provides binder implementations via `ExternalInterfaceBinder` pattern
 - Calls are dispatched from the binder thread to the Shell main thread
 
@@ -748,7 +832,9 @@ graph TB
 
 Shell uses a multi-threaded architecture with explicit thread annotations and executor-based dispatch:
 
-**Source file:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/WMShellConcurrencyModule.java`
+**Source file:**
+`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/WMShellConcurrencyModule.java`
+
 ```mermaid
 graph LR
     subgraph "Thread Pool"
@@ -765,7 +851,10 @@ graph LR
     SHELL -->|"I/O, persistence"| BG
 ```
 
-The `@ShellMainThread` is the primary execution thread for Shell components. It runs at `THREAD_PRIORITY_DISPLAY` priority, the same as RenderThread (SurfaceFlinger runs at the even higher `PRIORITY_URGENT_DISPLAY`). This makes sure that lower-priority work does not preempt window management operations.
+The `@ShellMainThread` is the primary execution thread for Shell components. It runs at
+`THREAD_PRIORITY_DISPLAY` priority, the same as RenderThread (SurfaceFlinger runs at the even higher
+`PRIORITY_URGENT_DISPLAY`). This makes sure that lower-priority work does not preempt window management
+operations.
 
 The threading model enforces a strict contract:
 
@@ -775,14 +864,18 @@ The threading model enforces a strict contract:
 - Animations that need frame-perfect timing use `@ShellAnimationThread`
 - Heavy operations (snapshot capture, persistence) use `@ShellBackgroundThread`
 
-The `enableShellMainThread()` configuration check determines whether a dedicated Shell thread is created, or whether Shell reuses the SysUI main thread:
+The `enableShellMainThread()` configuration check determines whether a dedicated Shell thread is created, or
+whether Shell reuses the SysUI main thread:
+
 ```java
 public static boolean enableShellMainThread(Context context) {
     return context.getResources().getBoolean(R.bool.config_enableShellMainThread);
 }
 ```
 
-Message queue monitoring thresholds are set at 30ms for both delivery and dispatch, enabling detection of thread contention in debug builds:
+Message queue monitoring thresholds are set at 30ms for both delivery and dispatch, enabling detection of
+thread contention in debug builds:
+
 ```java
 private static final int MSGQ_SLOW_DELIVERY_THRESHOLD_MS = 30;
 private static final int MSGQ_SLOW_DISPATCH_THRESHOLD_MS = 30;
@@ -794,23 +887,38 @@ private static final int MSGQ_SLOW_DISPATCH_THRESHOLD_MS = 30;
 
 ### 23.3.1 Overview: From Legacy AppTransition to Shell Transitions
 
-The transition system manages how window changes (opening, closing, resizing, rotating) are animated. Android has evolved from a legacy `AppTransition` system to a "Shell Transitions" architecture. In the legacy system, WM Core both decided and animated transitions. In Shell Transitions, WM Core collects participating windows and Shell drives the animation.
+The transition system manages how window changes (opening, closing, resizing, rotating) are animated. Android
+has evolved from a legacy `AppTransition` system to a "Shell Transitions" architecture. In the legacy system,
+WM Core both decided and animated transitions. In Shell Transitions, WM Core collects participating windows
+and Shell drives the animation.
 
-The Shell Transitions system (`ENABLE_SHELL_TRANSITIONS = true`) is now the primary path. The key benefit is that Shell can orchestrate complex multi-window animations (e.g., entering split-screen with two tasks simultaneously) that the legacy system could not handle.
+The Shell Transitions system (`ENABLE_SHELL_TRANSITIONS = true`) is now the primary path. Shell coordinates
+multi-window animations (such as entering split-screen with two tasks simultaneously) that the legacy system
+could not handle.
 
 ### 23.3.2 TransitionController (WM Core Side)
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/TransitionController.java`
 
-`TransitionController` manages the collection and synchronization phases of transitions on the WM Core side. Its Javadoc provides the key architectural insight:
+`TransitionController` manages the collection and synchronization phases of transitions on the WM Core side.
+Its Javadoc provides the key architectural insight:
 
-> *"Currently, only 1 transition can be the primary 'collector' at a time. However, collecting can actually be broken into two phases: (1) Actually making WM changes and recording the participating containers. (2) Waiting for the participating containers to become ready (eg. redrawing content). Because (2) takes most of the time AND doesn't change WM, we can actually have multiple transitions in phase (2) concurrently with one in phase (1). We refer to this arrangement as 'parallel' collection."*
+> *"Currently, only 1 transition can be the primary 'collector' at a time. However, collecting can actually be
+> broken into two phases: (1) Actually making WM changes and recording the participating containers. (2)
+> Waiting for the participating containers to become ready (eg. redrawing content). Because (2) takes most of
+> the time AND doesn't change WM, we can actually have multiple transitions in phase (2) concurrently with one
+> in phase (1). We refer to this arrangement as 'parallel' collection."*
 
 Key design points:
 
-- **Parallel collection**: Multiple transitions can wait for readiness simultaneously, but only one can actively collect participants
-- **Track assignment**: When a transition moves to "playing", it is checked against all other playing transitions. If it does not overlap, it gets a new "track" for parallel animation. If it overlaps with transitions in more than one track, it is marked SYNC and waits for all prior animations to finish.
-- **Timeout management**: `DEFAULT_TIMEOUT_MS` (5000ms) for transitions involving app startup; `CHANGE_TIMEOUT_MS` (2000ms) for configuration changes
+- **Parallel collection**: Multiple transitions can wait for readiness simultaneously, but only one can
+  actively collect participants
+- **Track assignment**: When a transition moves to "playing", it is checked against all other playing
+  transitions. If it does not overlap, it gets a new "track" for parallel animation. If it overlaps with
+  transitions in more than one track, it is marked SYNC and waits for all prior animations to finish.
+- **Timeout management**: `DEFAULT_TIMEOUT_MS` (5000ms) for transitions involving app startup;
+  `CHANGE_TIMEOUT_MS` (2000ms) for configuration changes
+
 ```java
 class TransitionController {
     private static final int DEFAULT_TIMEOUT_MS = 5000;
@@ -826,7 +934,8 @@ class TransitionController {
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/Transition.java`
 
-Each `Transition` instance represents a single transition from creation through collection, readiness, playing, and completion. The transition types are defined in `WindowManager`:
+Each `Transition` instance represents a single transition from creation through collection, readiness,
+playing, and completion. The transition types are defined in `WindowManager`:
 
 | Constant | Value | Description |
 |----------|-------|-------------|
@@ -839,7 +948,9 @@ Each `Transition` instance represents a single transition from creation through 
 | `TRANSIT_WAKE` | 11 | Display waking up |
 | `TRANSIT_SLEEP` | 12 | Display going to sleep |
 
-(Values 7-9 are the deprecated `TRANSIT_KEYGUARD_GOING_AWAY`, `TRANSIT_KEYGUARD_OCCLUDE`, and `TRANSIT_KEYGUARD_UNOCCLUDE` types, superseded by `TRANSIT_TO_FRONT`/`TRANSIT_TO_BACK` plus keyguard transition flags.)
+(Values 7-9 are the deprecated `TRANSIT_KEYGUARD_GOING_AWAY`, `TRANSIT_KEYGUARD_OCCLUDE`, and
+`TRANSIT_KEYGUARD_UNOCCLUDE` types, superseded by `TRANSIT_TO_FRONT`/`TRANSIT_TO_BACK` plus keyguard
+transition flags.)
 
 The `Transition` class tracks:
 
@@ -850,13 +961,18 @@ The `Transition` class tracks:
 
 ### 23.3.4 Transitions (Shell Side -- The Animation Player)
 
-**Source file:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/Transitions.java`
+**Source file:**
+`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/Transitions.java`
 
-The Shell-side `Transitions` class is the master animation orchestrator. It registers an inner `TransitionPlayerImpl extends ITransitionPlayer.Stub` with WM Core as the transition player and manages the lifecycle of transitions from the Shell perspective:
+The Shell-side `Transitions` class is the master animation orchestrator. It registers an inner
+`TransitionPlayerImpl extends ITransitionPlayer.Stub` with WM Core as the transition player and manages the
+lifecycle of transitions from the Shell perspective:
+
 ```
 --start--> PENDING --onTransitionReady--> READY --play--> ACTIVE --finish--> |
                                                 --merge--> MERGED --^
 ```
+
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING: startTransition / requestTransition
@@ -868,6 +984,7 @@ stateDiagram-v2
 ```
 
 Shell defines custom transition types beyond the core types for feature-specific transitions:
+
 ```java
 // Shell-specific custom transition types (TRANSIT_FIRST_CUSTOM + N)
 TRANSIT_EXIT_PIP              = TRANSIT_FIRST_CUSTOM + 1;
@@ -886,6 +1003,7 @@ TRANSIT_MINIMIZE              = TRANSIT_FIRST_CUSTOM + 20;
 ### 23.3.5 Transition Handler Chain
 
 Shell uses a handler chain to dispatch transitions to the appropriate feature module:
+
 ```mermaid
 graph TB
     subgraph "Transition Handler Chain"
@@ -906,13 +1024,16 @@ graph TB
 
 Each handler in the chain implements `TransitionHandler` and can either:
 
-1. **Claim** the transition by returning `true` from `startAnimation()`, taking responsibility for calling `finishTransition()` when done
+1. **Claim** the transition by returning `true` from `startAnimation()`, taking responsibility for calling
+   `finishTransition()` when done
 2. **Decline** by returning `false`, passing it to the next handler
 3. **Request merging** with a currently playing transition if the transitions are compatible
 
-The `MixedTransitionHandler` is special: it handles transitions that involve multiple features simultaneously (e.g., entering split-screen while another window is entering PiP).
+The `MixedTransitionHandler` is special: it handles transitions that involve multiple features simultaneously
+(e.g., entering split-screen while another window is entering PiP).
 
 ### 23.3.6 Transition Lifecycle: End-to-End Flow
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -951,14 +1072,18 @@ sequenceDiagram
     Note over T: FINISHED
 ```
 
-The two SurfaceControl.Transactions -- `startTransaction` and `finishTransaction` -- are critical:
+The transition uses two SurfaceControl.Transaction objects (`startTransaction` and `finishTransaction`):
 
-- **startTransaction**: Applied at animation start; sets up the initial animation state (may show/hide surfaces, set initial positions)
-- **finishTransaction**: Applied at animation end; sets the final state (final positions, final visibility). This is the "ground truth" that persists after the animation.
+- **startTransaction**: Applied at animation start; sets up the initial animation state (may show/hide
+  surfaces, set initial positions)
+- **finishTransaction**: Applied at animation end; sets the final state (final positions, final visibility).
+  This is the "ground truth" that persists after the animation.
 
 ### 23.3.7 TransitionInfo: The Data Contract
 
-`TransitionInfo` is the data object passed from WM Core to Shell that describes everything Shell needs to animate a transition:
+`TransitionInfo` is the data object passed from WM Core to Shell that describes everything Shell needs to
+animate a transition:
+
 ```mermaid
 classDiagram
     class TransitionInfo {
@@ -985,7 +1110,8 @@ classDiagram
     TransitionInfo --> Change : contains 1..*
 ```
 
-The `startTransaction` and `finishTransaction` are not members of `TransitionInfo`; they travel as separate `SurfaceControl.Transaction` arguments of `ITransitionPlayer.onTransitionReady()` alongside the info object.
+The `startTransaction` and `finishTransaction` are not members of `TransitionInfo`; they travel as separate
+`SurfaceControl.Transaction` arguments of `ITransitionPlayer.onTransitionReady()` alongside the info object.
 
 Each `Change` in the `TransitionInfo` represents one participating container with:
 
@@ -996,6 +1122,7 @@ Each `Change` in the `TransitionInfo` represents one participating container wit
 - A `leash` SurfaceControl that Shell can animate
 
 Flags on individual changes provide Shell with enough context to decide animations:
+
 ```java
 FLAG_IS_WALLPAPER            // This change is a wallpaper
 FLAG_IS_INPUT_METHOD         // This change is the IME
@@ -1017,9 +1144,12 @@ FLAG_WILL_IME_SHOWN          // IME will be shown after transition
 
 ### 23.3.8 Transition Merging
 
-When multiple transitions are ready concurrently within the same track, the system attempts to **merge** them. Merging combines a new transition into an already-playing transition, allowing the animation to smoothly incorporate additional changes without restarting.
+When multiple transitions are ready concurrently within the same track, the system attempts to **merge** them.
+Merging combines a new transition into an already-playing transition, allowing the animation to smoothly
+incorporate additional changes without restarting.
 
 The merge flow:
+
 ```mermaid
 sequenceDiagram
     participant TC as TransitionController
@@ -1047,7 +1177,9 @@ Common merge scenarios:
 
 ### 23.3.9 Parallel Tracks
 
-The track system enables true parallel animation. When WM Core determines that a new transition does not overlap with any currently playing transitions, it assigns the transition to a new track:
+The track system enables true parallel animation. When WM Core determines that a new transition does not
+overlap with any currently playing transitions, it assigns the transition to a new track:
+
 ```
 Track 0: [Transition A: Task 1 open] → [Transition C: Task 1 close]
 Track 1: [Transition B: Task 2 change] → [Transition D: Task 2 PiP]
@@ -1055,28 +1187,38 @@ Track 1: [Transition B: Task 2 change] → [Transition D: Task 2 PiP]
 
 Transitions within a track are serialized. Transitions across tracks play simultaneously.
 
-If a transition overlaps with more than one track (e.g., it involves containers from both Track 0 and Track 1), it is marked as SYNC. A SYNC transition blocks until all active tracks finish their current animations, then plays exclusively.
+If a transition overlaps with more than one track (e.g., it involves containers from both Track 0 and Track
+1), it is marked as SYNC. A SYNC transition blocks until all active tracks finish their current animations,
+then plays exclusively.
 
 ### 23.3.10 DefaultTransitionHandler
 
-`DefaultTransitionHandler` is the fallback handler that provides standard Android window animations. It handles:
+`DefaultTransitionHandler` is the fallback handler that provides standard Android window animations. It
+handles:
 
 - **Open/close**: Fade in/out with optional scale
 - **To front/back**: Existing window moving in z-order
 - **Change**: Bounds change, rotation change
 - **Wallpaper transitions**: Parallax and cross-fade with wallpaper
 
-**Source file:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java`
+**Source file:**
+`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java`
 
-The `DefaultTransitionHandler` creates `SurfaceControl.Transaction` frame callbacks via `ValueAnimator` to smoothly interpolate surface properties (position, size, alpha, corner radius) from start to end state.
+The `DefaultTransitionHandler` creates `SurfaceControl.Transaction` frame callbacks via `ValueAnimator` to
+smoothly interpolate surface properties (position, size, alpha, corner radius) from start to end state.
 
 ### 23.3.11 RemoteTransitionHandler
 
-`RemoteTransitionHandler` enables external components (primarily Launcher/Quickstep) to register `RemoteTransition` objects that handle specific transitions. This is how Launcher provides its custom recents animation, app-to-home animation, and app launch animation.
+`RemoteTransitionHandler` enables external components (primarily Launcher/Quickstep) to register
+`RemoteTransition` objects that handle specific transitions. This is how Launcher provides its custom recents
+animation, app-to-home animation, and app launch animation.
 
-**Source file:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/RemoteTransitionHandler.java`
+**Source file:**
+`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/RemoteTransitionHandler.java`
 
-Remote transitions use `TransitionFilter` to match specific transition patterns (e.g., "closing an app to show home"). When a match is found, the remote handler forwards the `TransitionInfo` to the remote component via AIDL.
+Remote transitions use `TransitionFilter` to match specific transition patterns (e.g., "closing an app to show
+home"). When a match is found, the remote handler forwards the `TransitionInfo` to the remote component via
+AIDL.
 
 ---
 
@@ -1087,6 +1229,7 @@ Remote transitions use `TransitionFilter` to match specific transition patterns 
 Android defines five windowing modes in `WindowConfiguration`:
 
 **Source file:** `frameworks/base/core/java/android/app/WindowConfiguration.java`
+
 ```java
 public static final int WINDOWING_MODE_UNDEFINED   = 0;
 public static final int WINDOWING_MODE_FULLSCREEN  = 1;
@@ -1107,6 +1250,7 @@ The windowing mode determines a task's layout behavior:
 The `tasksAreFloating()` helper method identifies which modes produce floating
 windows. It delegates to `isFloating()`, which counts only freeform and PiP as
 floating; split-screen (multi-window) is tiled, not floating:
+
 ```java
 // WindowConfiguration.java
 public boolean tasksAreFloating() {
@@ -1121,13 +1265,15 @@ public static boolean isFloating(@WindowingMode int windowingMode) {
 
 ### 23.4.2 Split Screen Architecture
 
-Split screen divides the display into two stages, each hosting one or more tasks. The architecture spans both WM Core and Shell.
+Split screen divides the display into two stages, each hosting one or more tasks. The architecture spans both
+WM Core and Shell.
 
 **Key source files:**
 
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/StageCoordinator.java`
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitScreenController.java`
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/StageTaskListener.java`
+
 ```mermaid
 graph TB
     subgraph "Split Screen Architecture"
@@ -1161,7 +1307,9 @@ graph TB
     style SST fill:#f3e5f5
 ```
 
-The `StageCoordinator` manages the spatial relationship between stages. Split positions are defined as constants:
+The `StageCoordinator` manages the spatial relationship between stages. Split positions are defined as
+constants:
+
 ```java
 SPLIT_POSITION_TOP_OR_LEFT     // First stage
 SPLIT_POSITION_BOTTOM_OR_RIGHT // Second stage
@@ -1169,15 +1317,18 @@ SPLIT_POSITION_UNDEFINED       // Not in split
 ```
 
 Snap positions define the divider ratios:
+
 ```java
 SNAP_TO_2_50_50  // Equal split
 SNAP_TO_2_10_90  // First stage small
 SNAP_TO_2_90_10  // First stage large
 ```
 
-Split screen also evolves into flexible mode and tree-based `SplitMode` (section 23.12.4), generalizing layout geometry and multi-pane task partitioning.
+Split screen also evolves into flexible mode and tree-based `SplitMode` (section 23.12.4), generalizing layout
+geometry and multi-pane task partitioning.
 
 Exit reasons are enumerated to track why split screen was dismissed:
+
 ```java
 EXIT_REASON_APP_DOES_NOT_SUPPORT_MULTIWINDOW
 EXIT_REASON_APP_FINISHED
@@ -1205,11 +1356,13 @@ PiP allows a task to shrink to a small floating overlay window while the user in
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/pip/PipAnimationController.java`
 
 `PipTaskOrganizer` extends the task organizer pattern to manage the PiP task's surface directly:
+
 ```java
 // Registered as TASK_LISTENER_TYPE_PIP with ShellTaskOrganizer
 ```
 
 PiP animation directions define the transition phases:
+
 ```java
 TRANSITION_DIRECTION_TO_PIP                  // Entering PiP
 TRANSITION_DIRECTION_LEAVE_PIP               // Expanding back to fullscreen
@@ -1229,18 +1382,22 @@ The PiP animation can be of two types:
 
 ### 23.4.4 Freeform Mode
 
-Freeform mode (`WINDOWING_MODE_FREEFORM`) enables desktop-style freely resizable windows. This mode is the foundation for Android's desktop windowing experience.
+Freeform mode (`WINDOWING_MODE_FREEFORM`) enables desktop-style freely resizable windows. This mode is the
+foundation for Android's desktop windowing experience.
 
 **Key source files:**
 
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/freeform/FreeformTaskListener.java`
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/freeform/FreeformTaskTransitionHandler.java`
 
-`FreeformTaskListener` handles task appearance/vanish events and manages window decorations (caption bars) for freeform windows. `FreeformTaskTransitionHandler` animates transitions involving freeform tasks, such as entering freeform from fullscreen or resizing.
+`FreeformTaskListener` handles task appearance/vanish events and manages window decorations (caption bars) for
+freeform windows. `FreeformTaskTransitionHandler` animates transitions involving freeform tasks, such as
+entering freeform from fullscreen or resizing.
 
 ### 23.4.5 Desktop Mode
 
-Desktop mode is an evolution of freeform that adds a full desktop windowing experience with task management, window limits, and multi-desk support.
+Desktop mode is an evolution of freeform that adds a full desktop windowing experience with task management,
+window limits, and multi-desk support.
 
 **Key source files:**
 
@@ -1248,7 +1405,9 @@ Desktop mode is an evolution of freeform that adds a full desktop windowing expe
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksLimiter.kt`
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/WindowDragTransitionHandler.kt`
 
-The desktop mode directory contains a substantial number of components (50+ files), reflecting the complexity of a full desktop windowing experience:
+The desktop mode directory contains a substantial number of components (50+ files), reflecting the complexity
+of a full desktop windowing experience:
+
 ```
 desktopmode/
 ├── DesktopTasksController.kt              — Central controller
@@ -1276,6 +1435,7 @@ desktopmode/
 ```
 
 Desktop mode introduces transition types specific to windowing operations:
+
 ```java
 TRANSIT_MAXIMIZE              // Freeform → maximized
 TRANSIT_RESTORE_FROM_MAXIMIZE // Maximized → freeform
@@ -1285,6 +1445,7 @@ TRANSIT_MINIMIZE              // Task minimization
 ### 23.4.6 Multi-Window Task Flow
 
 The following diagram shows how a task transitions between windowing modes:
+
 ```mermaid
 stateDiagram-v2
     [*] --> FULLSCREEN: Launch app
@@ -1317,7 +1478,9 @@ Each transition between modes involves:
 
 ### 23.4.7 WindowContainerTransaction
 
-`WindowContainerTransaction` (WCT) is the atomic operation mechanism that Shell uses to make changes to the window hierarchy. Rather than making individual calls to WM Core, Shell batches changes into a single WCT:
+`WindowContainerTransaction` (WCT) is the atomic operation mechanism that Shell uses to make changes to the
+window hierarchy. Rather than making individual calls to WM Core, Shell batches changes into a single WCT:
+
 ```java
 WindowContainerTransaction wct = new WindowContainerTransaction();
 wct.setBounds(taskToken, newBounds);           // Change bounds
@@ -1340,11 +1503,13 @@ WCT operations include:
 - `startTask()` -- Start a pending intent in context of this transaction
 - `sendPendingIntent()` -- Launch via pending intent
 
-WCTs can be submitted with or without an associated transition. When submitted with a transition, the WCT changes are collected as part of the transition and animated by Shell.
+WCTs can be submitted with or without an associated transition. When submitted with a transition, the WCT
+changes are collected as part of the transition and animated by Shell.
 
 ### 23.4.8 Task and TaskFragment Hierarchy
 
 Within the multi-window system, the task hierarchy is:
+
 ```
 TaskDisplayArea
   └── Task (root task, often windowing-mode-specific)
@@ -1358,11 +1523,13 @@ TaskDisplayArea
 ```
 
 The `Task` class extends `TaskFragment`:
+
 ```java
 class Task extends TaskFragment { ... }
 ```
 
 And `TaskFragment` extends `WindowContainer`:
+
 ```java
 class TaskFragment extends WindowContainer<WindowContainer> { ... }
 ```
@@ -1371,28 +1538,33 @@ This hierarchy enables:
 
 - **Root tasks** for windowing mode grouping (e.g., a split-screen root task contains two leaf tasks)
 - **Leaf tasks** for individual activities
-- **TaskFragments** for activity embedding (side-by-side activities within a single task, used by Jetpack WindowManager)
+- **TaskFragments** for activity embedding (side-by-side activities within a single task, used by Jetpack
+  WindowManager)
 
 ### 23.4.9 Activity Record and the Window-Activity Relationship
 
 `ActivityRecord` extends `WindowToken`, which extends `WindowContainer<WindowState>`:
+
 ```java
 final class ActivityRecord extends WindowToken { ... }
 class WindowToken extends WindowContainer<WindowState> { ... }
 ```
 
-This means an `ActivityRecord` directly contains `WindowState` children. A single activity may have multiple windows:
+An `ActivityRecord` therefore directly contains `WindowState` children, and one activity can own multiple
+windows:
 
 - The main application window (`TYPE_BASE_APPLICATION`)
 - A starting/splash window (`TYPE_APPLICATION_STARTING`)
 - Sub-windows (panels, media surfaces)
 - Dialog windows
 
-The `ActivityRecord` manages the activity lifecycle states (INITIALIZING, STARTED, RESUMED, PAUSED, STOPPED, FINISHING, DESTROYED), and these states influence window visibility and transition behavior.
+The `ActivityRecord` manages the activity lifecycle states (INITIALIZING, STARTED, RESUMED, PAUSED, STOPPED,
+FINISHING, DESTROYED), and these states influence window visibility and transition behavior.
 
 ### 23.4.10 Bounds Computation
 
 Multi-window bounds are computed through a cascade:
+
 ```mermaid
 graph TB
     DC["DisplayContent bounds<br/>(full display)"]
@@ -1427,7 +1599,10 @@ Each level can constrain or transform the bounds:
 
 ### 23.5.1 DisplayContent and the Display Model
 
-Each connected display (physical or virtual) is represented by a `DisplayContent` instance in the window hierarchy. The `RootWindowContainer` at the top of the hierarchy contains one `DisplayContent` child per display.
+Each connected display (physical or virtual) is represented by a `DisplayContent` instance in the window
+hierarchy. The `RootWindowContainer` at the top of the hierarchy contains one `DisplayContent` child per
+display.
+
 ```mermaid
 graph TB
     RWC["RootWindowContainer"]
@@ -1478,11 +1653,14 @@ Displays use two identification schemes:
 | `mDisplayId` | `int` | Stable within boot | Assigned by `DisplayManagerService` |
 | `mCurrentUniqueDisplayId` | `String` | Can change at runtime | Physical display EDID or virtual display token |
 
-The `mCurrentUniqueDisplayId` can change if the underlying physical display hardware changes (e.g., hot-plugging a different monitor). In contrast, `mDisplayId` remains stable for the lifetime of the `DisplayContent`.
+The `mCurrentUniqueDisplayId` can change if the underlying physical display hardware changes (e.g.,
+hot-plugging a different monitor). In contrast, `mDisplayId` remains stable for the lifetime of the
+`DisplayContent`.
 
 ### 23.5.3 Virtual Displays
 
-Virtual displays are created via `DisplayManagerService` and backed by a `Surface` rather than physical hardware. They are used for:
+Virtual displays are created via `DisplayManagerService` and backed by a `Surface` rather than physical
+hardware. They are used for:
 
 - **Screen casting/mirroring** -- Content is rendered to a virtual display, captured, and sent over network
 - **Presentation API** -- `android.app.Presentation` renders to a virtual display for secondary screens
@@ -1502,11 +1680,14 @@ Virtual display flags control behavior:
 
 Tasks can be moved between displays via several mechanisms:
 
-1. **WindowContainerTransaction**: Shell issues a `WindowContainerTransaction` that reparents a task to a different display's `TaskDisplayArea`
-2. **Activity launch targeting**: An activity can be launched targeting a specific display via `ActivityOptions.setLaunchDisplayId()`
+1. **WindowContainerTransaction**: Shell issues a `WindowContainerTransaction` that reparents a task to a
+   different display's `TaskDisplayArea`
+2. **Activity launch targeting**: An activity can be launched targeting a specific display via
+   `ActivityOptions.setLaunchDisplayId()`
 3. **Display disconnect**: When a display is removed, its tasks must be migrated to a surviving display
 
 The cross-display movement process:
+
 ```mermaid
 sequenceDiagram
     participant Shell as WM Shell
@@ -1535,7 +1716,8 @@ sequenceDiagram
 The `DisplayContent` class tracks several key settings that affect cross-display behavior:
 
 - `mMinSizeOfResizeableTaskDp` -- Minimum task size on this display
-- IME policy (`DISPLAY_IME_POLICY_LOCAL` vs `DISPLAY_IME_POLICY_FALLBACK_DISPLAY`) -- Whether the IME appears on this display or on the default display
+- IME policy (`DISPLAY_IME_POLICY_LOCAL` vs `DISPLAY_IME_POLICY_FALLBACK_DISPLAY`) -- Whether the IME appears
+  on this display or on the default display
 - Display content mode management (enabled via `ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT` flag)
 
 ### 23.5.5 Per-Display Focus
@@ -1543,9 +1725,11 @@ The `DisplayContent` class tracks several key settings that affect cross-display
 The window system maintains focus at two levels:
 
 1. **Per-display focus** -- Each `DisplayContent` tracks its own focused window
-2. **Global focus** -- `RootWindowContainer` determines which display's focused window is the "top" focus (receives key events)
+2. **Global focus** -- `RootWindowContainer` determines which display's focused window is the "top" focus
+   (receives key events)
 
-This dual-level system is essential for multi-display scenarios. In these scenarios, the user might use different displays at the same time (e.g., typing on one display while watching a video on another).
+This dual-level system is essential for multi-display scenarios. In these scenarios, the user might use
+different displays at the same time (e.g., typing on one display while watching a video on another).
 
 ### 23.5.6 Display Groups and Topology
 
@@ -1556,6 +1740,7 @@ Displays can be organized into groups for coordinated behavior. Display groups a
 - **Focus behavior**: Focus policies may be group-aware
 
 The display topology system manages spatial relationships between displays:
+
 ```mermaid
 graph LR
     subgraph "Display Topology"
@@ -1581,14 +1766,18 @@ Spatial relationships enable:
 ### 23.5.7 IME Policy Per Display
 
 Each display has an IME (Input Method Editor) policy that determines where the software keyboard appears:
+
 ```java
 DISPLAY_IME_POLICY_LOCAL           // IME shows on this display
 DISPLAY_IME_POLICY_FALLBACK_DISPLAY // IME shows on default display
 ```
 
-The policy is cached in WMS at the volatile `mDisplayImePolicyCache` map for lock-free access. Virtual displays and some secondary displays use `FALLBACK_DISPLAY` policy because they may not have appropriate system decorations or touch input for IME interaction.
+The policy is cached in WMS at the volatile `mDisplayImePolicyCache` map for lock-free access. Virtual
+displays and some secondary displays use `FALLBACK_DISPLAY` policy because they may not have appropriate
+system decorations or touch input for IME interaction.
 
-The `ImeContainer` within each `DisplayContent` manages the IME window's z-ordering. The IME needs special z-ordering logic because it must appear:
+The `ImeContainer` within each `DisplayContent` manages the IME window's z-ordering. The IME needs special
+z-ordering logic because it must appear:
 
 - Above the target window (the window requesting input)
 - Below system overlays and the navigation bar
@@ -1602,7 +1791,10 @@ Each `DisplayContent` tracks both initial and overridden display metrics. These 
 - **Settings**: User-accessible display size/density settings
 - **System server**: Programmatic display configuration changes
 
-The override system maintains a ratio (`mForcedDisplayDensityRatio`) between the forced density and the initial density. When the display resolution changes (e.g., on a device with variable resolution support), this ratio is used to scale the density proportionally. This keeps the user's chosen display size.
+The override system tracks the ratio (`mForcedDisplayDensityRatio`) between the forced density and the initial
+density. When the display resolution changes (such as on variable-resolution devices), the framework scales
+density by this ratio to preserve the user's chosen display size.
+
 ```java
 // DisplayContent fields for override tracking
 int mBaseDisplayWidth = 0;     // May differ from mInitialDisplayWidth
@@ -1627,18 +1819,19 @@ A drag starts in `DragDropController.performDrag()` (`DragDropController.java`).
 This method builds the drag `SurfaceControl` and parents it to the origin display's
 overlay (`reparentToOverlay`). It also records both the origin and the current
 display on the `DragState`:
+
 ```java
 // DragState.java
 DisplayContent mStartDragDisplayContent;    // line 139 -- where the drag began
 DisplayContent mCurrentDisplayContent;      // line 144 -- where the pointer is now
 ```
 
-The drag's own input window is created `DISPLAY_TOPOLOGY_AWARE` (`DragState.java`).
-This is what lets the pointer -- and therefore the drag -- leave the origin display at
-all. Input dispatch follows the display topology instead of clamping to one display's
-bounds.
+The drag's own input window is created `DISPLAY_TOPOLOGY_AWARE` (`DragState.java`). Because of that flag, the
+pointer and drag shadow can leave the origin display. Input dispatch follows the display topology instead of
+clamping to one display's bounds.
 
 *How a drag surface follows the pointer onto another display*
+
 ```mermaid
 flowchart TD
     EV["MotionEvent during drag<br/>getDisplayId() = D2"] --> RX["DragInputEventReceiver<br/>(DragInputEventReceiver.java)"]
@@ -1669,15 +1862,15 @@ Every drag motion event carries the display the pointer is currently over.
   (`if (mCurrentDisplayContent.mDisplayId != displayId)`). If the target
   `DisplayContent` no longer exists, the drag ends. Otherwise `mCurrentDisplayContent` is
   updated to the new display.
-- **Re-parent the drag surface.** The shadow is moved into the new display's surface
-  tree -- `mTransaction.reparent(mSurfaceControl, mCurrentDisplayContent.getSurfaceControl())`. This is the literal hand-off of the surface between displays.
-- **Rescale for density.** The animated
-  scale and thumbnail offsets are multiplied by the ratio of the new display's
-  `mBaseDisplayDensity` to the old one's. This is because two displays can differ in density. This keeps the shadow at the same
-  physical size as it crosses. For example, a 1.0 scale onto a 420-dpi panel from a
-  160-dpi one becomes about 2.6.
+- **Re-parent the drag surface.** The shadow is moved into the new display's surface tree --
+  `mTransaction.reparent(mSurfaceControl, mCurrentDisplayContent.getSurfaceControl())`. This is the literal
+  hand-off of the surface between displays.
+- **Rescale for density.** The animated scale and thumbnail offsets are multiplied by the ratio of the new
+  display's `mBaseDisplayDensity` to the old one's. This is because two displays can differ in density. This
+  keeps the shadow at the same physical size as it crosses. For example, a 1.0 scale onto a 420-dpi panel from
+  a 160-dpi one becomes about 2.6.
 - **Redirect input.** The drag input window's `displayId` is updated and re-applied
-  (`inputWindowHandle.displayId = displayId`). As a result, subsequent dispatch and the
+  (`inputWindowHandle.displayId = displayId`). Subsequent dispatch and the
   `ACTION_DRAG_LOCATION` / `ACTION_DROP` events then route to windows on the new display.
 
 Windows learn about a drag through `broadcastDragStartedLocked()`, which walks *every*
@@ -1718,7 +1911,9 @@ the model unchanged.
 
 ### 23.6.1 InputFlinger to WMS Pipeline
 
-The input system and window system are tightly coupled. InputFlinger needs to know the window layout to route touch events to the correct window. WMS needs to track focus for keyboard input routing.
+The input system and window system are tightly coupled. InputFlinger needs to know the window layout to route
+touch events to the correct window. WMS needs to track focus for keyboard input routing.
+
 ```mermaid
 graph LR
     subgraph "Kernel"
@@ -1755,7 +1950,9 @@ graph LR
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/InputMonitor.java`
 
-`InputMonitor` is instantiated per-display (`DisplayContent` creates one) and is responsible for updating InputFlinger with the current window layout. When windows change, `InputMonitor` walks the window hierarchy and builds an ordered list of `InputWindowHandle` structures that tell InputFlinger:
+`DisplayContent` creates one `InputMonitor` per display to update InputFlinger with the current window layout.
+When windows change, `InputMonitor` walks the window hierarchy and builds an ordered list of
+`InputWindowHandle` structures that tell InputFlinger:
 
 - The bounds of each window
 - Whether it is touchable (`FLAG_NOT_TOUCHABLE`)
@@ -1766,6 +1963,7 @@ graph LR
 - SPY flag for input monitoring (`INPUT_FEATURE_SPY`)
 
 Special input consumers are registered for system-level input interception:
+
 ```java
 INPUT_CONSUMER_PIP              // PiP gesture handling
 INPUT_CONSUMER_RECENTS_ANIMATION // Recents swipe gesture
@@ -1779,15 +1977,19 @@ When a touch event arrives, InputDispatcher resolves the target window through t
 1. **Find the display**: Map the event coordinates to a display via display topology
 2. **Walk the window list**: Top-to-bottom through the display's window list
 3. **Hit test**: Check if the event coordinates fall within a window's touchable region
-4. **Check flags**: Skip windows with `FLAG_NOT_TOUCHABLE`; pass through windows without `FLAG_NOT_TOUCH_MODAL`
-5. **Trusted overlay check**: Special handling for trusted overlays that should intercept but not consume input
+4. **Check flags**: Skip windows with `FLAG_NOT_TOUCHABLE`; pass through windows without
+   `FLAG_NOT_TOUCH_MODAL`
+5. **Trusted overlay check**: Special handling for trusted overlays that should intercept but not consume
+   input
 6. **Deliver**: Send the event through the window's `InputChannel`
 
-For keyboard/key events, the dispatch is simpler: events go to the focused window (determined by `DisplayContent.mCurrentFocus`).
+For keyboard/key events, the dispatch is simpler: events go to the focused window (determined by
+`DisplayContent.mCurrentFocus`).
 
 ### 23.6.4 Focus Management
 
 Focus management is a multi-step process triggered by `WindowManagerService.updateFocusedWindowLocked()`:
+
 ```java
 static final int UPDATE_FOCUS_NORMAL = 0;
 static final int UPDATE_FOCUS_WILL_ASSIGN_LAYERS = 1;
@@ -1815,17 +2017,25 @@ Focus is determined by walking the window hierarchy top-to-bottom and finding th
 
 ### 23.6.5 Input and Display Topology
 
-For multi-display scenarios, the input system must handle display topology -- knowing which displays are adjacent and how to route events that cross display boundaries. `DisplayContent` maintains:
+For multi-display scenarios, the input system must handle display topology -- knowing which displays are
+adjacent and how to route events that cross display boundaries. `DisplayContent` maintains:
+
 ```java
 private SurfaceControl mInputOverlayLayer;
 private SurfaceControl mPointerEventDispatcherOverlayLayer;
 ```
 
-The `INPUT_FEATURE_DISPLAY_TOPOLOGY_AWARE` flag on a window's layout params indicates that it should receive input events with display topology awareness, enabling seamless cursor movement across displays. In Android 17 QPR2, `NativeInputManager::setDisplayTopology()` routes `DisplayTopologyGraph` updates directly through `InputReader::onDisplayTopologyChanged()` so `PointerChoreographer` and `InputDispatcher` stay synchronized (see section 23.12.7).
+The `INPUT_FEATURE_DISPLAY_TOPOLOGY_AWARE` flag on a window's layout params requests topology-aware input
+events so the cursor moves across displays without clamping. In Android 17 QPR2,
+`NativeInputManager::setDisplayTopology()` routes `DisplayTopologyGraph` updates directly through
+`InputReader::onDisplayTopologyChanged()` so `PointerChoreographer` and `InputDispatcher` stay synchronized
+(see section 23.12.7).
 
 ### 23.6.6 InputChannel: The Event Delivery Mechanism
 
-`InputChannel` is a pair of Unix domain sockets that connects InputDispatcher (native) to the application's `ViewRootImpl` (Java). Each `WindowState` that can receive input gets an `InputChannel`:
+`InputChannel` is a pair of Unix domain sockets that connects InputDispatcher (native) to the application's
+`ViewRootImpl` (Java). Each `WindowState` that can receive input gets an `InputChannel`:
+
 ```mermaid
 graph LR
     subgraph "Native (InputDispatcher)"
@@ -1845,9 +2055,13 @@ graph LR
     IER --> VRI
 ```
 
-The socket pair is created during `addWindow()` and the server-side socket is registered with `InputDispatcher` via the `InputWindowHandle`. The client-side socket is returned to the application through the `IWindowSession`.
+The socket pair is created during `addWindow()` and the server-side socket is registered with
+`InputDispatcher` via the `InputWindowHandle`. The client-side socket is returned to the application through
+the `IWindowSession`.
 
-Events flow as serialized `InputMessage` structures through the socket. The application reads them in its `InputEventReceiver` (attached to the Looper), processes them through the `ViewRootImpl` InputStage chain. Then it sends a finished signal back through the socket.
+Events flow as serialized `InputMessage` structures through the socket. The application reads them in its
+`InputEventReceiver` (attached to the Looper), processes them through the `ViewRootImpl` InputStage chain.
+Then it sends a finished signal back through the socket.
 
 ### 23.6.7 Window Input Flags
 
@@ -1865,22 +2079,27 @@ Window input behavior is controlled by several flags:
 | `INPUT_FEATURE_DISPLAY_TOPOLOGY_AWARE` | Handles cross-display pointer movement |
 | `PRIVATE_FLAG_TRUSTED_OVERLAY` | Overlay is trusted (system-signed) |
 
-The `FLAG_NOT_TOUCH_MODAL` flag is particularly important for multi-window scenarios. Without it, a window would consume all touch events within the display bounds, even those outside the window's visible area.
+The `FLAG_NOT_TOUCH_MODAL` flag is particularly important for multi-window scenarios. Without it, a window
+would consume all touch events within the display bounds, even those outside the window's visible area.
 
 ### 23.6.8 Input Consumers
 
 WMS can register special "input consumers" that intercept input before it reaches normal windows:
+
 ```java
 INPUT_CONSUMER_PIP              // Intercepts gestures for PiP manipulation
 INPUT_CONSUMER_RECENTS_ANIMATION // Intercepts swipe-up for recents gesture
 INPUT_CONSUMER_WALLPAPER        // Forwards touch to wallpaper for parallax
 ```
 
-Input consumers are implemented as `InputConsumerImpl` objects that have their own `InputChannel` and `SurfaceControl`. They are inserted into the input window list at specific z-order positions to intercept events before they reach app windows.
+Input consumers are implemented as `InputConsumerImpl` objects that have their own `InputChannel` and
+`SurfaceControl`. They are inserted into the input window list at specific z-order positions to intercept
+events before they reach app windows.
 
 ### 23.6.9 Spy Windows
 
-The `INPUT_FEATURE_SPY` flag allows a window to receive copies of input events without consuming them. This is used by:
+The `INPUT_FEATURE_SPY` flag allows a window to receive copies of input events without consuming them. This is
+used by:
 
 - System gestures (edge swipe detection)
 - Accessibility overlays
@@ -1916,6 +2135,7 @@ intentional:
 - A separate library, `libinputservice`, provides the concrete
   implementation. The header that wires the two together explicitly
   documents the dependency story:
+
 ```cpp
 // Source: frameworks/native/services/inputflinger/include/
 //   PointerChoreographerPolicyInterface.h
@@ -1954,6 +2174,7 @@ The shared library is ~10 files in `frameworks/base/libs/input/`:
 The library compiles as `cc_library_shared` with the
 `inputflinger_defaults` build flags, so InputFlinger code shape stays
 consistent across the two binaries. Its dependency list is the give-away:
+
 ```blueprint
 // Source: frameworks/base/libs/input/Android.bp
 shared_libs: [
@@ -1978,6 +2199,7 @@ to take.
 
 `PointerController` has three concrete subclasses, each of which
 *disables* the operations that do not apply to its role by fatal-asserting:
+
 ```cpp
 // Source: frameworks/base/libs/input/PointerController.h
 class MousePointerController : public PointerController {
@@ -2027,6 +2249,7 @@ callback, which routes from the JNI layer up through
 `system_server`. SurfaceFlinger neither provides the layer nor
 chooses its z-order. The WM-assigned z-order keeps the cursor above
 every window, even `TYPE_SYSTEM_ALERT` windows.
+
 ```mermaid
 sequenceDiagram
     participant IF as InputFlinger<br/>(PointerChoreographer)
@@ -2071,6 +2294,7 @@ Two layered design choices stand out:
 tied to a finger pointer ID. When "Show touches" is on (Developer
 Options → `SHOW_TOUCHES`), `PointerController::setSpots(...)` receives
 the current `PointerCoords` array plus a `BitSet32` of active IDs:
+
 ```cpp
 // Source: frameworks/base/libs/input/PointerController.h
 void setSpots(const PointerCoords* spotCoords, const uint32_t* spotIdToIndex,
@@ -2091,8 +2315,7 @@ The implementation:
 
 The `skipScreenshot` flag passed alongside spots adds
 `ISurfaceComposerClient::eSkipScreenshot` to the sprite's
-SurfaceControl flags. As a result, screenshots and screen mirroring do not
-capture the touch indicators (privacy + cleanliness for screencasts).
+SurfaceControl flags, so screenshots and screen mirroring omit touch indicators.
 
 #### Display Topology Awareness
 
@@ -2144,11 +2367,12 @@ a subsystem along its dependency profile*:
   `system_server` complete control over what actually appears on
   screen.
 
-For most callers, `libinputservice` is invisible — its surface is
-"the cursor follows my mouse and the touch dots appear when developer
-options are on". Framework developers who trace why the cursor
-flickers, fades, or appears on the wrong display can check `PointerController`
-and its `MouseCursorController` and `TouchSpotController` collaborators. In Android 17 QPR2, `PointerControllerContext` disables automatic mouse pointer fade by default (`InactivityTimeout::OFF`). `NativeInputManager` applies the short fade timeout per display when System UI lights-out mode is active (see section 23.12.7).
+For most callers, `libinputservice` is invisible — its surface is "the cursor follows my mouse and the touch
+dots appear when developer options are on". Framework developers who trace why the cursor flickers, fades, or
+appears on the wrong display can check `PointerController` and its `MouseCursorController` and
+`TouchSpotController` collaborators. In Android 17 QPR2, `PointerControllerContext` disables automatic mouse
+pointer fade by default (`InactivityTimeout::OFF`). `NativeInputManager` applies the short fade timeout per
+display when System UI lights-out mode is active (see section 23.12.7).
 
 ---
 
@@ -2156,7 +2380,9 @@ and its `MouseCursorController` and `TouchSpotController` collaborators. In Andr
 
 ### 23.7.1 The SurfaceControl Hierarchy
 
-Every `WindowContainer` in the WM hierarchy has a corresponding `SurfaceControl` in SurfaceFlinger. This creates a parallel tree:
+Every `WindowContainer` in the WM hierarchy has a corresponding `SurfaceControl` in SurfaceFlinger. This
+creates a parallel tree:
+
 ```mermaid
 graph TB
     subgraph "WM Hierarchy (Java)"
@@ -2195,19 +2421,28 @@ graph TB
     AR_S --> WS_S
 ```
 
-This 1:1 mapping is a fundamental invariant of the system. Every time a child is added to or removed from a `WindowContainer`, a corresponding `SurfaceControl` reparent operation is issued to SurfaceFlinger via a `SurfaceControl.Transaction`.
+This 1:1 mapping is a fundamental invariant of the system. Every time a child is added to or removed from a
+`WindowContainer`, a corresponding `SurfaceControl` reparent operation is issued to SurfaceFlinger via a
+`SurfaceControl.Transaction`.
 
-The surface placement pass calls the `prepareSurfaces()` method. The method lets each `WindowContainer` update its `SurfaceControl` properties (position, size, alpha, visibility, layer order) before the transaction is committed.
+The surface placement pass calls the `prepareSurfaces()` method. The method lets each `WindowContainer` update
+its `SurfaceControl` properties (position, size, alpha, visibility, layer order) before the transaction is
+committed.
 
 ### 23.7.2 Animation Leash Mechanism
 
-The animation leash is the key mechanism that enables smooth animations of window containers. The `SurfaceAnimator` class manages this:
+The animation leash is the key mechanism that enables smooth animations of window containers. The
+`SurfaceAnimator` class manages this:
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/SurfaceAnimator.java`
 
 From the source Javadoc:
 
-> *"We do this by reparenting all child surfaces of an object onto a new surface, called the 'Leash'. The Leash gets attached in the surface hierarchy where the children were attached to. We then hand off the Leash to the component handling the animation. When the animation is done, our callback to finish the animation will be invoked, at which we reparent the children back to the original parent."*
+> *"We do this by reparenting all child surfaces of an object onto a new surface, called the 'Leash'. The
+> Leash gets attached in the surface hierarchy where the children were attached to. We then hand off the Leash
+> to the component handling the animation. When the animation is done, our callback to finish the animation
+> will be invoked, at which we reparent the children back to the original parent."*
+
 ```mermaid
 graph TB
     subgraph "Before Animation"
@@ -2246,6 +2481,7 @@ graph TB
 ```
 
 The leash creation flow:
+
 ```java
 void startAnimation(Transaction t, AnimationAdapter anim, boolean hidden,
         @AnimationType int type, ...) {
@@ -2267,6 +2503,7 @@ void startAnimation(Transaction t, AnimationAdapter anim, boolean hidden,
 ### 23.7.3 Animation Types
 
 The `SurfaceAnimator` defines animation types that categorize different uses of the leash mechanism:
+
 ```java
 ANIMATION_TYPE_NONE           = 0;       // No animation
 ANIMATION_TYPE_SCREEN_ROTATION = 1 << 1; // Screen rotation
@@ -2280,11 +2517,14 @@ ANIMATION_TYPE_PREDICT_BACK   = 1 << 8;  // Predictive back gesture
 ANIMATION_TYPE_ALL            = -1;      // Match any type
 ```
 
-These are bit flags, enabling queries like "is any animation of type X running on this container or its children?"
+These are bit flags, enabling queries like "is any animation of type X running on this container or its
+children?"
 
 ### 23.7.4 Layer Assignment and Leash Interaction
 
-When a leash is present, layer operations must target the leash rather than the underlying surface. `SurfaceAnimator` handles this transparently:
+When a leash is present, layer operations must target the leash rather than the underlying surface.
+`SurfaceAnimator` handles this automatically:
+
 ```java
 void setLayer(Transaction t, int layer) {
     t.setLayer(mLeash != null ? mLeash : mAnimatable.getSurfaceControl(), layer);
@@ -2298,7 +2538,9 @@ void setRelativeLayer(Transaction t, SurfaceControl relativeTo, int layer) {
 
 ### 23.7.5 Animation Transfer
 
-Animations can be transferred between `SurfaceAnimator` instances without visual interruption. This is used when a window is reparented during an active animation:
+Animations can be transferred between `SurfaceAnimator` instances without visual interruption. This is used
+when a window is reparented during an active animation:
+
 ```java
 void transferAnimation(SurfaceAnimator from) {
     // Steal the leash, animation, and callbacks from the source
@@ -2319,11 +2561,13 @@ void transferAnimation(SurfaceAnimator from) {
 }
 ```
 
-The `mAnimationTransferMap` in `WindowManagerService` makes sure that the completion callback of the animation adapter is routed to the new `SurfaceAnimator` and not to the original.
+The `mAnimationTransferMap` in `WindowManagerService` makes sure that the completion callback of the animation
+adapter is routed to the new `SurfaceAnimator` and not to the original.
 
 ### 23.7.6 The Animatable Interface
 
 The `SurfaceAnimator.Animatable` interface defines the contract that any animatable container must implement:
+
 ```java
 interface Animatable {
     // The transaction that will be used for pending surface operations
@@ -2350,7 +2594,8 @@ interface Animatable {
 }
 ```
 
-`WindowContainer` implements `Animatable`, which means every node in the hierarchy can be animated via the leash mechanism. This is used for:
+`WindowContainer` implements `Animatable`, which means every node in the hierarchy can be animated via the
+leash mechanism. This is used for:
 
 - App transitions (open, close, change)
 - Window animations (enter, exit)
@@ -2362,6 +2607,7 @@ interface Animatable {
 ### 23.7.7 Leash Creation Details
 
 The `createAnimationLeash()` static method in `SurfaceAnimator` constructs the leash surface:
+
 ```java
 private static SurfaceControl createAnimationLeash(Animatable animatable,
         SurfaceControl surface, Transaction t, @AnimationType int type,
@@ -2389,11 +2635,14 @@ private static SurfaceControl createAnimationLeash(Animatable animatable,
 }
 ```
 
-The leash is created as an `EffectLayer` (a container-only surface with no buffer). This means it does not consume GPU memory or affect composition performance. It only provides a transform node in the surface tree.
+The leash is an `EffectLayer` (a container-only surface with no buffer). It consumes no GPU memory or
+composition bandwidth, and provides only a transform node in the surface tree.
 
 ### 23.7.8 Transaction Batching and Atomic Apply
 
-All surface changes during a placement cycle are accumulated into a single `SurfaceControl.Transaction` and applied atomically:
+All surface changes during a placement cycle are accumulated into a single `SurfaceControl.Transaction` and
+applied atomically:
+
 ```mermaid
 sequenceDiagram
     participant WMS as WindowManagerService
@@ -2416,17 +2665,24 @@ sequenceDiagram
     Note over SF: All changes visible<br/>in a single frame
 ```
 
-This atomic commit ensures that users never see intermediate states where some windows have moved but others have not. The atomicity is guaranteed by SurfaceFlinger's transaction system, which processes all operations in a single commit before the next frame.
+This atomic commit ensures that users never see intermediate states where some windows have moved but others
+have not. The atomicity is guaranteed by SurfaceFlinger's transaction system, which processes all operations
+in a single commit before the next frame.
 
 ### 23.7.9 Sync Transaction vs Pending Transaction
 
 `WindowContainer` maintains two transaction objects with different semantics:
 
-- **`mPendingTransaction`** (`getPendingTransaction()`): Accumulated changes that will be applied during the next `performSurfacePlacement()`. This is the normal path for layout changes.
+- **`mPendingTransaction`** (`getPendingTransaction()`): Accumulated changes that will be applied during the
+  next `performSurfacePlacement()`. This is the normal path for layout changes.
 
-- **`mSyncTransaction`** (`getSyncTransaction()`): Used during BLAST sync. When a container is part of a sync group, its surface changes are redirected to the sync transaction. The sync transaction is held until all participants are ready. Then it is applied atomically with the synced buffer deliveries.
+- **`mSyncTransaction`** (`getSyncTransaction()`): Used during BLAST sync. When a container is part of a sync
+  group, its surface changes are redirected to the sync transaction. The sync transaction is held until all
+  participants are ready. Then it is applied atomically with the synced buffer deliveries.
 
-The distinction is critical for transitions. During a transition, participants redirect their surface changes to the sync transaction. This synchronizes the visual update (surfaces move) with the content update (surfaces show new content).
+The distinction is critical for transitions. During a transition, participants redirect their surface changes
+to the sync transaction. This synchronizes the visual update (surfaces move) with the content update (surfaces
+show new content).
 
 ---
 
@@ -2437,6 +2693,7 @@ The distinction is critical for transitions. During a transition, participants r
 Android organizes window types into three ranges, defined in `WindowManager.LayoutParams`:
 
 **Source file:** `frameworks/base/core/java/android/view/WindowManager.java`
+
 ```java
 // Application windows: 1-99
 public static final int FIRST_APPLICATION_WINDOW = 1;
@@ -2461,7 +2718,8 @@ public static final int LAST_SYSTEM_WINDOW  = 2999;
 | `TYPE_DRAWN_APPLICATION` | 4 | Variant that waits for first draw |
 | `TYPE_APPLICATION_OVERLAY` | 2038 | App overlay (needs SYSTEM_ALERT_WINDOW) |
 
-Application windows (1-99) are the most common. The `TYPE_BASE_APPLICATION` is created automatically for each `ActivityRecord`.
+Application windows (1-99) are the most common. The `TYPE_BASE_APPLICATION` is created automatically for each
+`ActivityRecord`.
 
 ### 23.8.3 Sub-Window Types
 
@@ -2474,11 +2732,16 @@ Application windows (1-99) are the most common. The `TYPE_BASE_APPLICATION` is c
 | `TYPE_APPLICATION_MEDIA_OVERLAY` | 1004 | Media overlay |
 | `TYPE_APPLICATION_ABOVE_SUB_PANEL` | 1005 | Above sub-panel |
 
-Sub-windows are children of an application window in the `WindowState` hierarchy. They are z-ordered relative to their parent.
+Sub-windows are children of an application window in the `WindowState` hierarchy. They are z-ordered relative
+to their parent.
 
 ### 23.8.4 System Window Types
 
-System windows form the largest category. The offsets below are just constant values within the 2000-2999 range. Relative z-order is assigned separately by `WindowManagerPolicy.getWindowLayerFromTypeLw()`. This method is an explicit switch that maps each type to an arbitrary layer index. The index is not monotonic in the type value (`TYPE_WALLPAPER`, for example, maps to the bottom-most layer despite its mid-range type value):
+System windows form the largest category. The offsets below are just constant values within the 2000-2999
+range. Relative z-order is assigned separately by `WindowManagerPolicy.getWindowLayerFromTypeLw()`. This
+method is an explicit switch that maps each type to an arbitrary layer index. The index is not monotonic in
+the type value (`TYPE_WALLPAPER`, for example, maps to the bottom-most layer despite its mid-range type
+value):
 
 | Constant | Offset | Description |
 |----------|--------|-------------|
@@ -2523,9 +2786,11 @@ System windows form the largest category. The offsets below are just constant va
 
 ### 23.8.5 Z-Order Layer Assignment
 
-The `DisplayAreaPolicy` framework organizes windows into `DisplayArea` zones based on their type. Within each zone, layer assignment follows the `TYPE_LAYER_MULTIPLIER` system:
+The `DisplayAreaPolicy` framework organizes windows into `DisplayArea` zones based on their type. Within each
+zone, layer assignment follows the `TYPE_LAYER_MULTIPLIER` system:
 
 **Source file:** `frameworks/base/core/java/android/view/WindowManagerPolicyConstants.java`
+
 ```java
 int TYPE_LAYER_MULTIPLIER = 10000;  // Layer spacing between types
 int TYPE_LAYER_OFFSET     = 1000;   // Sub-layer offset within a type
@@ -2536,11 +2801,16 @@ int WINDOW_FREEZE_LAYER   = TYPE_LAYER_MULTIPLIER * 200;
 int SCREEN_FREEZE_LAYER_BASE = WINDOW_FREEZE_LAYER + TYPE_LAYER_MULTIPLIER;
 ```
 
-Each window gets a base layer of `getWindowLayerFromTypeLw(type) * TYPE_LAYER_MULTIPLIER`. This is the policy-assigned layer index times the multiplier, not the raw type value. `TYPE_LAYER_OFFSET` gives room for sub-windows within that type. Most system window types resolve to policy layers above `APPLICATION_LAYER`, but not all: `TYPE_WALLPAPER` (2013) resolves to policy layer 1, below every application window.
+Each window gets a base layer of `getWindowLayerFromTypeLw(type) * TYPE_LAYER_MULTIPLIER`. This is the
+policy-assigned layer index times the multiplier, not the raw type value. `TYPE_LAYER_OFFSET` gives room for
+sub-windows within that type. Most system window types resolve to policy layers above `APPLICATION_LAYER`, but
+not all: `TYPE_WALLPAPER` (2013) resolves to policy layer 1, below every application window.
 
 ### 23.8.6 DisplayArea-Based Z-Ordering
 
-The modern z-ordering system uses `DisplayArea` hierarchy rather than raw layer numbers. The `DisplayAreaPolicy.DefaultProvider` builds a hierarchy that groups windows by feature:
+The modern z-ordering system uses `DisplayArea` hierarchy rather than raw layer numbers. The
+`DisplayAreaPolicy.DefaultProvider` builds a hierarchy that groups windows by feature:
+
 ```mermaid
 graph TB
     ROOT["DisplayArea.Root<br/>(z-order root)"]
@@ -2583,13 +2853,17 @@ graph TB
     ROOT --> MGOV
 ```
 
-Features like `FEATURE_HIDE_DISPLAY_CUTOUT`, `FEATURE_ONE_HANDED`, and `FEATURE_FULLSCREEN_MAGNIFICATION` are implemented as `DisplayArea` nodes that wrap sections of the hierarchy. When a feature is active, it transforms all surfaces in its subtree (e.g., `OneHanded` translates the entire app zone downward).
+Features like `FEATURE_HIDE_DISPLAY_CUTOUT`, `FEATURE_ONE_HANDED`, and `FEATURE_FULLSCREEN_MAGNIFICATION` are
+implemented as `DisplayArea` nodes that wrap sections of the hierarchy. When a feature is active, it
+transforms all surfaces in its subtree (e.g., `OneHanded` translates the entire app zone downward).
 
 ### 23.8.7 DisplayAreaPolicy and DisplayAreaPolicyBuilder
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/DisplayAreaPolicy.java`
 
-`DisplayAreaPolicy` is an abstract class that defines how the `DisplayArea` hierarchy is constructed for a display:
+`DisplayAreaPolicy` is an abstract class that defines how the `DisplayArea` hierarchy is constructed for a
+display:
+
 ```java
 public abstract class DisplayAreaPolicy {
     protected final WindowManagerService mWmService;
@@ -2610,6 +2884,7 @@ public abstract class DisplayAreaPolicy {
 ```
 
 The `DisplayAreaPolicyBuilder` constructs the hierarchy using a feature-based approach:
+
 ```java
 // Feature IDs from DisplayAreaOrganizer (relative to FEATURE_SYSTEM_FIRST = 0)
 FEATURE_DEFAULT_TASK_CONTAINER = 1;   // Where apps go
@@ -2621,11 +2896,15 @@ FEATURE_IME_PLACEHOLDER = 7;          // IME positioning
 FEATURE_APP_ZOOM_OUT = 10;            // App zoom out
 ```
 
-Features are configured in the policy by specifying which window types they apply to. The builder then generates a tree of `DisplayArea` nodes that group window types under the appropriate feature nodes. This is an automatic process -- the builder determines the minimum set of `DisplayArea` nodes needed to satisfy all feature requirements.
+Features are configured in the policy by specifying which window types they apply to. The builder then
+generates a tree of `DisplayArea` nodes that group window types under the appropriate feature nodes. This is
+an automatic process -- the builder determines the minimum set of `DisplayArea` nodes needed to satisfy all
+feature requirements.
 
 ### 23.8.8 DisplayArea Variants
 
 `DisplayArea` has several subclasses for different purposes:
+
 ```mermaid
 classDiagram
     class DisplayArea~T~ {
@@ -2658,23 +2937,29 @@ classDiagram
     DisplayArea_Dimmable <|-- TaskDisplayArea
 ```
 
-- **`DisplayArea.Tokens`**: A leaf `DisplayArea` that holds `WindowToken` instances directly (e.g., for wallpaper, status bar)
-- **`DisplayArea.Dimmable`**: A `DisplayArea` that supports dimming its content (used as a base for task areas)
+- **`DisplayArea.Tokens`**: A leaf `DisplayArea` that holds `WindowToken` instances directly (e.g., for
+  wallpaper, status bar)
+- **`DisplayArea.Dimmable`**: A `DisplayArea` that supports dimming its content (used as a base for task
+  areas)
 - **`TaskDisplayArea`**: The primary area where application tasks are placed
 - **`RootDisplayArea`**: The root of the hierarchy for a display (or a sub-root for display area groups)
 
 ### 23.8.9 DisplayAreaOrganizer
 
-Just as `TaskOrganizer` lets Shell control tasks, `DisplayAreaOrganizer` lets Shell control `DisplayArea` nodes. This is used for:
+Just as `TaskOrganizer` lets Shell control tasks, `DisplayAreaOrganizer` lets Shell control `DisplayArea`
+nodes. This is used for:
 
 - `RootTaskDisplayAreaOrganizer` -- Controls the root task display area for features like one-handed mode
 - `RootDisplayAreaOrganizer` -- Controls the root display area for display-level effects
 
-Organizers receive callbacks when their `DisplayArea` is created or removed, and can apply surface transformations (scale, position, crop) to affect all content within the area.
+Organizers receive callbacks when their `DisplayArea` is created or removed, and can apply surface
+transformations (scale, position, crop) to affect all content within the area.
 
 ### 23.8.10 Window Type to DisplayArea Mapping
 
-When a new window is added to the system, `DisplayAreaPolicy.addWindow()` is called to find the correct `DisplayArea` for the window's type. The policy walks the feature tree and places the window in the most specific `DisplayArea.Tokens` node that covers its type.
+When a new window is added to the system, `DisplayAreaPolicy.addWindow()` is called to find the correct
+`DisplayArea` for the window's type. The policy walks the feature tree and places the window in the most
+specific `DisplayArea.Tokens` node that covers its type.
 
 For example:
 
@@ -2684,7 +2969,8 @@ For example:
 - `TYPE_NAVIGATION_BAR` (2019) goes to the navigation bar `DisplayArea.Tokens`
 - `TYPE_NOTIFICATION_SHADE` (2040) goes above the navigation bar
 
-This type-based routing is what creates the z-ordering guarantee: system windows above apps, overlays above system windows, and so on.
+This type-based routing is what creates the z-ordering guarantee: system windows above apps, overlays above
+system windows, and so on.
 
 ---
 
@@ -2692,15 +2978,20 @@ This type-based routing is what creates the z-ordering guarantee: system windows
 
 ### 23.9.1 What Are Insets?
 
-Insets represent regions of the screen that are occupied by system UI (status bar, navigation bar, IME) or display features (cutouts, rounded corners). Windows must account for these regions when laying out their content.
+Insets represent regions of the screen that are occupied by system UI (status bar, navigation bar, IME) or
+display features (cutouts, rounded corners). Windows must account for these regions when laying out their
+content.
 
-The insets system evolved from legacy `fitSystemWindows()` to the modern `WindowInsets` API with `InsetsController`.
+The insets system evolved from legacy `fitSystemWindows()` to the modern `WindowInsets` API with
+`InsetsController`.
 
 ### 23.9.2 InsetsStateController
 
 **Source file:** `frameworks/base/services/core/java/com/android/server/wm/InsetsStateController.java`
 
-`InsetsStateController` is instantiated per-`DisplayContent` and manages the global insets state for that display:
+`InsetsStateController` is instantiated per-`DisplayContent` and manages the global insets state for that
+display:
+
 ```java
 class InsetsStateController {
     private final InsetsState mState = new InsetsState();
@@ -2713,11 +3004,14 @@ class InsetsStateController {
 
 Key concepts:
 
-- **InsetsState**: A snapshot of all insets sources on the display. Each `WindowState` gets a customized `InsetsState` based on its position in the z-order (via `mAboveInsetsState`).
+- **InsetsState**: A snapshot of all insets sources on the display. Each `WindowState` gets a customized
+  `InsetsState` based on its position in the z-order (via `mAboveInsetsState`).
 
-- **InsetsSourceProvider**: Each window that provides insets (status bar, navigation bar, IME) has an `InsetsSourceProvider` registered with the controller.
+- **InsetsSourceProvider**: Each window that provides insets (status bar, navigation bar, IME) has an
+  `InsetsSourceProvider` registered with the controller.
 
-- **InsetsControlTarget**: Windows that control insets visibility (typically the focused app window). The control target can show/hide system bars with animation.
+- **InsetsControlTarget**: Windows that control insets visibility (typically the focused app window). The
+  control target can show/hide system bars with animation.
 
 ### 23.9.3 InsetsSource Types
 
@@ -2735,6 +3029,7 @@ The `WindowInsets.Type` class defines the insets categories:
 | `displayCutout()` | `1 << 7` | Display cutout regions |
 
 ### 23.9.4 Insets Flow: Provider to Consumer
+
 ```mermaid
 sequenceDiagram
     participant SB as Status Bar Window (InsetsSourceProvider)
@@ -2762,36 +3057,44 @@ sequenceDiagram
 
 ### 23.9.5 Local Insets Sources
 
-`WindowContainer` supports local insets sources (`mLocalInsetsSources`) that apply only to a subtree of the hierarchy, not the entire display:
+`WindowContainer` supports local insets sources (`mLocalInsetsSources`) that apply only to a subtree of the
+hierarchy, not the entire display:
+
 ```java
 // WindowContainer.java
 @Nullable
 SparseArray<InsetsSource> mLocalInsetsSources = null;
 ```
 
-These are used for features like caption bars in freeform/desktop mode, where the inset should only apply to windows within a specific task. The `addLocalInsetsFrameProvider()` method supports two frame sources:
+These are used for features like caption bars in freeform/desktop mode, where the inset should only apply to
+windows within a specific task. The `addLocalInsetsFrameProvider()` method supports two frame sources:
 
 - `SOURCE_ARBITRARY_RECTANGLE`: A fixed rectangle defines the insets
 - `SOURCE_ATTACHED_CONTAINER_BOUNDS`: The container's own bounds define the insets
 
-Local insets propagate down the hierarchy through `updateAboveInsetsState()`, which merges parent and local insets sources when visiting child containers.
+Local insets propagate down the hierarchy through `updateAboveInsetsState()`, which merges parent and local
+insets sources when visiting child containers.
 
 ### 23.9.6 Excluded Insets Types
 
 `WindowContainer` also supports insets type exclusion:
+
 ```java
 protected @InsetsType int mMergedExcludeInsetsTypes = 0;
 private @InsetsType int mExcludeInsetsTypes = 0;
 ```
 
-This allows specific containers to opt out of receiving certain insets types, which is useful for edge-to-edge rendering and custom system UI configurations.
+Specific containers can opt out of receiving selected insets types for edge-to-edge rendering and custom
+system UI configurations.
 
 ### 23.9.7 IME Insets
 
 The IME (input method editor) is a special insets source (`ID_IME`) with unique handling:
 
-- **IME policy per display**: `DISPLAY_IME_POLICY_LOCAL` means the IME appears on the same display as the focused window; `DISPLAY_IME_POLICY_FALLBACK_DISPLAY` routes IME to the default display
+- **IME policy per display**: `DISPLAY_IME_POLICY_LOCAL` means the IME appears on the same display as the
+  focused window; `DISPLAY_IME_POLICY_FALLBACK_DISPLAY` routes IME to the default display
 - **Empty control target**: When no window wants IME control, the `mEmptyImeControlTarget` hides the IME:
+
 ```java
 private final InsetsControlTarget mEmptyImeControlTarget = new InsetsControlTarget() {
     @Override
@@ -2809,9 +3112,12 @@ private final InsetsControlTarget mEmptyImeControlTarget = new InsetsControlTarg
 
 ### 23.9.8 Insets Animation
 
-The insets system supports animated show/hide of system bars. When the user swipes to hide the navigation bar, or when the IME slides up, the `InsetsController` on the client side drives the animation. `InsetsStateController` on the server side coordinates with it.
+The insets system supports animated show/hide of system bars. When the user swipes to hide the navigation bar,
+or when the IME slides up, the `InsetsController` on the client side drives the animation.
+`InsetsStateController` on the server side coordinates with it.
 
 The animation flow:
+
 ```mermaid
 sequenceDiagram
     participant App as InsetsController (client)
@@ -2832,39 +3138,49 @@ sequenceDiagram
     ISC->>SB: Update visible state
 ```
 
-The `InsetsSourceControl` includes a leash `SurfaceControl` that the client can animate directly, enabling frame-perfect animations without round-trips to the system server.
+The `InsetsSourceControl` includes a leash `SurfaceControl` that the client can animate directly, enabling
+frame-perfect animations without round-trips to the system server.
 
 ### 23.9.9 Edge-to-Edge and Insets Consumption
 
-With Android 15's edge-to-edge enforcement, the insets system becomes even more important. Apps that opt into edge-to-edge rendering (or are forced into it) must explicitly handle insets:
+With Android 15's edge-to-edge enforcement, the insets system becomes even more important. Apps that opt into
+edge-to-edge rendering (or are forced into it) must explicitly handle insets:
+
 ```java
 // LayoutParams flags
 PRIVATE_FLAG_OPT_OUT_EDGE_TO_EDGE  // App explicitly opts out
 ```
 
-The `FLAG_FORCE_CONSUMING` on `InsetsSource` forces certain insets to be consumed by the window framework even if the app does not handle them. This prevents content from rendering behind system bars.
+Setting `FLAG_FORCE_CONSUMING` on `InsetsSource` forces the window framework to consume those insets even when
+the app does not handle them. That keeps content out from behind system bars.
 
 ### 23.9.10 Safe Region Bounds
 
 `WindowContainer` supports safe region bounds that constrain where content can appear:
+
 ```java
 @Nullable
 private Rect mSafeRegionBounds;
 ```
 
-These bounds are used by `AppCompatSafeRegionPolicy` to ensure that content on devices with unusual display shapes (foldables, round displays) remains within the usable area. Safe region bounds propagate down the hierarchy -- a parent's bounds apply to all descendants unless overridden.
+These bounds are used by `AppCompatSafeRegionPolicy` to ensure that content on devices with unusual display
+shapes (foldables, round displays) remains within the usable area. Safe region bounds propagate down the
+hierarchy -- a parent's bounds apply to all descendants unless overridden.
 
 ---
 
 ## 23.10 Shell Features
 
-Shell features are the user-facing window management capabilities built on top of the Shell infrastructure. Each feature is implemented as a module with its own task listener, transition handler, and sometimes dedicated surface management.
+Shell features are the user-facing window management capabilities built on top of the Shell infrastructure.
+Each feature is implemented as a module with its own task listener, transition handler, and sometimes
+dedicated surface management.
 
 ### 23.10.1 Picture-in-Picture (PiP)
 
 **Directory:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/pip/`
 
-PiP allows a video or communication activity to continue in a small floating window. The implementation has phone-specific and TV-specific variants:
+PiP allows a video or communication activity to continue in a small floating window. The implementation has
+phone-specific and TV-specific variants:
 
 - `pip/phone/` -- Phone implementation with drag-to-dismiss, double-tap to resize
 - `pip/tv/` -- TV implementation with remote-control navigation
@@ -2876,9 +3192,12 @@ Core components:
 - `PipAnimationController` -- Controls animation curves (bounds, alpha, rotation)
 - `PipTransitionState` -- State machine tracking the PiP lifecycle
 
-PiP transitions integrate with the broader Shell transition system through custom transition types (`TRANSIT_EXIT_PIP`, `TRANSIT_REMOVE_PIP`, `TRANSIT_PIP_BOUNDS_CHANGE`).
+PiP transitions integrate with the broader Shell transition system through custom transition types
+(`TRANSIT_EXIT_PIP`, `TRANSIT_REMOVE_PIP`, `TRANSIT_PIP_BOUNDS_CHANGE`).
 
-The PiP-to-split-screen flow (`TRANSIT_EXIT_PIP_TO_SPLIT`) demonstrates the cross-feature transition handling. A PiP window expands into one side of a split-screen layout. This requires coordination of both the PiP and split-screen modules.
+The PiP-to-split-screen flow (`TRANSIT_EXIT_PIP_TO_SPLIT`) demonstrates the cross-feature transition handling.
+A PiP window expands into one side of a split-screen layout. This requires coordination of both the PiP and
+split-screen modules.
 
 **Cross-reference:** The detailed PiP analysis is in the companion report, Part 2, section 66.
 
@@ -2897,7 +3216,8 @@ Core components:
 - `BubbleTransitions` -- Enter/exit/expand/collapse animations
 - `BubbleTaskView` -- Task-backed content rendering
 
-Bubbles use `SurfaceControlViewHost` for embedded window rendering, which allows Shell to host a task's content within its own surface hierarchy without a traditional window.
+Bubbles use `SurfaceControlViewHost` for embedded window rendering, which allows Shell to host a task's
+content within its own surface hierarchy without a traditional window.
 
 **Cross-reference:** Detailed Bubbles analysis is in Part 2, section 67.
 
@@ -2910,13 +3230,14 @@ Split screen divides the display into two (or more) stages.
 Core components:
 
 - `SplitScreenController` -- Public API surface, IPC interface
-- `StageCoordinator` -- Orchestrates layout, bounds, divider position
+- `StageCoordinator` -- Coordinates layout, bounds, divider position
 - `StageCoordinator2.kt` -- Next-generation Kotlin coordinator
 - `StageTaskListener` -- Per-stage task lifecycle listener
 - `SplitScreenTransitions` -- Enter/exit/dismiss animations
 - `SplitLayout` -- Divider geometry, snap points, parallax
 - `LayoutEngine.kt` -- Flexible split bounds via `calculateFlexibleSplit()` (section 23.12.4)
-- `SplitMode.kt`, `SplitHierarchyManager.kt`, `SplitLayoutManager.kt`, `SplitLayoutNode.kt` -- Tree-based `ContainerHierarchy` split mode supporting up to three tasks (section 23.12.4)
+- `SplitMode.kt`, `SplitHierarchyManager.kt`, `SplitLayoutManager.kt`, `SplitLayoutNode.kt` -- Tree-based
+  `ContainerHierarchy` split mode supporting up to three tasks (section 23.12.4)
 
 Split screen supports multiple entry mechanisms:
 
@@ -2937,13 +3258,17 @@ Desktop windowing is the most complex Shell feature, providing a full desktop ex
 - **Task limiting** (`DesktopTasksLimiter`) to manage resource usage
 - **Window drag** (`WindowDragTransitionHandler`) for move/resize operations
 - **Desktop wallpaper** (`DesktopWallpaperActivity`) as a background surface
-- **Multi-desk support** (`multidesks/`, with `DesksController` and `DesksOrganizer`) for virtual desktop switching
-- **Cross-display moves** (`DesktopModeMoveToDisplayTransitionHandler`, `DisplayDisconnectTransitionHandler`) for multi-display desktop
+- **Multi-desk support** (`multidesks/`, with `DesksController` and `DesksOrganizer`) for virtual desktop
+  switching
+- **Cross-display moves** (`DesktopModeMoveToDisplayTransitionHandler`, `DisplayDisconnectTransitionHandler`)
+  for multi-display desktop
 - **Immersive mode** (`DesktopImmersiveController`) for fullscreen apps in desktop
 - **IME handling** (`DesktopImeHandler`) for keyboard layout in freeform windows
-- **Minimization** (`DesktopMinimizationTransitionHandler.kt`, plus the `minimizedTasks` set in `data/Desk.kt`) for task bar integration
+- **Minimization** (`DesktopMinimizationTransitionHandler.kt`, plus the `minimizedTasks` set in
+  `data/Desk.kt`) for task bar integration
 
-The desktop mode directory alone contains 50+ files, reflecting the significant engineering investment in bringing desktop-class windowing to Android.
+The desktop mode directory alone contains 50+ files, reflecting the significant engineering investment in
+bringing desktop-class windowing to Android.
 
 **Multiple desks.** A single display can host more than one *desk* (virtual
 desktop), each with its own set of open windows. A Linux desktop offers several
@@ -2982,19 +3307,23 @@ gated by `enable_home_screen_peeking`. `DesktopHomeScreenPeekTouchMonitorManager
 (`.../desktopmode/homescreenpeeking/DesktopHomeScreenPeekTouchMonitorManager.kt`)
 manages one `DesktopHomeScreenPeekTouchMonitor` per desktop display and reparents it across desks.
 
-First-run onboarding for the desktop
-gestures lives in `education/`. `AppHandleEducationController` introduces the
-app-handle drag that pulls an app into a freeform window
-(`enable_desktop_windowing_app_handle_education`). `AppToWebEducationController` introduces the app-to-web transition
-(`enable_desktop_windowing_app_to_web_education`).
+First-run onboarding for the desktop gestures lives in `education/`. `AppHandleEducationController` introduces
+the app-handle drag that pulls an app into a freeform window
+(`enable_desktop_windowing_app_handle_education`). `AppToWebEducationController` introduces the app-to-web
+transition (`enable_desktop_windowing_app_to_web_education`).
 
-**Cross-reference:** Chapter 22 (Activity and Window Management) covers the *WM-core* side of desktop windowing. It explains how `Task` windowing modes, the desktop task lifecycle, and `DesktopExperienceFlags` gating drive policy. This chapter covers the *Shell presentation* side: the surfaces, transition handlers, and caption decorations that animate desktop windows. Detailed desktop mode analysis is also in the companion report, Part 2, section 69.
+**Cross-reference:** Chapter 22 (Activity and Window Management) covers the *WM-core* side of desktop
+windowing. It explains how `Task` windowing modes, the desktop task lifecycle, and `DesktopExperienceFlags`
+gating drive policy. This chapter covers the *Shell presentation* side: the surfaces, transition handlers, and
+caption decorations that animate desktop windows. Detailed desktop mode analysis is also in the companion
+report, Part 2, section 69.
 
 ### 23.10.5 Predictive Back
 
 **Directory:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/back/`
 
-Predictive back implements the Android 14+ back gesture system where swiping back shows a preview of the destination before committing:
+Predictive back implements the Android 14+ back gesture system where swiping back shows a preview of the
+destination before committing:
 
 Core components:
 
@@ -3005,7 +3334,8 @@ Core components:
 - `CustomCrossActivityBackAnimation.kt` -- Custom animations (shared element, etc.)
 - `ShellBackAnimationRegistry` -- Registration of back animation handlers
 
-Predictive back uses `ANIMATION_TYPE_PREDICT_BACK` in the `SurfaceAnimator` system, allowing it to coexist with other animation types.
+Predictive back uses `ANIMATION_TYPE_PREDICT_BACK` in the `SurfaceAnimator` system, allowing it to coexist
+with other animation types.
 
 **Cross-reference:** Detailed predictive back analysis is in Part 2, section 70.
 
@@ -3031,6 +3361,7 @@ Predictive back uses `ANIMATION_TYPE_PREDICT_BACK` in the `SurfaceAnimator` syst
 ### 23.10.7 Feature Module Pattern
 
 All Shell features follow a consistent architectural pattern:
+
 ```mermaid
 graph TB
     subgraph "Feature Module Pattern"
@@ -3070,7 +3401,8 @@ Each feature module:
 
 The `MixedTransitionHandler` handles transitions that span multiple features simultaneously:
 
-**Source file:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/MixedTransitionHandler.java`
+**Source file:**
+`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/transition/MixedTransitionHandler.java`
 
 Mixed transitions arise in several scenarios:
 
@@ -3081,9 +3413,13 @@ Mixed transitions arise in several scenarios:
 | Desktop task moving while split is active | Desktop + Split |
 | Recents gesture while PiP is visible | Recents + PiP |
 
-`MixedTransitionHandler` itself is only a marker interface that extends `Transitions.TransitionHandler`. The implementation, `DefaultMixedHandler`, detects these scenarios by examining the `TransitionInfo` changes. It delegates sub-animations to the appropriate feature handlers and coordinates their timing.
+`MixedTransitionHandler` itself is only a marker interface that extends `Transitions.TransitionHandler`. The
+implementation, `DefaultMixedHandler`, detects these scenarios by examining the `TransitionInfo` changes. It
+delegates sub-animations to the appropriate feature handlers and coordinates their timing.
 
-`DefaultMixedTransition` and `RecentsMixedTransition` subclass `DefaultMixedHandler.MixedTransition` for common mixed scenarios:
+`DefaultMixedTransition` and `RecentsMixedTransition` subclass `DefaultMixedHandler.MixedTransition` for
+common mixed scenarios:
+
 ```
 DefaultMixedHandler.MixedTransition
 ├── DefaultMixedTransition    — General cross-feature handling
@@ -3094,18 +3430,23 @@ DefaultMixedHandler.MixedTransition
 
 **Directory:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/`
 
-Window decorations provide title bars (caption bars) for freeform and desktop-mode windows. The implementation uses `SurfaceControlViewHost` to render the decoration views within Shell's surface hierarchy, above the task's content but below system overlays.
+Window decorations provide title bars (caption bars) for freeform and desktop-mode windows. The implementation
+uses `SurfaceControlViewHost` to render the decoration views within Shell's surface hierarchy, above the
+task's content but below system overlays.
 
 Key capabilities:
 
-- **Drag-to-move**: Title bar serves as a drag handle for window positioning
+- **Drag-to-move**: Users drag the title bar to position the window
 - **Resize handles**: Edge and corner handles for window resizing
 - **Window controls**: Minimize, maximize/restore, close buttons
 - **Title display**: Shows the activity label
 - **Theming**: Adapts to light/dark mode and accent colors
 - **View host pooling**: Reuses `SurfaceControlViewHost` instances for efficiency
 
-The caption bar system has evolved. The legacy approach was based on `DecorView` (the app process rendered its own title bar). The new approach is based on Shell (Shell renders the title bar externally). The Shell approach provides consistent styling, eliminates app-side rendering overhead, and enables system-level drag/resize handling.
+The caption bar system has evolved. The legacy approach was based on `DecorView` (the app process rendered its
+own title bar). The new approach is based on Shell (Shell renders the title bar externally). The Shell
+approach provides consistent styling, eliminates app-side rendering overhead, and enables system-level
+drag/resize handling.
 
 Resizing also covers *snapping*. Dragging a freeform window to a screen edge, or
 toggling maximize, snaps it to half the display through `SnapController`
@@ -3119,6 +3460,7 @@ windows.
 ### 23.10.10 Shell Initialization and Lifecycle
 
 Shell features are initialized through `ShellInit`, which provides a deterministic initialization order:
+
 ```mermaid
 sequenceDiagram
     participant SI as ShellInit
@@ -3144,13 +3486,18 @@ sequenceDiagram
     Note over SPLIT: Register split listener<br/>with ShellTaskOrganizer
 ```
 
-The initialization order matters because features depend on infrastructure components. `ShellTaskOrganizer` must register with WM Core before feature modules can register their listeners with it. `Transitions` must register as the transition player before feature modules can register their handlers.
+The initialization order matters because features depend on infrastructure components. `ShellTaskOrganizer`
+must register with WM Core before feature modules can register their listeners with it. `Transitions` must
+register as the transition player before feature modules can register their handlers.
 
 ### 23.10.11 Shell Error Handling
 
 **Directory:** `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/crashhandling/`
 
-`ShellCrashHandler` is not an exception catcher. WM Shell runs inside the SystemUI process, so an unhandled Shell exception takes down SystemUI -- not the system server -- and the process is restarted. `ShellCrashHandler` registers with `ShellInit` and runs at initialization time *after* such a restart. It cleans up state left over from before the crash:
+`ShellCrashHandler` is not an exception catcher. WM Shell runs inside the SystemUI process, so an unhandled
+Shell exception crashes SystemUI (not the system server), and the system restarts SystemUI.
+`ShellCrashHandler` registers with `ShellInit` and runs at initialization time *after* such a restart. It
+cleans up state left over from before the crash:
 
 1. Removes bubble overrides left on running tasks (`handleBubbleTaskCleanup()`)
 2. Cleans up leftover PiP task state (`handlePipTaskCleanup()`)
@@ -3166,7 +3513,8 @@ Shell integrates with Android's `SystemPerformanceHinter` to provide performance
 - Heavy animations (split enter, desktop window drag) request sustained performance
 - Animation completion releases the performance boost
 
-The `InteractionJankMonitor` integration tracks frame drops during Shell-driven animations. This enables jank detection and reporting for transitions, PiP resize, split divider drag, and other interactive operations.
+`InteractionJankMonitor` tracks frame drops during Shell-driven animations, reporting jank for transitions,
+PiP resize, split divider drag, and other interactive operations.
 
 ---
 
@@ -3174,7 +3522,7 @@ The `InteractionJankMonitor` integration tracks frame drops during Shell-driven 
 
 ### 23.11.1 The Three-Part Companion Report
 
-This chapter provides the architectural foundation for the window system. For a deep dive into every subsystem, consult the companion three-part report located in the book's supplementary materials:
+The companion three-part report in the book's supplementary materials covers every subsystem in detail:
 
 | Part | Sections | Coverage |
 |------|----------|----------|
@@ -3247,6 +3595,7 @@ The following table lists the most important source files for each section of th
 The window system provides extensive debugging infrastructure:
 
 **dumpsys commands:**
+
 ```bash
 # Full WMS state dump (includes transition and focus state)
 adb shell dumpsys window
@@ -3264,7 +3613,10 @@ adb shell dumpsys window containers
 adb shell dumpsys input
 ```
 
-Note that there are no `transitions`, `focus`, or `display-areas` sub-commands -- an unrecognized argument is treated as a window-name filter (`"Bad window command, or no windows match"`). Transition and focus state come from the full `dumpsys window` (or `dumpsys window -a`) dump, and DisplayArea structure from `containers` or `displays`.
+Note that there are no `transitions`, `focus`, or `display-areas` sub-commands -- an unrecognized argument is
+treated as a window-name filter (`"Bad window command, or no windows match"`). Transition and focus state come
+from the full `dumpsys window` (or `dumpsys window -a`) dump, and DisplayArea structure from `containers` or
+`displays`.
 
 **Perfetto tracing:**
 
@@ -3278,6 +3630,7 @@ The window system integrates with Perfetto for production-quality tracing. Key t
 **ProtoLog:**
 
 WM Core uses ProtoLog for structured logging with per-group enable/disable:
+
 ```java
 // Log groups (can be enabled/disabled at runtime)
 WM_DEBUG_ADD_REMOVE         // Window add/remove operations
@@ -3296,35 +3649,52 @@ WM_SHOW_TRANSACTIONS        // Surface transactions
 WM_SHOW_SURFACE_ALLOC       // Surface allocation/deallocation
 ```
 
-Shell has its own ProtoLog groups (e.g., `WM_SHELL_TRANSITIONS`, `WM_SHELL_SPLIT_SCREEN`) for feature-specific logging.
+Shell has its own ProtoLog groups (e.g., `WM_SHELL_TRANSITIONS`, `WM_SHELL_SPLIT_SCREEN`) for feature-specific
+logging.
 
 **Window traces:**
 
-`WindowTracing` captures periodic snapshots of the entire window hierarchy as Protocol Buffer messages. They can be analyzed with the Winscope tool to debug layout, visibility, and z-order issues.
+`WindowTracing` captures periodic snapshots of the entire window hierarchy as Protocol Buffer messages. They
+can be analyzed with the Winscope tool to debug layout, visibility, and z-order issues.
 
 ### 23.11.5 Architecture Cheat Sheet
 
 For quick reference, the core architectural patterns:
 
-1. **WindowContainer tree** -- All window entities form a single tree rooted at `RootWindowContainer`. Each node has a 1:1 `SurfaceControl`.
+1. **WindowContainer tree** -- All window entities form a single tree rooted at `RootWindowContainer`. Each
+   node has a 1:1 `SurfaceControl`.
 
-2. **Organizer pattern** -- `TaskOrganizer`, `DisplayAreaOrganizer`, `TaskFragmentOrganizer` allow Shell to subscribe to and control subsets of the hierarchy without modifying Core.
+2. **Organizer pattern** -- `TaskOrganizer`, `DisplayAreaOrganizer`, `TaskFragmentOrganizer` allow Shell to
+   subscribe to and control subsets of the hierarchy without modifying Core.
 
-3. **Shell transitions** -- WM Core collects participating containers into a `Transition`, waits for readiness, then hands a `TransitionInfo` to Shell for animation. Shell returns control via `finishTransition()`.
+3. **Shell transitions** -- WM Core collects participating containers into a `Transition`, waits for
+   readiness, then hands a `TransitionInfo` to Shell for animation. Shell returns control via
+   `finishTransition()`.
 
-4. **Leash animation** -- To animate a surface subtree, a new "leash" surface is interposed between the container and its parent. The animation target is the leash; children move with it.
+4. **Leash animation** -- To animate a surface subtree, a new "leash" surface is interposed between the
+   container and its parent. The animation target is the leash; children move with it.
 
-5. **Insets contract** -- Windows that provide insets register `InsetsSourceProvider`s. Windows that consume insets receive `InsetsState` snapshots. The focused window can control insets visibility via `InsetsSourceControl`.
+5. **Insets contract** -- Windows that provide insets register `InsetsSourceProvider`s. Windows that consume
+   insets receive `InsetsState` snapshots. The focused window can control insets visibility via
+   `InsetsSourceControl`.
 
-6. **Per-display isolation** -- Each `DisplayContent` has its own `InsetsStateController`, `InputMonitor`, focus tracking, and `DisplayArea` hierarchy. Cross-display operations require explicit reparenting.
+6. **Per-display isolation** -- Each `DisplayContent` has its own `InsetsStateController`, `InputMonitor`,
+   focus tracking, and `DisplayArea` hierarchy. Cross-display operations require explicit reparenting.
 
-7. **Dagger DI for variant customization** -- Phone, TV, and Auto swap Dagger modules to provide variant-specific Shell feature implementations (e.g., TV PiP vs Phone PiP).
+7. **Dagger DI for variant customization** -- Phone, TV, and Auto swap Dagger modules to provide
+   variant-specific Shell feature implementations (e.g., TV PiP vs Phone PiP).
 
 ---
 
 ## 23.12 Android 17 Window System Changes
 
-Android 17 (`android17-release` through `android17-qpr2-release`, `android-17.0.0_r2`, SDK `37.2` / `CINNAMON_BUN_2`) does not restructure the window system. It lands focused updates on insets delivery, connected-display presentation, caption-bar handling, native focus listeners, input routing, and desktop Shell behavior. The desktop *windowing-mode policy and lifecycle* live in WM core, and Chapter 22 covers them. The changes below cover the window, surface, insets, input, and display-side pieces. Several flags introduced in Android 17 r1 graduated into unconditional code in QPR2, while new QPR2 flags and APIs remain explicitly noted below.
+Android 17 (`android17-release` through `android17-qpr2-release`, `android-17.0.0_r2`, SDK `37.2` /
+`CINNAMON_BUN_2`) does not restructure the window system. It lands focused updates on insets delivery,
+connected-display presentation, caption-bar handling, native focus listeners, input routing, and desktop Shell
+behavior. The desktop *windowing-mode policy and lifecycle* live in WM core, and Chapter 22 covers them. The
+changes below cover the window, surface, insets, input, and display-side pieces. Several flags introduced in
+Android 17 r1 graduated into unconditional code in QPR2, while new QPR2 flags and APIs remain explicitly noted
+below.
 
 ### 23.12.1 Insets Delivery and Rotation
 
@@ -3332,13 +3702,25 @@ Android 17 refines how insets reach clients during rotation and animations.
 
 **Source file:** `frameworks/base/core/java/android/window/flags/windowing_frontend.aconfig`
 
-- **Bundled insets with rotation** (introduced behind `send_new_insets_state_with_rotation` in r1, graduated in QPR2): Before Android 17, the insets snapshot and rotation could arrive out of step. Clients could briefly lay out against pre-rotation insets. `DisplayUpdater.java`, `DeferredDisplayUpdater.java`, and `DisplayRotation.java` (under `frameworks/base/services/core/java/com/android/server/wm/`) now bundle the fresh `InsetsState` directly with the rotation event.
+- **Bundled insets with rotation** (introduced behind `send_new_insets_state_with_rotation` in r1, graduated
+  in QPR2): Before Android 17, the insets snapshot and rotation could arrive out of step. Clients could
+  briefly lay out against pre-rotation insets. `DisplayUpdater.java`, `DeferredDisplayUpdater.java`, and
+  `DisplayRotation.java` (under `frameworks/base/services/core/java/com/android/server/wm/`) now bundle the
+  fresh `InsetsState` directly with the rotation event.
 
-- `synced_insets_animation` -- *"Synchronize the applied insets to a view with the ongoing system insets animation."* This is a client-side change consumed in `frameworks/base/core/java/android/view/InsetsController.java` and `frameworks/base/core/java/android/view/ViewRootImpl.java`. It keeps the insets a view sees in step with the in-flight system-bar/IME animation. Content therefore does not jump a frame ahead of (or behind) the bar it is reacting to.
+- `synced_insets_animation` -- *"Synchronize the applied insets to a view with the ongoing system insets
+  animation."* This is a client-side change consumed in
+  `frameworks/base/core/java/android/view/InsetsController.java` and
+  `frameworks/base/core/java/android/view/ViewRootImpl.java`. It keeps the insets a view sees in step with the
+  in-flight system-bar/IME animation. Content therefore does not jump a frame ahead of (or behind) the bar it
+  is reacting to.
 
-    This refines the insets contract described in section 23.9 rather than replacing it. The server still grants an `InsetsSourceControl` with a leash, and the client still animates it. The flag just tightens the timing of when the *applied* insets value updates.
+    This refines the insets contract described in section 23.9 rather than replacing it. The server still
+    grants an `InsetsSourceControl` with a leash, and the client still animates it. The flag just tightens the
+    timing of when the *applied* insets value updates.
 
 #### Insets delivery on rotation (Android 17)
+
 ```mermaid
 sequenceDiagram
     participant DR as DisplayRotation
@@ -3355,39 +3737,71 @@ sequenceDiagram
 
 ### 23.12.2 Connected-Display Presentation
 
-Connected-display support (external monitors and large screens) graduated several Android 17 r1 behaviors in QPR2:
+Connected-display support (external monitors and large screens) graduated several Android 17 r1 behaviors in
+QPR2:
 
-- **Internal display presentation masking** (graduated from `mask_presentation_flags_on_internal_displays`): Masks `Display.FLAG_PRESENTATION` on internal displays for affected apps so internal panels are not treated as external targets.
-- **External display wallpaper presentations** (graduated from `enable_connected_displays_wallpaper_presentations`): Extends wallpaper presentation to connected external displays.
-- **PC freeform policy** (graduated from `disable_display_force_freeform_on_pc`): Stops forcing PC displays unconditionally into freeform windowing so policy decides the windowing mode.
-- **Presentation top-task handling** (graduated from `enable_presentation_stops_top_task_bugfix`): Corrects top-task tracking when a presentation appears on a display.
+- **Internal display presentation masking** (graduated from `mask_presentation_flags_on_internal_displays`):
+  Masks `Display.FLAG_PRESENTATION` on internal displays for affected apps so internal panels are not treated
+  as external targets.
+- **External display wallpaper presentations** (graduated from
+  `enable_connected_displays_wallpaper_presentations`): Extends wallpaper presentation to connected external
+  displays.
+- **PC freeform policy** (graduated from `disable_display_force_freeform_on_pc`): Stops forcing PC displays
+  unconditionally into freeform windowing so policy decides the windowing mode.
+- **Presentation top-task handling** (graduated from `enable_presentation_stops_top_task_bugfix`): Corrects
+  top-task tracking when a presentation appears on a display.
 
-The display content-mode machinery itself is gated by `DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT`, read in `DisplayContent.java`. `DesktopExperienceFlags` (`frameworks/base/core/java/android/window/DesktopExperienceFlags.java`) wraps connected-display flags with a developer-options override so the feature toggles coherently for testing.
+The display content-mode machinery itself is gated by
+`DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT`, read in `DisplayContent.java`.
+`DesktopExperienceFlags` (`frameworks/base/core/java/android/window/DesktopExperienceFlags.java`) wraps
+connected-display flags with a developer-options override so the feature toggles coherently for testing.
 
-On the Shell side, two transition handlers in `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/` own the surface choreography when displays come and go:
+On the Shell side, two transition handlers in
+`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/` own the surface choreography
+when displays come and go:
 
 - `DesktopModeMoveToDisplayTransitionHandler.kt` -- animates moving a desk task to another display.
-- `DisplayDisconnectTransitionHandler.kt` -- migrates content off a disconnected display and animates the transition.
+- `DisplayDisconnectTransitionHandler.kt` -- migrates content off a disconnected display and animates the
+  transition.
 
-These complement, rather than replace, the per-`DisplayContent` reparenting model from section 23.5. WM core still reparents `Task` containers across `DisplayContent` instances. These handlers provide the Shell-side animation for that reparent.
+These complement, rather than replace, the per-`DisplayContent` reparenting model from section 23.5. WM core
+still reparents `Task` containers across `DisplayContent` instances. These handlers provide the Shell-side
+animation for that reparent.
 
 ### 23.12.3 Caption-Bar Insets Refactor
 
-Caption bars (the title bars on freeform/desktop windows from section 23.10.9) gained finer insets control in Android 17.
+Caption bars (the title bars on freeform/desktop windows from section 23.10.9) gained finer insets control in
+Android 17.
 
-- `FLAG_FORCE_CONSUMING_OPAQUE_CAPTION_BAR` (`frameworks/base/core/java/android/view/InsetsSource.java`) is a caption-specific sibling of `FLAG_FORCE_CONSUMING` (section 23.9.9). When set, `captionBar()` insets are consumed *even when the caption bar is requested visible*, unless the window opts into `APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND`. This keeps app content out from under opaque captions while allowing custom transparent caption backgrounds.
-- **Core-owned caption sandboxing** (graduated in QPR2 from `refactor_caption_sandboxing_to_core`): Logic that excludes caption insets from app bounds now lives in WM core rather than Shell.
-- `exclude_caption_insets_opt_out_api` (`frameworks/base/core/java/android/window/flags/lse_desktop_experience.aconfig`, exported) -- exposes `PROPERTY_COMPAT_ALLOW_EXCLUDE_CAPTION_INSETS` so apps can opt out of `OVERRIDE_EXCLUDE_CAPTION_INSETS_FROM_APP_BOUNDS`.
+- `FLAG_FORCE_CONSUMING_OPAQUE_CAPTION_BAR` (`frameworks/base/core/java/android/view/InsetsSource.java`) is a
+  caption-specific sibling of `FLAG_FORCE_CONSUMING` (section 23.9.9). When set, `captionBar()` insets are
+  consumed *even when the caption bar is requested visible*, unless the window opts into
+  `APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND`. This keeps app content out from under opaque captions while
+  allowing custom transparent caption backgrounds.
+- **Core-owned caption sandboxing** (graduated in QPR2 from `refactor_caption_sandboxing_to_core`): Logic that
+  excludes caption insets from app bounds now lives in WM core rather than Shell.
+- `exclude_caption_insets_opt_out_api`
+  (`frameworks/base/core/java/android/window/flags/lse_desktop_experience.aconfig`, exported) -- exposes
+  `PROPERTY_COMPAT_ALLOW_EXCLUDE_CAPTION_INSETS` so apps can opt out of
+  `OVERRIDE_EXCLUDE_CAPTION_INSETS_FROM_APP_BOUNDS`.
 
-Together these tighten the section 23.9 insets model for the desktop/caption case. Caption insets become a core-owned insets source with an explicit consume policy and an app opt-out.
+Together these tighten the section 23.9 insets model for the desktop/caption case. Caption insets become a
+core-owned insets source with an explicit consume policy and an app opt-out.
 
 ### 23.12.4 Flexible Split and Tree-Based Split (`SplitMode`)
 
-The two-pane split from section 23.4.2 generalizes to flexible layouts in Android 17 (graduated in QPR2 from `enable_flexible_split` and `enable_flexible_two_app_split`).
+The two-pane split from section 23.4.2 generalizes to flexible layouts in Android 17 (graduated in QPR2 from
+`enable_flexible_split` and `enable_flexible_two_app_split`).
 
-`LayoutEngine.kt` (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/LayoutEngine.kt`) computes flexible-split bounds from a node tree via `calculateFlexibleSplit()`. `SplitStatusBarHider.kt` coordinates status-bar visibility for two-app flexible split ratios such as 10:90 and 90:10. This evolves the `StageCoordinator` / `SplitLayout` model in section 23.4.2 while keeping the stage and listener structure intact.
+`LayoutEngine.kt`
+(`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/LayoutEngine.kt`) computes
+flexible-split bounds from a node tree via `calculateFlexibleSplit()`. `SplitStatusBarHider.kt` coordinates
+status-bar visibility for two-app flexible split ratios such as 10:90 and 90:10. This evolves the
+`StageCoordinator` / `SplitLayout` model in section 23.4.2 while keeping the stage and listener structure
+intact.
 
-Alongside flexible split, Android 17 QPR2 prototypes a separate tree-based split architecture under `SplitMode`.
+Alongside flexible split, Android 17 QPR2 prototypes a separate tree-based split architecture under
+`SplitMode`.
 
 **Key source files (tree-based `SplitMode`):**
 
@@ -3400,15 +3814,38 @@ Alongside flexible split, Android 17 QPR2 prototypes a separate tree-based split
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/StandardSplitBranchLayoutStrategy.kt`
 - `frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitModeLaunchRequestExecutor.kt`
 
-`SplitMode` (`SplitMode.kt`) implements WMShell's `ContainerHierarchy` `Mode` interface (`onDisplayAdded`, `onDisplayRemoved`, `containersChanged`). It replaces the fixed two-stage coordinator with a recursive layout tree supporting up to `MAX_ALLOWED_TASKS = 3` concurrent tasks (`SplitLayoutManager.kt`).
+`SplitMode` (`SplitMode.kt`) implements WMShell's `ContainerHierarchy` `Mode` interface (`onDisplayAdded`,
+`onDisplayRemoved`, `containersChanged`). It replaces the fixed two-stage coordinator with a recursive layout
+tree supporting up to `MAX_ALLOWED_TASKS = 3` concurrent tasks (`SplitLayoutManager.kt`).
 
-**Container ownership (`SplitHierarchyManager`).** `SplitHierarchyManager.createSplitModeContainers()` (`SplitHierarchyManager.kt`) manages containers per display. It allocates one fullscreen `SplitMode_{displayId}` root container and `MAX_ALLOWED_CONTAINERS = 3` multi-window child node roots (`SplitMode_NodeRoot_{i}_display_{displayId}`) via `HierarchyUpdateRequester`. On initial setup (`SplitMode.kt`), `SplitMode` reparents all node roots under the split root. It then calls `WindowContainerTransaction.setAdjacentRoots()` and `setLaunchAdjacentFlagRoot()`.
+**Container ownership (`SplitHierarchyManager`).** `SplitHierarchyManager.createSplitModeContainers()`
+(`SplitHierarchyManager.kt`) manages containers per display. It allocates one fullscreen
+`SplitMode_{displayId}` root container and `MAX_ALLOWED_CONTAINERS = 3` multi-window child node roots
+(`SplitMode_NodeRoot_{i}_display_{displayId}`) via `HierarchyUpdateRequester`. On initial setup
+(`SplitMode.kt`), `SplitMode` reparents all node roots under the split root. It then calls
+`WindowContainerTransaction.setAdjacentRoots()` and `setLaunchAdjacentFlagRoot()`.
 
-**Tree generation and recursive layout.** `DefaultSplitTreeGenerator.getLayoutTree()` (`SplitTreeGenerator.kt`) builds a partition tree from `SplitLayoutNode` nodes (`SplitLayoutNode.kt`). Internal `SplitLayoutNode.Branch` nodes define a left-right or top-bottom split, while `SplitLayoutNode.Leaf` nodes represent weighted app slots. `Branch.computeLayout()` delegates partitioning to `StandardSplitBranchLayoutStrategy` (`StandardSplitBranchLayoutStrategy.kt`) and recurses into child nodes. Each traversal returns a `RecursionLayoutResult` carrying calculated `leafBounds`, `verticalDividers`, and `horizontalDividers`.
+**Tree generation and recursive layout.** `DefaultSplitTreeGenerator.getLayoutTree()`
+(`SplitTreeGenerator.kt`) builds a partition tree from `SplitLayoutNode` nodes (`SplitLayoutNode.kt`).
+Internal `SplitLayoutNode.Branch` nodes define a left-right or top-bottom split, while `SplitLayoutNode.Leaf`
+nodes represent weighted app slots. `Branch.computeLayout()` delegates partitioning to
+`StandardSplitBranchLayoutStrategy` (`StandardSplitBranchLayoutStrategy.kt`) and recurses into child nodes.
+Each traversal returns a `RecursionLayoutResult` carrying calculated `leafBounds`, `verticalDividers`, and
+`horizontalDividers`.
 
-**Divider cropping, transaction updates, and Android 18 evolution.** `SplitLayoutManager.initLaunchLayout()` (`SplitLayoutManager.kt`) maps `SplitLaunchRequest.Leaf` weights (`SplitModeLaunchRequestExecutor.kt`) into initial divider positions. Next, `calculateLayout()` (`SplitLayoutManager.kt`) evaluates the tree, crops secondary dividers at the primary divider intersection, and emits `LayoutResult`. `layoutChildren()` applies changed task bounds via `WindowContainerTransaction.setBounds()` and calls `SplitDividerController.updateDividersLayout()` (`SplitDividerController.kt`). Android 18 Beta 1 promotes these classes into a dedicated `com.android.wm.shell.splitscreen.splitmode` package. It also splits divider interaction into `SplitDividerDragController` and `SplitDividerPresenterImpl` (Appendix F, Section F.7).
+**Divider cropping, transaction updates, and Android 18 evolution.** `SplitLayoutManager.initLaunchLayout()`
+(`SplitLayoutManager.kt`) maps `SplitLaunchRequest.Leaf` weights (`SplitModeLaunchRequestExecutor.kt`) into
+initial divider positions. Next, `calculateLayout()` (`SplitLayoutManager.kt`) evaluates the tree, crops
+secondary dividers at the primary divider intersection, and emits `LayoutResult`. `layoutChildren()` applies
+changed task bounds via `WindowContainerTransaction.setBounds()` and calls
+`SplitDividerController.updateDividersLayout()` (`SplitDividerController.kt`). Android 18 Beta 1 promotes
+these classes into a dedicated `com.android.wm.shell.splitscreen.splitmode` package. It also splits divider
+interaction into `SplitDividerDragController` and `SplitDividerPresenterImpl` (Appendix F, Section F.7).
 
-In Android 17 QPR2, `SplitDragController.kt` (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitDragController.kt`) updates divider bounds and crops via `SurfaceControl.Transaction` during drag and applies `WindowContainerTransaction` layout changes on release.
+In Android 17 QPR2, `SplitDragController.kt`
+(`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitDragController.kt`)
+updates divider bounds and crops via `SurfaceControl.Transaction` during drag and applies
+`WindowContainerTransaction` layout changes on release.
 
 | Dimension | Legacy Stage-Based Split (`StageCoordinator`) | Tree-Based Split (`SplitMode`) |
 | --- | --- | --- |
@@ -3419,6 +3856,7 @@ In Android 17 QPR2, `SplitDragController.kt` (`frameworks/base/libs/WindowManage
 | **Lifecycle & multi-display** | `StageCoordinator` task listeners per display split pair | `ContainerHierarchy` `Mode` callbacks (`onDisplayAdded`, `onDisplayRemoved`, `containersChanged`) via `HierarchyUpdateRequester` |
 
 #### Legacy Stage-Based Split vs. Tree-Based Split (`SplitMode`)
+
 ```mermaid
 flowchart LR
     subgraph LEG["Legacy Stage-Based Split (StageCoordinator)"]
@@ -3442,6 +3880,7 @@ flowchart LR
 ```
 
 #### Recursive 3-App `SplitLayoutNode` Tree (Left-Right Split)
+
 ```mermaid
 flowchart TB
     ROOT["Branch (isLeftRight = true)<br/>Primary vertical divider"] --> SUB["Branch (isLeftRight = false)<br/>Cropped horizontal divider"]
@@ -3455,11 +3894,19 @@ flowchart TB
 
 ### 23.12.5 SurfaceControlViewHost and Surface Mirroring
 
-Android 17 refines the cross-process view-embedding path (`SurfaceControlViewHost` and `WindowlessWindowManager`) and adds a public surface-mirroring API. Bubbles use SCVH in section 23.10.2, and window decorations use it in section 23.10.9.
+Android 17 refines the cross-process view-embedding path (`SurfaceControlViewHost` and
+`WindowlessWindowManager`) and adds a public surface-mirroring API. Bubbles use SCVH in section 23.10.2, and
+window decorations use it in section 23.10.9.
 
-**A new public mirror API.** `ViewRootImpl.createMirror()` (`ViewRootImpl.java`) implements `AttachedSurfaceControl.createMirror()` (`@FlaggedApi(mirror_surface_api)`, `frameworks/base/core/java/android/view/AttachedSurfaceControl.java`). It returns a new `SurfaceControl` that parents a *mirror* of the window's root surface hierarchy. Transforms applied to the returned control affect only the copy, not the original. An app can therefore display a live duplicate of its own content without re-rendering it. The caller owns the returned control and must call `release()`.
+**A new public mirror API.** `ViewRootImpl.createMirror()` (`ViewRootImpl.java`) implements
+`AttachedSurfaceControl.createMirror()` (`@FlaggedApi(mirror_surface_api)`,
+`frameworks/base/core/java/android/view/AttachedSurfaceControl.java`). It returns a new `SurfaceControl` that
+parents a *mirror* of the window's root surface hierarchy. Transforms applied to the returned control affect
+only the copy, not the original. An app can therefore display a live duplicate of its own content without
+re-rendering it. The caller owns the returned control and must call `release()`.
 
 #### createMirror() surface hierarchy
+
 ```mermaid
 graph TD
     subgraph REAL["Window root hierarchy"]
@@ -3473,17 +3920,39 @@ graph TD
     B -. "mirrored" .-> Bp
 ```
 
-**Identifiable embedded surfaces.** The `SurfaceControlViewHost` constructor (`frameworks/base/core/java/android/view/SurfaceControlViewHost.java`) names the backing `SurfaceControl` using the hosting package (`"SurfaceControlViewHost[" + context.getPackageName() + "]"`). `SurfaceControlViewHost.LayoutParams` (`SurfaceControlViewHost.java`) provides unflagged `setTitle()` and `getTitle()` methods. Its title flows via `wmLayoutParams.setTitle(mTitle)` into `WindowlessWindowManager` (`WindowlessWindowManager.java`) for leash, layer, and input-handle names. Embedded surfaces are therefore identifiable in `dumpsys SurfaceFlinger` and Winscope, while `@Hide getViewRoot()` (`SurfaceControlViewHost.java`) exposes the wrapped `ViewRootImpl`.
+**Identifiable embedded surfaces.** The `SurfaceControlViewHost` constructor
+(`frameworks/base/core/java/android/view/SurfaceControlViewHost.java`) names the backing `SurfaceControl`
+using the hosting package (`"SurfaceControlViewHost[" + context.getPackageName() + "]"`).
+`SurfaceControlViewHost.LayoutParams` (`SurfaceControlViewHost.java`) provides unflagged `setTitle()` and
+`getTitle()` methods. Its title flows via `wmLayoutParams.setTitle(mTitle)` into `WindowlessWindowManager`
+(`WindowlessWindowManager.java`) for leash, layer, and input-handle names. Embedded surfaces are therefore
+identifiable in `dumpsys SurfaceFlinger` and Winscope, while `@Hide getViewRoot()`
+(`SurfaceControlViewHost.java`) exposes the wrapped `ViewRootImpl`.
 
-**Focus and lifetime updates.** `SurfaceControlViewHost.LayoutParams` (`SurfaceControlViewHost.java`) and its focusability and title methods are unflagged in `android17-qpr2-release`. Android 17 QPR2 removed `@FlaggedApi(Flags.FLAG_SCVH_SET_FOCUSABLE_API)` from `SurfaceControlViewHost.java` and `core/api/current.txt`, leaving only the residual `scvh_set_focusable_api` entry at `frameworks/base/core/java/android/window/flags/window_surfaces.aconfig`. The QPR2 tree also retains the unconditional `SurfaceControl` lifetime fix (`SurfaceControlViewHost.java`) originally gated by `scvh_surface_control_lifetime_fix`.
+**Focus and lifetime updates.** `SurfaceControlViewHost.LayoutParams` (`SurfaceControlViewHost.java`) and its
+focusability and title methods are unflagged in `android17-qpr2-release`. Android 17 QPR2 removed
+`@FlaggedApi(Flags.FLAG_SCVH_SET_FOCUSABLE_API)` from `SurfaceControlViewHost.java` and
+`core/api/current.txt`, leaving only the residual `scvh_set_focusable_api` entry at
+`frameworks/base/core/java/android/window/flags/window_surfaces.aconfig`. The QPR2 tree also retains the
+unconditional `SurfaceControl` lifetime fix (`SurfaceControlViewHost.java`) originally gated by
+`scvh_surface_control_lifetime_fix`.
 
-**Windowless input plumbing refactor.** `WindowlessWindowManager` passes a single `WindowInputChannelParams` struct (`frameworks/base/core/java/android/view/WindowInputChannelParams.aidl`) to `grantInputChannel()` and `updateInputChannel()` instead of long positional argument lists. It calls `dispatchStateToClients()` on state changes so embedded hosts receive host-token and configuration updates. Separately, `ISurfaceControlViewHost.aidl` defines two distinct oneway methods: `onConfigurationChanged(Configuration)` forwards configuration updates, and `onDispatchAttachedToWindow(InputTransferToken)` delivers the host `InputTransferToken`.
+**Windowless input plumbing refactor.** `WindowlessWindowManager` passes a single `WindowInputChannelParams`
+struct (`frameworks/base/core/java/android/view/WindowInputChannelParams.aidl`) to `grantInputChannel()` and
+`updateInputChannel()` instead of long positional argument lists. It calls `dispatchStateToClients()` on state
+changes so embedded hosts receive host-token and configuration updates. Separately,
+`ISurfaceControlViewHost.aidl` defines two distinct oneway methods: `onConfigurationChanged(Configuration)`
+forwards configuration updates, and `onDispatchAttachedToWindow(InputTransferToken)` delivers the host
+`InputTransferToken`.
 
-These are distinct from out-of-process rendering (Chapter 13, section 13.41). SCVH shares `SurfaceControl`s and input channels to embed a live `View` hierarchy from another process, and that hierarchy still renders in the embedded process. OOPR instead ships a recorded command buffer for SurfaceFlinger to replay.
+These are distinct from out-of-process rendering (Chapter 13, section 13.41). SCVH shares `SurfaceControl`s
+and input channels to embed a live `View` hierarchy from another process, and that hierarchy still renders in
+the embedded process. OOPR instead ships a recorded command buffer for SurfaceFlinger to replay.
 
 ### 23.12.6 WindowManagerNativeService and FocusNotificationController
 
-Android 17 QPR2 introduces a lightweight Binder service so native and Rust daemons can observe window focus without linking `IWindowManager`.
+Android 17 QPR2 introduces a lightweight Binder service so native and Rust daemons can observe window focus
+without linking `IWindowManager`.
 
 **Source files:**
 
@@ -3493,17 +3962,31 @@ Android 17 QPR2 introduces a lightweight Binder service so native and Rust daemo
 - `frameworks/base/services/core/java/com/android/server/wm/FocusNotificationController.java`
 - `frameworks/native/services/hidservice/rust/focus_tracker.rs`
 
-In `WindowManagerService.systemReady()` (`WindowManagerService.java`), WMS registers `WindowManagerNativeService` under `"window_native"` when `com.android.hardware.input.Flags.enableHidApiInputReports()` is enabled. Callers of `registerFocusListener()` and `unregisterFocusListener()` must hold `android.Manifest.permission.MONITOR_INPUT` (`WindowManagerNativeService.java`).
+In `WindowManagerService.systemReady()` (`WindowManagerService.java`), WMS registers
+`WindowManagerNativeService` under `"window_native"` when
+`com.android.hardware.input.Flags.enableHidApiInputReports()` is enabled. Callers of `registerFocusListener()`
+and `unregisterFocusListener()` must hold `android.Manifest.permission.MONITOR_INPUT`
+(`WindowManagerNativeService.java`).
 
-`FocusNotificationController` caches per-display `FocusTarget(displayId, uid, pid)` entries and `mGloballyFocusedDisplayId` under `mService.mGlobalLock`. On registration, it posts the current globally focused display and cached per-display targets to `BackgroundThread`. Three WM Core hooks drive live broadcasts:
+`FocusNotificationController` caches per-display `FocusTarget(displayId, uid, pid)` entries and
+`mGloballyFocusedDisplayId` under `mService.mGlobalLock`. On registration, it posts the current globally
+focused display and cached per-display targets to `BackgroundThread`. Three WM Core hooks drive live
+broadcasts:
 
-1. `WindowManagerService.reportFocusChanged()` (`WindowManagerService.java`) calls `onFocusChanged(lastTarget, newTarget)`, emitting `onFocusChanged(displayId, -1, -1)` when focus leaves a display and the new `(uid, pid)` when focus arrives.
-2. `RootWindowContainer.updateFocusedWindowLocked()` (`RootWindowContainer.java`) calls `setFocusedDisplay(topFocusedDisplayId)`, emitting `onFocusedDisplayChanged(displayId)`.
-3. `DisplayContent.removeImmediately()` (`DisplayContent.java`) calls `onDisplayRemoved(mDisplayId)` to clear stale display focus.
+1. `WindowManagerService.reportFocusChanged()` (`WindowManagerService.java`) calls
+   `onFocusChanged(lastTarget, newTarget)`, emitting `onFocusChanged(displayId, -1, -1)` when focus leaves a
+   display and the new `(uid, pid)` when focus arrives.
+2. `RootWindowContainer.updateFocusedWindowLocked()` (`RootWindowContainer.java`) calls
+   `setFocusedDisplay(topFocusedDisplayId)`, emitting `onFocusedDisplayChanged(displayId)`.
+3. `DisplayContent.removeImmediately()` (`DisplayContent.java`) calls `onDisplayRemoved(mDisplayId)` to clear
+   stale display focus.
 
-In `frameworks/native/services/hidservice/rust/focus_tracker.rs`, the Rust `FocusTracker` connects to `"window_native"` when active HID input-report clients exist. It gates HID `hidraw` reports to the UID of the currently focused window.
+In `frameworks/native/services/hidservice/rust/focus_tracker.rs`, the Rust `FocusTracker` connects to
+`"window_native"` when active HID input-report clients exist. It gates HID `hidraw` reports to the UID of the
+currently focused window.
 
 #### Native Focus Notification Flow (`WindowManagerNativeService`)
+
 ```mermaid
 flowchart LR
     RWC["RootWindowContainer<br/>(updateFocusedWindowLocked)"] -->|"setFocusedDisplay()"| FNC["FocusNotificationController<br/>(BackgroundThread)"]
@@ -3516,34 +3999,107 @@ flowchart LR
 
 ### 23.12.7 Input Routing, VirtualTouchpad, and Pointer Behavior
 
-Android 17 QPR2 lands four targeted input-pipeline updates spanning virtual touchpads, display topology synchronization, pointer auto-fade, and keyboard window cycling.
+Android 17 QPR2 lands four targeted input-pipeline updates spanning virtual touchpads, display topology
+synchronization, pointer auto-fade, and keyboard window cycling.
 
-**VirtualTouchpad API.** `InputManager.createVirtualTouchpad()` (`frameworks/base/core/java/android/hardware/input/InputManager.java`) is a `@Hide` API gated by `com.android.hardware.input.Flags.enableVirtualTouchpadApi()` and requiring `Manifest.permission.INJECT_EVENTS` (`InputManagerService.java`). It returns a `VirtualTouchpad` (`VirtualTouchpad.java`, `VirtualTouchpadConfig.aidl`, `VirtualTouchpadButtonEvent.java`) that sends synchronized multi-touch frames (`sendTouchEvents`) and button events (`sendButtonEvent`). On the backend, `VirtualInputDeviceController.createVirtualTouchpad()` (`VirtualInputDeviceController.java`) opens a `uinput` touchpad handled by native `VirtualTouchpad` (`frameworks/native/libs/input/VirtualInputDevice.cpp`). A companion flag `virtual_touchpad_system_api` (`input_framework.aconfig`) reserves future `@SystemApi` exposure.
+**VirtualTouchpad API.** `InputManager.createVirtualTouchpad()`
+(`frameworks/base/core/java/android/hardware/input/InputManager.java`) is a `@Hide` API gated by
+`com.android.hardware.input.Flags.enableVirtualTouchpadApi()` and requiring
+`Manifest.permission.INJECT_EVENTS` (`InputManagerService.java`). It returns a `VirtualTouchpad`
+(`VirtualTouchpad.java`, `VirtualTouchpadConfig.aidl`, `VirtualTouchpadButtonEvent.java`) that sends
+synchronized multi-touch frames (`sendTouchEvents`) and button events (`sendButtonEvent`). On the backend,
+`VirtualInputDeviceController.createVirtualTouchpad()` (`VirtualInputDeviceController.java`) opens a `uinput`
+touchpad handled by native `VirtualTouchpad` (`frameworks/native/libs/input/VirtualInputDevice.cpp`). A
+companion flag `virtual_touchpad_system_api` (`input_framework.aconfig`) reserves future `@SystemApi`
+exposure.
 
-**Display topology routing via `InputReader`.** `NativeInputManager::setDisplayTopology()` (`frameworks/base/services/core/jni/com_android_server_input_InputManagerService.cpp`) converts the Java topology graph and calls `InputReader::onDisplayTopologyChanged()` (`frameworks/native/services/inputflinger/reader/InputReader.cpp`). `InputReader` queues `NotifyDisplayTopologyArgs` down the `InputListener` pipeline. `PointerChoreographer::notifyDisplayTopology()` (`PointerChoreographer.cpp`) keeps `mTopology` current and falls back `mCurrentMouseDisplayId` to `primaryDisplayId` when needed. `InputDispatcher::notifyDisplayTopology()` (`InputDispatcher.cpp`) updates `mWindowInfos` and cancels active pointer touches and drags on affected displays when `cancel_touches_on_topology_change` is enabled.
+**Display topology routing via `InputReader`.** `NativeInputManager::setDisplayTopology()`
+(`frameworks/base/services/core/jni/com_android_server_input_InputManagerService.cpp`) converts the Java
+topology graph and calls `InputReader::onDisplayTopologyChanged()`
+(`frameworks/native/services/inputflinger/reader/InputReader.cpp`). `InputReader` queues
+`NotifyDisplayTopologyArgs` down the `InputListener` pipeline. `PointerChoreographer::notifyDisplayTopology()`
+(`PointerChoreographer.cpp`) keeps `mTopology` current and falls back `mCurrentMouseDisplayId` to
+`primaryDisplayId` when needed. `InputDispatcher::notifyDisplayTopology()` (`InputDispatcher.cpp`) updates
+`mWindowInfos` and cancels active pointer touches and drags on affected displays when
+`cancel_touches_on_topology_change` is enabled.
 
-**Mouse pointer auto-fade and display-aware lights-out.** `PointerControllerContext` (`frameworks/base/libs/input/PointerControllerContext.cpp`) now initializes `mLocked.inactivityTimeout` to `InactivityTimeout::OFF` instead of `NORMAL`, disabling automatic mouse cursor fading during normal desktop use. `DisplayPolicy` (`DisplayPolicy.java`) passes `displayId` into `InputManagerService.setSystemUiLightsOut(displayId, lightsOut)` whenever fullscreen state or `APPEARANCE_LOW_PROFILE_BARS` changes. `NativeInputManager` stores per-display state in `mLocked.displaysWithLightsOut` (`com_android_server_input_InputManagerService.cpp`). It applies the 3-second `InactivityTimeout::SHORT` timeout only to non-`TOUCH` pointer controllers whose active display is in lights-out mode.
+**Mouse pointer auto-fade and display-aware lights-out.** `PointerControllerContext`
+(`frameworks/base/libs/input/PointerControllerContext.cpp`) now initializes `mLocked.inactivityTimeout` to
+`InactivityTimeout::OFF` instead of `NORMAL`, disabling automatic mouse cursor fading during normal desktop
+use. `DisplayPolicy` (`DisplayPolicy.java`) passes `displayId` into
+`InputManagerService.setSystemUiLightsOut(displayId, lightsOut)` whenever fullscreen state or
+`APPEARANCE_LOW_PROFILE_BARS` changes. `NativeInputManager` stores per-display state in
+`mLocked.displaysWithLightsOut` (`com_android_server_input_InputManagerService.cpp`). It applies the 3-second
+`InactivityTimeout::SHORT` timeout only to non-`TOUCH` pointer controllers whose active display is in
+lights-out mode.
 
-**Global Keyboard Window Navigation.** `android.view.flags.Flags.enableGlobalKeyboardWindowNavigation()` (`frameworks/base/core/java/android/view/flags/view_flags.aconfig`) enables `FocusCycler` (`frameworks/base/services/core/java/com/android/server/wm/FocusCycler.java`, initialized in `WindowManagerService.java`). `FocusCycler` registers for `KEY_GESTURE_TYPE_CYCLE_GLOBAL_FOCUS` and `KEY_GESTURE_TYPE_CYCLE_GLOBAL_FOCUS_REVERSE` (`Meta + Back` shortcuts). It cycles input focus across visible system bars, PiP menus, notification shade, the active app window, and embedded caption bars.
+**Global Keyboard Window Navigation.** `android.view.flags.Flags.enableGlobalKeyboardWindowNavigation()`
+(`frameworks/base/core/java/android/view/flags/view_flags.aconfig`) enables `FocusCycler`
+(`frameworks/base/services/core/java/com/android/server/wm/FocusCycler.java`, initialized in
+`WindowManagerService.java`). `FocusCycler` registers for `KEY_GESTURE_TYPE_CYCLE_GLOBAL_FOCUS` and
+`KEY_GESTURE_TYPE_CYCLE_GLOBAL_FOCUS_REVERSE` (`Meta + Back` shortcuts). It cycles input focus across visible
+system bars, PiP menus, notification shade, the active app window, and embedded caption bars.
 
 ### 23.12.8 Verified Transparent Region, Touch Passthrough, and Structured WindowInfosUpdate
 
-Android 17 QPR2 extends `TrustedPresentationThresholds` and `SurfaceControlViewHost` for transparent host overlays and modernizes `WindowInfosUpdate` IPC.
+Android 17 QPR2 extends `TrustedPresentationThresholds` and `SurfaceControlViewHost` for transparent host
+overlays and modernizes `WindowInfosUpdate` IPC.
 
-**`SIGNAL_MODE_VERIFIED_TRANSPARENT_REGION` and touch passthrough.** Behind `com.android.window.flags.verified_transparent_region_for_tpl` (`frameworks/base/core/java/android/window/flags/window_surfaces.aconfig`), `TrustedPresentationThresholds` adds `SIGNAL_MODE_VERIFIED_TRANSPARENT_REGION = 2` (`TrustedPresentationThresholds.java`). `SurfaceControlViewHost` adds `setVerifiedRegionInputDispatchEnabled(boolean)` and `isVerifiedRegionInputDispatchEnabled()` (`SurfaceControlViewHost.java`), forwarding through `ViewRootImpl` to `WindowlessWindowManager.updateTransparencyVerificationState()` (`WindowlessWindowManager.java`). `WindowlessWindowManager` notifies `SurfaceView` via `ISurfaceControlViewHostParent.setTransparencyVerificationRequired(required, dispatchInput)` (`SurfaceView.java`). The host `ViewRootImpl.performTraversals()` (`ViewRootImpl.java`) calls `SurfaceControl.Transaction.setSurfaceControlsToVerifyTransparency(sc, aggregatedRequests)`.
+**`SIGNAL_MODE_VERIFIED_TRANSPARENT_REGION` and touch passthrough.** Behind
+`com.android.window.flags.verified_transparent_region_for_tpl`
+(`frameworks/base/core/java/android/window/flags/window_surfaces.aconfig`), `TrustedPresentationThresholds`
+adds `SIGNAL_MODE_VERIFIED_TRANSPARENT_REGION = 2` (`TrustedPresentationThresholds.java`).
+`SurfaceControlViewHost` adds `setVerifiedRegionInputDispatchEnabled(boolean)` and
+`isVerifiedRegionInputDispatchEnabled()` (`SurfaceControlViewHost.java`), forwarding through `ViewRootImpl` to
+`WindowlessWindowManager.updateTransparencyVerificationState()` (`WindowlessWindowManager.java`).
+`WindowlessWindowManager` notifies `SurfaceView` via
+`ISurfaceControlViewHostParent.setTransparencyVerificationRequired(required, dispatchInput)`
+(`SurfaceView.java`). The host `ViewRootImpl.performTraversals()` (`ViewRootImpl.java`) calls
+`SurfaceControl.Transaction.setSurfaceControlsToVerifyTransparency(sc, aggregatedRequests)`.
 
-On the server side, `TrustedPresentationListenerController.subtractTransparentRegion()` (`TrustedPresentationListenerController.java`) subtracts `windowHandle.verifiedTransparentRegion` from that window's own `mTmpWindowOcclusion` rect before unioning it into `transparentCoveredRegionsAbove`. As a result, another window above can still occlude that region when evaluating `SIGNAL_MODE_VERIFIED_TRANSPARENT_REGION`. Because verification uses periodic sampling rather than per-frame evaluation, `TrustedPresentationThresholds` documents a weaker visibility guarantee than default presentation checks. On the native side, `LayerSnapshot` (`frameworks/native/services/surfaceflinger/FrontEnd/LayerSnapshot.h`) and `WindowInfo` (`frameworks/native/libs/gui/include/gui/WindowInfo.h`) wire `layerIdsToVerifyTransparency` and `verifiedTransparentRegion`, while `InputDispatcher` does not yet consume `verifiedTransparentRegion` directly.
+On the server side, `TrustedPresentationListenerController.subtractTransparentRegion()`
+(`TrustedPresentationListenerController.java`) subtracts `windowHandle.verifiedTransparentRegion` from that
+window's own `mTmpWindowOcclusion` rect before unioning it into `transparentCoveredRegionsAbove`. Another
+window above can therefore still occlude that region when evaluating
+`SIGNAL_MODE_VERIFIED_TRANSPARENT_REGION`. Because verification uses periodic sampling rather than per-frame
+evaluation, `TrustedPresentationThresholds` documents a weaker visibility guarantee than default presentation
+checks. On the native side, `LayerSnapshot`
+(`frameworks/native/services/surfaceflinger/FrontEnd/LayerSnapshot.h`) and `WindowInfo`
+(`frameworks/native/libs/gui/include/gui/WindowInfo.h`) wire `layerIdsToVerifyTransparency` and
+`verifiedTransparentRegion`, while `InputDispatcher` does not yet consume `verifiedTransparentRegion`
+directly.
 
-**Structured AIDL `WindowInfosUpdate`.** `frameworks/native/libs/gui/android/gui/WindowInfosUpdate.aidl` converts `WindowInfosUpdate` (`windowInfos`, `displayInfos`, `vsyncId`, `timestamp`) from manual C++ parceling to structured AIDL. `IWindowInfosListener.aidl`, `WindowInfosListenerReporter`, and `SurfaceComposerClient::addWindowInfosListener()` now pass this structured parcelable directly.
+**Structured AIDL `WindowInfosUpdate`.** `frameworks/native/libs/gui/android/gui/WindowInfosUpdate.aidl`
+converts `WindowInfosUpdate` (`windowInfos`, `displayInfos`, `vsyncId`, `timestamp`) from manual C++ parceling
+to structured AIDL. `IWindowInfosListener.aidl`, `WindowInfosListenerReporter`, and
+`SurfaceComposerClient::addWindowInfosListener()` now pass this structured parcelable directly.
 
 ### 23.12.9 Desktop Shell, Letterbox Cleanup, and PiP Overlay Actions
 
-Additional QPR2 changes refine desktop Shell input handling, rotation tiling, task-level letterboxing, and PiP overlays:
+Additional QPR2 changes refine desktop Shell input handling, rotation tiling, task-level letterboxing, and PiP
+overlays:
 
-- **Desktop status bar input layer removal.** `AppHandleViewHolder.kt` skips creating `statusBarInputLayer` when `R.bool.config_removeStatusBarInputLayer` or `Flags.removeStatusBarInputLayerOnDesktop()` (`lse_desktop_experience.aconfig`) is true. Shell defaults `config_removeStatusBarInputLayer` to `true` (`config.xml`), while `SystemUIDesktopCommonOverlay` overrides it to `false`. `DesktopStatusBar.kt` instead sets a `touchableRegion` exclusion around app handles so touches pass directly to the caption handle below.
-- **Desktop tiling on rotation and task minimization.** `DesktopTasksController.kt` preserves left/right tiled sessions across display rotations behind `enable_window_repositioning_on_rotation` (`lse_desktop_experience.aconfig`). For task lifecycle, `minimizeTask()` (`DesktopTasksController.kt`) honors `restore_tiling_on_unminimize` (`lse_desktop_experience.aconfig`). Meanwhile, `closeTask()` (`DesktopTasksController.kt`) gates policy checks with `enable_close_task_policy_check_bugfix` (`lse_desktop_experience.aconfig`) and routes hide-then-remove via `desktop_hide_and_remove` (`lse_desktop_experience.aconfig`).
-- **Task-level letterbox cleanup.** Behind `app_compat_refactoring_use_activity_leash_for_letterboxing` (`large_screen_experiences_app_compat.aconfig`), Shell letterbox controllers clean up task-level letterbox surfaces when a task vanishes. Specifically, `MultiSurfaceLetterboxController`, `SingleSurfaceLetterboxController`, `RoundedCornersLetterboxController`, and `LetterboxInputController` remove task surfaces while keeping task-level spy input detectors when individual activities close.
-- **PiP overlay actions.** `PictureInPictureParams` (`frameworks/base/core/java/android/app/PictureInPictureParams.java`, flag `android.app.enable_pip_overlay_actions`) and `PipOverlayMenuView` (`PipOverlayMenuView.java`) add always-visible primary and secondary overlay CTA actions independent of PiP menu visibility.
+- **Desktop status bar input layer removal.** `AppHandleViewHolder.kt` skips creating `statusBarInputLayer`
+  when `R.bool.config_removeStatusBarInputLayer` or `Flags.removeStatusBarInputLayerOnDesktop()`
+  (`lse_desktop_experience.aconfig`) is true. Shell defaults `config_removeStatusBarInputLayer` to `true`
+  (`config.xml`), while `SystemUIDesktopCommonOverlay` overrides it to `false`. `DesktopStatusBar.kt` instead
+  sets a `touchableRegion` exclusion around app handles so touches pass directly to the caption handle below.
+- **Desktop tiling on rotation and task minimization.** `DesktopTasksController.kt` preserves left/right tiled
+  sessions across display rotations behind `enable_window_repositioning_on_rotation`
+  (`lse_desktop_experience.aconfig`). For task lifecycle, `minimizeTask()` (`DesktopTasksController.kt`)
+  honors `restore_tiling_on_unminimize` (`lse_desktop_experience.aconfig`). Meanwhile, `closeTask()`
+  (`DesktopTasksController.kt`) gates policy checks with `enable_close_task_policy_check_bugfix`
+  (`lse_desktop_experience.aconfig`) and routes hide-then-remove via `desktop_hide_and_remove`
+  (`lse_desktop_experience.aconfig`).
+- **Task-level letterbox cleanup.** Behind `app_compat_refactoring_use_activity_leash_for_letterboxing`
+  (`large_screen_experiences_app_compat.aconfig`), Shell letterbox controllers clean up task-level letterbox
+  surfaces when a task vanishes. Specifically, `MultiSurfaceLetterboxController`,
+  `SingleSurfaceLetterboxController`, `RoundedCornersLetterboxController`, and `LetterboxInputController`
+  remove task surfaces while keeping task-level spy input detectors when individual activities close.
+- **PiP overlay actions.** `PictureInPictureParams`
+  (`frameworks/base/core/java/android/app/PictureInPictureParams.java`, flag
+  `android.app.enable_pip_overlay_actions`) and `PipOverlayMenuView` (`PipOverlayMenuView.java`) add
+  always-visible primary and secondary overlay CTA actions independent of PiP menu visibility.
 
 ### 23.12.10 Cross-Process Shared-Surface Transitions (WM Core and Client Registry)
 
@@ -3597,10 +4153,11 @@ and display-management permissions:
     Warm-up checks, desk creation, and `dumpsys` output isolate desks per user across displays.
 
 - **WMS Engagement Control API (`engagement_control_api`)**: Enabled (`READ_ONLY`) in `cp4a`
-    (`windowing_sdk.aconfig`), `WindowManagerService` (`WindowManagerService.java`) exposes `requestEngagementControlState`,
-    `registerEngagementControlRequestConsumer()`, and `unregisterEngagementControlRequestConsumer()`.
-    WMS validates the caller's window or context token under `mGlobalLock`, resolves display and
-    task IDs server-side, and forwards requests to `MANAGE_DISPLAYS` consumers.
+  (`windowing_sdk.aconfig`), `WindowManagerService` (`WindowManagerService.java`) exposes
+  `requestEngagementControlState`, `registerEngagementControlRequestConsumer()`, and
+  `unregisterEngagementControlRequestConsumer()`. WMS validates the caller's window or context token under
+  `mGlobalLock`, resolves display and task IDs server-side, and forwards requests to `MANAGE_DISPLAYS`
+  consumers.
 
 - **`MANAGE_DISPLAYS` role permission (`manage_displays_role_permission`)**: Enabled (`READ_ONLY`)
     in `cp4a` (`windowing_sdk.aconfig`), `frameworks/base/core/res/AndroidManifest.xml`
@@ -3642,21 +4199,35 @@ occlusion checks, and predictive-back IME synchronization:
 
 ## Try It
 
-Use a device or emulator running Android 17 (`android17-qpr2-release`) to observe the structures this chapter describes. The window system exposes most of its state through `dumpsys window`.
+Use a device or emulator running Android 17 (`android17-qpr2-release`) to observe the structures this chapter
+describes. The window system exposes most of its state through `dumpsys window`.
 
-1. **Walk the WindowContainer tree.** Run `adb shell dumpsys window containers`. Trace the hierarchy from `RootWindowContainer` down through `DisplayContent`, `DisplayArea`, `TaskDisplayArea`, `Task`, `ActivityRecord`, and `WindowState` (section 23.1.4). Confirm system windows sit in `DisplayArea.Tokens` nodes separate from `TaskDisplayArea`.
+1. **Walk the WindowContainer tree.** Run `adb shell dumpsys window containers`. Trace the hierarchy from
+   `RootWindowContainer` down through `DisplayContent`, `DisplayArea`, `TaskDisplayArea`, `Task`,
+   `ActivityRecord`, and `WindowState` (section 23.1.4). Confirm system windows sit in `DisplayArea.Tokens`
+   nodes separate from `TaskDisplayArea`.
 
-2. **Inspect per-display insets.** With an app open, run `adb shell dumpsys window displays` and locate `InsetsState` (section 23.9). Toggle the IME and dump again. Watch the `ime()` source and `InsetsControlTarget` update.
+2. **Inspect per-display insets.** With an app open, run `adb shell dumpsys window displays` and locate
+   `InsetsState` (section 23.9). Toggle the IME and dump again. Watch the `ime()` source and
+   `InsetsControlTarget` update.
 
-3. **Watch a transition.** Run `adb shell dumpsys window`. Locate the `TransitionController` state in the dump (there is no `transitions` sub-command). Launch and close an app, then dump again while it runs. Observe a `Transition` move through collecting, ready, and playing states (section 23.3.9).
+3. **Watch a transition.** Run `adb shell dumpsys window`. Locate the `TransitionController` state in the dump
+   (there is no `transitions` sub-command). Launch and close an app, then dump again while it runs. Observe a
+   `Transition` move through collecting, ready, and playing states (section 23.3.9).
 
-    Capture a Winscope trace during the launch. Then replay the leash animation (section 23.7.2) frame by frame.
+    Capture a Winscope trace during the launch. Then replay the leash animation (section 23.7.2) frame by
+    frame.
 
-4. **Exercise the Android 17 QPR2 paths.** Enable the desktop-experience toggle backed by `DesktopExperienceFlags` (section 23.12.2) and attach an external display. Move a window between displays and check `dumpsys window displays` for the reparented `Task`.
+4. **Exercise the Android 17 QPR2 paths.** Enable the desktop-experience toggle backed by
+   `DesktopExperienceFlags` (section 23.12.2) and attach an external display. Move a window between displays
+   and check `dumpsys window displays` for the reparented `Task`.
 
-    Run `adb shell dumpsys input` to verify display topology and pointer inactivity settings (section 23.12.7). Check `adb shell service check window_native` when `enable_hid_api_input_reports` is active (section 23.12.6).
+    Run `adb shell dumpsys input` to verify display topology and pointer inactivity settings (section
+    23.12.7). Check `adb shell service check window_native` when `enable_hid_api_input_reports` is active
+    (section 23.12.6).
 
-5. **Map a window type to its layer.** Pick a window from `dumpsys window windows`, note its type, and locate its `DisplayArea`. Reconcile that against the type-to-`DisplayArea` routing in sections 23.8.5 and 23.8.10.
+5. **Map a window type to its layer.** Pick a window from `dumpsys window windows`, note its type, and locate
+   its `DisplayArea`. Reconcile that against the type-to-`DisplayArea` routing in sections 23.8.5 and 23.8.10.
 
 ## Summary
 
@@ -3664,27 +4235,43 @@ Use a device or emulator running Android 17 (`android17-qpr2-release`) to observ
 
 The Android window system is a three-tier architecture:
 
-- **WM Core** (system server) manages the `WindowContainer` hierarchy, enforces policy, coordinates transitions, and synchronizes with SurfaceFlinger
-- **WM Shell** (Shell library) manages surface presentation, drives transition animations, and implements feature UIs (PiP, split screen, bubbles, desktop mode)
+- **WM Core** (system server) manages the `WindowContainer` hierarchy, enforces policy, coordinates
+  transitions, and synchronizes with SurfaceFlinger
+- **WM Shell** (Shell library) manages surface presentation, drives transition animations, and implements
+  feature UIs (PiP, split screen, bubbles, desktop mode)
 - **SurfaceFlinger** (native compositor) composites the surface tree onto physical and virtual displays
 
 ### Key Design Patterns
 
-1. **WindowContainer hierarchy** -- All window entities form a single tree rooted at `RootWindowContainer`. Each node maintains a 1:1 `SurfaceControl` in SurfaceFlinger's layer tree. The tree is ordered bottom-to-top in the `mChildren` list.
+1. **WindowContainer hierarchy** -- All window entities form a single tree rooted at `RootWindowContainer`.
+   Each node maintains a 1:1 `SurfaceControl` in SurfaceFlinger's layer tree. The tree is ordered
+   bottom-to-top in the `mChildren` list.
 
-2. **Organizer pattern** -- `TaskOrganizer`, `DisplayAreaOrganizer`, and `TaskFragmentOrganizer` allow Shell to subscribe to and control subsets of the hierarchy via callbacks, without modifying Core policy code.
+2. **Organizer pattern** -- `TaskOrganizer`, `DisplayAreaOrganizer`, and `TaskFragmentOrganizer` allow Shell
+   to subscribe to and control subsets of the hierarchy via callbacks, without modifying Core policy code.
 
-3. **Shell transitions** -- WM Core collects participating containers into a `Transition`, waits for readiness via `BLASTSyncEngine`. Then it hands a `TransitionInfo` with surface leashes to Shell for animation. Shell returns control via `finishTransition()`. Multiple tracks enable parallel animations.
+3. **Shell transitions** -- WM Core collects participating containers into a `Transition`, waits for readiness
+   via `BLASTSyncEngine`. Then it hands a `TransitionInfo` with surface leashes to Shell for animation. Shell
+   returns control via `finishTransition()`. Multiple tracks enable parallel animations.
 
-4. **Leash animation** -- To animate a surface subtree, a new "leash" `EffectLayer` is interposed between the container and its parent. The animation transforms the leash; children move with it. After animation, children are reparented back.
+4. **Leash animation** -- To animate a surface subtree, a new "leash" `EffectLayer` is interposed between the
+   container and its parent. The animation transforms the leash; children move with it. After animation,
+   children are reparented back.
 
-5. **Insets contract** -- Windows providing system UI register `InsetsSourceProvider`s. Consuming windows receive `InsetsState` snapshots. The focused window controls insets visibility via `InsetsSourceControl` with direct leash animation.
+5. **Insets contract** -- Windows providing system UI register `InsetsSourceProvider`s. Consuming windows
+   receive `InsetsState` snapshots. The focused window controls insets visibility via `InsetsSourceControl`
+   with direct leash animation.
 
-6. **Per-display isolation** -- Each `DisplayContent` has its own `InsetsStateController`, `InputMonitor`, focus tracking, `DisplayAreaPolicy`, and `DisplayArea` hierarchy. Cross-display operations require explicit reparenting with configuration updates.
+6. **Per-display isolation** -- Each `DisplayContent` has its own `InsetsStateController`, `InputMonitor`,
+   focus tracking, `DisplayAreaPolicy`, and `DisplayArea` hierarchy. Cross-display operations require explicit
+   reparenting with configuration updates.
 
-7. **Dagger DI for variant customization** -- Phone, TV, and Auto swap Dagger modules (`WMShellModule`, `TvWMShellModule`) to provide variant-specific Shell feature implementations while sharing `WMShellBaseModule` infrastructure.
+7. **Dagger DI for variant customization** -- Phone, TV, and Auto swap Dagger modules (`WMShellModule`,
+   `TvWMShellModule`) to provide variant-specific Shell feature implementations while sharing
+   `WMShellBaseModule` infrastructure.
 
-8. **Transaction atomicity** -- All surface changes within a placement cycle accumulate in a single `SurfaceControl.Transaction` and apply atomically, ensuring users never see intermediate states.
+8. **Transaction atomicity** -- All surface changes within a placement cycle accumulate in a single
+   `SurfaceControl.Transaction` and apply atomically, ensuring users never see intermediate states.
 
 ### Scale of the System
 
@@ -3697,22 +4284,37 @@ The window system is one of the largest subsystems in AOSP:
 | Window API (`view/`) | 50+ |
 | Total | 700+ |
 
-`WindowManagerService.java`, `ActivityRecord.java`, `DisplayContent.java`, `Task.java`, and `WindowState.java` are five of the largest source files in the window system, reflecting the deep complexity of window management.
+`WindowManagerService.java`, `ActivityRecord.java`, `DisplayContent.java`, `Task.java`, and `WindowState.java`
+are five of the largest source files in the window system, reflecting the deep complexity of window
+management.
 
 ### Evolution Direction
 
 The window system is evolving in several clear directions:
 
-1. **Desktop-first**: Over 50 files in the `desktopmode/` directory signal a strategic push toward desktop-class computing. Feature flags for desktop windowing, multi-desk support, and display focus management signal the same push.
+1. **Desktop-first**: Over 50 files in the `desktopmode/` directory signal a strategic push toward
+   desktop-class computing. Feature flags for desktop windowing, multi-desk support, and display focus
+   management signal the same push.
 
-2. **Kotlin adoption**: New Shell components (like `StageCoordinator2.kt`, `DesktopTasksController.kt`, `WindowDragTransitionHandler.kt`) are written in Kotlin, while existing Java components are maintained.
+2. **Kotlin adoption**: New Shell components (like `StageCoordinator2.kt`, `DesktopTasksController.kt`,
+   `WindowDragTransitionHandler.kt`) are written in Kotlin, while existing Java components are maintained.
 
-3. **Parallel transitions**: The track-based parallel transition machinery in `TransitionController` (WM Core) and the Shell `Transitions` class continues to evolve toward more concurrent animation support.
+3. **Parallel transitions**: The track-based parallel transition machinery in `TransitionController` (WM Core)
+   and the Shell `Transitions` class continues to evolve toward more concurrent animation support.
 
-4. **Multi-display maturity**: `DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT`, cross-display desk handlers (`DesktopModeMoveToDisplayTransitionHandler`, `DisplayDisconnectTransitionHandler`), and `InputReader::onDisplayTopologyChanged()` advance multi-display computing and topology-synchronized input beyond simple mirroring (section 23.12).
+4. **Multi-display maturity**: `DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT`, cross-display
+   desk handlers (`DesktopModeMoveToDisplayTransitionHandler`, `DisplayDisconnectTransitionHandler`), and
+   `InputReader::onDisplayTopologyChanged()` advance multi-display computing and topology-synchronized input
+   beyond simple mirroring (section 23.12).
 
-5. **Flexible split, `SplitMode`, and desktop Shell polish**: Flexible Split (`LayoutEngine.kt`) and tree-based `SplitMode` (`ContainerHierarchy` with `SplitLayoutNode`, section 23.12.4) advance multi-window layouts. Desktop rotation tiling (`enable_window_repositioning_on_rotation`) and removing the desktop status bar input layer (`remove_status_bar_input_layer_on_desktop`) simplify desktop input handling.
+5. **Flexible split, `SplitMode`, and desktop Shell polish**: Flexible Split (`LayoutEngine.kt`) and
+   tree-based `SplitMode` (`ContainerHierarchy` with `SplitLayoutNode`, section 23.12.4) advance multi-window
+   layouts. Desktop rotation tiling (`enable_window_repositioning_on_rotation`) and removing the desktop
+   status bar input layer (`remove_status_bar_input_layer_on_desktop`) simplify desktop input handling.
 
-6. **Lightweight native and embedded plumbing**: `WindowManagerNativeService` (`"window_native"`) exposes per-display focus to native daemons like `hidservice`. `VirtualTouchpad` adds trackpad emulation, and `WindowInfosUpdate.aidl` moves surface-to-input snapshots onto structured AIDL.
+6. **Lightweight native and embedded plumbing**: `WindowManagerNativeService` (`"window_native"`) exposes
+   per-display focus to native daemons like `hidservice`. `VirtualTouchpad` adds trackpad emulation, and
+   `WindowInfosUpdate.aidl` moves surface-to-input snapshots onto structured AIDL.
 
-For the 100-section deep dive into every subsystem, implementation detail, and edge case, see the companion three-part report. Part 1 has sections 1-45, Part 2 has sections 46-75, and Part 3 has sections 76-100.
+The companion three-part report covers subsystem details and edge cases across 100 sections: Part 1 (1-45),
+Part 2 (46-75), and Part 3 (76-100).

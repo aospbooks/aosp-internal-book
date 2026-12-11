@@ -12,11 +12,9 @@ is orchestrated by the `Choreographer`, funneled through `ViewRootImpl`'s
 `performTraversals()`, and ultimately rasterized by HWUI on a dedicated
 render thread.
 
-This chapter provides an exhaustive, source-level tour of the view system.
-We will trace the full lifecycle from XML inflation to hardware-accelerated
-rendering.  We will dissect the touch dispatch algorithm in exact detail.  We
-will also examine the machinery behind focus, accessibility, window insets,
-and custom views.
+This chapter covers the view system from source: XML inflation,
+hardware-accelerated rendering, touch dispatch, focus, accessibility, window
+insets, and custom views.
 
 ---
 
@@ -42,6 +40,7 @@ The Android view system is built on three pillars:
    view tree to the `WindowManagerService` in `system_server`.  It owns the
    `Surface`, manages the `Choreographer` callback, and drives the entire
    measure-layout-draw cycle through `performTraversals()`.
+
 ```
 Source: frameworks/base/core/java/android/view/ViewGroup.java
 
@@ -55,6 +54,7 @@ Source: frameworks/base/core/java/android/view/ViewGroup.java
 ```
 
 ### 25.1.2 Class Hierarchy
+
 ```mermaid
 classDiagram
     class View {
@@ -116,6 +116,7 @@ classDiagram
 Each window in Android corresponds to exactly one `ViewRootImpl` instance.
 When `WindowManagerImpl.addView()` is called (e.g., when an Activity's
 `DecorView` is first displayed), the following chain executes:
+
 ```
 WindowManagerImpl.addView(decorView, layoutParams)
   -> WindowManagerGlobal.addView()
@@ -124,6 +125,7 @@ WindowManagerImpl.addView(decorView, layoutParams)
 ```
 
 Inside `ViewRootImpl.setView()`:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 
@@ -158,6 +160,7 @@ Key points from this code:
 
 When a `View` is attached to a window, it receives an `AttachInfo` object that
 contains per-window state shared by every view in the tree:
+
 ```mermaid
 graph TB
     subgraph AttachInfo
@@ -183,6 +186,7 @@ state and the tree observer for layout-change callbacks.
 Every view has a numeric ID (set via `android:id` in XML or `setId()` in
 code) and an optional transient name.  The `findViewById()` method performs
 a depth-first search through the view tree to locate a view by ID:
+
 ```mermaid
 graph TD
     DecorView["DecorView (ViewGroup)"]
@@ -200,6 +204,7 @@ graph TD
 ```
 
 The tree is stored as an array inside each `ViewGroup`:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewGroup.java
 
@@ -237,6 +242,7 @@ These flags control nearly every aspect of the view lifecycle:
 | `PFLAG_PREPRESSED` | mPrivateFlags | `0x02000000` | Pre-pressed state (tap delay) |
 
 The lifecycle of these flags during a single frame:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Invalidated: invalidate
@@ -255,6 +261,7 @@ stateDiagram-v2
 Understanding these flags is essential for debugging -- when a view refuses
 to draw, the flags reveal exactly where in the pipeline it got stuck.  The
 `View.toString()` method outputs a compact representation:
+
 ```
 // Example output from View.toString() debug mode:
 // V.E..... ........ 0,0-1080,1920 #7f080001 android:id/content
@@ -264,6 +271,7 @@ to draw, the flags reveal exactly where in the pipeline it got stuck.  The
 ### 25.1.7 View Coordinate Systems
 
 Views use multiple coordinate systems that can be confusing:
+
 ```mermaid
 graph TB
     subgraph "Screen Coordinates"
@@ -323,6 +331,7 @@ global layout events:
 
 `OnGlobalLayoutListener` is commonly used to measure views after they have
 been laid out, since `getWidth()` / `getHeight()` return 0 before layout:
+
 ```java
 view.getViewTreeObserver().addOnGlobalLayoutListener(
     new ViewTreeObserver.OnGlobalLayoutListener() {
@@ -348,6 +357,7 @@ This method is called once per frame when the UI needs updating, triggered
 by `Choreographer` on the next VSYNC.
 
 ### 25.2.1 The Three Phases
+
 ```mermaid
 sequenceDiagram
     participant Choreographer
@@ -386,6 +396,7 @@ sequenceDiagram
 The measurement system communicates constraints from parent to child with
 `MeasureSpec`.  It is a packed 32-bit integer that encodes both a **mode** and
 a **size** in a single `int`:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -421,6 +432,7 @@ The three modes and their meaning:
 
 The two high bits store the mode and the remaining 30 bits store the size.
 The maximum measurable dimension is 2^30 - 1 = 1,073,741,823 pixels.
+
 ```mermaid
 graph LR
     subgraph "MeasureSpec (32-bit int)"
@@ -448,6 +460,7 @@ Instead they override `onMeasure()`.  The `measure()` method handles:
 
 3. **Optical bounds** -- adjustments for views with optical insets (e.g.,
    shadows in 9-patch backgrounds).
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -490,6 +503,7 @@ The contract is strict: if you override `onMeasure()`, you **must** call
 
 The base `View.onMeasure()` simply picks the larger of the background size
 and the minimum size:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -535,6 +549,7 @@ The spec-combination table:
 ### 25.2.6 View.layout() -- Positioning
 
 After measurement, `performLayout()` positions the root view at (0, 0):
+
 ```
 Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 
@@ -542,6 +557,7 @@ Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 ```
 
 `View.layout()` stores the position and calls `onLayout()`:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -583,6 +599,7 @@ again before layout to ensure a fresh measurement.
 ### 25.2.7 View.draw() -- The Seven Steps
 
 `View.draw()` executes drawing in a precisely defined order:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -610,6 +627,7 @@ Source: frameworks/base/core/java/android/view/View.java
         drawDefaultFocusHighlight(canvas); // Step 7
     }
 ```
+
 ```mermaid
 graph TD
     A["1. drawBackground()"] --> B["2. Save canvas layers (if fading)"]
@@ -632,6 +650,7 @@ custom drawing of their own -- they merely contain children.  When a
 `ViewGroup` has no background, no foreground, and no custom drawing, the
 framework sets `PFLAG_SKIP_DRAW`, and `updateDisplayListIfDirty()` bypasses
 `draw()` entirely, calling `dispatchDraw()` directly:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java (in updateDisplayListIfDirty())
 
@@ -657,6 +676,7 @@ Two methods trigger re-rendering, but they serve different purposes:
 have changed.  It walks up the parent chain, setting `PFLAG_FORCE_LAYOUT`
 on each ancestor until reaching `ViewRootImpl`, which calls
 `scheduleTraversals()`.  This triggers a full measure-layout-draw cycle.
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -676,6 +696,7 @@ Source: frameworks/base/core/java/android/view/View.java
 ```
 
 The propagation up the parent chain into a full measure-layout-draw cycle:
+
 ```mermaid
 graph TB
     RL1["View.requestLayout()"] --> RL2["parent.requestLayout()"]
@@ -688,6 +709,7 @@ graph TB
 **`invalidate()`** -- signals that the view's appearance has changed but its
 size and position have not.  It propagates a dirty rectangle up to
 `ViewRootImpl`, triggering only a draw pass (no measure or layout).
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -714,6 +736,7 @@ Source: frameworks/base/core/java/android/view/View.java
 ```
 
 The damage-rectangle propagation up to `ViewRootImpl`, triggering a draw-only pass:
+
 ```mermaid
 graph TB
     INV1["View.invalidate()"] --> INV2["parent.invalidateChild(this, dirty)"]
@@ -725,11 +748,11 @@ graph TB
 
 ### 25.2.10 performTraversals() -- The Orchestrator
 
-`ViewRootImpl.performTraversals()` is the single largest method
-in the view system, spanning hundreds of lines.  It orchestrates the entire
-rendering pipeline.  In Android 17 it takes the frame's VSYNC timestamp
-(`performTraversals(long frameTimeNanos)`).  This lets animation,
-choreographer, and frame-rate-voting work be pinned to a single consistent frame time:
+`ViewRootImpl.performTraversals()` is the single largest method in the view
+system and drives the rendering pipeline.  In Android 17 it takes the frame's
+VSYNC timestamp (`performTraversals(long frameTimeNanos)`), pinning animation,
+choreographer, and frame-rate-voting work to one consistent frame time:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 
@@ -786,6 +809,7 @@ dimensions during their last measurement.
 ### 25.2.11 performMeasure, performLayout, and draw
 
 These are thin wrappers that add tracing:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 
@@ -802,6 +826,7 @@ Source: frameworks/base/core/java/android/view/ViewRootImpl.java
         mMeasuredHeight = mView.getMeasuredHeight();
     }
 ```
+
 ```
 Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 
@@ -832,15 +857,14 @@ backward compatibility.
 
 ## 25.3 Touch Event Dispatch
 
-The touch dispatch mechanism in Android is one of the most nuanced parts of
-the framework.  Understanding it requires following the event from the
-`InputDispatcher` in the system server through `ViewRootImpl` to the
-deepest child view.
+Touch events travel from `InputDispatcher` in the system server through
+`ViewRootImpl` to the target child view.
 
 ### 25.3.1 MotionEvent Anatomy
 
 Before tracing the dispatch chain, we must understand `MotionEvent` -- the
 object that carries all touch information:
+
 ```
 Source: frameworks/base/core/java/android/view/MotionEvent.java
 
@@ -877,6 +901,7 @@ simultaneously.  Each pointer has:
 The `ACTION_POINTER_DOWN` and `ACTION_POINTER_UP` actions encode the pointer
 index in the upper 8 bits.  Use `getActionMasked()` to strip the index, and
 `getActionIndex()` to retrieve it:
+
 ```java
 int actionMasked = event.getActionMasked();  // e.g., ACTION_POINTER_DOWN
 int pointerIndex = event.getActionIndex();   // e.g., 1
@@ -886,6 +911,7 @@ int pointerId = event.getPointerId(pointerIndex);  // Stable ID
 **Batching**: For efficiency, multiple `ACTION_MOVE` samples between VSYNC
 frames are batched into a single `MotionEvent`.  The latest coordinates are
 in the main event; historical samples are accessible via:
+
 ```java
 int historySize = event.getHistorySize();
 for (int h = 0; h < historySize; h++) {
@@ -899,6 +925,7 @@ for (int h = 0; h < historySize; h++) {
 
 `ViewConfiguration` provides density-scaled constants that control touch
 behavior throughout the framework:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewConfiguration.java
 ```
@@ -933,6 +960,7 @@ These constants are used throughout `View.onTouchEvent()`,
 make gesture recognition behave consistently across different screen densities.
 
 ### 25.3.3 The MotionEvent Journey
+
 ```mermaid
 sequenceDiagram
     participant ID as InputDispatcher (system_server)
@@ -961,6 +989,7 @@ sequenceDiagram
 
 `ViewRootImpl` processes input events through a chain of **InputStage**
 objects, each responsible for a different category:
+
 ```mermaid
 graph LR
     A["NativePreImeInputStage"] --> B["ViewPreImeInputStage"]
@@ -978,6 +1007,7 @@ Touch events flow through `ViewPostImeInputStage`, which calls
 ### 25.3.5 View.dispatchTouchEvent()
 
 For leaf `View` objects, the dispatch is straightforward:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -1005,6 +1035,7 @@ Source: frameworks/base/core/java/android/view/View.java
    the listener.  If it returns `true`, the event is consumed.
 3. **`onTouchEvent()`** -- the default handling for clicks, long-presses,
    etc.
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -1031,6 +1062,7 @@ dispatch algorithm.  This is the most critical event-handling code in
 Android:
 
 **Step 1: Reset on ACTION_DOWN**
+
 ```
 Source: frameworks/base/core/java/android/view/ViewGroup.java
 
@@ -1043,6 +1075,7 @@ Source: frameworks/base/core/java/android/view/ViewGroup.java
 Every new gesture starts clean -- the old touch targets are cleared.
 
 **Step 2: Check for interception**
+
 ```
     final boolean intercepted;
     if (actionMasked == MotionEvent.ACTION_DOWN
@@ -1067,6 +1100,7 @@ from intercepting (e.g., a horizontal `ViewPager` inside a vertical
 `ScrollView`).
 
 **Step 3: Find a touch target (on DOWN)**
+
 ```
     if (!canceled && !intercepted) {
         if (actionMasked == MotionEvent.ACTION_DOWN
@@ -1097,6 +1131,7 @@ the highest index in the children array).  The first child that returns
 `true` from `dispatchTransformedTouchEvent()` becomes the touch target.
 
 **Step 4: Dispatch to touch targets**
+
 ```
     if (mFirstTouchTarget == null) {
         // No child consumed it -- handle as ordinary view
@@ -1126,6 +1161,7 @@ The `TouchTarget` linked list allows multi-touch: different pointers can be
 routed to different children.
 
 ### 25.3.7 The Complete Dispatch Flow
+
 ```mermaid
 flowchart TD
     Start["ViewGroup.dispatchTouchEvent()"] --> IsDown{ACTION_DOWN?}
@@ -1170,6 +1206,7 @@ flowchart TD
 
 The default `ViewGroup.onInterceptTouchEvent()` almost always returns
 `false`:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewGroup.java
 
@@ -1192,6 +1229,7 @@ detect scroll gestures and intercept them from their children.
 
 `View.onTouchEvent()` implements the built-in gesture
 recognition for clicks, long-presses, and touch feedback:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -1273,6 +1311,7 @@ Key behaviors:
 When `FLAG_SPLIT_MOTION_EVENTS` is set (the default since API 11),
 `ViewGroup` can route different pointer IDs to different children.  The
 `TouchTarget` linked list stores pointer ID bitmasks per target:
+
 ```mermaid
 graph LR
     subgraph TT["TouchTarget Chain"]
@@ -1291,6 +1330,7 @@ each target child.
 
 Modern Android uses the **nested scrolling** protocol for coordinating
 scroll between parent and child:
+
 ```mermaid
 sequenceDiagram
     participant Child as Child (NestedScrollingChild)
@@ -1326,6 +1366,7 @@ hierarchy, and communicates with WindowManagerService through a Binder
 interface.
 
 ### 25.4.1 Lifecycle
+
 ```mermaid
 stateDiagram-v2
     [*] --> Created: WindowManagerGlobal.addView
@@ -1342,6 +1383,7 @@ stateDiagram-v2
 ### 25.4.2 scheduleTraversals() and Choreographer
 
 `scheduleTraversals()` is the gateway to the rendering pipeline:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 
@@ -1378,6 +1420,7 @@ Three critical actions happen here:
 
 The `Choreographer` coordinates all frame-related work through five callback
 types, executed in strict order:
+
 ```
 Source: frameworks/base/core/java/android/view/Choreographer.java
 
@@ -1393,6 +1436,7 @@ Source: frameworks/base/core/java/android/view/Choreographer.java
 
     doCallbacks(Choreographer.CALLBACK_COMMIT);
 ```
+
 ```mermaid
 graph LR
     VSYNC["VSYNC Signal"] --> Input["CALLBACK_INPUT<br/>(input events)"]
@@ -1417,6 +1461,7 @@ reflect the latest user interaction.
 
 When the Choreographer fires `CALLBACK_TRAVERSAL`, it invokes
 `mTraversalCallback`:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 
@@ -1441,6 +1486,7 @@ normal messages to be processed once the traversal completes.
 
 During `performTraversals()`, if the window size has changed, ViewRootImpl
 calls `relayoutWindow()`, which is a Binder call to `WindowManagerService`:
+
 ```mermaid
 sequenceDiagram
     participant VRI as ViewRootImpl
@@ -1462,6 +1508,7 @@ The result includes the new window frame, insets, and possibly a new
 
 `ViewRootImpl` handles the pathological case where `requestLayout()` is
 called during an ongoing layout pass:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 
@@ -1492,6 +1539,7 @@ of `InputStage` objects.  Each stage can:
 2. **Finish** the event (mark as handled).
 
 The stages are constructed in `setView()`:
+
 ```mermaid
 graph TD
     subgraph "Pre-IME Stages"
@@ -1532,6 +1580,7 @@ hierarchy sees them.  This is why typing in an `EditText` does not trigger
 
 The sync barrier is a subtle but load-bearing mechanism.  Here is the
 detailed timeline:
+
 ```mermaid
 sequenceDiagram
     participant App as App Code
@@ -1559,15 +1608,13 @@ sequenceDiagram
     Note over App: textView.getWidth() returns correct value
 ```
 
-This guarantees that any `Runnable` posted to the handler *after*
-`scheduleTraversals()` will execute *after* the traversal completes.  The
-AOSP source contains a comment inside `scheduleTraversals()` that explicitly calls this behavior "load-bearing for public API
-correctness."  The comment includes a worked `textView.setText(...)` /
-`getHandler().post(...)` example that demonstrates the contract.  In Android 17
-QPR2, `ViewRootImpl` replaces single-field barrier tracking with a lock-free
-`mTraversalState` state machine (`ViewRootImpl.java`).
-`removeSyncBarrier()` (`ViewRootImpl.java`) defers barrier removal to
-the UI thread (`mHandler`) when called off the UI thread.
+This guarantees that any `Runnable` posted to the handler *after* `scheduleTraversals()` will execute *after*
+the traversal completes. The AOSP source contains a comment inside `scheduleTraversals()` that explicitly
+calls this behavior "load-bearing for public API correctness." The comment includes a worked
+`textView.setText(...)` / `getHandler().post(...)` example that demonstrates the contract. In Android 17 QPR2,
+`ViewRootImpl` replaces single-field barrier tracking with a lock-free `mTraversalState` state machine
+(`ViewRootImpl.java`). `removeSyncBarrier()` (`ViewRootImpl.java`) defers barrier removal to the UI thread
+(`mHandler`) when called off the UI thread.
 
 ### 25.4.9 Frame Rate Voting
 
@@ -1575,11 +1622,13 @@ the UI thread (`mHandler`) when called off the UI thread.
 (VRR) and Adaptive Refresh Rate (ARR) displays. Android 17 expands this
 considerably (see Section 25.12.1).  An app can hint the refresh rate it wants
 through the public `View.setRequestedFrameRate(float)` API:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
     public void setRequestedFrameRate(float frameRate) { ... }
 ```
+
 ```java
 // Request a specific high frame rate (a positive value is treated as Hz)
 view.setRequestedFrameRate(120f);
@@ -1594,6 +1643,7 @@ view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT);
 The `View`-side category constants are *negative float sentinels*, distinct
 from the *integer* `Surface.FRAME_RATE_CATEGORY_*` values that the votes are
 resolved into:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -1632,6 +1682,7 @@ in `frameworks/base/libs/hwui/`).  The Java-side API is built around
 `RenderNode` and `ThreadedRenderer`.
 
 ### 25.5.1 Architecture Overview
+
 ```mermaid
 graph TB
     subgraph "UI Thread (App Process)"
@@ -1670,6 +1721,7 @@ holds:
 - **Properties** -- transform (translation, rotation, scale), alpha, clip,
   elevation, pivot point, etc.  These can be changed *without* re-recording
   the display list.
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -1684,6 +1736,7 @@ Source: frameworks/base/core/java/android/view/View.java
 
 When a view needs redrawing, `updateDisplayListIfDirty()` re-records its
 display list:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -1723,8 +1776,8 @@ Source: frameworks/base/core/java/android/view/View.java
     }
 ```
 
-The key insight: `RecordingCanvas` does not actually draw to a bitmap.
-Instead it records the draw commands into the `RenderNode`'s display list.
+`RecordingCanvas` does not draw to a bitmap.  Instead, it records draw
+commands into the `RenderNode` display list.
 Later, on the render thread, HWUI replays these commands using
 Vulkan or OpenGL.
 
@@ -1736,6 +1789,7 @@ without re-recording the display list.  This is why
 `View.setTranslationX()`, `View.setAlpha()`, `View.setRotation()`, etc. are
 so efficient -- they update `RenderNode` properties directly, and the render
 thread applies them during compositing.
+
 ```mermaid
 graph LR
     subgraph "Invalidate path (re-record)"
@@ -1756,6 +1810,7 @@ graph LR
 
 `ThreadedRenderer` (`ThreadedRenderer.java`) extends
 `HardwareRenderer` and manages the render thread:
+
 ```
 Source: frameworks/base/core/java/android/view/ThreadedRenderer.java
 
@@ -1780,6 +1835,7 @@ The separation is fundamental:
 
 `ViewRootImpl.draw()` decides between hardware and software
 rendering:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewRootImpl.java
 
@@ -1817,6 +1873,7 @@ In the hardware-accelerated path:
 When hardware acceleration is unavailable (e.g., for `LAYER_TYPE_SOFTWARE`
 views or certain canvas operations), `drawSoftware()` locks the `Surface`.
 This gives a `Canvas` backed by a CPU-side bitmap buffer:
+
 ```mermaid
 graph TB
     subgraph "Hardware Accelerated"
@@ -1860,6 +1917,7 @@ avoids re-recording the display list.
 
 `WindowInsets` encapsulates the areas of a window that are partially
 obscured by system UI (status bar, navigation bar, IME, display cutout):
+
 ```
 Source: frameworks/base/core/java/android/view/WindowInsets.java
 
@@ -1878,6 +1936,7 @@ Source: frameworks/base/core/java/android/view/WindowInsets.java
 
 The `WindowInsets.Type` class defines all inset categories as
 bit flags:
+
 ```
 Source: frameworks/base/core/java/android/view/WindowInsets.java
 
@@ -1893,6 +1952,7 @@ Source: frameworks/base/core/java/android/view/WindowInsets.java
         static final int SYSTEM_OVERLAYS       = 1 << 8;
     }
 ```
+
 ```mermaid
 graph TD
     subgraph "WindowInsets Type Flags"
@@ -1911,6 +1971,7 @@ graph TD
 ### 25.6.3 Insets Dispatch Chain
 
 Insets flow down the view hierarchy from `ViewRootImpl`:
+
 ```mermaid
 sequenceDiagram
     participant WMS as WindowManagerService
@@ -1930,6 +1991,7 @@ sequenceDiagram
 ```
 
 The dispatch uses `View.dispatchApplyWindowInsets()`:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -1957,6 +2019,7 @@ the Jetpack library.
 
 Starting with Android 15, the system enforces edge-to-edge rendering.  Apps
 must handle insets explicitly using the modern API:
+
 ```java
 // Modern approach (API 30+)
 ViewCompat.setOnApplyWindowInsetsListener(view, (v, insets) -> {
@@ -1973,6 +2036,7 @@ ViewCompat.setOnApplyWindowInsetsListener(view, (v, insets) -> {
 `DisplayCutout` (defined in `DisplayCutout.java`) describes the
 non-functional areas of a display where a camera notch, punch-hole, or other
 hardware intrusion exists:
+
 ```mermaid
 graph TD
     subgraph "Display with Cutout"
@@ -2006,6 +2070,7 @@ cutouts:
 
 Inset changes (e.g., IME showing/hiding) can be animated.  Views register
 `WindowInsetsAnimation.Callback` to participate:
+
 ```mermaid
 sequenceDiagram
     participant System as System/IME
@@ -2033,6 +2098,7 @@ sequenceDiagram
 Modern devices have rounded display corners.  The `RoundedCorners` object
 inside `WindowInsets` provides the corner radii, and `DisplayShape` provides
 the actual shape path of the display:
+
 ```java
 WindowInsets insets = view.getRootWindowInsets();
 RoundedCorner topLeft = insets.getRoundedCorner(
@@ -2056,6 +2122,7 @@ Android's focus system supports two modes:
 2. **Non-touch mode** (D-pad, keyboard, trackball) -- a single view has
    visible focus, indicated by a highlight.  Arrow keys move focus between
    views.
+
 ```mermaid
 stateDiagram-v2
     [*] --> TouchMode: Screen touched
@@ -2080,6 +2147,7 @@ stateDiagram-v2
 When the user presses a directional key, `View.focusSearch()` delegates to
 `FocusFinder`, which implements a spatial algorithm to find the next
 focusable view:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -2103,6 +2171,7 @@ Source: frameworks/base/core/java/android/view/View.java
      search direction.
    - The distance between edges/centers of the two rectangles.
 4. The nearest candidate wins.
+
 ```mermaid
 graph TB
     subgraph "Focus Search Algorithm"
@@ -2133,6 +2202,7 @@ graph TB
 ### 25.7.4 ViewGroup Focus Strategy
 
 `ViewGroup` provides three focus strategies via `setDescendantFocusability()`:
+
 ```
 Source: frameworks/base/core/java/android/view/ViewGroup.java
 
@@ -2170,6 +2240,7 @@ views.  Plain Tab / Shift+Tab moves focus in tab order and stays confined
 within the current cluster.  Ctrl+Tab (Ctrl+Shift+Tab for backward) jumps
 between clusters via `ViewRootImpl.performKeyboardGroupNavigation()`.
 Arrow keys perform ordinary directional focus search:
+
 ```mermaid
 graph LR
     subgraph ClusterA["Cluster A (Toolbar)"]
@@ -2212,6 +2283,7 @@ a cluster, it goes to the default-focus view first.
 Android's accessibility system builds a parallel tree of
 `AccessibilityNodeInfo` objects from the view hierarchy.  Accessibility
 services (TalkBack, Switch Access, etc.) read and interact with this tree:
+
 ```mermaid
 graph TB
     subgraph "App Process"
@@ -2237,6 +2309,7 @@ graph TB
 ### 25.8.2 createAccessibilityNodeInfo()
 
 Each view creates its accessibility representation on demand:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -2265,6 +2338,7 @@ Source: frameworks/base/core/java/android/view/View.java
 ### 25.8.3 onInitializeAccessibilityNodeInfo()
 
 The base implementation sets many properties from the view's state:
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -2288,6 +2362,7 @@ Subclasses override this to add domain-specific information:
 Some views represent complex virtual hierarchies (e.g., a custom calendar
 grid, a custom number picker).  For these views, `AccessibilityNodeProvider`
 exposes virtual child nodes that do not correspond to real `View` objects:
+
 ```mermaid
 graph TD
     subgraph "Custom Calendar View"
@@ -2320,6 +2395,7 @@ Views expose actions that accessibility services can perform:
 | `ACTION_ACCESSIBILITY_FOCUS` | Requests accessibility focus |
 
 Custom actions can be added for domain-specific interactions:
+
 ```java
 info.addAction(new AccessibilityAction(
     R.id.action_archive, "Archive message"));
@@ -2333,13 +2409,14 @@ Two key accessibility attributes:
   (e.g., ImageButton).  TalkBack reads this aloud.
 - **`accessibilityLiveRegion`** -- marks views whose content changes
   dynamically and should be announced:
-  - `ACCESSIBILITY_LIVE_REGION_NONE` (default) -- no announcements.
-  - `ACCESSIBILITY_LIVE_REGION_POLITE` -- announced when idle.
-  - `ACCESSIBILITY_LIVE_REGION_ASSERTIVE` -- announced immediately.
+    - `ACCESSIBILITY_LIVE_REGION_NONE` (default) -- no announcements.
+    - `ACCESSIBILITY_LIVE_REGION_POLITE` -- announced when idle.
+    - `ACCESSIBILITY_LIVE_REGION_ASSERTIVE` -- announced immediately.
 
 ### 25.8.7 Accessibility Events
 
 Views send accessibility events to notify services of state changes:
+
 ```mermaid
 sequenceDiagram
     participant View
@@ -2371,6 +2448,7 @@ Common event types:
 `LayoutInflater` converts XML layout resources into `View` objects at
 runtime.  It is the bridge between the declarative XML files in `res/layout/`
 and the programmatic view hierarchy in memory.
+
 ```
 Source: frameworks/base/core/java/android/view/LayoutInflater.java
 
@@ -2384,6 +2462,7 @@ Source: frameworks/base/core/java/android/view/LayoutInflater.java
 ```
 
 ### 25.9.2 The Inflation Process
+
 ```mermaid
 sequenceDiagram
     participant App as Application Code
@@ -2418,6 +2497,7 @@ sequenceDiagram
 ```
 
 ### 25.9.3 The inflate() Method
+
 ```
 Source: frameworks/base/core/java/android/view/LayoutInflater.java
 
@@ -2481,6 +2561,7 @@ it.  The resolution order:
    prepending `"android.view."` or `"android.widget."`.
 5. **`createView()`** -- uses reflection to find a constructor matching
    `(Context, AttributeSet)` and caches it in `sConstructorMap`.
+
 ```
 Source: frameworks/base/core/java/android/view/LayoutInflater.java
 
@@ -2510,6 +2591,7 @@ faster.
 `AsyncLayoutInflater` (from Jetpack) performs inflation on a background
 thread, delivering the result to the UI thread via a callback.  This avoids
 janking the main thread for complex layouts:
+
 ```java
 AsyncLayoutInflater inflater = new AsyncLayoutInflater(this);
 inflater.inflate(R.layout.complex_layout, container,
@@ -2525,6 +2607,7 @@ with layouts that use `Factory` callbacks that require the UI thread.
 ### 25.9.7 rInflate() and Recursive Processing
 
 The recursive inflation is handled by `rInflate()` and `rInflateChildren()`:
+
 ```mermaid
 flowchart TD
     Start["rInflateChildren(parser, parent, attrs)"] --> Loop{"More XML elements?"}
@@ -2563,6 +2646,7 @@ The `<include>` tag merges another layout file inline.  The include processing:
 3. Apply any overriding attributes (e.g., `android:layout_width` on the
    `<include>` overrides the root element of the included layout).
 4. Recursively inflate the included layout into the current parent.
+
 ```xml
 <!-- main_layout.xml -->
 <LinearLayout ...>
@@ -2584,8 +2668,9 @@ included layout replaces the `<include>` tag directly.
 
 ### 25.9.9 The Merge Tag and Hierarchy Flattening
 
-The `<merge>` tag is used to eliminate an unnecessary root `ViewGroup` in
-included layouts:
+The `<merge>` tag eliminates an unnecessary root `ViewGroup` in included
+layouts:
+
 ```xml
 <!-- Without merge: adds extra FrameLayout -->
 <FrameLayout>
@@ -2611,6 +2696,7 @@ and it requires `attachToRoot=true` when inflating.
 
 Each view tag can specify a `android:theme` attribute that creates a
 `ContextThemeWrapper` for that subtree:
+
 ```xml
 <Button
     android:theme="@style/ThemeOverlay.AppCompat.Dark"
@@ -2630,12 +2716,12 @@ skipped the runtime `XmlPullParser` and reflection-based view construction.
 At runtime `LayoutInflater` would call into the generated inflater and fall back
 to XML parsing if it was unavailable.
 
-That feature never became broadly useful and has since been **removed** from
-the platform.  The vestige in the current source is a comment on the
-`@hide` `tryCreateView(View, String, Context, AttributeSet)` method in
-`frameworks/base/core/java/android/view/LayoutInflater.java`.  The comment says the method was "originally for internal use by
-precompiled layouts, which have since been removed."  In Android 17 every inflation therefore goes
-through the standard `XmlPullParser` path described in this section:
+That feature never became broadly useful and has since been **removed** from the platform. The vestige in the
+current source is a comment on the `@hide` `tryCreateView(View, String, Context, AttributeSet)` method in
+`frameworks/base/core/java/android/view/LayoutInflater.java`. The comment says the method was "originally for
+internal use by precompiled layouts, which have since been removed." In Android 17 every inflation therefore
+goes through the standard `XmlPullParser` path described in this section:
+
 ```mermaid
 graph LR
     XML["XML Layout Resource"] --> Parser["XmlResourceParser<br/>(runtime)"]
@@ -2657,8 +2743,8 @@ Modern Android development often avoids raw `findViewById()` by using:
 - **Data Binding** -- generates binding code that observes `LiveData` or
   `Observable` objects and updates views automatically.
 
-Both compile-time tools generate code that calls `LayoutInflater.inflate()`
-under the hood, then casts and caches view references.
+Both compile-time tools generate code that calls `LayoutInflater.inflate()`,
+then casts and caches view references.
 
 ---
 
@@ -2668,6 +2754,7 @@ under the hood, then casts and caches view references.
 
 Creating a custom `View` requires understanding and implementing the
 correct callbacks.  The minimal contract:
+
 ```mermaid
 graph TD
     subgraph "Must Implement"
@@ -2692,6 +2779,7 @@ graph TD
 ### 25.10.2 Constructor Patterns
 
 Custom views need at least two constructors for XML inflation to work:
+
 ```java
 public class PieChart extends View {
     private Paint mPaint;
@@ -2734,6 +2822,7 @@ public class PieChart extends View {
 
 The default `onMeasure()` makes a `wrap_content` view fill its parent.
 Custom views should measure themselves properly:
+
 ```java
 @Override
 protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -2754,6 +2843,7 @@ protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
 - The desired size for `UNSPECIFIED`.
 
 A more detailed implementation handling all three modes:
+
 ```java
 private int measureDimension(int desiredSize, int measureSpec) {
     int result;
@@ -2779,6 +2869,7 @@ private int measureDimension(int desiredSize, int measureSpec) {
 ### 25.10.4 Custom onDraw()
 
 The `Canvas` and `Paint` objects are the core drawing primitives:
+
 ```java
 @Override
 protected void onDraw(Canvas canvas) {
@@ -2843,6 +2934,7 @@ protected void onDraw(Canvas canvas) {
 ### 25.10.7 invalidate() vs requestLayout() for Custom Views
 
 The choice between these two methods is critical for performance:
+
 ```mermaid
 graph TB
     Change{"What changed?"}
@@ -2854,6 +2946,7 @@ graph TB
 ```
 
 **Best practice**: In a custom view, when updating a property:
+
 ```java
 public void setSweepAngle(float angle) {
     if (mSweepAngle != angle) {
@@ -2874,6 +2967,7 @@ public void setLabel(String label) {
 ### 25.10.8 Saving and Restoring State
 
 Custom views should save their state across configuration changes:
+
 ```java
 @Override
 protected Parcelable onSaveInstanceState() {
@@ -2897,6 +2991,7 @@ protected void onRestoreInstanceState(Parcelable state) {
 
 Creating a custom `ViewGroup` requires implementing `onLayout()` to position
 children:
+
 ```java
 public class SimpleFlowLayout extends ViewGroup {
 
@@ -2966,6 +3061,7 @@ public class SimpleFlowLayout extends ViewGroup {
 ### 25.10.10 Custom Attributes in attrs.xml
 
 Custom views define their own XML attributes in `res/values/attrs.xml`:
+
 ```xml
 <!-- res/values/attrs.xml -->
 <declare-styleable name="PieChart">
@@ -2978,6 +3074,7 @@ Custom views define their own XML attributes in `res/values/attrs.xml`:
 ```
 
 Reading these in the constructor:
+
 ```java
 private void init(Context context, AttributeSet attrs) {
     TypedArray a = context.obtainStyledAttributes(
@@ -3000,6 +3097,7 @@ private void init(Context context, AttributeSet attrs) {
 ```
 
 Usage in XML:
+
 ```xml
 <com.example.PieChart
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -3030,6 +3128,7 @@ Supported attribute formats:
 
 Custom views that need to handle touch gestures should use
 `GestureDetector` or implement `onTouchEvent()` directly:
+
 ```java
 public class SwipeView extends View {
     private GestureDetectorCompat mDetector;
@@ -3088,6 +3187,7 @@ Key rules for custom touch handling:
 
 4. **Use `VelocityTracker`** for fling detection if not using
    `GestureDetector`:
+
 ```java
 VelocityTracker tracker = VelocityTracker.obtain();
 tracker.addMovement(event);
@@ -3104,6 +3204,7 @@ if (event.getAction() == MotionEvent.ACTION_UP) {
 Views can have a background `Drawable`, a foreground `Drawable`, and any
 number of custom drawables drawn in `onDraw()`.  The relationship between
 `View` and `Drawable` is bidirectional:
+
 ```mermaid
 graph LR
     View -->|"setBackground()"| Drawable
@@ -3127,6 +3228,7 @@ There are two approaches to complex custom UI:
 
 **Compound View** -- extends `LinearLayout` (or similar), inflates an XML
 layout in the constructor, and exposes a high-level API:
+
 ```java
 public class UserCard extends LinearLayout {
     private ImageView mAvatar;
@@ -3241,10 +3343,10 @@ its peak.  The relevant pieces, all in
 - **`setRequestedFrameRate(float)`** -- an app's explicit vote,
   either a positive Hz value or one of the negative
   `REQUESTED_FRAME_RATE_CATEGORY_*` sentinels.
-- **`setFrameContentVelocity(float)`** / **`getFrameContentVelocity()`** -- the *View Velocity* API.  A scrolling container reports how
-  fast its content is moving (pixels/second).  HWUI and the platform map that
-  velocity to a frame-rate category.  Fast flings get a high refresh rate and
-  slow drifts get a lower one.
+- **`setFrameContentVelocity(float)`** / **`getFrameContentVelocity()`** -- the *View Velocity* API. A
+  scrolling container reports how fast its content is moving (pixels/second). HWUI and the platform map that
+  velocity to a frame-rate category. Fast flings get a high refresh rate and slow drifts get a lower one.
+
 ```
 Source: frameworks/base/core/java/android/view/View.java
 
@@ -3262,6 +3364,7 @@ values.  Then it reports them to SurfaceFlinger.  This is also why
 mapping to a single, consistent frame.
 
 How the per-frame decision flows:
+
 ```mermaid
 graph TD
     Vote["View votes:<br/>setRequestedFrameRate() /<br/>setFrameContentVelocity()"] --> Agg["ViewRootImpl aggregates<br/>(mPreferredFrameRateCategory,<br/>mPreferredFrameRate)"]
@@ -3277,7 +3380,7 @@ At `ViewRootImpl.java`, both behaviors are gated on
 enabled in `cp3a`) together with `mDisplay.hasArrSupport()`.  The older
 `enable_has_arr_support` flag is no longer checked in `Display.java` or
 `DisplayModeDirector.java`, so `Display.hasArrSupport()` (`Display.java`)
-reads `mDisplayInfo.hasArrSupport` directly.  As a result, category votes do
+reads `mDisplayInfo.hasArrSupport` directly.  Category votes therefore do
 not reach SurfaceFlinger on hardware that cannot vary its refresh rate.
 
 ### 25.12.2 Synchronized Window Insets Animations
@@ -3291,6 +3394,7 @@ during the transition.
 
 The default-on behavior is exposed to the inset-controller host through
 `usesSyncedInsetsAnimationByDefault()`:
+
 ```
 Source: frameworks/base/core/java/android/view/InsetsController.java
 
@@ -3322,9 +3426,9 @@ registered without a `WindowInsetsAnimation.Callback`, its `onPrepare` and
 Section 25.5 described HWUI's UI-thread / render-thread split inside the app
 process.  Android 17 continues a longer-running effort to push parts of that
 work *out* of the app process entirely.  Some `RenderNode` layers render
-remotely (in SurfaceFlinger) rather than on the app's own render thread.  The
-goal is better isolation and the ability to composite app-recorded display
-lists without round-tripping every layer through the app.
+remotely (in SurfaceFlinger) rather than on the app's own render thread.
+Moving that work isolates rendering and lets SurfaceFlinger composite
+app-recorded display lists without round-tripping every layer through the app.
 
 This work is staged behind the libgui aconfig flag
 `out_of_process_rendering`, declared in
@@ -3448,6 +3552,7 @@ bitmasks in `mChildGestureIntentActionSubscribedActions`
 (`ViewGroup.java`), which has no production callers yet in QPR2.
 
 #### View-tree gesture tunneling dispatch path
+
 ```mermaid
 flowchart LR
     VRI["ViewRootImpl.<br/>dispatchGestureIntentEvent()"] --> INT{"ViewGroup.<br/>onInterceptGestureIntentEvent()?"}
@@ -3601,12 +3706,11 @@ text classifier. `SelectionActionModeHelper.shouldForwardTextSelectionToRemote()
 `ContentCaptureProcessingService`
 (`frameworks/base/services/contentcapture/java/com/android/server/contentcapture/processing/ContentCaptureProcessingService.java`)
 provides in-process content-capture processing inside `system_server`.
-`ContentCapturePerUserService.updateRemoteServiceLocked()`
-(`ContentCapturePerUserService.java`) instantiates it per user when no
-external `ContentCaptureService` component is configured and
-`enable_content_capture_processing_service` is enabled. The service hosts
-modular processors (`EphemeralMemoryModule`, `ConversationProcessingModule`) and
-forwards `ContextHint` results through `PersonalContextManagerInternal`.
+`ContentCapturePerUserService.updateRemoteServiceLocked()` (`ContentCapturePerUserService.java`) instantiates
+it per user when no external `ContentCaptureService` component is configured and
+`enable_content_capture_processing_service` is enabled. The service hosts modular processors
+(`EphemeralMemoryModule`, `ConversationProcessingModule`) and forwards `ContextHint` results through
+`PersonalContextManagerInternal`.
 
 For low-overhead UI tree sharing, `ContentCaptureSingleBuffer`
 (`ContentCaptureSingleBuffer.java`) pairs with
@@ -3619,15 +3723,13 @@ the consumer reads nodes lock-free without scanning heap state.
 
 ### 25.13.8 IME Animation Liberation and Configurable Duration
 
-`DisplayImeController` (`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/common/DisplayImeController.java`)
-relaxes IME animation state guards under
-`android.view.inputmethod.display_ime_controller_animation_liberation`
-(`frameworks/base/core/java/android/view/inputmethod/flags.aconfig`,
-enabled read-only in `cp4a`). Hide animations continue even if
-`mImeSourceControl.getLeash()` becomes null.
-`setImeRequestedVisible()` starts animations without requiring prior
-`mImeShowing` state, and the controller skips `setAnimating()`
-updates during animation start and end.
+`DisplayImeController`
+(`frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/common/DisplayImeController.java`) relaxes
+IME animation state guards under `android.view.inputmethod.display_ime_controller_animation_liberation`
+(`frameworks/base/core/java/android/view/inputmethod/flags.aconfig`, enabled read-only in `cp4a`). Hide
+animations continue even if `mImeSourceControl.getLeash()` becomes null. `setImeRequestedVisible()` starts
+animations without requiring prior `mImeShowing` state, and the controller skips `setAnimating()` updates
+during animation start and end.
 
 Companion flag `configurable_ime_animation_duration`
 (`frameworks/base/core/java/android/view/inputmethod/flags.aconfig`,
@@ -3651,24 +3753,23 @@ on-screen translation services through `View` and `InputMethodService` callbacks
     with `libjni_latinime` (`JniLibName.java`) over JNI sources under
     `packages/inputmethods/LatinIME/native/jni/src/` (`dictionary/`, `suggest/`).
 - **User dictionary provider**: `UserBinaryDictionary`
-    (`packages/inputmethods/LatinIME/java/src/com/android/inputmethod/latin/UserBinaryDictionary.java`)
-    registers a `ContentObserver` on `UserDictionary.Words.CONTENT_URI` to rebuild its
-    native dictionary from `UserDictionaryProvider`
-    (`packages/providers/UserDictionaryProvider/src/com/android/providers/userdictionary/UserDictionaryProvider.java`).
-    See Chapter 27 for `ContentProvider` architecture.
+  (`packages/inputmethods/LatinIME/java/src/com/android/inputmethod/latin/UserBinaryDictionary.java`)
+  registers a `ContentObserver` on `UserDictionary.Words.CONTENT_URI` to rebuild its native dictionary from
+  `UserDictionaryProvider`
+  (`packages/providers/UserDictionaryProvider/src/com/android/providers/userdictionary/UserDictionaryProvider.java`).
+  See Chapter 27 for `ContentProvider` architecture.
 - **Autofill and inline suggestions**: `View.onProvideAutofillStructure()`
     (`frameworks/base/core/java/android/view/View.java`) populates a
     `ViewStructure` tree for autofill services. `InputMethodService` hosts inline
     autofill chips through `onCreateInlineSuggestionsRequest()` and
     `onInlineSuggestionsResponse()` (`InputMethodService.java`); see
     Chapter 41 (Section 41.5 and Section 41.9.2).
-- **UI translation**: Views expose translatable text via
-    `View.onCreateViewTranslationRequest()` and receive translated results via
-    `View.onViewTranslationResponse()` (`View.java`). `UiTranslationManager`
-    (`frameworks/base/core/java/android/view/translation/UiTranslationManager.java`)
-    coordinates these callbacks with `TranslationManagerService`
-    (`frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerService.java`);
-    see Chapter 51 for platform intelligence and AI services.
+- **UI translation**: Views expose translatable text via `View.onCreateViewTranslationRequest()` and receive
+  translated results via `View.onViewTranslationResponse()` (`View.java`). `UiTranslationManager`
+  (`frameworks/base/core/java/android/view/translation/UiTranslationManager.java`) coordinates these callbacks
+  with `TranslationManagerService`
+  (`frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerService.java`);
+  see Chapter 51 for platform intelligence and AI services.
 
 ---
 
@@ -3677,6 +3778,7 @@ on-screen translation services through `View` and `InputMethodService` callbacks
 ### Experiment 25.1: Trace the Measure-Layout-Draw Cycle
 
 Create a custom `View` that logs each lifecycle callback:
+
 ```java
 public class TracingView extends View {
     private static final String TAG = "TracingView";
@@ -3713,6 +3815,7 @@ public class TracingView extends View {
 ```
 
 **Expected logcat output** (on first display):
+
 ```
 D/TracingView: onMeasure: width=EXACTLY 1080 height=AT_MOST 1920
 D/TracingView:   -> measured: 1080x1920
@@ -3728,6 +3831,7 @@ spec mode changes to `UNSPECIFIED` for the height.
 ### Experiment 25.2: Observe Touch Dispatch
 
 Create a layout with nested `ViewGroup` interceptors:
+
 ```java
 public class LoggingLinearLayout extends LinearLayout {
     private final String mName;
@@ -3761,6 +3865,7 @@ public class LoggingLinearLayout extends LinearLayout {
 ```
 
 Build a hierarchy: Outer -> Inner -> Button.  Observe the dispatch order:
+
 ```
 D/Touch: Outer.dispatchTouchEvent: ACTION_DOWN
 D/Touch: Outer.onInterceptTouchEvent: ACTION_DOWN
@@ -3782,6 +3887,7 @@ D/Touch: [Button handles ACTION_UP -> onClick]
 ### Experiment 25.3: Visualize Hardware Acceleration
 
 Compare software and hardware rendering of a complex path:
+
 ```java
 public class PerformanceTestView extends View {
     private Path mComplexPath;
@@ -3820,6 +3926,7 @@ Use `adb shell dumpsys gfxinfo <package>` to see the frame statistics.
 ### Experiment 25.4: Insets Handling
 
 Build an edge-to-edge activity and handle insets:
+
 ```java
 public class InsetsActivity extends Activity {
     @Override
@@ -3865,6 +3972,7 @@ Try animating the content in response using `WindowInsetsAnimation.Callback`.
 ### Experiment 25.5: Focus Navigation with Systrace
 
 Test directional focus navigation:
+
 ```xml
 <LinearLayout
     android:orientation="vertical"
@@ -3893,6 +4001,7 @@ inspect the current focus state.
 ### Experiment 25.6: Build a Custom AnalogClock View
 
 Combine all concepts into a custom analog clock:
+
 ```java
 public class AnalogClockView extends View {
     private Paint mHourPaint, mMinutePaint, mSecondPaint, mTickPaint;
@@ -4031,6 +4140,7 @@ public class AnalogClockView extends View {
 ### Experiment 25.7: Systrace / Perfetto Analysis
 
 Record a Perfetto trace while scrolling a `RecyclerView`:
+
 ```bash
 # Record a 5-second trace with view-related categories
 adb shell perfetto -o /data/misc/perfetto-traces/view_trace.perfetto-trace \
@@ -4070,6 +4180,7 @@ thread and verify the jank disappears.
 
 Intercept view creation to replace all `Button` instances with custom
 styled buttons:
+
 ```java
 LayoutInflater inflater = getLayoutInflater();
 inflater.setFactory2(new LayoutInflater.Factory2() {
@@ -4103,6 +4214,7 @@ Read `AppCompatViewInflater.java` from the AndroidX source.
 ### Experiment 25.9: Measure Performance of View Hierarchies
 
 Compare the performance of different layout strategies:
+
 ```java
 public class MeasureBenchmark {
     // Strategy 1: Deep nested LinearLayouts
@@ -4184,6 +4296,7 @@ Android provides several developer options for debugging the view system:
    - **Green**: drawn 3 times (concerning)
    - **Pink**: drawn 4 times (problematic)
    - **Red**: drawn 5+ times (critical)
+
 ```bash
 # Enable layout bounds programmatically (for debugging)
 adb shell setprop debug.layout true
@@ -4209,6 +4322,7 @@ Fix them by:
 ### Experiment 25.11: Implement a VelocityTracker-Based Fling
 
 Build a view that tracks finger velocity and performs a fling animation:
+
 ```java
 public class FlingView extends View {
     private float mPosX, mPosY;
@@ -4320,6 +4434,7 @@ public class FlingView extends View {
 
 `ViewOverlay` allows drawing on top of a view without modifying the view
 hierarchy.  This is useful for temporary visual effects:
+
 ```java
 // Add a red circle overlay
 Drawable circle = new ShapeDrawable(new OvalShape());
@@ -4353,6 +4468,7 @@ different parent `ViewGroup` objects without re-parenting.
 ### Experiment 25.13: Window Insets Animation
 
 Implement a synchronized keyboard animation:
+
 ```java
 public class InsetsAnimActivity extends Activity {
     @Override
@@ -4442,8 +4558,7 @@ using `setTranslationY()` for a parallax effect as the keyboard appears.
 
 ## Summary
 
-This chapter has provided a comprehensive source-level tour of the Android
-View System, covering:
+This chapter covered the Android View System:
 
 - **View Hierarchy** (Section 25.1): The `View` / `ViewGroup` / `ViewRootImpl`
   triad that forms the foundation of every Android UI.
@@ -4491,11 +4606,8 @@ View System, covering:
   sandboxing, SystemUI text-selection toolbars, `ContentCaptureProcessingService`,
   IME animation controls, and font-config AIDLs.
 
-The view system is where every line of application UI code ultimately
-executes.  Understanding its internals is essential to build high-performance Android
-applications and to diagnose the subtle layout and rendering issues that
-arise in complex UIs.  The internals range from the `MeasureSpec` bit packing
-to the `Choreographer` VSYNC synchronization to the `RenderNode` display
-list recording.
+Every application UI operation runs through these layers, from `MeasureSpec`
+bit packing to `Choreographer` VSYNC scheduling and `RenderNode` display list
+recording.
 
 ---

@@ -1,12 +1,10 @@
 # Chapter 2: Source Code and Build System
 
-The Android Open Source Project ships hundreds of millions of lines of code
-across thousands of Git repositories. Building it demands a bespoke toolchain
-that has evolved over more than a decade. It started as recursive GNU Make,
-moved to the Soong/Blueprint meta-build system, and most recently moved toward
-Bazel. This chapter walks through the entire pipeline. The steps are: get the
-source, learn the three layers of the build system, and configure a product.
-Then define modules, produce images, and run the result on an emulator.
+Building AOSP's thousands of Git repositories requires a custom toolchain. It
+evolved from recursive GNU Make to the Soong/Blueprint meta-build system, with
+Bazel used for kernel builds and select experiments. This pipeline covers
+fetching the source, the three build layers, product configuration, module
+definitions, image assembly, and running on an emulator.
 
 Every path and code snippet in this chapter was verified against the AOSP
 `android17-qpr2-release` branch (`android-17.0.0_r2`, build `CP4A.261205.010`,
@@ -40,6 +38,7 @@ warns when the tree sits on a case-insensitive file system. Using NTFS,
 HFS+, or default APFS (all case-insensitive) will cause subtle failures.
 
 You will also need the following packages on a Debian/Ubuntu host:
+
 ```bash
 sudo apt-get install git-core gnupg flex bison build-essential \
   zip curl zlib1g-dev libc6-dev-i386 x11proto-core-dev \
@@ -60,6 +59,7 @@ wrapper around Git that manages:
   Gerrit, and other multi-repository workflows
 
 Install `repo` as follows:
+
 ```bash
 # Create a directory for the repo tool
 mkdir -p ~/bin
@@ -103,6 +103,7 @@ The key `repo` subcommands you should know:
 | `repo prune` | Delete merged topic branches |
 
 Some examples of `repo forall`:
+
 ```bash
 # Find all repositories that have uncommitted changes
 repo forall -c 'git status --short' | grep -v "^$"
@@ -118,6 +119,7 @@ repo forall -c 'git gc --auto'
 ### 2.1.3 Initializing a Workspace: `repo init`
 
 The first step to getting the source is initializing a workspace directory:
+
 ```bash
 mkdir aosp && cd aosp
 
@@ -140,6 +142,7 @@ Key flags for `repo init`:
 | `--repo-rev=REV` | Pin the repo tool itself to a specific version |
 
 After `repo init`, a `.repo/` directory is created in your workspace:
+
 ```
 aosp/
   .repo/
@@ -156,13 +159,13 @@ aosp/
 
 ### 2.1.4 The Manifest File
 
-The manifest file is the single source of truth for what repositories make up
-the tree and where they go. The manifest is crucial because it
-defines the *shape* of your entire source tree. It says which projects exist,
-which branches they track, and how they are organized into directories.
+The manifest file defines the *shape* of your entire source tree. It specifies
+which projects exist, which branches they track, and where each repository
+checks out.
 
 The current AOSP default manifest at
 `.repo/manifests/default.xml` begins:
+
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <manifest>
@@ -234,6 +237,7 @@ connections.
 A manifest file is hierarchical. Understanding each element in detail:
 
 **The `<remote>` element:**
+
 ```xml
 <remote name="aosp"
         fetch=".."
@@ -249,6 +253,7 @@ A manifest file is hierarchical. Understanding each element in detail:
   to submit changes for review.
 
 **The `<default>` element:**
+
 ```xml
 <default revision="android17-qpr2-release"
          remote="aosp"
@@ -260,6 +265,7 @@ A manifest file is hierarchical. Understanding each element in detail:
 - `sync-j`: Default parallelism for sync operations.
 
 **The `<project>` element:**
+
 ```xml
 <project path="build/make" name="platform/build" groups="pdk,sysui-studio" >
     <linkfile src="envsetup.sh" dest="build/envsetup.sh" />
@@ -274,6 +280,7 @@ A manifest file is hierarchical. Understanding each element in detail:
 - Children: `<linkfile>`, `<copyfile>`, `<annotation>`.
 
 **The `<superproject>` element:**
+
 ```xml
 <superproject name="platform/superproject" remote="aosp"
               revision="android-latest-release"/>
@@ -288,6 +295,7 @@ entire tree, which is useful for reproducible builds and bisection.
 You can customize the manifest without modifying the original by creating
 **local manifest** files in `.repo/local_manifests/`. For example, to add a
 custom project:
+
 ```xml
 <!-- .repo/local_manifests/my_projects.xml -->
 <?xml version="1.0" encoding="UTF-8"?>
@@ -302,6 +310,7 @@ custom project:
 ```
 
 To remove a project defined in the upstream manifest:
+
 ```xml
 <manifest>
   <remove-project name="platform/external/some-project" />
@@ -314,6 +323,7 @@ proprietary components to the tree without forking the upstream manifest.
 ### 2.1.5 Syncing the Source: `repo sync`
 
 Once initialized, fetch all the source code:
+
 ```bash
 # Full sync with 16 parallel threads
 repo sync -j16
@@ -322,6 +332,7 @@ repo sync -j16
 For a full AOSP checkout this downloads approximately 100 GB of Git data
 (compressed). The first sync takes 1-3 hours depending on network speed. You
 can substantially reduce this with partial clones:
+
 ```bash
 # Partial clone: blobs are fetched on demand
 repo init -u https://android.googlesource.com/platform/manifest \
@@ -347,6 +358,7 @@ Key flags for `repo sync`:
 
 You do not always need the entire tree. The manifest assigns projects to
 **groups**, and you can sync only specific groups:
+
 ```bash
 # Sync only PDK (Platform Development Kit) projects
 repo init -u https://android.googlesource.com/platform/manifest \
@@ -360,6 +372,7 @@ Groups visible in the manifest include `pdk`, `tradefed`, `cts`, `device`,
 `vendor`, and device-specific groups like `yukawa` and `hikey`.
 
 You can also sync individual projects:
+
 ```bash
 # Sync only the frameworks/base repository
 repo sync frameworks/base
@@ -369,6 +382,7 @@ repo sync frameworks/base packages/apps/Settings system/core
 ```
 
 **Group operations:**
+
 ```bash
 # Sync everything EXCEPT device-specific projects
 repo init ... -g default,-device
@@ -400,6 +414,7 @@ a group name with `-` excludes it.
 
 When developing across multiple repositories, `repo` provides topic branch
 management:
+
 ```bash
 # Start a topic branch in specific projects
 repo start my-feature frameworks/base packages/apps/Settings
@@ -425,6 +440,7 @@ all AOSP contributions go through Gerrit at
 ### 2.1.8 The Repository Layout
 
 After a full sync, the top-level directory structure looks like this:
+
 ```
 aosp/
   Android.bp           <-- Symlink to build/soong/root.bp
@@ -461,6 +477,7 @@ aosp/
 ```
 
 The `Android.bp` file at the root is actually a symlink into `build/soong/`:
+
 ```
 // build/soong/root.bp
 // Soong finds all Android.bp and Blueprints files in the source tree,
@@ -482,6 +499,7 @@ all `Android.bp` files beneath it.
 ### 2.2.1 Historical Evolution
 
 The AOSP build system has gone through three major generations:
+
 ```mermaid
 timeline
     title AOSP Build System Evolution
@@ -502,6 +520,7 @@ timeline
 The original Android build system was pure GNU Make. Every module was described
 in an `Android.mk` file using Make variables and include directives. A typical
 Android.mk file looked like:
+
 ```makefile
 # Legacy Android.mk format (still supported but deprecated)
 LOCAL_PATH := $(call my-dir)
@@ -544,9 +563,9 @@ performs automated conversion, and both systems coexist. Over successive
 Android releases, more modules have been converted. As of the current release,
 the vast majority of platform modules use `Android.bp`.
 
-The key insight behind Soong is the **separation of declaration from logic**.
-In Make, the build file format *is* the programming language -- you declare
-modules and write build logic in the same files. In Soong, the `Android.bp`
+Soong separates **declaration from logic**.
+In Make, the build file format *is* the programming language: you declare
+modules and write build rules in the same files. In Soong, the `Android.bp`
 files are purely declarative (no conditionals, no loops), and all build logic
 lives in Go code within the Soong binary. This makes `Android.bp` files much
 simpler and less error-prone.
@@ -577,6 +596,7 @@ and Soong will remain the primary build system for the foreseeable future.
 
 The modern AOSP build system consists of three layers, each implemented in a
 different technology:
+
 ```mermaid
 graph TB
     subgraph "Layer 1: Blueprint"
@@ -632,7 +652,7 @@ graph TB
     style NJ fill:#888,color:#fff
 ```
 
-Let us examine each layer in detail.
+Each layer has a distinct role:
 
 ### 2.2.3 Layer 1: Blueprint (`build/blueprint/`)
 
@@ -642,6 +662,7 @@ mutators, and generate Ninja build rules. Blueprint is **not
 Android-specific**; it is a general-purpose tool.
 
 The `doc.go` file in `build/blueprint/` describes the framework:
+
 ```go
 // Blueprint is a meta-build system that reads in Blueprints files that
 // describe modules that need to be built, and produces a Ninja
@@ -655,8 +676,9 @@ The `doc.go` file in `build/blueprint/` describes the framework:
 **Source:** `build/blueprint/doc.go`
 
 The core of Blueprint is `context.go` (~210 KB), which defines the
-`Context` struct. This is the central state object. It orchestrates the entire
+`Context` struct. This central state object drives the
 build process through four phases:
+
 ```go
 // A Context contains all the state needed to parse a set of Blueprints files
 // and generate a Ninja file.  The process of generating a Ninja file proceeds
@@ -677,6 +699,7 @@ build process through four phases:
 **Source:** `build/blueprint/context.go`
 
 The four phases in detail:
+
 ```mermaid
 graph LR
     A[1. Registration] --> B[2. Parse]
@@ -743,6 +766,7 @@ function that visits modules and can modify them. Mutators are used for:
   build configuration.
 
 Mutators run in a specific order:
+
 ```mermaid
 graph LR
     A["Pre-deps<br/>Mutators"] --> B["Dependency<br/>Resolution"]
@@ -766,6 +790,7 @@ graph LR
 
 The APEX system, for example, uses post-deps mutators to create separate
 variants of libraries for each APEX they appear in:
+
 ```go
 // From build/soong/apex/apex.go
 func RegisterPostDepsMutators(ctx android.RegisterMutatorsContext) {
@@ -783,6 +808,7 @@ func RegisterPostDepsMutators(ctx android.RegisterMutatorsContext) {
 Providers are Blueprint's mechanism for passing information between modules.
 When a module generates build actions, it can set *provider* data that its
 dependents can then read. This is more structured than Make's global variables:
+
 ```go
 // Provider declaration (from build/soong/cc/cc.go)
 var CcObjectInfoProvider = blueprint.NewProvider[CcObjectInfo]()
@@ -808,6 +834,7 @@ registering Android-specific module types, mutators, and singletons. The
 module or build functionality they handle.
 
 From `build/soong/README.md`:
+
 ```
 Soong is one of the build systems used in Android, which is controlled
 by files called Android.bp. There is also the legacy Make-based build
@@ -821,6 +848,7 @@ similarly to how "target" is the basic unit of building for Make.
 **Source:** `build/soong/README.md`
 
 The build logic is described further:
+
 ```
 The build logic is written in Go using the blueprint framework.
 Build logic receives module definitions parsed into Go structures
@@ -861,6 +889,7 @@ Each module type is registered with Soong by a Go `init()` function. Let us
 look at how the three major module families register themselves:
 
 **C/C++ modules** (`build/soong/cc/cc.go`):
+
 ```go
 // This file contains the module types for compiling C/C++ for Android,
 // and converts the properties into the flags and filenames necessary to
@@ -874,6 +903,7 @@ package cc
 The C/C++ module system defines extensive data structures for tracking
 compilation state. For example, the `LinkerInfo` struct captures all linking
 dependencies:
+
 ```go
 type LinkerInfo struct {
     WholeStaticLibs []string
@@ -903,6 +933,7 @@ aspect of C/C++ compilation:
 | `check.go` | Build consistency checks |
 
 **Java modules** (`build/soong/java/java.go`):
+
 ```go
 // This file contains the module types for compiling Java for Android,
 // and converts the properties into the flags and filenames necessary
@@ -935,6 +966,7 @@ func registerJavaBuildComponents(ctx android.RegistrationContext) {
 **Source:** `build/soong/java/java.go`
 
 **Genrule modules** (`build/soong/genrule/genrule.go`):
+
 ```go
 // A genrule module takes a list of source files ("srcs" property), an
 // optional list of tools ("tools" property), and a command line ("cmd"
@@ -958,6 +990,7 @@ where you need to run an arbitrary command to produce source files.
 #### Soong Build Flow Internals
 
 When `soong_ui` starts a build, it proceeds through these internal steps:
+
 ```mermaid
 graph TB
     subgraph "soong_ui (build driver)"
@@ -1001,6 +1034,7 @@ its dependencies, and emits Ninja build rules (compile commands, link commands,
 file copies, etc.).
 
 The entry point for the build is `build/soong/soong_ui.bash`:
+
 ```bash
 #!/bin/bash -eu
 source $(cd $(dirname $BASH_SOURCE) &> /dev/null && pwd)/../make/shell_utils.sh
@@ -1037,12 +1071,12 @@ exec "$(getoutdir)/soong_ui" "$@"
 
 This script bootstraps the Go-based build system. First it compiles `soong_ui`
 (the build driver) and several helper tools. Then it executes `soong_ui`, which
-orchestrates the entire build.
+coordinates the build.
 
 ### 2.2.5 Layer 3: Make Glue (`build/make/`)
 
 Although Soong handles module compilation, GNU Make (via Kati, a Make clone
-optimized for Android) still plays an important role:
+optimized for Android) still handles three areas:
 
 - **Product configuration:** `PRODUCT_*` variables, `BoardConfig.mk`, and
   device makefiles are still written in Make.
@@ -1065,6 +1099,7 @@ The `build/make/` directory contains 26 top-level entries:
 | `shell_utils.sh` | Shell utility functions |
 
 The relationship between these layers during a build is:
+
 ```mermaid
 sequenceDiagram
     participant Dev as Developer
@@ -1099,6 +1134,7 @@ The Soong README (`build/soong/README.md`) provides the authoritative reference
 for `Android.bp` syntax. Here are the key elements it documents.
 
 **Module structure:**
+
 ```
 cc_binary {
     name: "gzip",
@@ -1114,6 +1150,7 @@ must be unique across all Android.bp files."
 **Source:** `build/soong/README.md`
 
 **Variables:**
+
 ```
 gzip_srcs = ["src/test/minigzip.c"],
 
@@ -1145,6 +1182,7 @@ referenced."
 **Comments:** Both `/* */` and `//` styles are supported.
 
 **Defaults modules:**
+
 ```
 cc_defaults {
     name: "gzip_defaults",
@@ -1171,6 +1209,7 @@ reducing duplication.
 ### 2.3.1 Sourcing `envsetup.sh`
 
 Every AOSP build session begins by sourcing the environment setup script:
+
 ```bash
 source build/envsetup.sh
 ```
@@ -1181,6 +1220,7 @@ to the top-level `build/envsetup.sh` via the manifest's `<linkfile>` directive.
 The script does the following on load:
 
 1. **Locates the tree root** using the `_gettop_once` function:
+
 ```bash
 function _gettop_once
 {
@@ -1216,6 +1256,7 @@ root of an AOSP checkout.
 2. **Sources `shell_utils.sh`:** Imports common shell utilities.
 
 3. **Sets global paths** via `set_global_paths()`:
+
 ```bash
 function set_global_paths()
 {
@@ -1243,6 +1284,7 @@ compiler (dtc) to `PATH`. The `get_host_prebuilt_prefix` helper
 hosts alongside `linux-x86` and `darwin-x86`.
 
 4. **Sources vendor setup scripts** via `source_vendorsetup()`:
+
 ```bash
 function source_vendorsetup() {
     unset VENDOR_PYTHONPATH
@@ -1313,6 +1355,7 @@ available because `set_global_paths()` prepends that directory to `PATH`
 (see section 2.5.1).
 
 The `make` function is notable -- it intercepts the system `make` command:
+
 ```bash
 function get_make_command()
 {
@@ -1339,13 +1382,12 @@ function make()
 
 **Source:** `build/make/envsetup.sh`
 
-This means that typing `make` in an AOSP tree actually invokes `soong_ui.bash
+Typing `make` in an AOSP tree therefore invokes `soong_ui.bash
 --make-mode`, not GNU Make directly.
 
 ### 2.3.3 The `lunch` Command
 
-`lunch` is the pivotal command that selects your build target. It sets three
-fundamental variables:
+`lunch` selects your build target by setting three variables:
 
 | Variable | Purpose | Example |
 |----------|---------|---------|
@@ -1354,6 +1396,7 @@ fundamental variables:
 | `TARGET_BUILD_VARIANT` | Build variant (eng/userdebug/user) | `eng` |
 
 The `lunch` function supports two formats:
+
 ```bash
 # New format (recommended): positional arguments
 lunch aosp_arm64 trunk_staging eng
@@ -1364,6 +1407,7 @@ lunch aosp_arm64-trunk_staging-eng
 
 If release and variant are omitted, they default to `trunk_staging` and `eng`
 respectively:
+
 ```bash
 function lunch()
 {
@@ -1390,6 +1434,7 @@ function lunch()
 **Source:** `build/make/envsetup.sh`
 
 The `_lunch_meat` function does the heavy lifting:
+
 ```bash
 function _lunch_meat()
 {
@@ -1442,7 +1487,7 @@ The three build variants control what is included and how it is built:
 | `userdebug` | Like user, but with root access and debug tools. | `1` | On | Full |
 | `eng` | Development build. Extra tools, no optimization. | `1` | On | Reduced |
 
-The variant is used to select which packages are installed. For example,
+The variant selects which packages are installed. For example,
 `eng`-only packages include development tools like `strace`, while `user`
 builds exclude them.
 
@@ -1452,6 +1497,7 @@ After `lunch` sets the environment variables, the build system's Make layer
 reads them through `build/make/core/envsetup.mk` and `build/make/core/config.mk`.
 
 `envsetup.mk` establishes fundamental build variables:
+
 ```makefile
 # Variables we check:
 #     HOST_BUILD_TYPE = { release debug }
@@ -1476,6 +1522,7 @@ endif
 **Source:** `build/make/core/envsetup.mk`
 
 It also detects the host configuration:
+
 ```makefile
 # HOST_OS
 ifneq (,$(findstring Linux,$(UNAME)))
@@ -1508,6 +1555,7 @@ Windows `HOST_CROSS_OS` cross-builds. Section 2.10.9 covers
 the native `linux-arm64` host toolchains and musl configuration in detail.
 
 And defines the partition output directories:
+
 ```makefile
 TARGET_COPY_OUT_SYSTEM := system
 TARGET_COPY_OUT_SYSTEM_DLKM := system_dlkm
@@ -1522,6 +1570,7 @@ TARGET_COPY_OUT_ODM := $(_odm_path_placeholder)
 
 `config.mk` is the top-level configuration include. It starts with a guard
 that prevents direct invocation:
+
 ```makefile
 ifndef KATI
 $(warning Directly using config.mk from make is no longer supported.)
@@ -1575,6 +1624,7 @@ executes.
 
 Understanding the flow of build variables is essential for debugging build
 configuration issues:
+
 ```mermaid
 graph TB
     subgraph "Shell Environment"
@@ -1628,6 +1678,7 @@ The variable resolution chain in the Make layer is:
    `aosp_cf_x86_64_phone-trunk_staging-userdebug` lunch combo)
 
 The key variable resolution happens in `envsetup.mk`:
+
 ```makefile
 # Read the product specs so we can get TARGET_DEVICE and other
 # variables that we need in order to locate the output files.
@@ -1656,6 +1707,7 @@ In addition to `lunch`, `envsetup.sh` provides two specialized commands for
 unbundled builds:
 
 **`tapas` -- Build unbundled apps:**
+
 ```bash
 # Build the Camera app for ARM64
 tapas Camera arm64 eng
@@ -1670,6 +1722,7 @@ This tells the build system to build only those apps (and their dependencies)
 and not the entire platform.
 
 **`banchan` -- Build unbundled APEXes:**
+
 ```bash
 # Build the Wi-Fi APEX for ARM64
 banchan com.android.wifi arm64 eng
@@ -1693,6 +1746,7 @@ Both commands are useful for:
 ### 2.3.9 The `leftovers` Command
 
 The `leftovers` command restores your previous `lunch` selection:
+
 ```bash
 function leftovers()
 {
@@ -1791,6 +1845,7 @@ AOSP defines dozens of module types. The most commonly used are:
 Two of these module types are new in Android 17. `cipd_package` installs a
 specific version of a CIPD (Chrome Infrastructure Package Deployment) package
 into the build, fetching it through a sandbox-aware export rule:
+
 ```go
 func RegisterCipdPackageComponents(ctx android.RegistrationContext) {
     ctx.RegisterModuleType("cipd_package", cipdPackageFactory)
@@ -1802,6 +1857,7 @@ func RegisterCipdPackageComponents(ctx android.RegistrationContext) {
 `android_filesystem_prebuilt` lets the build consume an already-built
 partition image (erofs or ext4) as a first-class filesystem module. The build
 unpacks the image. It does not assemble it from staged files:
+
 ```go
 ctx.RegisterModuleType("android_filesystem_prebuilt", PrebuiltFilesystemFactory)
 ```
@@ -1846,6 +1902,7 @@ Android 17 QPR2 adds several more Soong module types and language properties:
 
 You can generate a complete, current list of module types and their properties
 by running:
+
 ```bash
 m soong_docs
 # Output: $OUT_DIR/soong/docs/soong_build.html
@@ -1855,6 +1912,7 @@ m soong_docs
 
 Each directory with an `Android.bp` file forms a *package*. You can control
 package-level settings with the `package` module:
+
 ```
 package {
     default_team: "trendy_team_android_settings_app",
@@ -1878,6 +1936,7 @@ automatically set to the path of its directory. Package-level settings include:
 
 AOSP requires license declarations for all modules. The `license` module type
 declares the licensing terms:
+
 ```
 license {
     name: "packages_apps_Settings_license",
@@ -1893,13 +1952,14 @@ license {
 
 **Source:** `packages/apps/Settings/Android.bp`
 
-This ensures that the build system can track which licenses apply to every
-binary and library, enabling automated compliance checking.
+The build system uses these annotations to track which licenses apply to every
+binary and library for automated compliance checks.
 
 ### 2.4.5 The `filegroup` Module
 
 Filegroups provide a way to name a collection of source files so they can be
 referenced from other modules:
+
 ```
 filegroup {
     name: "com.android.wifi-androidManifest",
@@ -1915,6 +1975,7 @@ Other modules can reference this filegroup using the `:name` syntax in their
 ### 2.4.6 The `genrule` Module
 
 The `genrule` module type runs arbitrary commands to generate source files:
+
 ```
 genrule {
     name: "statslog_resolv.h",
@@ -1939,10 +2000,10 @@ Key genrule properties:
 - `tool_files`: Additional tool input files
 - `srcs`: Input source files
 - `cmd`: The command to run. Special variables:
-  - `$(location <tool>)`: Path to a tool binary
-  - `$(in)`: All input files
-  - `$(out)`: All output files
-  - `$(genDir)`: The output directory
+    - `$(location <tool>)`: Path to a tool binary
+    - `$(in)`: All input files
+    - `$(out)`: All output files
+    - `$(genDir)`: The output directory
 - `out`: List of output files (relative to genDir)
 
 The `gensrcs` variant runs the command once per input file, which is useful
@@ -1951,6 +2012,7 @@ for batch transformations.
 ### 2.4.7 Walkthrough: A C/C++ Module
 
 The Soong README includes a canonical example:
+
 ```
 cc_binary {
     name: "gzip",
@@ -1962,7 +2024,8 @@ cc_binary {
 
 **Source:** `build/soong/README.md`
 
-Let us examine the common properties for C/C++ modules:
+The example below shows the common properties for C/C++ modules:
+
 ```
 cc_library_shared {
     name: "libexample",
@@ -2035,6 +2098,7 @@ properties at build time.
 ### 2.4.8 Walkthrough: An Android App
 
 Here is a real-world example from the Settings app:
+
 ```
 android_library {
     name: "Settings-core",
@@ -2093,7 +2157,8 @@ Key observations:
 
 ### 2.4.9 Walkthrough: An APEX Module
 
-Here is the Wi-Fi APEX module:
+The Wi-Fi APEX module declaration:
+
 ```
 apex_defaults {
     name: "com.android.wifi-defaults",
@@ -2149,6 +2214,7 @@ This demonstrates the APEX pattern:
 
 For large trees where module name collisions might occur, Soong supports
 namespaces:
+
 ```
 soong_namespace {
     imports: [
@@ -2173,6 +2239,7 @@ namespaces in order, and finally falls back to the global namespace.
 ### 2.4.11 Visibility Control
 
 Module visibility controls which other modules can depend on a given module:
+
 ```
 cc_library {
     name: "libinternal",
@@ -2201,6 +2268,7 @@ The visibility system supports several patterns:
 provides several mechanisms:
 
 **Architecture selectors** (the `arch` property):
+
 ```
 cc_library {
     ...
@@ -2212,6 +2280,7 @@ cc_library {
 ```
 
 **Target selectors** (the `target` property):
+
 ```
 cc_library {
     ...
@@ -2223,6 +2292,7 @@ cc_library {
 ```
 
 **Select statements** (newer mechanism):
+
 ```
 cc_library {
     ...
@@ -2244,6 +2314,7 @@ The Soong README recommends select statements over the older
 **Source:** `build/soong/README.md`
 
 **Soong config variables** (for vendor modules):
+
 ```
 soong_config_module_type {
     name: "acme_cc_defaults",
@@ -2256,6 +2327,7 @@ soong_config_module_type {
 ```
 
 These variables are set from `BoardConfig.mk`:
+
 ```makefile
 $(call soong_config_set,acme,board,soc_a)
 $(call soong_config_set,acme,feature,true)
@@ -2266,6 +2338,7 @@ $(call soong_config_set,acme,feature,true)
 ### 2.4.13 The `bpfmt` Formatter
 
 Soong includes a canonical formatter for `Android.bp` files:
+
 ```bash
 # Recursively format all Android.bp files
 bpfmt -w .
@@ -2277,6 +2350,7 @@ multi-element list, and always includes trailing commas.
 ### 2.4.14 Converting `Android.mk` to `Android.bp`
 
 The `androidmk` tool performs a first-pass conversion:
+
 ```bash
 androidmk Android.mk > Android.bp
 ```
@@ -2299,6 +2373,7 @@ After lunching, you invoke the build using the `m`, `mm`, or `mmm` commands.
 These are shell scripts in `build/soong/bin/`:
 
 **`m` -- Build from the top of the tree:**
+
 ```bash
 #!/bin/bash
 source $(cd $(dirname $BASH_SOURCE) &> /dev/null && pwd)/../../make/shell_utils.sh
@@ -2311,6 +2386,7 @@ exit $?
 **Source:** `build/soong/bin/m`
 
 **`mm` -- Build modules in the current directory:**
+
 ```bash
 #!/bin/bash
 source $(cd $(dirname $BASH_SOURCE) &> /dev/null && pwd)/../../make/shell_utils.sh
@@ -2323,6 +2399,7 @@ exit $?
 **Source:** `build/soong/bin/mm`
 
 **`mmm` -- Build modules in specified directories:**
+
 ```bash
 #!/bin/bash
 source $(cd $(dirname $BASH_SOURCE) &> /dev/null && pwd)/../../make/shell_utils.sh
@@ -2344,6 +2421,7 @@ flags. The key difference:
 | `mmm` | Specified directory(ies) | `mmm packages/apps/Settings` |
 
 You can also pass specific module names to `m`:
+
 ```bash
 # Build specific modules
 m Settings framework-minus-apex services
@@ -2361,6 +2439,7 @@ m nothing
 ### 2.5.2 The Build Pipeline
 
 A complete build proceeds through several phases:
+
 ```mermaid
 graph TB
     subgraph "Phase 1: Bootstrap"
@@ -2437,6 +2516,7 @@ Ninja is designed for speed:
 #### Ninja File Format
 
 A Ninja file consists of rules and build edges:
+
 ```ninja
 # Rule definition: how to compile a C file
 rule cc
@@ -2461,11 +2541,13 @@ The Ninja files generated by Soong and Kati are enormous -- the combined
 file for a full AOSP build can be hundreds of megabytes.
 
 The combined Ninja file is generated at:
+
 ```
 out/combined-<TARGET_PRODUCT>.ninja
 ```
 
 You can inspect the build graph using Ninja's built-in tools:
+
 ```bash
 # Show all commands needed to build a target
 prebuilts/build-tools/linux-x86/bin/ninja \
@@ -2480,6 +2562,7 @@ ninja -f out/combined-aosp_arm64.ninja -t query <output-file>
 ```
 
 The `showcommands` function in `envsetup.sh` provides a convenient wrapper:
+
 ```bash
 # Show all commands Ninja would run
 showcommands <target>
@@ -2489,6 +2572,7 @@ showcommands <target>
 
 All build artifacts are placed under the `out/` directory (or `$OUT_DIR` if
 overridden):
+
 ```
 out/
   .module_paths/              <-- Module path cache
@@ -2560,6 +2644,7 @@ recovery-media ramdisk (`INTERNAL_VENDOR_RAMDISK_RECOVERY_MEDIA_TARGET`) for ear
 The `out/soong/.intermediates/` directory is where Soong stores intermediate
 build artifacts. Each module gets its own subdirectory, organized by the
 module's path in the source tree:
+
 ```
 out/soong/.intermediates/
   frameworks/base/
@@ -2599,6 +2684,7 @@ Modern Android (10+) uses **dynamic partitions**. Instead of fixed-size
 individual partitions, a single `super.img` contains a logical volume manager.
 The volume manager allocates space to system, vendor, product, and other
 partitions dynamically. This is configured in `BoardConfig.mk`:
+
 ```makefile
 # From device/generic/goldfish/board/BoardConfigCommon.mk:
 
@@ -2631,6 +2717,7 @@ adds native support for remote execution, content-addressable caching, and a
 Starlark-based configuration layer. The selection lives in `soong_ui`:
 
 Default executor selection in `build/soong/ui/build/config.go`:
+
 ```go
 // Which builder are we using?
 type NinjaCommandType int
@@ -2650,6 +2737,7 @@ var NINJA_DEFAULT NinjaCommandType = NINJA_SISO
 
 `soong_ui` picks the executor from the `SOONG_NINJA` environment variable,
 falling back to `NINJA_DEFAULT` (Siso) when it is unset:
+
 ```go
 switch os.Getenv("SOONG_NINJA") {
 case "ninja":
@@ -2676,6 +2764,7 @@ The Siso binary itself is checked in as a prebuilt under `prebuilts/siso/`
 `prebuilts/siso/linux-arm64/siso`, `prebuilts/siso/darwin-x86/siso`), pinned by
 CIPD version in `prebuilts/siso/siso.versions`. `soong_ui` resolves the binary
 through `configImpl.SisoBin()` (and `SisoTapBin()` for `siso-tap`):
+
 ```go
 func (c *configImpl) SisoBin() string {
     // TODO(b/374176257): remove this once Siso is built from source.
@@ -2728,12 +2817,12 @@ remote-execution controls in `build/soong/ui/build/`:
     `ui/build/soong.go` default `SISO_TAP_COMMAND` to `SisoTapBin()`
     (currently checked in only at `prebuilts/siso/linux-x86/siso-tap`).
 
-The practical upshot for everyday builds is that `m` behaves the same as
-before. The executor is an implementation detail. A local Siso build can
-transparently reuse cached actions. It can also fan work out to a remote backend
-when one is configured.
+For everyday builds, `m` behaves the same as before. The executor is an
+implementation detail. A local Siso build reuses cached actions automatically
+and can distribute work to a remote backend when one is configured.
 
 Build-executor selection flow in `soong_ui`:
+
 ```mermaid
 graph TB
     M["m / soong_ui.bash"] --> CFG["soong_ui reads SOONG_NINJA"]
@@ -2813,6 +2902,7 @@ sandboxing.
 An AOSP product is defined through a hierarchy of Make files. These files
 specify what packages to install, what properties to set, and how to configure
 the board hardware. The hierarchy flows from generic to specific:
+
 ```mermaid
 graph TB
     subgraph "Generic (build/make/target/product/)"
@@ -2856,6 +2946,7 @@ graph TB
 
 The `inherit-product` function is the backbone of product configuration. It
 includes another product makefile and inherits all its variable settings:
+
 ```makefile
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
 ```
@@ -2873,6 +2964,7 @@ Important rules about `inherit-product`:
   does not exist (useful for optional vendor components).
 
 The inheritance pattern follows a layered approach:
+
 ```mermaid
 graph BT
     base["base.mk<br/>Core packages"]
@@ -2938,6 +3030,7 @@ products inherit from. Key files:
 | `aosp_riscv64.mk` | AOSP product for RISC-V 64 |
 
 The `base.mk` file is a simple aggregator:
+
 ```makefile
 # This makefile is suitable to inherit by products that don't need to be
 # split up by partition.
@@ -2952,6 +3045,7 @@ $(call inherit-product, $(SRC_TARGET_DIR)/product/base_product.mk)
 The `base_system.mk` file defines PRODUCT_PACKAGES -- the packages installed
 into the system partition. This is a very long list (hundreds of entries) that
 includes the fundamental components of Android:
+
 ```makefile
 # Base modules and settings for the system partition.
 PRODUCT_PACKAGES += \
@@ -2992,6 +3086,7 @@ installable packages.
 ### 2.6.4 A Concrete Product: `aosp_arm64`
 
 The `aosp_arm64.mk` product definition shows how all the pieces come together:
+
 ```makefile
 # The system image of aosp_arm64-userdebug is a GSI for the devices with:
 # - ARM 64 bits user space
@@ -3082,6 +3177,7 @@ Key things to notice:
 
 The `PRODUCT_COPY_FILES` variable copies files from the source tree into the
 output image at specific paths:
+
 ```makefile
 PRODUCT_COPY_FILES += \
     device/generic/goldfish/data/etc/config.ini:config.ini \
@@ -3105,6 +3201,7 @@ correct partition:
 
 System properties (`ro.*`, `persist.*`, etc.) are set through product
 configuration:
+
 ```makefile
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.hardware.egl=mesa \
@@ -3125,6 +3222,7 @@ configuration layer by Android 17. Different "releases" (e.g.,
 variants. Product makefiles do not change for this.
 
 The release is specified as the second argument to `lunch`:
+
 ```bash
 lunch aosp_arm64 trunk_staging eng
 #                ^^^^^^^^^^^^^^^
@@ -3139,6 +3237,7 @@ per-quarter device configs (`ap2a`...`ap4a`, `bp1a`...`bp4a`, `cp1a`...`cp4a`).
 In QPR2, `cp3a.textproto` inherits `mainline_2026_07` and `cp2a`, while
 `cp4a.textproto` inherits `mainline_2026_09` and `cp3a`. Each config is small
 -- it names its inherited configs, its aconfig value sets, and its config type:
+
 ```
 name: "cp4a"
 inherits: "mainline_2026_09"
@@ -3158,6 +3257,7 @@ Extension `24`, security patch `2026-12-05`, and codename `REL` (build ID
 `CP4A.261205.010` in `build/make/core/build_id.mk`). On `trunk_staging`,
 `RELEASE_PLATFORM_SDK_VERSION` is `"37"`, `RELEASE_PLATFORM_SDK_VERSION_FULL`
 is `"37.2"`, and `RELEASE_PLATFORM_VERSION_CODENAME` is `"DEV"`:
+
 ```
 name: "RELEASE_PLATFORM_SDK_VERSION_FULL"
 value: {
@@ -3208,7 +3308,7 @@ compilation. `fsgen` creates a `system_other_dex2oat` module
 (`build/soong/fsgen/filesystem_creator.go`, registered in
 `build/soong/filesystem/filesystem.go`) that consumes the built partition
 images. This module (`build/soong/filesystem/system_other_dex2oat.go`)
-orchestrates three Go host tools under `build/soong/cmd/dexopt_tools/`:
+coordinates three Go host tools under `build/soong/cmd/dexopt_tools/`:
 
 1. **`dexopt_generate_common_context`**
    (`build/soong/cmd/dexopt_tools/generate_common_context/Android.bp`):
@@ -3236,6 +3336,7 @@ action enables Ninja `restat`, so changing one APK recompiles only its bucket.
 
 The release configuration is parsed by a dedicated Go tool,
 `release_config`, which `soong_ui.bash` bootstraps alongside `soong_ui`:
+
 ```bash
 soong_build_go release-config android/soong/cmd/release_config/release_config
 ```
@@ -3279,6 +3380,7 @@ Chapter 3.
 
 The goldfish emulator device is defined in `device/generic/goldfish/`. Its
 `AndroidProducts.mk` lists the available products:
+
 ```makefile
 PRODUCT_MAKEFILES := \
     $(LOCAL_DIR)/64bitonly/product/sdk_phone64_x86_64.mk \
@@ -3301,6 +3403,7 @@ PRODUCT_MAKEFILES := \
 
 The `BoardConfig.mk` file defines hardware-level configuration for a device.
 For the goldfish ARM64 emulator:
+
 ```makefile
 # arm64 emulator specific definitions
 TARGET_ARCH := arm64
@@ -3320,6 +3423,7 @@ BOARD_USERDATAIMAGE_PARTITION_SIZE := 576716800
 **Source:** `device/generic/goldfish/board/emu64a/BoardConfig.mk`
 
 The common configuration shared across all goldfish variants:
+
 ```makefile
 include build/make/target/board/BoardConfigGsiCommon.mk
 
@@ -3394,6 +3498,7 @@ Key `BOARD_*` variables:
 ### 2.6.11 The Product Configuration Flow
 
 The complete flow from `lunch` to a configured build:
+
 ```mermaid
 graph TB
     L[lunch aosp_arm64] --> TP[TARGET_PRODUCT=aosp_arm64]
@@ -3445,6 +3550,7 @@ An APEX file is a special kind of Android package that contains:
 - A signing key for verified boot integration
 
 ### 2.7.2 APEX Architecture
+
 ```mermaid
 graph TB
     subgraph "APEX File (.apex)"
@@ -3486,6 +3592,7 @@ graph TB
 
 Understanding how APEX works at runtime helps explain the build-time
 requirements:
+
 ```mermaid
 graph TB
     subgraph "Boot Sequence"
@@ -3531,6 +3638,7 @@ activated on the next boot. The old version is retained for rollback.
 
 The APEX build logic lives in `build/soong/apex/`. The main file, `apex.go`,
 defines the module types and build logic:
+
 ```go
 // package apex implements build rules for creating the APEX files which
 // are container for lower-level system components.
@@ -3559,6 +3667,7 @@ func registerApexBuildComponents(ctx android.RegistrationContext) {
 
 The `apexBundleProperties` struct defines all the properties an APEX module can
 declare:
+
 ```go
 type apexBundleProperties struct {
     // Json manifest file describing meta info of this APEX bundle.
@@ -3602,6 +3711,7 @@ in `overridableProperties` (`build/soong/apex/apex.go`) rather than
 `apexBundleProperties`, so `override_apex` modules can override them. The full
 `apexBundleProperties` struct also includes properties for controlling the APEX
 update behavior:
+
 ```go
 // Whether this APEX is considered updatable or not. When set to true,
 // this will enforce additional rules for making sure that the APEX is
@@ -3626,6 +3736,7 @@ Payload_fs_type *string
 **Source:** `build/soong/apex/apex.go`
 
 The `ApexNativeDependencies` struct defines what goes inside the APEX:
+
 ```go
 type ApexNativeDependencies struct {
     // List of native libraries embedded inside this APEX.
@@ -3665,8 +3776,8 @@ composite `cc_library_bundle`.
 
 ### 2.7.5 Declaring an APEX Module
 
-Here is the complete pattern for declaring an APEX, using the Wi-Fi module as
-our example:
+The Wi-Fi module shows the complete pattern for declaring an APEX:
+
 ```
 // Step 1: Define the signing key
 apex_key {
@@ -3709,6 +3820,7 @@ apex {
 
 When a library or binary should be available inside an APEX, it uses the
 `apex_available` property:
+
 ```
 cc_library {
     name: "libwifi-jni",
@@ -3728,8 +3840,7 @@ used outside any APEX (i.e., directly on the system partition). Without this,
 a module is restricted to APEX usage only.
 
 The APEX build system uses a *mutator* to create separate build variants for
-each APEX a module appears in. This ensures that dependencies are properly
-isolated per-APEX.
+each APEX a module appears in, isolating dependencies per APEX.
 
 ### 2.7.7 Key APEX Modules in AOSP
 
@@ -3806,6 +3917,7 @@ files. The conversion was opt-in and incremental: only modules
 explicitly enabled for it were converted.
 
 A typical conversion turned an `Android.bp` module like this:
+
 ```
 cc_library {
     name: "libfoo",
@@ -3815,6 +3927,7 @@ cc_library {
 ```
 
 into a generated `BUILD.bazel` rule like this:
+
 ```python
 cc_library_shared(
     name = "libfoo",
@@ -3831,6 +3944,7 @@ directory or functional code remains. The remaining Bazel work centers on Kleaf
 ### 2.8.4 The `build/pesto/` Directory
 
 The Bazel integration experiments live in `build/pesto/`:
+
 ```
 build/pesto/
   OWNERS
@@ -3848,6 +3962,7 @@ AOSP supports RBE through Siso's native REAPI integration (Section 2.5.7) and
 Soong's `remoteexec` package (`build/soong/remoteexec/`). `build/make/rbesetup.sh`
 now exports `USE_RBE="true"` and `USE_REWRAPPER="false"` so Siso drives remote
 execution directly without legacy `rewrapper` rule wrapping:
+
 ```bash
 # Source the RBE setup script (sets USE_RBE=true, USE_REWRAPPER=false)
 source build/make/rbesetup.sh
@@ -3883,6 +3998,7 @@ The performance gains come from:
 One of the more mature Bazel integrations is in the Skia graphics library
 (`external/skia/bazel/`). This directory contains a complete Bazel build
 system for Skia, with files like:
+
 ```
 external/skia/bazel/
   BUILD.bazel              <-- Top-level build file
@@ -3930,6 +4046,7 @@ manifest.
 The `bp2build` tool (Section 2.8.3) generated the `BUILD.bazel` files that the
 Bazel half consumed. That transition was abandoned and `bp2build` was removed;
 the diagram below records the plan as it once stood.
+
 ```mermaid
 graph LR
     subgraph "Current State"
@@ -3985,6 +4102,7 @@ Kleaf's toolchain configuration lives in
 `prebuilts/clang/host/linux-x86/kleaf/`. The key files are:
 
 **`architecture_constants.bzl`** defines the supported architectures:
+
 ```python
 """List of supported architectures by Kleaf."""
 
@@ -4051,6 +4169,7 @@ the RISC-V architecture, which is expected to become increasingly important for
 Android devices.
 
 **`clang_toolchain.bzl`** defines the actual Clang toolchain rules:
+
 ```python
 """Defines a cc toolchain for kernel build, based on clang."""
 
@@ -4094,6 +4213,7 @@ Kleaf supports two types of toolchains, as described in its README:
    override the defaults for development or testing.
 
 The resolution process follows Bazel's standard toolchain resolution:
+
 ```
 For a build without any flags or transitions, Bazel uses
 "single-platform builds" by default, so the target platform is
@@ -4111,6 +4231,7 @@ platform has two constraint values (android, {cpu}).
 
 To build a kernel using Kleaf, you use Bazel commands (typically wrapped by
 a `build/kernel/build.sh` or `tools/bazel` script):
+
 ```bash
 # Build the GKI kernel for ARM64
 tools/bazel run //common:kernel_aarch64_dist
@@ -4141,6 +4262,7 @@ The Kleaf build system defines several key Bazel rules:
 #### Kleaf Build Configuration
 
 Kleaf uses Bazel's configuration system to handle different build variants:
+
 ```python
 # Example from a kernel BUILD.bazel file
 kernel_build(
@@ -4170,6 +4292,7 @@ the traditional `defconfig` mechanism but adapted for Bazel).
 
 The **Generic Kernel Image (GKI)** is Android's approach to standardizing the
 kernel across devices. Kleaf is the build system that produces GKI kernels.
+
 ```mermaid
 graph TB
     subgraph "GKI Architecture"
@@ -4276,11 +4399,13 @@ file that Soong reads. The path is keyed by `TARGET_PRODUCT` (the product
 component of your lunch combo — for
 `lunch aosp_cf_x86_64_phone-trunk_staging-userdebug`,
 `TARGET_PRODUCT=aosp_cf_x86_64_phone`):
+
 ```
 out/soong/soong.<TARGET_PRODUCT>.variables
 ```
 
 The path is constructed in `build/make/core/config.mk`:
+
 ```makefile
 SOONG_VARIABLES := $(SOONG_OUT_DIR)/soong.$(TARGET_PRODUCT)$(COVERAGE_SUFFIX).variables
 ```
@@ -4288,6 +4413,7 @@ SOONG_VARIABLES := $(SOONG_OUT_DIR)/soong.$(TARGET_PRODUCT)$(COVERAGE_SUFFIX).va
 For the `aosp_cf_x86_64_phone` lunch combo above, the file is
 `out/soong/soong.aosp_cf_x86_64_phone.variables`. A typical payload on
 `trunk_staging` looks like:
+
 ```json
 {
     "Platform_sdk_version": 37,
@@ -4341,6 +4467,7 @@ interfaces.
 ### 2.10.3 Build Flags and Feature Gates
 
 AOSP uses **aconfig** (Android Configuration) for feature flags:
+
 ```
 // Flag declaration (in .aconfig file)
 package: "com.android.settings.flags"
@@ -4361,6 +4488,7 @@ A separate, build-time mechanism exists for **release build flags**: `RELEASE_*`
 flags declared under `build/release/flag_declarations/` and valued under
 `build/release/flag_values/`. Android.bp modules can select on these with
 `release_flag`:
+
 ```
 // Selecting on a release build flag in Android.bp
 cc_library {
@@ -4398,6 +4526,7 @@ Android 17 QPR2 extends the aconfig toolchain in `build/soong/aconfig/` and
 ### 2.10.4 Build System Metrics
 
 The AOSP build system collects detailed metrics about build performance:
+
 ```bash
 # Metrics are collected automatically on every build
 m
@@ -4444,6 +4573,7 @@ Reproducibility is important for:
 
 One of the most complex aspects of the build system is module variant
 management. A single `cc_library` declaration can expand into many variants:
+
 ```mermaid
 graph TB
     LIB[cc_library: libfoo]
@@ -4517,6 +4647,7 @@ location, install and built files, license metadata, team ownership, and
 language-specific dependency lists. This is used by compliance and software-bill-of-materials
 (SBOM) tooling rather than by compilation itself. The logic lives in
 `build/soong/soong_api/`, registered as a parallel Soong singleton:
+
 ```go
 func init() {
     android.RegisterParallelSingletonType("soong_api_db", soongApiSingletonFactory)
@@ -4528,6 +4659,7 @@ func init() {
 The singleton walks every module proxy in the graph and emits one
 `SoongApiModuleRecord` per module. The record carries identity, location,
 target/variant info, status, and per-language artifacts:
+
 ```go
 func (c *soongApiSingleton) GenerateBuildActions(ctx android.SingletonContext) {
     var records []SoongApiModuleRecord
@@ -4599,6 +4731,7 @@ mechanisms to shrink that work.
 targets and their transitive closure. `soong_ui` reads the
 `SOONG_PARTIAL_ANALYSIS` environment variable and forwards it to `soong_build`
 as `--partial-analysis-targets`:
+
 ```go
 if value, ok := ret.environ.Get("SOONG_PARTIAL_ANALYSIS"); ok {
     ret.partialAnalysisTargets = value
@@ -4617,6 +4750,7 @@ mutator eagerly splitting every module into all of its possible variants, a
 module group can register the variants it *supports*. It then creates them
 lazily, only when a dependency edge actually requests one. Blueprint records
 the supported-but-not-yet-created variants per module group:
+
 ```go
 // Additional variations supported by this module group that were not
 // created by Split.
@@ -4639,6 +4773,7 @@ forced when Soong cannot know in advance which variant a consumer needs. This
 applies to combined Soong+Make (Kati) builds, `checkbuild` invocations, and
 explicit `SOONG_SPLIT_ALL_VARIANTS=true` runs. The call is
 `SetSplitAllVariants(true)`:
+
 ```go
 if configuration.Getenv("SOONG_SPLIT_ALL_VARIANTS") == "true" ||
     cmdlineArgs.Checkbuild ||
@@ -4707,6 +4842,7 @@ while disabling Windows `HOST_CROSS_OS` cross-builds.
 
 On `linux-arm64`, Soong builds host binaries against hermetic **musl libc**
 automatically. `UseHostMusl()` forces musl on ARM64 Linux hosts:
+
 ```go
 // UseHostMusl returns true if the host target has been configured to build against musl libc.
 func (c *config) UseHostMusl() bool {
@@ -4784,10 +4920,10 @@ annotation flags to **declarative XML API surface configurations**:
     declares inheritance (`extends="public"`, etc.), `<selection-criteria>`
     annotation rules, and `contents="delta|standalone"`
     (`tools/metalava/metalava/src/main/java/com/android/tools/metalava/config/ApiSurfacesConfig.kt`).
-- **`SelectedApiUpdater` evaluation**:
-    `SelectedApiUpdater` (`tools/metalava/metalava-model/src/main/java/com/android/tools/metalava/model/api/SelectedApiUpdater.kt`)
-    computes each class and member's selected API variants from the config rules
-    instead of ad-hoc show/hide flag combinations.
+- **`SelectedApiUpdater` evaluation**: `SelectedApiUpdater`
+  (`tools/metalava/metalava-model/src/main/java/com/android/tools/metalava/model/api/SelectedApiUpdater.kt`)
+  computes each class and member's selected API variants from the config rules instead of ad-hoc show/hide
+  flag combinations.
 - **Removed and deprecated legacy CLI options**: In `ApiSelectionOptions.kt`,
     Metalava removes `--show-single-annotation` and
     `--show-for-stub-purposes-annotation`, and deprecates `--show-annotation`,
@@ -4801,6 +4937,7 @@ annotation flags to **declarative XML API surface configurations**:
     (`android.annotation.Hide`, `android.annotation.RemovedFromApi`).
 
 #### Declarative Metalava API surface hierarchy (`build/soong/java/metalava/main-config.xml`)
+
 ```mermaid
 flowchart LR
     XML["main-config.xml<br/>api-surfaces & selection-criteria"] --> SURFACES
@@ -4878,12 +5015,10 @@ Java or Kotlin module enables Bazel-style direct-dependency checking. Soong
 adds `soong_java_strict_deps_plugin` (`tools/strictdeps/java/Android.bp`)
 and `soong_kotlin_strict_deps_plugin` in `build/soong/java/base.go`.
 
-For Java modules, `injectStrictDepsFlags()`
-(`build/soong/java/builder.go`) writes `strict_deps.rsp` and
-`strict_deps.exemptions.rsp`, then attaches
-`-Xplugin:"JavaStrictDeps ..."`. The `.rsp` file includes direct `static_libs` and `libs`, `exported_static_libs`,
-and bootclasspath or system modules. It also includes the module's `R.jar` and
-local Turbine header JARs used in incremental builds (`builder.go`).
+For Java modules, `injectStrictDepsFlags()` (`build/soong/java/builder.go`) writes `strict_deps.rsp` and
+`strict_deps.exemptions.rsp`, then attaches `-Xplugin:"JavaStrictDeps ..."`. The `.rsp` file includes direct
+`static_libs` and `libs`, `exported_static_libs`, and bootclasspath or system modules. It also includes the
+module's `R.jar` and local Turbine header JARs used in incremental builds (`builder.go`).
 
 `JavaStrictDepsPlugin`
 (`tools/strictdeps/java/src/com/android/strictdeps/JavaStrictDepsPlugin.java`)
@@ -5177,7 +5312,7 @@ platform `cc_library`.
 | **Bonsai** | Soong test-suite pruning system that filters unselected test modules and macro suites using `CHANGE_INFO` and `out/bonsai_filter.txt`. |
 | **bp2build** | A since-removed tool that converted Android.bp files to Bazel BUILD files during an earlier Soong-to-Bazel migration effort. |
 | **bpfmt** | Blueprint file formatter (analogous to gofmt for Go). |
-| **Context** | The central state object in Blueprint that orchestrates the four build phases. |
+| **Context** | The central state object in Blueprint that runs the four build phases. |
 | **Cuttlefish** | A cloud-friendly Android virtual device (alternative to the Goldfish emulator). |
 | **Dynamic Partitions** | A logical volume system that allows flexible partition sizing within a single `super.img`. |
 | **GKI** | Generic Kernel Image. A standardized kernel binary shared across devices of the same Android version. |
@@ -5200,7 +5335,7 @@ platform `cc_library`.
 | **Siso** | A Ninja-compatible build executor with native remote-execution and caching support. Default executor in Android 17 (selectable via `SOONG_NINJA`). |
 | **SNAPI (Soong API)** | Queryable module and compliance metadata database (`soong_api.db`) served via `SnapiService` over UDS or TCP for SBOM and tooling queries. |
 | **Soong** | Android's primary build system, built on top of Blueprint. Processes Android.bp files. |
-| **soong_ui** | The build system driver/entry point. Orchestrates Soong, Kati, and the build executor (Siso or Ninja). |
+| **soong_ui** | The build system driver/entry point. Coordinates Soong, Kati, and the build executor (Siso or Ninja). |
 | **super.img** | The container image for dynamic partitions. Contains system, vendor, product, etc. |
 | **Treble** | The Android architecture that separates the OS framework from vendor-specific code, enabling faster updates. |
 | **Variant** | One of multiple builds of the same module (e.g., arm64 shared, arm64 static, x86_64 shared, etc.). |
@@ -5216,7 +5351,7 @@ platform `cc_library`.
 These files are available in your AOSP checkout and provide authoritative
 reference information:
 
-- **`build/soong/README.md`** -- Comprehensive Soong and Android.bp reference.
+- **`build/soong/README.md`** -- Full Soong and Android.bp reference.
   Covers module syntax, variables, conditionals, namespaces,
   visibility, and debugging.
 - **`build/blueprint/doc.go`** -- Blueprint framework architecture overview.
@@ -5236,32 +5371,33 @@ reference information:
 
 ### External Resources
 
-- **Android Source website:** https://source.android.com/setup/build
+- **Android Source website:** <https://source.android.com/setup/build>
   -- Official getting started guide for building AOSP.
-- **Android Build Cookbook:** https://source.android.com/setup/build/building
+- **Android Build Cookbook:** <https://source.android.com/setup/build/building>
   -- Step-by-step build instructions.
-- **APEX documentation:** https://source.android.com/devices/tech/ota/apex
+- **APEX documentation:** <https://source.android.com/devices/tech/ota/apex>
   -- Official APEX architecture and development guide.
-- **GKI documentation:** https://source.android.com/devices/architecture/kernel/generic-kernel-image
+- **GKI documentation:** <https://source.android.com/devices/architecture/kernel/generic-kernel-image>
   -- Generic Kernel Image architecture.
-- **Project Treble:** https://source.android.com/devices/architecture
+- **Project Treble:** <https://source.android.com/devices/architecture>
   -- The vendor/system partition split architecture.
-- **Repo tool repository:** https://gerrit.googlesource.com/git-repo/
+- **Repo tool repository:** <https://gerrit.googlesource.com/git-repo/>
   -- Source code and documentation for the repo tool.
-- **Ninja build system:** https://ninja-build.org/
+- **Ninja build system:** <https://ninja-build.org/>
   -- Ninja's documentation and design philosophy.
-- **Bazel documentation:** https://bazel.build/
-  -- Comprehensive Bazel build system documentation.
-- **Gerrit Code Review:** https://android-review.googlesource.com/
+- **Bazel documentation:** <https://bazel.build/>
+  -- Official Bazel build system documentation.
+- **Gerrit Code Review:** <https://android-review.googlesource.com/>
   -- The AOSP code review platform.
-- **Android CI:** https://ci.android.com/
+- **Android CI:** <https://ci.android.com/>
   -- Continuous integration dashboard showing latest build status.
-- **Android Code Search:** https://cs.android.com/
+- **Android Code Search:** <https://cs.android.com/>
   -- Web-based code search for the entire AOSP tree.
 
 ### Generated Documentation
 
 After building, these additional resources are available:
+
 ```bash
 # Module type reference (HTML)
 m soong_docs
@@ -5294,6 +5430,7 @@ working AOSP build and start making changes.
 You need a Linux machine (Ubuntu 22.04 LTS recommended). It must have at least
 32 GB of RAM, 400 GB of free disk space (SSD strongly recommended), and a
 multicore CPU.
+
 ```bash
 # Install required packages (Ubuntu/Debian)
 # AOSP uses its checked-in prebuilt JDK (JDK 25 in cp4a/trunk_staging)
@@ -5315,6 +5452,7 @@ git config --global user.email "you@example.com"
 ```
 
 **Step 2: Create a working directory.**
+
 ```bash
 # Create the AOSP directory (needs 400+ GB of free space)
 mkdir -p ~/aosp
@@ -5324,6 +5462,7 @@ cd ~/aosp
 ### 2.14.2 Fetching the Source
 
 **Step 3: Initialize the repo workspace.**
+
 ```bash
 # Initialize with the latest release branch
 repo init -u https://android.googlesource.com/platform/manifest \
@@ -5337,6 +5476,7 @@ repo init -u https://android.googlesource.com/platform/manifest \
 ```
 
 **Step 4: Sync the source.**
+
 ```bash
 # Full sync -- this takes 1-3 hours on a good connection
 repo sync -c -j$(nproc) --no-tags
@@ -5348,6 +5488,7 @@ repo sync -c -j$(nproc) --no-tags
 ### 2.14.3 Setting Up the Build Environment
 
 **Step 5: Source `envsetup.sh`.**
+
 ```bash
 # Must be run from the root of the AOSP tree
 source build/envsetup.sh
@@ -5361,6 +5502,7 @@ shell functions (`lunch`, `m`, `mm`, and friends) are defined either way.
 **Step 6: Select a build target with `lunch`.**
 
 For the emulator, use one of these targets:
+
 ```bash
 # ARM64 emulator (recommended for Apple Silicon Macs or ARM servers)
 lunch aosp_arm64-trunk_staging-eng
@@ -5373,6 +5515,7 @@ lunch aosp_arm64
 ```
 
 The output will show the build configuration:
+
 ```
 ============================================
 PLATFORM_VERSION_CODENAME=DEV
@@ -5396,6 +5539,7 @@ On `trunk_staging`, `PLATFORM_VERSION` shows `DEV` (API 37.2 preview). On
 ### 2.14.4 Building
 
 **Step 7: Start the build.**
+
 ```bash
 # Build everything (the "droid" target is the default)
 m -j$(nproc)
@@ -5409,6 +5553,7 @@ first build takes approximately 2-4 hours. Subsequent incremental builds are
 much faster (minutes for small changes).
 
 **Build progress** is displayed in a compact format:
+
 ```
 [  1% 245/24532] //frameworks/base:framework-minus-apex
 [  2% 489/24532] //external/protobuf:libprotobuf-java-nano
@@ -5431,6 +5576,7 @@ much faster (minutes for small changes).
 | `m clean` | Delete the entire out/ directory |
 
 **Step 8: Verify the build outputs.**
+
 ```bash
 ls out/target/product/generic_arm64/
 
@@ -5443,6 +5589,7 @@ ls out/target/product/generic_arm64/
 ### 2.14.5 Running the Emulator
 
 **Step 9: Launch the emulator.**
+
 ```bash
 # The emulator command is available after lunch
 emulator
@@ -5455,6 +5602,7 @@ The emulator will:
 3. Boot Android using your freshly built images
 
 Useful emulator flags:
+
 ```bash
 # Specify RAM size
 emulator -memory 4096
@@ -5479,8 +5627,9 @@ emulator -no-window
 
 **Step 10: Make a change and rebuild incrementally.**
 
-The power of building from source is the ability to modify anything. For
+With a source build, you can modify any component and rebuild it incrementally. For
 example, to add a system property:
+
 ```bash
 # Edit a file
 vi frameworks/base/core/java/android/os/Build.java
@@ -5493,6 +5642,7 @@ m
 ```
 
 For a change to a system app:
+
 ```bash
 # Edit Settings source
 vi packages/apps/Settings/src/com/android/settings/Settings.java
@@ -5513,6 +5663,7 @@ Build failures in AOSP can be daunting due to the size of the codebase. Here
 are strategies for diagnosing common issues:
 
 **Missing dependencies:**
+
 ```
 error: frameworks/base/core/java/android/os/Foo.java:5: error: cannot find symbol
   import com.android.internal.bar.Baz;
@@ -5520,6 +5671,7 @@ error: frameworks/base/core/java/android/os/Foo.java:5: error: cannot find symbo
 
 This usually means a dependency is missing in the module's `Android.bp` file.
 Check what module provides the missing class:
+
 ```bash
 # Search for the class definition
 grep -rn "class Baz" frameworks/ --include="*.java"
@@ -5529,6 +5681,7 @@ allmod | grep -i baz
 ```
 
 **Soong/Blueprint parse errors:**
+
 ```
 error: build/soong/cc/cc.go:123: module "libfoo": depends on "libbar" which
 is not visible to this module
@@ -5538,6 +5691,7 @@ This is a visibility error. The depended-upon module needs to add the
 depending module's package to its `visibility` list.
 
 **Ninja execution errors:**
+
 ```
 FAILED: out/soong/.intermediates/...
 clang: error: ...
@@ -5545,6 +5699,7 @@ clang: error: ...
 
 The actual compiler error will be in the output. You can re-run the failing
 command directly:
+
 ```bash
 # Show the exact command that failed
 showcommands <target> 2>&1 | grep FAILED -A 5
@@ -5553,6 +5708,7 @@ showcommands <target> 2>&1 | grep FAILED -A 5
 **Out-of-memory during build:**
 
 If Ninja gets killed by the OOM killer, reduce parallelism:
+
 ```bash
 # Limit to 8 parallel jobs (instead of auto-detecting CPU count)
 m -j8
@@ -5561,6 +5717,7 @@ m -j8
 **Stale build outputs:**
 
 If you suspect the build cache is corrupted:
+
 ```bash
 # Delete Soong intermediates for a specific module
 rm -rf out/soong/.intermediates/frameworks/base/framework-minus-apex/
@@ -5578,6 +5735,7 @@ Soong provides built-in debugging support for when you need to understand
 or modify the build system itself.
 
 **Generating documentation:**
+
 ```bash
 m soong_docs
 # Opens at: out/soong/docs/soong_build.html
@@ -5589,6 +5747,7 @@ properties.
 **Debugging with Delve:**
 
 From `build/soong/README.md`:
+
 ```bash
 # Debug soong_build (the main Soong binary)
 SOONG_DELVE=5006 m nothing
@@ -5603,6 +5762,7 @@ SOONG_UI_DELVE=5006 m nothing
 Then connect with a debugger (e.g., IntelliJ IDEA or `dlv connect :5006`).
 
 **Querying the module graph:**
+
 ```bash
 # Generate the module graph
 m json-module-graph
@@ -5622,6 +5782,7 @@ module in the build, including paths, dependencies, and installed locations.
 While this chapter focused on the Goldfish emulator (the traditional AOSP
 emulator), Google also maintains **Cuttlefish** -- a virtual device that runs
 in a cloud-friendly environment:
+
 ```bash
 # Build for Cuttlefish
 lunch aosp_cf_x86_64_phone trunk_staging eng
@@ -5649,6 +5810,7 @@ Cuttlefish disadvantages:
 
 After sourcing `envsetup.sh` and running `lunch`, many convenience commands
 are available:
+
 ```bash
 # Navigate the tree
 croot                    # cd to tree root
@@ -5683,6 +5845,7 @@ aninja                  # Run Ninja directly with arguments
    parallelism (`-j8` instead of `-j$(nproc)` on a 16-core machine).
 
 3. **Use `ccache`.** The `ccache` tool caches compilation results:
+
    ```bash
    export USE_CCACHE=1
    export CCACHE_EXEC=/usr/bin/ccache
@@ -5692,12 +5855,14 @@ aninja                  # Run Ninja directly with arguments
 
 4. **Use a separate output directory.** If your source is on a network drive,
    put the output on a local SSD:
+
    ```bash
    export OUT_DIR=/local/ssd/aosp-out
    ```
 
 5. **Consider `--skip-soong-tests`.** During development, you can skip test
    generation:
+
    ```bash
    m --skip-soong-tests
    ```
@@ -5715,6 +5880,7 @@ aninja                  # Run Ninja directly with arguments
 ### 2.14.12 Incremental Development Workflow
 
 For day-to-day development, the typical workflow is:
+
 ```mermaid
 graph TB
     subgraph "Initial Setup (once)"
@@ -5753,6 +5919,7 @@ graph TB
 
 `atest` is AOSP's test runner that automatically discovers, builds, and runs
 tests:
+
 ```bash
 # Run all tests for a module
 atest SettingsTests
@@ -5771,6 +5938,7 @@ atest --list-modules cts
 
 For rapid iteration, you can push individual files to a running device
 without rebuilding:
+
 ```bash
 # Push a rebuilt shared library
 adb push out/target/product/generic_arm64/system/lib64/libfoo.so /system/lib64/
@@ -5792,6 +5960,7 @@ the system partition is writable (or you can use `adb remount`).
 
 During a build, Soong prints progress in a compact format. Understanding
 these messages helps diagnose where the build spends its time:
+
 ```
 [ 47% 11523/24532] //frameworks/base:framework-minus-apex metalava ...
 ```
@@ -5819,6 +5988,7 @@ viewer.
 ### 2.14.14 Parallel Build Configuration
 
 The AOSP build respects several parallelism controls:
+
 ```bash
 # Ninja parallelism (number of simultaneous build actions)
 m -j$(nproc)              # Use all CPU cores (default)
@@ -5849,8 +6019,9 @@ compilation jobs.
 
 ## Summary
 
-This chapter covered the complete lifecycle of an AOSP build, from fetching the
-source to running the result on an emulator. Here are the key takeaways:
+This chapter traced an AOSP build from fetching the source to running on an
+emulator:
+
 ```mermaid
 graph LR
     subgraph "Source Management"
@@ -5926,9 +6097,9 @@ graph LR
    dependency graph of all modules in the tree.
 2. **Configures** the build based on the selected product, architecture, and
    variant, using product makefiles, release configs, and board configuration.
-3. **Executes** the build through Siso (or Ninja). The executor orchestrates
-   parallel compilation of C/C++, Java, Kotlin, Rust, and other languages. It
-   then assembles the results into flashable partition images.
+3. **Executes** the build through Siso (or Ninja), running parallel compilation
+   across C/C++, Java, Kotlin, Rust, and other languages before assembling
+   flashable partition images.
 
 The next chapter explores the runtime architecture of Android. It shows what
 happens when these images boot on a device, from the bootloader through

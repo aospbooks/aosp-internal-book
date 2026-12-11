@@ -1,14 +1,12 @@
 # Chapter 33: Location Services
 
-Location services form one of the most privacy-sensitive yet indispensable
-subsystems in Android.  They unite satellite receivers, cell-tower databases,
-Wi-Fi fingerprinting engines, and sensor fusion algorithms behind a single
-framework API -- `LocationManager`.  They also enforce a multi-tier permission
-model that distinguishes fine, coarse, foreground, and background access.  This
-chapter traces every layer of that stack.  It starts at the public SDK surface
-and goes through `LocationManagerService`, the GNSS HAL AIDL contract, the fused
-and network location providers, geofencing, and geocoding.  It ends with the
-GeoTZ module, which converts a position into a time-zone identifier.
+Android's location subsystem unites satellite receivers, cell-tower databases,
+Wi-Fi fingerprinting engines, and sensor fusion behind `LocationManager`. It
+enforces a permission model that separates fine, coarse, foreground, and
+background access. This chapter traces the stack from the public SDK surface
+through `LocationManagerService`, the GNSS HAL AIDL contract, and the fused and
+network providers. It also covers geofencing, geocoding, and the GeoTZ time-zone
+module.
 
 The chapter covers the state of the subsystem in Android 17 QPR2 (`SDK 37.2`,
 `CINNAMON_BUN_2`).  The GNSS HAL surface has frozen versions 1 through 7 and is
@@ -35,6 +33,7 @@ Android's location subsystem is built on three conceptual pillars:
 | **Permission enforcement** | Gates every data flow with fine/coarse/background checks | `LocationPermissions` |
 
 ### 33.1.2  Layer Diagram
+
 ```mermaid
 graph TB
     subgraph "Application Process"
@@ -96,6 +95,7 @@ provider.  They match the constants in `LocationManager`:
 
 `LocationManagerService.Lifecycle` extends `SystemService`.  Its boot-phase
 callbacks reveal the precise order:
+
 ```
 onStart()
     publishBinderService(Context.LOCATION_SERVICE, mService)
@@ -141,8 +141,8 @@ Three details changed by Android 17 are worth calling out here:
 - **Population density is no longer flag-gated.**  The
   `ProxyPopulationDensityProvider` is registered unconditionally.  The
   `population_density_provider` and `density_based_coarse_locations` flags that
-  used to gate it were cleaned up.  As a result, the only condition is whether a provider
-  service exists on the device (§33.5.8).
+  used to gate it were removed.  Registration now depends only on whether a
+  provider service exists on the device (§33.5.8).
 - **The GNSS assistance proxy moved into the GNSS subsystem.**  The
   `ProxyGnssAssistanceProvider` is no longer bound from `onSystemThirdPartyAppsCanStart()`.
   It is now registered inside `GnssManagerService.onSystemReady()` (§33.10.5).
@@ -151,6 +151,7 @@ Three details changed by Android 17 are worth calling out here:
 
 The location subsystem spans several directories.  Here is a complete
 source-tree map:
+
 ```
 frameworks/base/
     location/java/android/location/
@@ -269,6 +270,7 @@ packages/modules/GeoTZ/
 ```
 
 ### 33.1.6  Class Hierarchy
+
 ```mermaid
 classDiagram
     class AbstractLocationProvider {
@@ -338,6 +340,7 @@ interface that apps invoke via `Context.getSystemService(Context.LOCATION_SERVIC
 **Source:** `frameworks/base/services/core/java/com/android/server/location/LocationManagerService.java`
 
 ### 33.2.1  Fields and Data Structures
+
 ```java
 public class LocationManagerService extends ILocationManager.Stub
         implements LocationProviderManager.StateChangedListener {
@@ -364,6 +367,7 @@ reads during the frequent `getLocationProviderManager(name)` lookups.
 
 LMS uses an `Injector` interface to decouple itself from Android system
 services.  This makes it testable without a full system-server environment.
+
 ```mermaid
 graph LR
     subgraph Injector
@@ -395,6 +399,7 @@ APIs.
 ### 33.2.3  Provider Management
 
 #### Adding a provider
+
 ```java
 void addLocationProviderManager(
         LocationProviderManager manager,
@@ -441,12 +446,12 @@ decorator is now applied to **only** the GPS provider.  It is applied only when
 both `Flags.keepGnssStationaryThrottling()` is enabled and the
 `Settings.Global.LOCATION_ENABLE_STATIONARY_THROTTLE` setting is on.
 
-That setting defaults to 1 (on) on phones but 0 (off) on Wear OS devices
-(`FEATURE_WATCH`).  The reason is that the small form factor of these devices makes stationary
-detection less reliable.  In other words, network and fused providers are no longer
-wrapped, which is a behavior change from earlier releases.
+That setting defaults to 1 on phones and 0 on Wear OS (`FEATURE_WATCH`), where
+small form factors reduce stationary-detection reliability.  Unlike earlier
+releases, network and fused providers are no longer wrapped.
 
 #### Removing a provider
+
 ```java
 private void removeLocationProviderManager(LocationProviderManager manager) {
     synchronized (mProviderManagers) {
@@ -462,6 +467,7 @@ private void removeLocationProviderManager(LocationProviderManager manager) {
 
 When an application calls `LocationManager.requestLocationUpdates()`, the
 Binder call arrives at `registerLocationListener()`:
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -507,6 +513,7 @@ which applies the same permission checks and coarse-location fudging.
 
 The enabled/disabled state of location per user is managed through
 `Settings.Secure.LOCATION_MODE`.  LMS listens for changes:
+
 ```java
 mInjector.getSettingsHelper().addOnLocationEnabledChangedListener(
     this::onLocationModeChanged);
@@ -536,12 +543,14 @@ Key responsibilities:
 | Handle mock providers for testing | `setMockProvider()` |
 | Support provider-request listeners for diagnostics | `addProviderRequestListener()` |
 
-**Source:** `frameworks/base/services/core/java/com/android/server/location/provider/LocationProviderManager.java`
+**Source:**
+`frameworks/base/services/core/java/com/android/server/location/provider/LocationProviderManager.java`
 
 ### 33.2.9  LocationProviderManager Constants and Thresholds
 
 LPM defines several constants that control its behavior.  Understanding
 them is essential for diagnosing location-delivery issues:
+
 ```java
 // Fastest interval for coarse-location clients (10 minutes)
 private static final long MIN_COARSE_INTERVAL_MS = 10 * 60 * 1000;
@@ -594,6 +603,7 @@ the `LocationPowerSaveModeHelper`.  Five modes are defined:
 | Throttle screen-off | `LOCATION_MODE_THROTTLE_REQUESTS_WHEN_SCREEN_OFF` | Reduce frequency when screen off |
 
 LPM listens for screen-interactive changes:
+
 ```java
 mScreenInteractiveHelper.addListener(mScreenInteractiveChangedListener);
 ```
@@ -624,6 +634,7 @@ Each registration tracks:
 
 When a provider reports a new `LocationResult`, LPM processes it through
 a multi-stage pipeline:
+
 ```mermaid
 graph TB
     subgraph "Provider"
@@ -686,23 +697,25 @@ Since Android 16, `LocationFudger` can instead use the S2-cell density path,
 where `LocationFudgerCache` consults `ProxyPopulationDensityProvider` to pick a
 coarsening level per S2 cell.  In dense urban areas the cells are smaller
 (higher precision); in rural areas they are larger (stronger privacy
-protection).  In Android 17 this path is no longer flag-gated.  The
+protection).  In Android 17 this path is no longer flag-gated; the
 `density_based_coarse_locations` and `population_density_provider` flags were
-cleaned up.  As a result, the density algorithm runs whenever the cache has been populated
-from a non-null population-density provider.  Otherwise it falls back to the
-legacy grid algorithm.
+removed.  The density algorithm now runs whenever the cache is populated from a
+non-null population-density provider, and falls back to the legacy grid
+algorithm otherwise.
 
 ### 33.2.14  Event Logging
 
 Significant events are logged to `LocationEventLog`.  For example,
 `LocationManagerService` records settings changes in
 `onLocationModeChanged()` and `onLocationUserSettingsChanged()`:
+
 ```java
 EVENT_LOG.logLocationEnabled(userId, enabled);
 EVENT_LOG.logAdasLocationEnabled(userId, enabled);
 ```
 
 These logs are visible through:
+
 ```bash
 adb shell dumpsys location
 ```
@@ -725,7 +738,8 @@ paying the battery cost of GPS).
 `PassiveLocationProviderManager` overrides the base `LocationProviderManager`
 to propagate locations from all other managers.
 
-**Source:** `frameworks/base/services/core/java/com/android/server/location/provider/PassiveLocationProvider.java`
+**Source:**
+`frameworks/base/services/core/java/com/android/server/location/provider/PassiveLocationProvider.java`
 
 ### 33.2.16  Mock Location Providers
 
@@ -767,6 +781,7 @@ V5.
 
 `IGnss.aidl` is the VINTF-stable root interface that every GNSS HAL
 implementation must expose.
+
 ```mermaid
 graph TB
     IGnss --> IGnssCallback
@@ -816,6 +831,7 @@ loose primitives; the parcelable bundles `mode`, `recurrence`, `minIntervalMs`,
 `preferredAccuracyMeters`, `preferredTimeMs`, and `lowPowerMode`.
 
 ### 33.3.2  Position Modes
+
 ```java
 @Backing(type="int")
 enum GnssPositionMode {
@@ -838,6 +854,7 @@ when `MS_ASSISTED` is requested and `MS_BASED` is supported.
 
 Android supports all major GNSS constellations through the
 `GnssConstellationType` enum:
+
 ```java
 enum GnssConstellationType {
     UNKNOWN  = 0,
@@ -871,6 +888,7 @@ Each satellite fix reports per-SV information through `GnssSvInfo`:
 The `GnssMeasurement` parcelable provides raw GNSS observables for
 applications performing their own position computation (e.g., PPP or RTK
 solutions).
+
 ```mermaid
 graph LR
     subgraph GnssData
@@ -899,6 +917,7 @@ Key measurement fields:
 
 The measurement state is a progressive bit field.  As the receiver acquires
 the signal, more bits become set:
+
 ```
 STATE_UNKNOWN         -> 0
 STATE_CODE_LOCK       -> 1 ms ambiguity
@@ -924,6 +943,7 @@ multi-day orbit prediction files that allow the receiver to predict
 satellite positions without decoding the broadcast ephemeris.
 
 The `IGnssPsds` interface:
+
 ```java
 interface IGnssPsds {
     void setCallback(in IGnssPsdsCallback callback);
@@ -970,6 +990,7 @@ Two simpler forms of assistance:
 2. **Location injection**: `injectLocation(GnssLocation)` or
    `injectBestLocation(GnssLocation)` provides an approximate
    position from cell/Wi-Fi positioning.
+
 ```mermaid
 graph TB
     subgraph "Assistance Sources"
@@ -1004,6 +1025,7 @@ graph TB
 
 The framework-side entry point for GNSS HAL interaction is `GnssNative`,
 a Java class with native method bindings via JNI.
+
 ```mermaid
 graph LR
     GnssLocationProvider -->|calls| GnssNative
@@ -1046,6 +1068,7 @@ structured-assistance HAL: `GnssManagerService` implements it and registers
 through `GnssNative.setGnssAssistanceCallbacks()` (§33.10.5).
 
 Position-mode constants defined in `GnssNative`:
+
 ```java
 public static final int GNSS_POSITION_MODE_STANDALONE  = 0;
 public static final int GNSS_POSITION_MODE_MS_BASED    = 1;
@@ -1053,6 +1076,7 @@ public static final int GNSS_POSITION_MODE_MS_ASSISTED = 2;
 ```
 
 Aiding-data flags for `deleteAidingData()`:
+
 ```java
 public static final int GNSS_AIDING_TYPE_EPHEMERIS    = 0x0001;
 public static final int GNSS_AIDING_TYPE_ALMANAC      = 0x0002;
@@ -1072,6 +1096,7 @@ that LMS registers under `GPS_PROVIDER`.
 #### Provider Properties
 
 The GNSS provider declares itself as follows:
+
 ```java
 private static final ProviderProperties PROPERTIES = new ProviderProperties.Builder()
     .setHasSatelliteRequirement(true)
@@ -1088,6 +1113,7 @@ This tells the framework that this provider requires satellite visibility
 offers fine accuracy.
 
 #### Key Timing Constants
+
 ```java
 // Location update minimum interval
 private static final long LOCATION_UPDATE_MIN_TIME_INTERVAL_MILLIS = 1000;  // 1 Hz
@@ -1122,6 +1148,7 @@ When the requested fix interval exceeds `GPS_POLLING_THRESHOLD_INTERVAL`
 2. **Hibernation phase**: GPS hardware is powered off (or in low-power mode).
 3. **Wake-up alarm**: An `AlarmManager` alarm fires to start the next
    navigating phase.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
@@ -1142,6 +1169,7 @@ during active navigation and fix delivery.
 #### Location Extras
 
 Every GNSS fix includes extras in the `Bundle`:
+
 ```java
 class LocationExtras {
     private int mSvCount;    // Number of satellites used
@@ -1170,6 +1198,7 @@ Key behaviors:
    wakes.
 
 #### PSDS Download Flow
+
 ```mermaid
 sequenceDiagram
     participant HAL as GNSS HAL
@@ -1191,6 +1220,7 @@ sequenceDiagram
 ```
 
 PSDS server URLs are read from the GNSS configuration properties:
+
 ```
 LONGTERM_PSDS_SERVER_1=https://...
 LONGTERM_PSDS_SERVER_2=https://...
@@ -1241,6 +1271,7 @@ Key configuration properties:
 When the SIM card changes (subscription or carrier config changed),
 `GnssLocationProvider` reloads the configuration to apply carrier-specific
 SUPL and LPP settings:
+
 ```java
 private void subscriptionOrCarrierConfigChanged() {
     TelephonyManager phone = mContext.getSystemService(TelephonyManager.class);
@@ -1263,6 +1294,7 @@ sessions can override user location settings during emergency calls.
 
 `GnssManagerService` sits between `LocationManagerService` and
 `GnssNative`.  It manages all GNSS-specific listener APIs:
+
 ```java
 public class GnssManagerService implements GnssNative.GnssAssistanceCallbacks {
     private final GnssLocationProvider mGnssLocationProvider;
@@ -1280,9 +1312,9 @@ public class GnssManagerService implements GnssNative.GnssAssistanceCallbacks {
 ```
 
 `GnssManagerService` implements `GnssNative.GnssAssistanceCallbacks`.  In its
-`onSystemReady()` it binds the `ProxyGnssAssistanceProvider`. If one is
-present, it registers itself with `mGnssNative.setGnssAssistanceCallbacks(this)`.
-This lets the HAL request structured assistance data (§33.10.5).
+`onSystemReady()` it binds the `ProxyGnssAssistanceProvider`, and if present,
+registers itself via `mGnssNative.setGnssAssistanceCallbacks(this)` so the HAL
+can request structured assistance data (§33.10.5).
 
 **Source:** `frameworks/base/services/core/java/com/android/server/location/gnss/GnssManagerService.java`
 
@@ -1373,6 +1405,7 @@ alongside the existing `TYPE_IRN_L5`.
 ### 33.3.11  GNSS Power Statistics
 
 The `IGnssPowerIndication` interface reports power consumption metrics:
+
 ```java
 interface IGnssPowerIndication {
     void setCallback(IGnssPowerIndicationCallback callback);
@@ -1394,6 +1427,7 @@ The `GnssPowerStats` include:
 
 These statistics are used by `GnssMetrics` for system health monitoring
 and are accessible through:
+
 ```bash
 adb shell dumpsys location
 ```
@@ -1424,6 +1458,7 @@ implemented by Google Play Services (GMS); on AOSP it is a pluggable bound
 service.
 
 ### 33.4.2  How LMS Binds the FLP
+
 ```java
 ProxyLocationProvider fusedProvider = ProxyLocationProvider.create(
         mContext,
@@ -1439,6 +1474,7 @@ The `ProxyLocationProvider` discovers the service by intent action
 action is `com.android.location.service.v3.NetworkLocationProvider`).  The
 framework requires a
 direct-boot-aware fused provider to be present:
+
 ```java
 Preconditions.checkState(!mContext.getPackageManager()
     .queryIntentServicesAsUser(
@@ -1459,6 +1495,7 @@ an external location provider service.  It uses `ServiceWatcher` to:
 4. Marshal `ProviderRequest` objects across the Binder interface.
 
 The binding sequence:
+
 ```mermaid
 sequenceDiagram
     participant LMS as LocationManagerService
@@ -1485,6 +1522,7 @@ itself as not-allowed, and `LocationProviderManager` stops delivering
 updates to registered clients.
 
 ### 33.4.4  FLP Architecture
+
 ```mermaid
 graph TB
     subgraph "FLP Service Process"
@@ -1544,7 +1582,8 @@ When the device is stationary (detected via accelerometer), the
 `StationaryThrottlingLocationProvider` wrapper reduces the effective fix
 rate.  This is a power optimization that the FLP cooperates with.
 
-**Source:** `frameworks/base/services/core/java/com/android/server/location/provider/StationaryThrottlingLocationProvider.java`
+**Source:**
+`frameworks/base/services/core/java/com/android/server/location/provider/StationaryThrottlingLocationProvider.java`
 
 The stationary detection uses `DeviceStationaryHelper`, which monitors
 the accelerometer for sustained stillness.  When stationary:
@@ -1554,6 +1593,7 @@ the accelerometer for sustained stillness.  When stationary:
 3. Battery consumption drops significantly.
 
 The feature is controlled by:
+
 ```java
 Settings.Global.LOCATION_ENABLE_STATIONARY_THROTTLE
 ```
@@ -1605,6 +1645,7 @@ heights available via the Altitude HAL. It is not yet wired into the service.
 The Network Location Provider (NLP) determines position using cell-tower
 and Wi-Fi access-point databases.  Like the FLP, it is a bound service
 discovered by intent action:
+
 ```java
 ProxyLocationProvider networkProvider = ProxyLocationProvider.create(
     mContext,
@@ -1647,7 +1688,8 @@ typically achieves 10-50 meter accuracy in urban environments.
 `ProviderRequest` objects to the bound service and receives
 `LocationResult` callbacks.
 
-**Source:** `frameworks/base/services/core/java/com/android/server/location/provider/proxy/ProxyLocationProvider.java`
+**Source:**
+`frameworks/base/services/core/java/com/android/server/location/provider/proxy/ProxyLocationProvider.java`
 
 ### 33.5.6  ServiceWatcher Architecture
 
@@ -1668,10 +1710,11 @@ service discovery and binding.  `ServiceWatcher` provides:
 
 ### 33.5.7  MockableLocationProvider
 
-Each real provider is wrapped in a `MockableLocationProvider` that
-allows seamless injection of mock locations for testing.  When
-`setMockProvider()` is called, the `MockableLocationProvider` redirects
-all requests to the `MockLocationProvider` instead of the real provider.
+Each real provider is wrapped in a `MockableLocationProvider` so tests can
+inject mock locations without changing callers.  When `setMockProvider()` is
+called, the `MockableLocationProvider` redirects all requests to the
+`MockLocationProvider` instead of the real provider.
+
 ```mermaid
 graph LR
     LPM[LocationProviderManager] --> MLP[MockableLocationProvider]
@@ -1686,6 +1729,7 @@ fudging, same interval enforcement.
 ### 33.5.8  Population Density Provider
 
 Android 16 introduced the `ProxyPopulationDensityProvider`, bound via:
+
 ```java
 setProxyPopulationDensityProvider(
         ProxyPopulationDensityProvider.createAndRegister(mContext));
@@ -1705,7 +1749,8 @@ non-null, LMS installs a `LocationFudgerCache` over it and the density
 algorithm runs. Otherwise it falls back to the legacy grid (§33.2.13).  LMS
 also logs `POPULATION_DENSITY_PROVIDER_LOADING_REPORTED` with the load time.
 
-**Source:** `frameworks/base/services/core/java/com/android/server/location/provider/proxy/ProxyPopulationDensityProvider.java`
+**Source:**
+`frameworks/base/services/core/java/com/android/server/location/provider/proxy/ProxyPopulationDensityProvider.java`
 
 ---
 
@@ -1722,6 +1767,7 @@ accelerated (through the GNSS HAL).
 
 `GeofenceManager` extends `ListenerMultiplexer` and implements
 `LocationListener`.  It monitors geofences using the fused provider:
+
 ```java
 @Override
 protected boolean registerWithService(LocationRequest locationRequest,
@@ -1733,6 +1779,7 @@ protected boolean registerWithService(LocationRequest locationRequest,
 ```
 
 #### Key constants
+
 ```java
 private static final int MAX_SPEED_M_S = 100;          // 360 km/hr
 private static final long MAX_LOCATION_AGE_MS = 5 * 60 * 1000L;  // 5 minutes
@@ -1743,6 +1790,7 @@ private static final long MAX_LOCATION_INTERVAL_MS = 2 * 60 * 60 * 1000;  // 2 h
 
 The polling interval is dynamically computed based on the device's distance
 to the nearest geofence boundary:
+
 ```java
 intervalMs = Math.min(MAX_LOCATION_INTERVAL_MS,
     Math.max(
@@ -1755,6 +1803,7 @@ hours).  As it approaches a boundary, the interval decreases for timely
 detection.
 
 #### Geofence state machine
+
 ```mermaid
 stateDiagram-v2
     [*] --> UNKNOWN : registered
@@ -1773,6 +1822,7 @@ to OUTSIDE, the intent fires with `KEY_PROXIMITY_ENTERING = false`.
 ### 33.6.2  GeofenceRegistration
 
 Each geofence registration tracks:
+
 ```java
 class GeofenceRegistration extends PendingIntentListenerRegistration {
     private final Geofence mGeofence;
@@ -1797,6 +1847,7 @@ service.  It binds to:
 
 1. A `GeofenceProvider` service (action `com.android.location.service.GeofenceProvider`).
 2. The `GeofenceHardwareService` system service.
+
 ```mermaid
 graph TB
     LMS[LocationManagerService] --> GP[GeofenceProxy]
@@ -1814,6 +1865,7 @@ graph TB
 
 The hardware geofence HAL supports circular geofences directly on the
 GNSS chipset:
+
 ```java
 interface IGnssGeofence {
     void setCallback(in IGnssGeofenceCallback callback);
@@ -1836,6 +1888,7 @@ the GNSS chipset monitors boundaries autonomously.
 
 The `GnssGeofenceHalModule` inner class in `GnssManagerService` receives
 HAL geofence callbacks and translates them to `GeofenceHardwareImpl` calls:
+
 ```java
 @Override
 public void onReportGeofenceTransition(int geofenceId, Location location,
@@ -1867,6 +1920,7 @@ coordinates.  Android provides both forward geocoding (address to lat/lng)
 and reverse geocoding (lat/lng to address) through the `Geocoder` class.
 
 ### 33.7.1  Client API
+
 ```java
 Geocoder geocoder = new Geocoder(context, Locale.getDefault());
 
@@ -1892,6 +1946,7 @@ wait on a `SynchronousGeocoder`.
 The `Geocoder` class delegates to `ILocationManager.reverseGeocode()` and
 `ILocationManager.forwardGeocode()`, which pass through to a
 `ProxyGeocodeProvider`:
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -1914,7 +1969,8 @@ binder straight through `ProxyGeocodeProvider` to the bound geocode service.
 The service therefore calls `onResults()` directly on the app's callback --
 neither LMS nor `ProxyGeocodeProvider` sees or relays the results.
 
-**Source:** `frameworks/base/services/core/java/com/android/server/location/provider/proxy/ProxyGeocodeProvider.java`
+**Source:**
+`frameworks/base/services/core/java/com/android/server/location/provider/proxy/ProxyGeocodeProvider.java`
 
 `ProxyGeocodeProvider` discovers its backing service via `ServiceWatcher` on
 the action `GeocodeProviderBase.ACTION_GEOCODE_PROVIDER`.  The
@@ -1928,10 +1984,11 @@ independently of it.
 ### 33.7.3  Availability
 
 `Geocoder.isPresent()` returns `true` only if a geocode provider service
-is bound.  On AOSP without GMS, this may return `false`, in which case
-geocoding calls fail gracefully.
+is bound.  On AOSP without GMS, this may return `false`, and geocoding calls
+fail with an error callback (§33.7.5).
 
 LMS checks availability:
+
 ```java
 @Override
 public boolean isGeocodeAvailable() {
@@ -1942,6 +1999,7 @@ public boolean isGeocodeAvailable() {
 ### 33.7.4  Forward Geocode Flow
 
 Forward geocoding (address-to-coordinates) follows a similar path:
+
 ```java
 @Override
 public void forwardGeocode(ForwardGeocodeRequest request, IGeocodeCallback callback) {
@@ -1979,6 +2037,7 @@ improving relevance for ambiguous address queries.
 ### 33.7.5  Geocode Error Handling
 
 The `IGeocodeCallback` interface reports results or errors:
+
 ```java
 oneway interface IGeocodeCallback {
     void onError(String error);
@@ -2024,6 +2083,7 @@ temporality (foreground vs. background), urgency (normal vs. emergency),
 and bypass (system components that override settings).
 
 ### 33.8.1  Permission Hierarchy
+
 ```mermaid
 graph TB
     NONE[No Permission]
@@ -2045,6 +2105,7 @@ graph TB
 **Source:** `frameworks/base/services/core/java/com/android/server/location/LocationPermissions.java`
 
 The `LocationPermissions` class defines three permission levels:
+
 ```java
 public static final int PERMISSION_NONE   = 0;
 public static final int PERMISSION_COARSE = 1;
@@ -2052,6 +2113,7 @@ public static final int PERMISSION_FINE   = 2;
 ```
 
 The `getPermissionLevel()` method checks permissions in decreasing order:
+
 ```java
 public static int getPermissionLevel(Context context, int uid, int pid) {
     if (context.checkPermission(ACCESS_FINE_LOCATION, pid, uid) == GRANTED) {
@@ -2095,6 +2157,7 @@ not in the foreground.  This permission is granted as a separate step in
 the runtime permission dialog.
 
 The background throttling mechanism is implemented via `SettingsHelper`:
+
 ```java
 mInjector.getSettingsHelper().getBackgroundThrottlePackageWhitelist()
 ```
@@ -2107,6 +2170,7 @@ throttling.
 System components (e.g., emergency dialer, automotive location services)
 may need location even when the user has disabled location settings.  The
 `LOCATION_BYPASS` permission grants this capability:
+
 ```java
 public static void enforceBypassPermission(Context context, int uid, int pid) {
     if (context.checkPermission(LOCATION_BYPASS, pid, uid) == GRANTED) {
@@ -2126,6 +2190,7 @@ bypass allowlist (`LocationPermissions.enforceReadLocationBypassAllowlist*`).
 
 The bypass also extends to ADAS (Advanced Driver-Assistance Systems) on
 automotive devices, which can access GPS even with location disabled:
+
 ```java
 if (request.isAdasGnssBypass()) {
     if (!mContext.getPackageManager().hasSystemFeature(FEATURE_AUTOMOTIVE)) {
@@ -2146,6 +2211,7 @@ through Settings without removing the permission entirely.
 
 During emergency calls (e.g., E911), Android relaxes location restrictions.
 The `EmergencyHelper` tracks emergency state, and LMS checks it through:
+
 ```java
 mInjector.getEmergencyHelper().isInEmergency(Long.MIN_VALUE)
 ```
@@ -2170,6 +2236,7 @@ first to skip unnecessary emergency IPCs.  An off-by-default
 tracks emergency SMS expiration via `OutgoingEmergencySmsListener`.
 
 ### 33.8.8  Permission Enforcement Flow
+
 ```mermaid
 graph TB
     App[App calls requestLocationUpdates]
@@ -2198,6 +2265,7 @@ location must use a foreground service of type `location`
 (`FOREGROUND_SERVICE_TYPE_LOCATION`).  Android 12 then added restrictions on
 starting such services from the background.  LMS tracks foreground service
 API usage:
+
 ```java
 ActivityManagerInternal managerInternal =
     LocalServices.getService(ActivityManagerInternal.class);
@@ -2220,6 +2288,7 @@ the calling UID and PID first.  It then posts both `logFgsApiBegin()` and
 PendingIntent-based location requests are subject to additional restrictions.
 Since apps cannot be tracked for permission changes after a PendingIntent is
 registered (the process may be dead), system APIs are blocked:
+
 ```java
 if (isChangeEnabled(BLOCK_PENDING_INTENT_SYSTEM_API_USAGE, identity.getUid())) {
     boolean usesSystemApi = request.isLowPower()
@@ -2242,6 +2311,7 @@ active location note.
 
 `LocationManagerService.onSystemReady()` registers a watcher with
 `AppOpsManager`:
+
 ```java
 // Track OP_FINE_LOCATION and OP_COARSE_LOCATION
 appOps.startWatchingNoted(
@@ -2262,6 +2332,7 @@ disabled.
 Android 11 introduced attribution tags for granular tracking of
 location usage within a single package.  The `CallerIdentity` used
 throughout the location service includes the attribution tag:
+
 ```java
 CallerIdentity identity = CallerIdentity.fromBinder(
     mContext, packageName, attributionTag, listenerId);
@@ -2273,6 +2344,7 @@ understand which component of a multi-module app is accessing location.
 ### 33.8.13  Location Setting Per User
 
 Location can be enabled/disabled per user:
+
 ```java
 @Override
 public void setLocationEnabledForUser(boolean enabled, int userId) {
@@ -2298,6 +2370,7 @@ using an offline boundary database, eliminating the need for network queries.
 ### 33.9.1  Module Structure
 
 **Source:** `packages/modules/GeoTZ/`
+
 ```
 packages/modules/GeoTZ/
     apex/              - Mainline module APEX configuration
@@ -2313,6 +2386,7 @@ packages/modules/GeoTZ/
 ```
 
 ### 33.9.2  Data Pipeline
+
 ```mermaid
 graph LR
     TZBB["timezone-boundary-builder<br>GeoJSON boundaries"] --> DP["data_pipeline steps<br>driven by run-data-pipeline.sh"]
@@ -2333,6 +2407,7 @@ The data pipeline:
 ### 33.9.3  GeoTimeZonesFinder
 
 The `geotz_lookup` library provides the high-level API:
+
 ```java
 try (GeoTimeZonesFinder finder = GeoTimeZonesFinder.create(...)) {
     LocationToken token = finder.createLocationTokenForLatLng(lat, lng);
@@ -2347,7 +2422,8 @@ previous lookup result can be reused.
 
 ### 33.9.4  OfflineLocationTimeZoneDelegate
 
-**Source:** `packages/modules/GeoTZ/locationtzprovider/src/main/java/com/android/timezone/location/provider/core/OfflineLocationTimeZoneDelegate.java`
+**Source:**
+`packages/modules/GeoTZ/locationtzprovider/src/main/java/com/android/timezone/location/provider/core/OfflineLocationTimeZoneDelegate.java`
 
 This is the core logic of the GeoTZ provider.  It is built around two
 orthogonal dimensions.  The coarse lifecycle is a four-value `Mode` enum
@@ -2355,6 +2431,7 @@ orthogonal dimensions.  The coarse lifecycle is a four-value `Mode` enum
 defined in `.../provider/core/Mode.java`).  Only while in `MODE_STARTED` does a
 second field, `mListenMode`, choose between `LOCATION_LISTEN_MODE_ACTIVE` and
 `LOCATION_LISTEN_MODE_PASSIVE`:
+
 ```mermaid
 stateDiagram-v2
     [*] --> MODE_STOPPED
@@ -2386,14 +2463,15 @@ The `LocationListeningAccountant` manages a budget system:
 
 1. Passive listening accrues active-listening budget.
 2. Active listening consumes budget.
-3. This ensures the provider does not abuse GNSS power by spending most
-   of its time in passive mode.
+3. Spending most of its time in passive mode caps GNSS power draw.
 
 ### 33.9.5  OfflineLocationTimeZoneProviderService
 
-**Source:** `packages/modules/GeoTZ/locationtzprovider/src/main/java/com/android/timezone/location/provider/OfflineLocationTimeZoneProviderService.java`
+**Source:**
+`packages/modules/GeoTZ/locationtzprovider/src/main/java/com/android/timezone/location/provider/OfflineLocationTimeZoneProviderService.java`
 
 This is the `TimeZoneProviderService` entry point:
+
 ```java
 public final class OfflineLocationTimeZoneProviderService
         extends TimeZoneProviderService {
@@ -2426,6 +2504,7 @@ The service reports three types of results:
 | `RESULT_TYPE_PERMANENT_FAILURE` | Unrecoverable error (e.g., corrupt data file) |
 
 ### 33.9.6  Location-to-Timezone Flow
+
 ```mermaid
 sequenceDiagram
     participant LTZP as OfflineLocationTimeZoneDelegate
@@ -2465,6 +2544,7 @@ This approach has several advantages:
 
 The `GeoDataFileManager` handles loading and caching the `tzs2.dat` file
 on the device.  The file is packaged inside the GeoTZ APEX module:
+
 ```
 /apex/com.android.geotz/etc/tzs2.dat
 ```
@@ -2497,6 +2577,7 @@ The delegate handles several failure scenarios:
 ### 33.9.10  Power Budget Management
 
 The `LocationListeningAccountant` enforces a strict power budget:
+
 ```mermaid
 graph LR
     subgraph "Budget System"
@@ -2509,9 +2590,9 @@ graph LR
     AL -->|unused time returned| Budget
 ```
 
-For every hour of passive listening, a small amount of active listening
-budget is accrued.  This ensures that active (high-power) listening is
-limited to a small fraction of the total runtime.
+For every hour of passive listening, a small active-listening budget is
+accrued, keeping high-power active listening to a small fraction of total
+runtime.
 
 The accountant also considers:
 
@@ -2532,6 +2613,7 @@ The location-based provider has higher priority than telephony in regions
 where cell towers serve multiple time zones (e.g., near borders).
 
 The detection priority chain:
+
 ```mermaid
 graph TB
     subgraph "Time Zone Detection Sources"
@@ -2598,6 +2680,7 @@ a 3D mapping correction service to inject building reflection information
 that helps the GNSS chipset compensate for multipath in urban canyons.
 
 The flow:
+
 ```mermaid
 sequenceDiagram
     participant Map as 3D Mapping Service
@@ -2679,6 +2762,7 @@ In Android 17 the registration is **unconditional**.  The
 `gnss_assistance_interface_jni` flag that used to gate the JNI path was removed.
 So `GnssManagerService.onSystemReady()` simply binds the proxy provider and, if
 present, registers its assistance callbacks:
+
 ```java
 public void onSystemReady() {
     mGnssLocationProvider.onSystemReady();
@@ -2722,14 +2806,14 @@ GPS L1 versus L5) with a `GnssCorrectionComponent`.  That component carries a
 `endMillisSinceGpsEpoch`), and a `PseudorangeCorrection` (correction,
 uncertainty, and rate in meters).
 
-`GnssAssistance.GnssSatelliteCorrections` adds `DgnssCorrection[] dgnssCorrections = {};`
-alongside `ionosphericCorrections` (`GnssAssistance.aidl`).  The
-reference default HAL (`hardware/interfaces/gnss/aidl/default/GnssAssistanceInterface.cpp`)
-iterates over `gpsAssistance->satelliteCorrections` and rejects any entry whose
-validity interval has `startMillisSinceGpsEpoch > endMillisSinceGpsEpoch` with
-`IGnss::ERROR_INVALID_ARGUMENT`.  VTS tests in `gnss_hal_test_cases.cpp` exercise both valid and invalid intervals.  On the framework
-side, `android.location.GnssAssistance.GnssSatelliteCorrections` and
-`GnssAssistance.cpp` JNI do not yet map `dgnssCorrections` in QPR2.
+`GnssAssistance.GnssSatelliteCorrections` adds `DgnssCorrection[] dgnssCorrections = {};` alongside
+`ionosphericCorrections` (`GnssAssistance.aidl`). The reference default HAL
+(`hardware/interfaces/gnss/aidl/default/GnssAssistanceInterface.cpp`) iterates over
+`gpsAssistance->satelliteCorrections` and rejects any entry whose validity interval has
+`startMillisSinceGpsEpoch > endMillisSinceGpsEpoch` with `IGnss::ERROR_INVALID_ARGUMENT`. VTS tests in
+`gnss_hal_test_cases.cpp` exercise both valid and invalid intervals. On the framework side,
+`android.location.GnssAssistance.GnssSatelliteCorrections` and `GnssAssistance.cpp` JNI do not yet map
+`dgnssCorrections` in QPR2.
 
 **Source:** `hardware/interfaces/gnss/aidl/android/hardware/gnss/gnss_assistance/`
 (`DgnssCorrection.aidl`, `GnssAssistance.aidl`, `GnssCorrectionComponent.aidl`).
@@ -2751,6 +2835,7 @@ Batching works as follows:
 LMS exposes deprecated batch APIs (`startGnssBatch`, `flushGnssBatch`,
 `stopGnssBatch`) that are internally mapped to regular
 `registerLocationListener` calls with `setMaxUpdateDelayMillis()`:
+
 ```java
 registerLocationListener(
     GPS_PROVIDER,
@@ -2767,6 +2852,7 @@ registerLocationListener(
 Android includes a `CountryDetector` service that determines the current
 country using location and other signals.  While not strictly part of the
 location service, it consumes location data:
+
 ```
 frameworks/base/services/core/java/com/android/server/location/countrydetector/
 ```
@@ -2782,6 +2868,7 @@ The detector uses multiple strategies:
 
 The `LocationEventLog` class maintains a circular buffer of significant
 location events for debugging:
+
 ```
 frameworks/base/services/core/java/com/android/server/location/eventlog/LocationEventLog.java
 ```
@@ -2972,9 +3059,9 @@ and `frameworks/base/services/core/java/com/android/server/pm/UserManagerService
 
 In Android 17 QPR2, `packages/modules/Uwb` adds Fused Location Provider (FLP)
 positioning as `RangingTechnology.LOCATION` (`value = 6`) inside the Generic
-Ranging API (GRAPI) stack.  This lets peer devices exchange geodetic coordinates
-over an out-of-band (OOB) transport.  `LocationAdapter` then turns those
-coordinates into relative distance and bearing observations for ranging fusion.
+Ranging API (GRAPI) stack.  Peer devices exchange geodetic coordinates over an
+out-of-band (OOB) transport, and `LocationAdapter` turns them into relative
+distance and bearing observations for ranging fusion.
 
 ### 33.12.1  Feature Gating and Activation Status
 
@@ -2987,12 +3074,11 @@ Generic Ranging FLP integration is **disabled by default** in Android 17 QPR2
    `LocationRangingParams`, `RangingManager.LOCATION`, and
    `LocationCapabilitiesAdapter`.  In QPR2, it is enabled only in
    `trunk_staging`, not in `cp4a`.
-2. **OOB preference list (`technology_preference_list`)**: Even when the flag
-   is on, `LOCATION` is omitted from the default `technology_preference_list`
-   array in `packages/modules/Uwb/service/ServiceUwbResources/res/values/config.xml`.  OOB sessions do not select it unless an OEM overlay or
-   `DeviceConfig` (`technology_preference_list`) adds `LOCATION`.  RAW sessions
-   can still target it explicitly through `LocationRangingParams` once the flag
-   is active.
+2. **OOB preference list (`technology_preference_list`)**: Even when the flag is on, `LOCATION` is omitted
+   from the default `technology_preference_list` array in
+   `packages/modules/Uwb/service/ServiceUwbResources/res/values/config.xml`. OOB sessions do not select it
+   unless an OEM overlay or `DeviceConfig` (`technology_preference_list`) adds `LOCATION`. RAW sessions can
+   still target it explicitly through `LocationRangingParams` once the flag is active.
 
 **Source:** `packages/modules/Uwb/ranging/flags/ranging_flags.aconfig` and
 `packages/modules/Uwb/service/ServiceUwbResources/res/values/config.xml`.
@@ -3000,6 +3086,7 @@ Generic Ranging FLP integration is **disabled by default** in Android 17 QPR2
 ### 33.12.2  Location Ranging Architecture
 
 #### Generic Ranging FLP Pipeline
+
 ```mermaid
 flowchart LR
     APP["App / RawRangingDevice<br/>(LocationRangingParams)"] --> RSI["RangingServiceImpl<br/>(ACCESS_FINE_LOCATION preflight)"]
@@ -3078,10 +3165,10 @@ If a non-privileged client moves to the background, `appMovedToBackground()`
 unregisters the `LocationListener`, `appMovedToForeground()` re-registers it, and
 `appInBackgroundTimeout()` stops the adapter.
 
-**Source:** `packages/modules/Uwb/ranging/service/java/com/android/server/ranging/location/LocationAdapter.java`,
-`LocationAppOpsBlamer.java`, `LocationCapabilitiesAdapter.java`,
-`LocationConfig.java`, `LocationConfigSelector.java`, and
-`packages/modules/Uwb/ranging/service/oob/oob_packets.pdl`.
+**Source:**
+`packages/modules/Uwb/ranging/service/java/com/android/server/ranging/location/LocationAdapter.java`,
+`LocationAppOpsBlamer.java`, `LocationCapabilitiesAdapter.java`, `LocationConfig.java`,
+`LocationConfigSelector.java`, and `packages/modules/Uwb/ranging/service/oob/oob_packets.pdl`.
 
 ---
 
@@ -3090,6 +3177,7 @@ unregisters the `LocationListener`, `appMovedToForeground()` re-registers it, an
 ### 33.13.1  Exercise 1: Query All Location Providers
 
 Write a simple app that lists all available providers and their properties:
+
 ```java
 LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
 for (String provider : lm.getAllProviders()) {
@@ -3108,6 +3196,7 @@ internal state.
 ### 33.13.2  Exercise 2: Observe GNSS Satellite Status
 
 Register a `GnssStatus.Callback` and display satellite information:
+
 ```java
 LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
 lm.registerGnssStatusCallback(getMainExecutor(), new GnssStatus.Callback() {
@@ -3131,6 +3220,7 @@ Galileo, BeiDou) reported by a modern multi-constellation receiver.
 ### 33.13.3  Exercise 3: Dump GNSS Metrics
 
 Use the shell command to examine GNSS performance:
+
 ```bash
 # Dump full location service state
 adb shell dumpsys location
@@ -3149,6 +3239,7 @@ The output includes:
 ### 33.13.4  Exercise 4: Software Geofence
 
 Create a geofence around your current location and observe transitions:
+
 ```java
 LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
 
@@ -3166,6 +3257,7 @@ factory is `Geofence.createCircle(lat, lng, radius, expirationMs)`) and hands
 it to `GeofenceManager`.
 
 Register a `BroadcastReceiver` that checks `KEY_PROXIMITY_ENTERING`:
+
 ```java
 boolean entering = intent.getBooleanExtra(
     LocationManager.KEY_PROXIMITY_ENTERING, false);
@@ -3174,6 +3266,7 @@ boolean entering = intent.getBooleanExtra(
 ### 33.13.5  Exercise 5: Examine GeoTZ Data
 
 On a device with the GeoTZ module installed:
+
 ```bash
 # Dump the GeoTZ provider state
 adb shell dumpsys time_zone_detector
@@ -3185,6 +3278,7 @@ adb shell ls -la /apex/com.android.geotz/etc/
 ### 33.13.6  Exercise 6: Mock Location Provider
 
 Use the shell to inject mock locations:
+
 ```bash
 # Enable mock location in developer settings first
 
@@ -3205,6 +3299,7 @@ Write a test app that:
 ### 33.13.7  Exercise 7: Explore GNSS Raw Measurements
 
 Register a `GnssMeasurementsEvent.Callback` and log pseudorange data:
+
 ```java
 GnssMeasurementRequest request = new GnssMeasurementRequest.Builder()
     .setFullTracking(true)
@@ -3247,6 +3342,7 @@ variants report.
 ### 33.13.9  Exercise 9: Trace the Provider Initialization
 
 Enable verbose logging and trace the full startup sequence:
+
 ```bash
 adb shell setprop log.tag.LocationManagerService VERBOSE
 adb shell setprop log.tag.GnssManager VERBOSE
@@ -3267,6 +3363,7 @@ Identify the exact timestamps for:
 ### 33.13.10  Exercise 10: Monitor Geofence Polling
 
 Observe how `GeofenceManager` adapts its polling interval:
+
 ```bash
 # Add a geofence via your app, then monitor the location requests
 adb shell dumpsys location
@@ -3284,6 +3381,7 @@ Study the output to identify:
 ### 33.13.11  Exercise 11: Compare GNSS Constellations
 
 Write an app that categorizes satellites by constellation:
+
 ```java
 lm.registerGnssStatusCallback(getMainExecutor(), new GnssStatus.Callback() {
     @Override
@@ -3325,6 +3423,7 @@ lm.registerGnssStatusCallback(getMainExecutor(), new GnssStatus.Callback() {
 ### 33.13.12  Exercise 12: Analyze Location Power Usage
 
 Use Battery Historian to analyze location power impact:
+
 ```bash
 # Reset battery stats
 adb shell dumpsys batterystats --reset
@@ -3353,6 +3452,7 @@ Compare the power profiles of different location request configurations:
 ### 33.13.13  Exercise 13: Inspect the GNSS Configuration
 
 Examine the GNSS configuration on a device:
+
 ```bash
 # View the GNSS configuration file
 adb shell cat /vendor/etc/gps_debug.conf
@@ -3374,6 +3474,7 @@ Identify:
 
 The `LocationManagerService` registers a shell command handler that
 provides useful debugging tools:
+
 ```bash
 # List all providers and their states
 adb shell cmd location providers
@@ -3395,6 +3496,7 @@ receiver, useful for TTFF benchmarking.
 ### 33.13.15  Exercise 15: Build a Custom Location Provider
 
 Create a minimal `LocationProviderBase` implementation:
+
 ```java
 public class MyProvider extends LocationProviderBase {
     public MyProvider(Context context, String tag, ProviderProperties props) {
@@ -3424,6 +3526,7 @@ in the provider list.
 ### 33.13.16  Exercise 16: Geocoding Availability
 
 Test geocoding on a device with and without GMS:
+
 ```java
 Geocoder geocoder = new Geocoder(context, Locale.getDefault());
 Log.i("Geocode", "Geocoder available: " + Geocoder.isPresent());
@@ -3447,6 +3550,7 @@ a pluggable service, not built into the framework.
 ### 33.13.17  Exercise 17: Location Event Log Analysis
 
 Capture and analyze the location event log:
+
 ```bash
 # Full dump includes event log
 adb shell dumpsys location
@@ -3468,21 +3572,20 @@ Write a script to parse the dump output and extract:
 
 ## Summary
 
-This chapter explored Android's location services. It started at the public
-`LocationManager` API. It then went down through the system-server
-implementation in `LocationManagerService`, the GNSS HAL AIDL contract, and the
-auxiliary subsystems for geofencing, geocoding, and time-zone detection.
+Android's location stack connects the `LocationManager` API to
+`LocationManagerService`, the GNSS HAL AIDL contract, and auxiliary services
+for geofencing, geocoding, and time-zone detection.
 
-The key architectural insights are:
+Its design centers on ten mechanisms:
 
 1. **Request multiplexing** in `LocationProviderManager` collapses
    hundreds of app requests into a single optimal hardware request,
    directly trading battery life for accuracy.
 
-2. **The provider abstraction** (`AbstractLocationProvider`) cleanly
-   separates the framework from diverse positioning technologies.
-   Satellite receivers, Wi-Fi scanners, cell databases, and sensor
-   fusion engines are all interchangeable behind the same interface.
+2. **The provider abstraction** (`AbstractLocationProvider`) separates the
+   framework from positioning technologies, keeping satellite receivers, Wi-Fi
+   scanners, cell databases, and sensor fusion interchangeable behind one
+   interface.
 
 3. **The GNSS HAL** (`IGnss` AIDL) provides a rich, capability-driven
    interface that supports everything from basic position fixes to raw
@@ -3499,20 +3602,18 @@ The key architectural insights are:
    `IGnssGeofence` HAL that offloads boundary monitoring to the GNSS chipset
    for minimal power consumption.
 
-6. **GeoTZ** demonstrates Android's modular architecture. It is an APEX-
-   delivered module that converts location into time-zone identifiers
-   using an offline S2-geometry database, with no dependency on network
-   services.  Its dual-mode listening strategy (active/passive with power
-   budgeting) exemplifies the power-efficiency patterns that pervade the
-   location subsystem.
+6. **GeoTZ** is an APEX-delivered module that maps locations to time-zone
+   identifiers using an offline S2-geometry database, without network access.
+   Its dual-mode listening (active and passive with power budgeting) limits
+   GNSS power draw.
 
 7. **Geocoding** is entirely provider-based -- the framework defines the
    API contract but delegates all actual address resolution to a bound
    service, making it replaceable and optional.
 
-8. **The carrier integration** in `GnssConfiguration` shows how GNSS
-   behavior adapts to the cellular environment. SUPL server addresses,
-   LPP profiles, and emergency PDN settings are all carrier-configurable.
+8. **Carrier integration** in `GnssConfiguration` adapts GNSS behavior to the
+   cellular environment through carrier-configurable SUPL server addresses,
+   LPP profiles, and emergency PDN settings.
 
 9. **Android 17 and QPR2** advanced the subsystem through flag graduations and
    new HAL/module hooks.  The GNSS HAL froze V7 and opened V8 development with

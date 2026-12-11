@@ -1,13 +1,12 @@
 # Chapter 40: Security
 
-Android's security architecture is one of the most comprehensive and layered
-defenses deployed at consumer-device scale.  Every component, from the
-bootloader through the kernel, system services, and application framework,
-participates in a multi-level "defense-in-depth" strategy.  This chapter covers
-each major subsystem -- SELinux mandatory access control, Verified Boot,
-hardware-backed key storage, and the Trusty TEE.  It also covers biometric
-authentication, app sandboxing, encryption, and network security.  It reads the
-actual AOSP source code at every step.
+Android's security architecture layers independent defenses across every boot and
+runtime boundary.  Components from the bootloader through the kernel, system
+services, and application framework enforce a "defense-in-depth" model.  This
+chapter covers each major subsystem: SELinux mandatory access control, Verified
+Boot, hardware-backed key storage, and the Trusty TEE.  It also covers biometric
+authentication, app sandboxing, encryption, and network security against the
+AOSP source code.
 
 ---
 
@@ -29,6 +28,7 @@ Android's security model rests on four fundamental principles:
    be explicitly relaxed.
 
 ### 40.1.2  Layered Defense Overview
+
 ```mermaid
 graph TB
     subgraph "Hardware Root of Trust"
@@ -119,6 +119,7 @@ The permission enforcement happens at multiple layers:
    access even if framework checks are bypassed.
 
 ### 40.1.5  Trust Chain from Hardware to Application
+
 ```mermaid
 flowchart LR
     A["Hardware Root of Trust<br/>Fuses + Boot ROM"] --> B["Bootloader<br/>Verified Boot"]
@@ -170,6 +171,7 @@ Android's security model considers the following threat actors:
    elevated privileges.
 
 Each security subsystem addresses specific threat actors:
+
 ```mermaid
 graph LR
     subgraph "Threats"
@@ -232,6 +234,7 @@ root processes cannot override.
 
 Android has shipped with SELinux in enforcing mode since Android 5.0.  The
 policy is compiled at build time from source files under:
+
 ```
 system/sepolicy/
 ```
@@ -264,12 +267,14 @@ SELinux type enforcement is the core mechanism.  Every process is assigned a
 **type**.  Access is granted only if an explicit `allow` rule exists.
 
 The fundamental rule syntax is:
+
 ```
 allow source_domain target_type:object_class permissions;
 ```
 
 For example, here is the base policy for all zygote-spawned apps, from
 `system/sepolicy/public/app.te`:
+
 ```te
 ###
 ### Domain for all zygote spawned apps
@@ -290,6 +295,7 @@ definitions, never `allow` or `neverallow` statements.  Those go in
 
 Attributes are groups of types.  They allow writing rules that apply to many
 domains at once.  From `system/sepolicy/public/attributes`:
+
 ```te
 # All types used for devices.
 attribute dev_type;
@@ -315,6 +321,7 @@ attribute app_data_file_type;
 
 The `domain` attribute is critical -- it is applied to every process type.
 Rules in `private/domain.te` apply to every process on the system:
+
 ```te
 # Rules for all domains.
 
@@ -346,12 +353,14 @@ allow domain proc:dir r_dir_perms;
 
 When a process executes a new binary, SELinux can automatically transition it
 to a new domain.  This is how `init` spawns daemons in the correct domain:
+
 ```te
 # When init runs /system/bin/vold, transition to vold domain
 domain_auto_trans(init, vold_exec, vold)
 ```
 
 The `domain_auto_trans` macro expands to:
+
 ```te
 type_transition init vold_exec:process vold;
 allow init vold:process transition;
@@ -362,6 +371,7 @@ allow vold vold_exec:file { read getattr map execute entrypoint };
 
 The file `system/sepolicy/private/seapp_contexts` maps
 applications to SELinux domains based on their properties:
+
 ```
 # Input selectors:
 #       isSystemServer (boolean)
@@ -400,6 +410,7 @@ violate a neverallow, the build fails.
 
 From `system/sepolicy/private/app_neverallows.te`, here are
 representative neverallow rules:
+
 ```te
 define(`all_untrusted_apps',`{
   ephemeral_app
@@ -455,6 +466,7 @@ Key categories of neverallow rules for untrusted apps:
 ### 40.2.7  HAL Neverallows
 
 HAL servers also face restrictions.  From `system/sepolicy/private/hal_neverallows.te`:
+
 ```te
 # only HALs responsible for network hardware should have privileged
 # network capabilities
@@ -477,6 +489,7 @@ capabilities.
 
 Project Treble introduced the split between platform and vendor sepolicy.
 The split enables independent platform and vendor updates:
+
 ```mermaid
 graph LR
     subgraph "Platform (Google)"
@@ -509,6 +522,7 @@ Rules for the split:
 4. **vendor/** contains policy specific to the vendor's HAL implementations.
 
 The vendor sepolicy directory contains files like:
+
 ```
 vendor/
   file.te
@@ -528,6 +542,7 @@ vendor/
 The `private/domain.te` file contains rules that apply to every process on
 the system.  It is one of the most important policy files (hundreds of lines).
 Representative rules from `system/sepolicy/private/domain.te`:
+
 ```te
 # Root fs.
 allow domain tmpfs:dir { getattr search };
@@ -572,6 +587,7 @@ The file `system/sepolicy/private/app.te` defines rules for all
 zygote-spawned app processes.  Key categories of access:
 
 **Keystore access:**
+
 ```te
 allow { appdomain -isolated_app_all -ephemeral_app -sdk_sandbox_all }
     keystore:keystore2_key { delete use get_info grant rebind update };
@@ -580,6 +596,7 @@ use_keystore({ appdomain -isolated_app_all -ephemeral_app -sdk_sandbox_all })
 ```
 
 **App sandbox file access:**
+
 ```te
 # App sandbox file accesses.
 allow { appdomain -isolated_app_all -mlstrustedsubject -sdk_sandbox_all } {
@@ -593,6 +610,7 @@ allow { appdomain -isolated_app_all -mlstrustedsubject -sdk_sandbox_all } {
 ```
 
 **Binder IPC:**
+
 ```te
 # Use the Binder.
 binder_use(appdomain)
@@ -605,6 +623,7 @@ binder_call(appdomain, ephemeral_app)
 ```
 
 **Neverallow rules in app.te** (excerpts from roughly 65 neverallow rules):
+
 ```te
 # Superuser capabilities.
 neverallow { appdomain -bluetooth -network_stack -nfc }
@@ -700,6 +719,7 @@ early boot.  The build process:
    via `/sys/fs/selinux/load`.
 
 The split policy loading flow:
+
 ```mermaid
 sequenceDiagram
     participant Build as Build System
@@ -722,6 +742,7 @@ sequenceDiagram
 
 When SELinux blocks an operation, it generates an audit log (a "denial").
 The `audit2allow` tool converts these denials into candidate allow rules:
+
 ```bash
 # Capture denials from the device
 adb shell dmesg | grep 'avc:  denied' > denials.txt
@@ -734,6 +755,7 @@ audit2allow -i denials.txt -M my_module
 ```
 
 Example denial and generated rule:
+
 ```
 # Denial:
 avc:  denied  { read } for  pid=1234 comm="my_daemon"
@@ -766,9 +788,10 @@ SELinux labels:
 ### 40.2.14  Common Debugging Techniques
 
 When developing new system services or HALs, SELinux denials are common.
-Here is the systematic approach:
+Follow these steps to resolve them:
 
 **Step 1: Identify the denial**
+
 ```
 avc:  denied  { write } for  pid=2456 comm="my_service"
   path="/data/misc/my_service/config"
@@ -787,12 +810,14 @@ avc:  denied  { write } for  pid=2456 comm="my_service"
 **Step 3: Determine the correct fix**
 
 Wrong approach (too broad):
+
 ```te
 # BAD: Grants access to all system_data_file
 allow my_service system_data_file:file write;
 ```
 
 Correct approach (create specific type):
+
 ```te
 # In file.te:
 type my_service_data_file, file_type, data_file_type;
@@ -814,6 +839,7 @@ violated.
 
 Android uses MLS (Multi-Level Security) categories to isolate users and apps.
 Each app process receives categories based on its user ID and app ID:
+
 ```
 u:r:untrusted_app:s0:c42,c256,c512,c768
 ```
@@ -827,6 +853,7 @@ compatible.  This provides kernel-level isolation between:
 - Work profile apps vs personal apps.
 
 The category assignment is controlled by `seapp_contexts`:
+
 ```
 # levelFrom=all determines the level from both UID and user ID.
 # levelFrom=user determines the level from the user ID.
@@ -840,6 +867,7 @@ The category assignment is controlled by `seapp_contexts`:
 Android Verified Boot (AVB) makes sure that all executed code comes from a trusted
 source rather than from an attacker or corruption.  The implementation lives
 in:
+
 ```
 external/avb/
 ```
@@ -848,6 +876,7 @@ external/avb/
 
 The Verified Boot process establishes a chain of trust from hardware fuses to
 every partition:
+
 ```mermaid
 flowchart TD
     A["Hardware Root of Trust<br/>Boot ROM + Fused Public Key"] --> B[Bootloader Stage 1]
@@ -867,6 +896,7 @@ flowchart TD
 
 The vbmeta image is the core data structure.  From
 `external/avb/libavb/avb_vbmeta_image.h`:
+
 ```c
 /* Size of the vbmeta image header. */
 #define AVB_VBMETA_IMAGE_HEADER_SIZE 256
@@ -877,6 +907,7 @@ The vbmeta image is the core data structure.  From
 ```
 
 The image consists of three blocks:
+
 ```
 +-----------------------------------------+
 | Header data - fixed size (256 bytes)    |
@@ -888,6 +919,7 @@ The image consists of three blocks:
 ```
 
 The header structure from the source:
+
 ```c
 typedef struct AvbVBMetaImageHeader {
   /*   0: Four bytes equal to "AVB0" (AVB_MAGIC). */
@@ -941,6 +973,7 @@ typedef struct AvbVBMetaImageHeader {
 ### 40.3.3  Verification Result Codes
 
 The verification produces one of several results, defined in the same header:
+
 ```c
 typedef enum {
   AVB_VBMETA_VERIFY_RESULT_OK,
@@ -963,6 +996,7 @@ trusted key.  As the source comments emphasize:
 
 The high-level API for verifying a complete slot is `avb_slot_verify()`, from
 `external/avb/libavb/avb_slot_verify.h`:
+
 ```c
 AvbSlotVerifyResult avb_slot_verify(
     AvbOps* ops,
@@ -974,6 +1008,7 @@ AvbSlotVerifyResult avb_slot_verify(
 ```
 
 Result codes indicate the nature of any failure:
+
 ```c
 typedef enum {
   AVB_SLOT_VERIFY_RESULT_OK,
@@ -991,6 +1026,7 @@ typedef enum {
 The implementation in `external/avb/libavb/avb_slot_verify.c` defines key
 constants (the loaded-partition limit lives in the public header
 `external/avb/libavb/avb_slot_verify.h`):
+
 ```c
 /* From avb_slot_verify.h: maximum number of partitions that can be
  * loaded with avb_slot_verify(). */
@@ -1009,6 +1045,7 @@ constants (the loaded-partition limit lives in the public header
 Large systems split vbmeta across multiple partitions.  A chain partition
 descriptor points to another partition's vbmeta, creating a verification
 tree.  From `external/avb/libavb/avb_chain_partition_descriptor.h`:
+
 ```c
 typedef struct AvbChainPartitionDescriptor {
   AvbDescriptor parent_descriptor;
@@ -1035,6 +1072,7 @@ an older (vulnerable) image:
 3. The bootloader refuses to boot the image.
 
 There are up to 32 rollback index locations:
+
 ```c
 #define AVB_MAX_NUMBER_OF_ROLLBACK_INDEX_LOCATIONS 32
 ```
@@ -1044,6 +1082,7 @@ There are up to 32 rollback index locations:
 For partitions that contain both image data and vbmeta, the vbmeta is appended
 after the image. A footer at the very end of the partition points to it.
 From `external/avb/libavb/avb_footer.h`:
+
 ```c
 #define AVB_FOOTER_MAGIC "AVBf"
 #define AVB_FOOTER_SIZE 64
@@ -1067,6 +1106,7 @@ read-only partitions (system, vendor, product), AVB sets up
 block against a Merkle tree hash on read.
 
 The hashtree error modes determine what happens when corruption is detected:
+
 ```c
 typedef enum {
   AVB_HASHTREE_ERROR_MODE_RESTART_AND_INVALIDATE,
@@ -1087,6 +1127,7 @@ corrupted slot and reboots, falling back to the other A/B slot if available.
 |-------|----------|
 | **Locked** | Only images signed with the OEM key boot.  Verification failure = no boot. |
 | **Unlocked** | Verification still runs but failures are permitted.  `ALLOW_VERIFICATION_ERROR` flag is set.  An ORANGE warning screen is shown. |
+
 ```c
 typedef enum {
   AVB_SLOT_VERIFY_FLAGS_NONE = 0,
@@ -1107,6 +1148,7 @@ When a device is unlocked:
 
 The actual verification logic in `avb_slot_verify.c` follows a careful pattern
 of loading and checking each partition:
+
 ```c
 // From external/avb/libavb/avb_slot_verify.c
 
@@ -1135,6 +1177,7 @@ IO, bad metadata) always abort, but verification-related errors are allowed
 to continue so the unlocked device can still boot.
 
 The verification flow for each partition:
+
 ```mermaid
 flowchart TD
     A[Load vbmeta from partition] --> B{Footer present?}
@@ -1183,6 +1226,7 @@ where block-by-block verification (dm-verity) is necessary.
 ### 40.3.12  dm-verity Merkle Tree
 
 The Merkle tree for dm-verity is structured as follows:
+
 ```
                     Root Hash (stored in vbmeta)
                     /                          \
@@ -1236,6 +1280,7 @@ AVB sets several `androidboot.vbmeta.*` kernel command-line parameters:
 - `androidboot.veritymode.managed`: `yes` if using managed restart-and-EIO
 
 From the source documentation:
+
 ```
 androidboot.veritymode: This is set to 'disabled' if the
 AVB_VBMETA_IMAGE_FLAGS_HASHTREE_DISABLED flag is set in top-level
@@ -1252,6 +1297,7 @@ to determine the device's integrity state and adjust behavior accordingly.
 ### 40.3.15  Managed Verity Mode State Machine
 
 The `MANAGED_RESTART_AND_EIO` error mode implements a state machine:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Restart: Default mode
@@ -1318,6 +1364,7 @@ improvements in attestation, key upgrade, and remote provisioning.
 The Keystore 2.0 service is implemented in Rust at
 `system/security/keystore2/`.  The main library (`src/lib.rs`) exposes these
 modules:
+
 ```rust
 //! This crate implements the Android Keystore 2.0 service.
 
@@ -1356,6 +1403,7 @@ mod super_key;
 mod sw_keyblob;
 mod watchdog_helper;
 ```
+
 ```mermaid
 graph TB
     subgraph "Application"
@@ -1391,6 +1439,7 @@ graph TB
 
 Keystore2 supports multiple security levels.  The `KeystoreSecurityLevel`
 struct in `system/security/keystore2/src/security_level.rs`:
+
 ```rust
 /// Implementation of the IKeystoreSecurityLevel Interface.
 pub struct KeystoreSecurityLevel {
@@ -1415,6 +1464,7 @@ The three security levels are:
 ### 40.4.4  Database Module
 
 The database design is documented in `system/security/keystore2/src/database.rs`:
+
 ```rust
 //! This is the Keystore 2.0 database module.
 //! The database module provides a connection to the backing SQLite store.
@@ -1441,6 +1491,7 @@ The database design is documented in `system/security/keystore2/src/database.rs`
 Keystore2 uses SELinux for fine-grained access control.  The permission module
 (`system/security/keystore2/src/permission.rs`) defines the `keystore2_key`
 SELinux class:
+
 ```rust
 implement_class!(
     /// KeyPerm provides a convenient abstraction from the SELinux class
@@ -1469,9 +1520,9 @@ implement_class!(
 );
 ```
 
-This means every key operation is checked against the caller's SELinux context,
-not just their UID.  A process must have both the right UID (or a valid grant)
-AND the right SELinux permissions.
+Keystore2 checks every key operation against the caller's SELinux context, not
+just its UID.  A process must have both the right UID (or a valid grant) AND the
+right SELinux permissions.
 
 ### 40.4.6  Enforcements Module
 
@@ -1486,6 +1537,7 @@ handles authentication requirements for key operations.  Key use can require:
   time window.
 - **Boot-level keys** -- keys that become inaccessible after a certain boot
   phase completes.
+
 ```rust
 #[derive(Debug)]
 enum AuthRequestState {
@@ -1521,6 +1573,7 @@ and the OS version, enabling relying parties to make trust decisions.
 
 Keystore2 manages cryptographic operations with a well-defined lifecycle.
 From `system/security/keystore2/src/operation.rs`:
+
 ```rust
 //! Operations implement the API calls update, finish, and abort.
 //! Additionally, an operation can be dropped and pruned. The former
@@ -1541,6 +1594,7 @@ From `system/security/keystore2/src/operation.rs`:
 
 The operation pruning strategy is important for devices with limited TEE
 resources.  When a new operation is requested but all slots are full:
+
 ```mermaid
 sequenceDiagram
     participant App as New App
@@ -1565,6 +1619,7 @@ sequenceDiagram
 The super key module (`system/security/keystore2/src/super_key.rs`) manages
 the keys that protect per-user Keystore data.  There are several types of
 super encryption:
+
 ```rust
 /// Encryption algorithm used by a particular type of superencryption key
 pub enum SuperEncryptionAlgorithm {
@@ -1584,6 +1639,7 @@ pub enum WipeKeyOption {
 ```
 
 The biometric unlock timeout is carefully tuned:
+
 ```rust
 /// Allow up to 15 seconds between the user unlocking using a biometric, and
 /// the auth token being used to unlock in
@@ -1597,6 +1653,7 @@ const BIOMETRIC_AUTH_TIMEOUT_S: i32 = 15; // seconds
 
 The key garbage collector (`system/security/keystore2/src/gc.rs`) handles
 secure deletion of key material:
+
 ```rust
 //! This module implements the key garbage collector.
 //! The key garbage collector has one public function `notify_gc()`.
@@ -1620,6 +1677,7 @@ When a key is deleted:
 Starting with Android 12, devices support Remote Key Provisioning.  Instead
 of burning attestation keys in the factory, keys are provisioned from a Google
 backend after the device passes integrity checks.  The relevant modules are:
+
 ```
 system/security/keystore2/src/remote_provisioning.rs
 system/security/keystore2/rkpd_client/
@@ -1705,10 +1763,11 @@ The server side runs in two HTTP operations defined in `ServerInterface`:
 
 `Provisioner` stores the signed keys in a Room database
 (`app/src/com/android/rkpdapp/database/`, `ProvisionedKeyDao` /
-`ProvisionedKey`). The keys are keyed by the owning
-`IRemotelyProvisionedComponent` and an expiration time. This lets Keystore2 later
-draw a pre-attested key from the pool without a fresh network round-trip.  `WidevineProvisioner` reuses the same
+`ProvisionedKey`). The keys are indexed by the owning
+`IRemotelyProvisionedComponent` and an expiration time. Keystore2 can then
+draw a pre-attested key from the pool without a network round-trip.  `WidevineProvisioner` reuses the same
 machinery for the Widevine DRM component.
+
 ```mermaid
 sequenceDiagram
     participant KS as "Keystore2 (rkpd_client)"
@@ -1772,6 +1831,7 @@ The KeyMint HAL is defined in AIDL at
 Android 17 QPR2. Section 40.10 covers ML-DSA, and section 40.16.1 covers ML-KEM.
 
 The `IKeyMintDevice` interface defines these core operations:
+
 ```
 interface IKeyMintDevice {
     KeyMintHardwareInfo getHardwareInfo();
@@ -1819,6 +1879,7 @@ Trusty components depend on `libcppbor` for DICE, COSE, and Identity data.
 ### 40.4.13  Keystore2 Authorization Flow
 
 The authorization flow for a key operation involves multiple checks:
+
 ```mermaid
 flowchart TD
     A[App calls generateKey/begin] --> B[Keystore2 receives Binder call]
@@ -1916,6 +1977,7 @@ the `prng_seeder` daemon.
 Trusty is Google's open-source Trusted Execution Environment (TEE) operating
 system.  It runs alongside Android in the ARM TrustZone secure world (or
 analogous isolation on other architectures).  The source tree is:
+
 ```
 trusty/
   kernel/       - Trusty kernel (Little Kernel based)
@@ -1927,6 +1989,7 @@ trusty/
 ```
 
 The Android-side integration for communicating with Trusty lives in:
+
 ```
 system/core/trusty/
   keymint/          - KeyMint HAL backed by Trusty
@@ -1943,6 +2006,7 @@ system/core/trusty/
 ### 40.5.2  TrustZone Architecture
 
 ARM TrustZone divides the SoC into two worlds:
+
 ```mermaid
 graph LR
     subgraph "Normal World (Android)"
@@ -1985,6 +2049,7 @@ Key properties of TrustZone:
   Linux.
 
 ### 40.5.3  The SMC Communication Path
+
 ```mermaid
 sequenceDiagram
     participant App as Android App
@@ -2019,6 +2084,7 @@ transport mechanisms:
 1. **TIPC over kernel driver** -- uses `/dev/trusty-ipc-dev0` and ioctl calls.
 2. **TIPC over VSOCK** -- for virtual machine environments where Trusty runs
    in a separate VM.
+
 ```c
 static bool use_socket_connection = false;
 
@@ -2034,6 +2100,7 @@ static int tipc_vsock_connect(const char* type_cid_port_str,
 
 The Trusty KeyMint HAL (`system/core/trusty/keymint/src/keymint_hal_main.rs`)
 is implemented in Rust.  It connects to the Trusty KeyMint TA over TIPC:
+
 ```rust
 const TRUSTY_KEYMINT_RUST_SERVICE_NAME: &str = "com.android.trusty.keymint";
 
@@ -2056,6 +2123,7 @@ impl SerializedChannel for TipcChannel {
 ```
 
 The main function connects to the TA and registers all HAL services:
+
 ```rust
 fn inner_main() -> Result<(), HalServiceError> {
     // Create connection to the TA
@@ -2088,6 +2156,7 @@ spaces with hardware such as RPMB or a TEE.
 Protected Confirmation (Confirmation UI) displays a trusted prompt to the
 user that cannot be spoofed by malware.  The Trusty implementation lives in
 `system/core/trusty/confirmationui/`.
+
 ```cpp
 class TrustyConfirmationUI : public BnConfirmationUI {
   public:
@@ -2116,8 +2185,8 @@ displayed content.
 The actual on-screen prompt is drawn by a small, dependency-light C++ rendering
 engine, libteeui (`system/teeui/libteeui/`).  It rasterizes the confirmation
 layout (text labels, buttons, and fonts) with a bundled FreeType build
-(`libft2.nodep`).  This lets the renderer run inside the resource-constrained
-secure world, with no reliance on the normal-world UI toolkit.  The Trusty
+(`libft2.nodep`).  Because it has no external UI toolkit dependencies, the
+renderer runs inside the resource-constrained secure world.  The Trusty
 ConfirmationUI HAL links the `libteeui_hal_support` variant of this library
 (see its `static_libs` in `system/core/trusty/confirmationui/Android.bp`).  That
 variant supplies the message-formatting and secure-input glue around the core
@@ -2180,6 +2249,7 @@ implementations.
 ### 40.5.11  TIPC Protocol
 
 Trusty IPC (TIPC) is a message-based protocol:
+
 ```mermaid
 graph LR
     subgraph "Normal World"
@@ -2218,6 +2288,7 @@ The Trusty Storage proxy (`system/core/trusty/storage/`) provides persistent
 storage for TAs.  The secure world typically cannot directly access the
 filesystem.  So the proxy runs in the normal world and services storage
 requests from TAs through a secure protocol:
+
 ```
 Normal World                    Secure World
 +------------------+            +------------------+
@@ -2316,6 +2387,7 @@ The `gatekeeperd` daemon (`system/core/gatekeeperd/main.cpp`, launched by
 `/data/misc/gatekeeper/<userId>` (`store_sid()`, `read_sid()`).
 
 The Trusty AIDL HAL implementation lives in `system/core/trusty/gatekeeper/`:
+
 ```cpp
 class TrustyGateKeeperDevice : public BnGatekeeper {
   public:
@@ -2345,6 +2417,7 @@ bytes and pushes it straight to Keystore2 over `android.security.authorization`
 `addAuthToken()` fails, `gatekeeperd` returns an error to `LockSettingsService`.
 
 #### Gatekeeper Verification and Keystore2 Authorization Flow
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -2405,6 +2478,7 @@ attacker with physical access from simply enrolling a new password).
 
 Android supports multiple biometric modalities through the HAL interfaces in
 `hardware/interfaces/biometrics/`:
+
 ```
 hardware/interfaces/biometrics/
   common/         - Shared types (ICancellationSignal, OperationContext)
@@ -2421,6 +2495,7 @@ hardware/interfaces/biometrics/
 ### 40.6.4  Fingerprint HAL
 
 The AIDL fingerprint interface (`IFingerprint.aidl`) is clean and session-based:
+
 ```java
 @VintfStability
 interface IFingerprint {
@@ -2432,6 +2507,7 @@ interface IFingerprint {
 ```
 
 The `ISession` interface defines all operations:
+
 ```java
 @VintfStability
 interface ISession {
@@ -2478,6 +2554,7 @@ Only `STRONG` sensors can produce `HardwareAuthToken`s that unlock
 authentication-bound keys in Keystore.
 
 ### 40.6.6  The HardwareAuthToken (HAT) Flow
+
 ```mermaid
 flowchart TD
     A[User touches fingerprint sensor] --> B["Fingerprint TA<br/>matches template"]
@@ -2505,6 +2582,7 @@ The biometrics framework enforces strict lockout:
 - Lockout persists across reboots (stored in the TA's secure storage).
 
 From the `ISession.aidl`:
+
 ```
 Note that lockout states MUST persist after device reboots, HAL crashes, etc.
 
@@ -2524,6 +2602,7 @@ pattern to the fingerprint HAL but supports face-specific features:
   others use structured light depth cameras.
 
 ### 40.6.9  Authentication Flow Comparison
+
 ```mermaid
 flowchart TD
     subgraph "PIN/Pattern/Password"
@@ -2563,7 +2642,7 @@ Fingerprint, Face) negotiate a shared HMAC key through the
 1. Each TA generates a random nonce and contributes it.
 2. The `ISharedSecret.computeSharedSecret()` method combines all nonces.
 3. All TAs derive the same HMAC key using a KDF.
-4. This key is used to sign and verify HardwareAuthTokens.
+4. The TAs use this key to sign and verify HardwareAuthTokens.
 
 If any TA is compromised, it cannot forge tokens that the others would
 accept, because the shared secret depends on contributions from all TAs.
@@ -2585,6 +2664,7 @@ authentication.  It handles:
   Android 17 QPR2, section 40.16.5).
 
 The BiometricPrompt flow:
+
 ```mermaid
 sequenceDiagram
     participant App
@@ -2619,6 +2699,7 @@ sequenceDiagram
 Every installed application receives a unique Linux UID.  This UID is assigned
 at install time by the Package Manager and never changes.  The UID forms the
 basis of the sandbox:
+
 ```mermaid
 graph TB
     subgraph "Linux Kernel"
@@ -2650,6 +2731,7 @@ app's UID, so no other (non-root) process can read or write it.
 
 Apps run in type-specific SELinux domains based on their `targetSdkVersion`
 and other properties.  The domain assignment is driven by `seapp_contexts`:
+
 ```
 # From system/sepolicy/private/seapp_contexts
 
@@ -2671,6 +2753,7 @@ user=_isolated domain=isolated_app ...
 ```
 
 The untrusted_app domain (`system/sepolicy/private/untrusted_app.te`):
+
 ```te
 ###
 ### Untrusted apps.
@@ -2690,6 +2773,7 @@ bluetooth_domain(untrusted_app)
 ### 40.7.3  Isolated Processes
 
 The `isolated_app` domain is the most restricted:
+
 ```te
 typeattribute isolated_app coredomain;
 
@@ -2708,6 +2792,7 @@ Isolated processes:
 From `system/sepolicy/private/isolated_app.te` and
 `system/sepolicy/private/isolated_app_all.te` (the latter targets the
 `isolated_app_all` attribute shared by all isolated-app domains):
+
 ```te
 # isolated_app.te:
 # Allow access to network sockets received over IPC.
@@ -2745,10 +2830,10 @@ include:
 | **Host identity** | `setdomainname`, `sethostname` |
 | **Reboot** | `reboot` |
 
-Notably, `ptrace`, `unshare`, and `setns` are *not* blocked by the app
-seccomp filter.  They are in the generated allowlist
-(`bionic/libc/SYSCALLS.TXT`).  SELinux neverallow rules instead forbid tracing
-of other domains (and Yama restricts same-domain tracing).
+The app seccomp filter does *not* block `ptrace`, `unshare`, and `setns`.  They
+are in the generated allowlist (`bionic/libc/SYSCALLS.TXT`).  SELinux neverallow
+rules instead forbid tracing of other domains (and Yama restricts same-domain
+tracing).
 
 A blocked syscall triggers `SECCOMP_RET_TRAP`, which delivers `SIGSYS` to
 the calling thread -- normally fatal, with the crash routed through
@@ -2768,6 +2853,7 @@ restrict their view of the filesystem:
 
 The Zygote is the parent process for all app processes.  When an app is
 launched, the Zygote forks and then "specializes" the child process:
+
 ```mermaid
 sequenceDiagram
     participant AM as ActivityManager
@@ -2832,6 +2918,7 @@ permission-related groups:
 The seccomp-BPF filter is defined per architecture.  For ARM64, the policy
 blocks dangerous syscalls while allowing the hundreds of syscalls needed for
 normal app operation.  The filter structure:
+
 ```mermaid
 flowchart TD
     A[Syscall from app process] --> B{syscall number in allowlist?}
@@ -2844,6 +2931,7 @@ flowchart TD
 
 The seccomp policy definitions are the text files directly under
 `bionic/libc/`:
+
 ```
 bionic/libc/SYSCALLS.TXT
 bionic/libc/SECCOMP_ALLOWLIST_COMMON.TXT
@@ -2914,6 +3002,7 @@ Apps communicate primarily through Intents, which are mediated by
 ### 40.7.11  Content Provider Security
 
 Content Providers have their own access control:
+
 ```xml
 <provider
     android:name=".MyProvider"
@@ -2939,6 +3028,7 @@ Content Providers have their own access control:
 
 Android 13 introduced the SDK Sandbox, a separate process for running
 advertising and analytics SDKs in isolation from the host app:
+
 ```
 user=_sdksandbox domain=sdk_sandbox_34 type=sdk_sandbox_data_file levelFrom=all
 ```
@@ -2950,6 +3040,7 @@ The SDK sandbox runs with its own UID and SELinux domain, preventing SDKs from
 accessing the host app's data or other sensitive system resources.
 
 The SDK Sandbox architecture:
+
 ```mermaid
 graph TB
     subgraph "App Process (uid=10042)"
@@ -2996,6 +3087,7 @@ the multi-user framework.  Each clone:
 ### 40.7.14  WebView Isolation
 
 WebView content runs in isolated renderer processes:
+
 ```te
 # WebView renderers use isolated_app domain
 typeattribute isolated_app coredomain;
@@ -3011,8 +3103,8 @@ The WebView process:
 - Cannot access the parent app's data directory.
 - Is killed when the WebView is destroyed.
 
-This ensures that a compromised renderer (e.g., via a browser exploit)
-has minimal access to the device.
+Because of these restrictions, a compromised renderer (for example, through a
+browser exploit) has minimal access to the device.
 
 ---
 
@@ -3025,6 +3117,7 @@ different files with different keys, allowing each user's data to be
 encrypted independently.  The implementation is in `system/vold/FsCrypt.cpp`.
 
 FBE uses the kernel's native filesystem encryption (fscrypt) support:
+
 ```cpp
 // system/vold/FsCrypt.cpp
 #include <fscrypt/fscrypt.h>
@@ -3032,6 +3125,7 @@ FBE uses the kernel's native filesystem encryption (fscrypt) support:
 ```
 
 Key functions from `system/vold/FsCrypt.h`:
+
 ```cpp
 bool fscrypt_initialize_systemwide_keys();
 bool fscrypt_init_user0();
@@ -3049,6 +3143,7 @@ bool fscrypt_prepare_user_storage(const std::string& volume_uuid,
 ### 40.8.2  FBE Key Classes
 
 FBE uses two classes of encryption keys per user:
+
 ```mermaid
 graph TB
     subgraph "Device Encrypted (DE)"
@@ -3083,6 +3178,7 @@ services (alarms, phone calls) before the user has entered their credential.
 
 The encryption keys are organized in a directory hierarchy under
 `/data/misc/vold/user_keys/`.  From `system/vold/FsCrypt.cpp`:
+
 ```cpp
 const std::string device_key_dir =
     std::string() + DATA_MNT_POINT + fscrypt_unencrypted_folder;
@@ -3096,6 +3192,7 @@ const std::string systemwide_volume_key_dir =
 ```
 
 Key directory layout:
+
 ```
 /data/misc/vold/user_keys/
   ce/
@@ -3108,6 +3205,7 @@ Key directory layout:
 ```
 
 Helper functions for key path resolution:
+
 ```cpp
 static std::string get_de_key_path(userid_t user_id) {
     return StringPrintf("%s/de/%d", user_key_dir.c_str(), user_id);
@@ -3119,6 +3217,7 @@ static std::string get_ce_key_directory_path(userid_t user_id) {
 ```
 
 The internal state tracking uses maps to manage installed encryption policies:
+
 ```cpp
 // The currently installed CE and DE keys for each user.
 // Protected by VolumeManager::mCryptLock.
@@ -3134,6 +3233,7 @@ std::map<userid_t, UserPolicies> s_de_policies;
 ### 40.8.4  Key Derivation and Storage
 
 From `system/vold/KeyStorage.cpp`:
+
 ```cpp
 const KeyAuthentication kEmptyAuthentication{""};
 
@@ -3159,6 +3259,7 @@ The key storage mechanism:
 3. The wrapped key is stored in `/data/misc/vold/user_keys/`.
 
 ### 40.8.5  Encryption Key Lifecycle
+
 ```mermaid
 stateDiagram-v2
     [*] --> Created: fscrypt_create_user_keys
@@ -3179,7 +3280,7 @@ The key installation process uses the kernel's fscrypt API:
 3. The kernel returns a key identifier.
 4. The identifier is set as the encryption policy for directories using
    `FS_IOC_SET_ENCRYPTION_POLICY`.
-5. The kernel encrypts/decrypts file contents transparently.
+5. The kernel encrypts and decrypts file contents automatically during I/O.
 
 ### 40.8.6  Metadata Encryption
 
@@ -3187,6 +3288,7 @@ Metadata encryption protects the filesystem metadata that FBE leaves in the
 clear -- directory structure, file sizes, permissions, and timestamps.
 Filenames are already encrypted by fscrypt itself.  The implementation is in
 `system/vold/MetadataCrypt.cpp`:
+
 ```cpp
 // Parsed from metadata options
 // (KeyType is android::fscrypt::KeyType)
@@ -3201,10 +3303,10 @@ struct CryptoOptions {
 constexpr CryptoType supported_crypto_types[] = {aes_256_xts, adiantum};
 ```
 
-Metadata encryption uses `dm-default-key`, a device-mapper target that
-transparently encrypts all data written to the underlying block device with
-a single key.  This key is available at boot (not credential-bound) and
-protects data at rest when the device is powered off.
+Metadata encryption uses `dm-default-key`, a device-mapper target that encrypts
+all data written to the underlying block device with a single key.  This key is
+available at boot (not credential-bound) and protects data at rest when the
+device is powered off.
 
 Supported ciphers:
 
@@ -3238,7 +3340,7 @@ can be "hardware-wrapped":
    software.
 3. The inline crypto engine unwraps the key internally during I/O.
 
-This means that even a kernel compromise cannot extract the raw encryption key.
+Even a kernel compromise cannot extract the raw encryption key.
 In metadata encryption this feature is selected by the `CryptoOptions::key_type`
 field being `KeyType::kHwWrapped` (or `kHwWrappedV0`), which maps to the
 dm-default-key `wrappedkey_v0` option.
@@ -3247,6 +3349,7 @@ dm-default-key `wrappedkey_v0` option.
 
 Metadata encryption uses the `dm-default-key` device-mapper target.  From
 `system/vold/MetadataCrypt.cpp`, the setup involves:
+
 ```cpp
 static bool create_crypto_blk_dev(
     const std::string& dm_name,
@@ -3273,6 +3376,7 @@ or `kHwWrappedV0`, the setup also passes the dm-default-key
 `wrappedkey_v0` option to the kernel.
 
 The metadata encryption layer sits between the filesystem and the block device:
+
 ```
 Filesystem (ext4/f2fs)
         |
@@ -3284,6 +3388,7 @@ Filesystem (ext4/f2fs)
 ### 40.8.10  The Secdiscardable Mechanism
 
 A unique security feature is the "secdiscardable" file:
+
 ```cpp
 static constexpr size_t SECDISCARDABLE_BYTES = 1 << 14;  // 16384 bytes
 
@@ -3308,6 +3413,7 @@ This provides a defense against forensic recovery of deleted keys.
 
 When a user sets a credential (PIN, pattern, password), the CE key becomes
 protected by a key derived from the credential.  The protection flow:
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -3330,6 +3436,7 @@ sequenceDiagram
 ```
 
 On unlock:
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -3348,6 +3455,7 @@ sequenceDiagram
 ```
 
 ### 40.8.12  Encryption Architecture Diagram
+
 ```mermaid
 graph TB
     subgraph "At Rest (Power Off)"
@@ -3389,6 +3497,7 @@ shaped the way it is, and how `RecoverableKeyStoreManager` consumes it.
 class that implements an authenticated public-key + shared-secret hybrid
 encryption scheme over the NIST P-256 elliptic curve, AES-128-GCM, and
 HKDF-SHA-256. It exposes exactly five public methods:
+
 ```java
 // Source: frameworks/base/libs/securebox/src/com/android/security/SecureBox.java
 public static KeyPair genKeyPair() throws NoSuchAlgorithmException;
@@ -3422,6 +3531,7 @@ can be vetted as a self-contained cryptographic unit.
 #### The SecureBox v2 Wire Format
 
 The output of `encrypt(...)` is a single byte array with the layout:
+
 ```
 +--------+----------------+--------+----------------------------+
 |        |                |        |                            |
@@ -3444,6 +3554,7 @@ The output of `encrypt(...)` is a single byte array with the layout:
   authentication tag appended (standard JCE GCM layout).
 
 The HKDF info string differs by mode:
+
 ```java
 // Source: frameworks/base/libs/securebox/src/com/android/security/SecureBox.java
 private static final byte[] HKDF_INFO_WITH_PUBLIC_KEY =
@@ -3472,6 +3583,7 @@ are the `"SECUREBOX" || 0x02 0x00` salt and the API-37-stable info
 strings.
 
 #### SecureBox v2 Encryption Flow
+
 ```mermaid
 flowchart LR
     subgraph Encrypt["encrypt(theirPub, sharedSecret, header, payload)"]
@@ -3493,6 +3605,7 @@ flowchart LR
 G, n constants in the static initializer). It does not trust the JCE
 to resolve them. The reason is `decodePublicKey(...)` validates that
 the received point actually lies on the curve:
+
 ```java
 // Source: frameworks/base/libs/securebox/src/com/android/security/SecureBox.java
 private static void validateEcPoint(BigInteger x, BigInteger y) throws InvalidKeyException {
@@ -3555,10 +3668,9 @@ The high-level recovery flow:
    the system retrieves the wrapped blob and `decrypt(...)`s it. This
    repopulates the keystore with the user's recoverable keys.
 
-The `header` argument is used to bind each blob to its context
-(recovery agent ID, vault version, intended slot). Any tampering with
-that context invalidates the GCM tag and fails recovery — exactly the
-property the recovery protocol needs.
+The `header` argument binds each blob to its context (recovery agent ID, vault
+version, intended slot).  Any tampering with that context invalidates the GCM tag
+and fails recovery, which the recovery protocol requires.
 
 #### The Remote Lock-Screen Validation Variant
 
@@ -3608,11 +3720,13 @@ the entire fleet that supports recoverable key stores.
 
 The Network Security Config system allows apps to declare their network
 security preferences in a declarative XML format.  The implementation is in:
+
 ```
 frameworks/base/packages/NetworkSecurityConfig/platform/src/android/security/net/config/
 ```
 
 The main class, `NetworkSecurityConfig.java`, manages:
+
 ```java
 public final class NetworkSecurityConfig {
     public static final boolean DEFAULT_CLEARTEXT_TRAFFIC_PERMITTED = true;
@@ -3644,6 +3758,7 @@ Key source files in the implementation:
 ### 40.9.2  XML Configuration Format
 
 Apps declare their network security policy in `res/xml/network_security_config.xml`:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
@@ -3693,6 +3808,7 @@ make HTTP connections, and the system logs a warning.
 
 Certificate pinning binds a domain to specific public keys, preventing
 man-in-the-middle attacks even if a CA is compromised:
+
 ```mermaid
 flowchart TD
     A[App connects to api.example.com] --> B[TLS handshake]
@@ -3720,6 +3836,7 @@ Pin-sets have strongly recommended (but not platform-enforced) features:
 Certificate Transparency (CT) verification is enabled by default for apps
 that target SDK levels *after* Baklava. That is, targetSdk 37 / Android 17,
 per the `@EnabledAfter` semantics of the compat change:
+
 ```java
 @ChangeId
 @EnabledAfter(targetSdkVersion = Build.VERSION_CODES.BAKLAVA)
@@ -3740,8 +3857,8 @@ The Network Security Config supports three certificate sources:
 | `@raw/my_ca` | App-bundled CA certificate |
 
 For apps targeting Android 7.0+, user-installed CAs are NOT trusted by
-default.  This prevents enterprise or parental-control proxies from silently
-intercepting app traffic.
+default.  That default blocks enterprise or parental-control proxies from
+silently intercepting app traffic.
 
 **Integration note: `system/ca-certificates/` source layout.**
 The preinstalled trust anchors at `/system/etc/security/cacerts/` come from
@@ -3754,6 +3871,7 @@ root certificates from `system/ca-certificates/wfa_certs/files/` into
 `/system/etc/security/cacerts_wfa/`.
 
 ### 40.9.7  Network Security Architecture
+
 ```mermaid
 graph TB
     subgraph "Application"
@@ -3790,6 +3908,7 @@ graph TB
 
 The `XmlConfigSource.java` parses the app's network security configuration
 XML.  The parsing handles nested structures:
+
 ```xml
 <network-security-config>
     <!-- Global defaults -->
@@ -3830,6 +3949,7 @@ parent config with the custom CA.
 Certificate Transparency works by requiring that TLS certificates be logged
 to publicly auditable CT logs before they are accepted.  The verification
 flow:
+
 ```mermaid
 flowchart TD
     A[TLS Handshake] --> B[Server presents certificate]
@@ -3897,14 +4017,15 @@ Android's VPN framework integrates with the security model:
   system can bind the service (the app itself does not hold it).
 - VPN traffic is routed through a TUN interface.
 - The VPN app can see all DNS queries and network traffic, but:
-  - It runs in the `untrusted_app` SELinux domain.
-  - It cannot access other apps' files or processes.
-  - It cannot escalate privileges beyond network observation.
+    - It runs in the `untrusted_app` SELinux domain.
+    - It cannot access other apps' files or processes.
+    - It cannot escalate privileges beyond network observation.
 - Always-on VPN can be configured to block all traffic when VPN disconnects.
 
 ### 40.9.13  Network Security for System Services
 
 System services have different network security properties:
+
 ```te
 # From private/app_neverallows.te - apps cannot access certain network interfaces
 neverallow all_untrusted_apps domain:netlink_kobject_uevent_socket *;
@@ -3916,9 +4037,9 @@ neverallowxperm all_untrusted_apps domain:{
 } ioctl priv_sock_ioctls;
 ```
 
-This ensures that even if an app compromises the network stack, it cannot
-use privileged network operations like raw sockets, ICMP manipulation,
-or netlink configuration.
+Even if an app compromises the network stack, these rules block privileged
+network operations like raw sockets, ICMP manipulation, or netlink
+configuration.
 
 ---
 
@@ -3943,6 +4064,7 @@ Algorithm, FIPS 204), the standardized form of CRYSTALS-Dilithium.  It is the
 first post-quantum signature scheme exposed through the KeyMint HAL.  The HAL
 adds it as a new top-level algorithm in
 `hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/Algorithm.aidl`:
+
 ```aidl
 enum Algorithm {
     RSA = 1,
@@ -3957,6 +4079,7 @@ enum Algorithm {
 ```
 
 Two parameter sets are supported, selected by `MlDsaVariant.aidl`:
+
 ```aidl
 enum MlDsaVariant {
     // ML-DSA-44 is not supported.
@@ -3994,6 +4117,7 @@ The reference KeyMint TA implements the algorithm in
 ML-DSA-87 (RFC 9881), with absent parameters.
 
 The KeyMint algorithm taxonomy after Android 17 looks like this.
+
 ```mermaid
 flowchart TD
     A["Algorithm.aidl"] --> B["Asymmetric"]
@@ -4017,6 +4141,7 @@ key (4032 bytes for ML-DSA-65, 4896 bytes for ML-DSA-87) is derived from it.
 Android 17 therefore lets a key be imported in seed form rather than as the
 expanded blob.  `system/keymint/common/src/crypto/mldsa.rs` defines
 `SEED_SIZE = 32` and stores the key as the seed itself:
+
 ```rust
 pub enum Key {
     MlDsa65([u8; SEED_SIZE]),
@@ -4045,6 +4170,7 @@ by the KeyMint trusted application itself rather than by a separate timestamp
 service.  The KeyMint TA dispatch loop in `system/keymint/ta/src/lib.rs` handles
 the `SecureClockGenerateTimeStamp` request directly, calling
 `generate_timestamp` in `system/keymint/ta/src/clock.rs`:
+
 ```rust
 pub fn generate_timestamp(&self, challenge: i64) -> Result<TimeStampToken, Error> {
     if let Some(clock) = &self.imp.clock {
@@ -4086,6 +4212,7 @@ client-visible name to an `IAccessor` that forwards binder traffic into the VM.
 `system/sepolicy/private/service.te` defines a dedicated SELinux type for each
 accessor so the policy can keep the in-VM services distinct from the
 host-registered ones:
+
 ```
 type accessor_trusty_keymint_comm_service, service_manager_type;
 type accessor_trusty_gatekeeper_service, service_manager_type;
@@ -4098,6 +4225,7 @@ type accessor_trusty_keymint_secureclock_service, service_manager_type;
 
 `system/sepolicy/private/service_contexts` binds the `IAccessor`-namespaced
 names to those types, for example:
+
 ```
 android.os.IAccessor/ICommService/security_vm_keymint              u:object_r:accessor_trusty_keymint_comm_service:s0
 android.os.IAccessor/IGatekeeper/security_vm_gatekeeper            u:object_r:accessor_trusty_gatekeeper_service:s0
@@ -4113,11 +4241,12 @@ permissions were also added across the keymint-in-vm policy. In Android 17 QPR2,
 and `keymint-in-vm` (`trusty/user/app/keymint/security_vm/`) implements
 `IKeyMintDevice`, `IKeyMintOperation`, and `IRemotelyProvisionedComponent`
 directly over Binder via `kmr_hal_conversions`. VM attestation also moves to the
-`IDice` Binder interface (section 40.16.4). As a result, the entire
-root-of-trust HAL surface can be isolated inside a protected VM. The framework
-still talks to it through ordinary binder names.
+`IDice` Binder interface (section 40.16.4). That indirection isolates the entire
+root-of-trust HAL surface inside a protected VM. The framework still talks to it
+through ordinary binder names.
 
 #### Protected-VM Accessor Indirection
+
 ```mermaid
 flowchart LR
     KS["Keystore2 / system_server"] --> SM["servicemanager"]
@@ -4158,6 +4287,7 @@ provisioning daemon (RKPD):
   `ConcurrentOperation` RAII counter. A call over the cap returns
   `TooManyConcurrentOperations`. This stops the calls from starving the rest of
   the system's threads on the network round-trip.
+
 ```mermaid
 flowchart TD
     A["generateKey (asymmetric, app domain)"] --> B{"is_rkp_enabled()<br/>hostname set?"}
@@ -4179,8 +4309,8 @@ chain through `process_certificate_chain`
 (`system/security/keystore2/postprocessor_client/src/lib.rs`) instead of
 storing the raw chain.  That helper connects to the lazily started binder
 service `rkp_cert_processor.service`, with a 5-second timeout. If the connection
-ever times out, an `AtomicBool` latches the failure. As a result, the post-processor is
-not retried until the next reboot.  Critically, any failure falls back to the
+ever times out, an `AtomicBool` latches the failure and the post-processor is
+not retried until the next reboot.  Any failure falls back to the
 original certificate chain, so post-processing can never block key generation.
 
 The post-processor service itself lives in
@@ -4204,6 +4334,7 @@ runs only when it is explicitly enabled for the Droidfood (internal dogfood)
 program.
 
 The post-processing flow, including its fail-safe fallback, is shown below.
+
 ```mermaid
 flowchart TD
     A["generate_key produces RKP chain"] --> B{"use_cert_processor property?"}
@@ -4232,6 +4363,7 @@ The public surface lives in libcore at
 `libcore/luni/src/main/java/android/crypto/hpke/`. An app does not talk to a JCA
 `Cipher`. Instead the entry point is `Hpke`. It resolves an implementation
 through the JCA Provider mechanism under a custom service type, `ConscryptHpke`:
+
 ```java
 // app code
 Hpke hpke = Hpke.getInstance(
@@ -4251,6 +4383,7 @@ The provider-facing contract is `HpkeSpi`
 (`libcore/luni/src/main/java/android/crypto/hpke/HpkeSpi.java`), the
 Service-Provider-Interface a crypto provider implements to supply HPKE. Its
 methods mirror the RFC operations:
+
 ```java
 void engineInitSender(PublicKey recipientKey, byte[] info,
         PrivateKey senderKey, byte[] psk, byte[] psk_id);
@@ -4267,6 +4400,7 @@ Conscrypt registers the implementations in its provider. `OpenSSLProvider`
 puts a `ConscryptHpke.<suite>` entry for each supported KEM/KDF/AEAD triple.
 It chooses the adapter class that bridges to `android.crypto.hpke.HpkeSpi` when
 that public interface is present on the platform:
+
 ```java
 String baseClass = classExists("android.crypto.hpke.HpkeSpi")
         ? PREFIX + "AndroidHpkeSpi" : PREFIX + "HpkeImpl";
@@ -4290,10 +4424,10 @@ that reports how long primary authentication is throttled has a new name.
 `LockPatternUtils#getLockoutAttemptDeadline(int)` became `getLockoutEndTime(int)`.
 It now returns a `java.time.Duration` instead of a raw deadline timestamp.
 
-The value is the time since boot at which the user may attempt PIN, pattern, or
-password again. It is `Duration.ZERO` when no lockout is in effect
-(`frameworks/base/core/java/com/android/internal/widget/LockPatternUtils.java`). The result is served through a `PropertyInvalidatedCache` and
-backed by `ParcelDuration getLockoutEndTime(int userId)` on the lock-settings
+The value is the time since boot at which the user may attempt PIN, pattern, or password again. It is
+`Duration.ZERO` when no lockout is in effect
+(`frameworks/base/core/java/com/android/internal/widget/LockPatternUtils.java`). The result is served through
+a `PropertyInvalidatedCache` and backed by `ParcelDuration getLockoutEndTime(int userId)` on the lock-settings
 binder interface (`ILockSettings.aidl`).
 
 Second, a new string resource `config_lockscreenLockoutShortlink` (default
@@ -4323,9 +4457,9 @@ access to its own descriptors and locks down `ioctl` on others. Media, sensor,
 allocator, and zygote domains pass `memfd_file` descriptors across IPC
 (`system/sepolicy/private/domain.te`, `app.te`, `mediaserver.te`).
 
-Those allow rules name the `memfd_file` class explicitly. As a result, a device
-whose kernel does not enable the `memfd_class` capability would see
-those descriptors labeled `file`. The `memfd_file` rules would never match, and
+Those allow rules name the `memfd_file` class explicitly.  On a device whose
+kernel omits the `memfd_class` capability, those descriptors receive the `file`
+label instead. The `memfd_file` rules would never match, and
 the affected IPC would be denied. Devices must therefore enable the
 `memfd_class` policy capability and support the `memfd_file` class so the
 shipped policy applies as written.
@@ -4335,6 +4469,7 @@ shipped policy applies as written.
 Android 17 caps how many Keystore keys a single app (UID) may hold, so runaway or
 abusive key creation cannot bloat the keystore database. `keystore2` enforces a
 fallback ceiling for every app plus a tighter ceiling for apps targeting API 37:
+
 ```rust
 // system/security/keystore2/src/security_level.rs
 /// The fallback limit on the number of keys per app. All apps must stay within this limit.
@@ -4422,8 +4557,8 @@ Each Android version reduces the attack surface:
 
 Several cross-cutting principles emerge from the code:
 
-1. **No single point of failure** -- every security mechanism is designed to
-   be useful even if other mechanisms are bypassed.  SELinux blocks access
+1. **No single point of failure** -- every security mechanism remains useful
+   even if other mechanisms are bypassed.  SELinux blocks access
    even if DAC permissions are wrong.  Encryption protects data even if
    filesystem permissions are bypassed.  Verified Boot detects tampering even
    if the attacker has root.
@@ -4466,6 +4601,7 @@ AOSP includes extensive security tests:
 | Treble sepolicy tests | `system/sepolicy/treble_sepolicy_tests_for_release/` | Vendor isolation |
 
 Running the SELinux tests:
+
 ```bash
 # Build the sepolicy tests
 mmm system/sepolicy/tests
@@ -4478,6 +4614,7 @@ python3 system/sepolicy/tests/treble_sepolicy_tests.py \
 ```
 
 Running Keystore2 tests:
+
 ```bash
 # Rust unit tests
 cd system/security/keystore2
@@ -4494,12 +4631,11 @@ subsystem.
 
 ## 40.12  AuthGraph: Authenticated Key Exchange Between Secure Components
 
-Several of the subsystems above establish an encrypted, mutually authenticated
-channel between two security domains. These domains do not share a binder
-transport. One example is a client in a protected VM and the SecretKeeper
-service in a TEE.  AuthGraph is the protocol that bootstraps that channel. It is
-an authenticated key-exchange (AKE) protocol with an AIDL contract,
-`IAuthGraphKeyExchange` (`hardware/interfaces/security/authgraph/aidl/android/hardware/security/authgraph/IAuthGraphKeyExchange.aidl`),
+Several of the subsystems above establish an encrypted, mutually authenticated channel between two security
+domains. These domains do not share a binder transport. One example is a client in a protected VM and the
+SecretKeeper service in a TEE. AuthGraph is the protocol that bootstraps that channel. It is an authenticated
+key-exchange (AKE) protocol with an AIDL contract, `IAuthGraphKeyExchange`
+(`hardware/interfaces/security/authgraph/aidl/android/hardware/security/authgraph/IAuthGraphKeyExchange.aidl`),
 and a Rust reference implementation under `system/authgraph/`.
 
 ### 40.12.1  What AuthGraph Provides
@@ -4536,6 +4672,7 @@ out-of-band once it has seen P1's signature.  The shared secret itself is an
 ephemeral ECDH agreement on NIST curve P-256.  Each side generates a fresh P-256
 key pair and a 16-byte nonce. The Diffie-Hellman result `Z` is run through
 HKDF to derive the session keys.
+
 ```mermaid
 sequenceDiagram
     participant P1 as "P1 source (client)"
@@ -4608,8 +4745,8 @@ can reuse the protocol logic while swapping in its own primitives:
 
 ### 40.12.4  Who Uses AuthGraph
 
-AuthGraph is not invoked directly by apps; it underpins higher-level secure
-services that need a channel into a different security domain:
+Apps do not invoke AuthGraph directly; higher-level secure services use it when
+they need a channel into a different security domain:
 
 - **SecretKeeper.**  The SecretKeeper HAL covered in section 40.5.7 stores pVM
   secrets in a higher-privilege domain, so its request/response CBOR protocol
@@ -4620,12 +4757,10 @@ services that need a channel into a different security domain:
   every subsequent SecretManagement message.  Its reference implementation under
   `system/secretkeeper/` reuses the `system/authgraph/` crates for exactly this
   step.
-- **The SEE AuthMgr.**  The Secure Execution Environment authorization manager,
-  `IAuthMgrAuthorization`
+- **The SEE AuthMgr.** The Secure Execution Environment authorization manager, `IAuthMgrAuthorization`
   (`hardware/interfaces/security/see/authmgr/aidl/android/hardware/security/see/authmgr/IAuthMgrAuthorization.aidl`),
-  authenticates and authorizes a pVM client before the client may reach trusted
-  HALs hosted in a TEE.  This is the in-VM root-of-trust model from section
-  40.10.4.  It does *not* run the AuthGraph AKE handshake.
+  authenticates and authorizes a pVM client before the client may reach trusted HALs hosted in a TEE. This is
+  the in-VM root-of-trust model from section 40.10.4. It does *not* run the AuthGraph AKE handshake.
 
     Instead it authenticates the AuthMgr frontend (in the pVM) to the AuthMgr
     backend (in the TEE) via a DICE-based challenge-response.
@@ -4667,6 +4802,7 @@ is the `Verifier` class
 it with three sources: a set of trust anchors, a set of revoked certificate
 serial numbers, and a time source.  It exposes a single `verify(chain)`
 method:
+
 ```kotlin
 val verifier = Verifier(
   { setOf(TrustAnchor(rootCertificate, null)) },  // trust anchors
@@ -4764,6 +4900,7 @@ to persist across boots and across an untrusted factory reset (with the value
 cleared).  So the throttle cannot be reset by rebooting.  This is the
 hardware-backed counterpart to the in-TEE throttling that section 40.6.1
 describes for Gatekeeper.
+
 ```mermaid
 flowchart TD
     LS["LockSettingsService<br/>(normal world)"] -->|"read(slotId, key)"| HAL["Weaver HAL service<br/>(system/weaver/hal)"]
@@ -4838,6 +4975,7 @@ A timeout latches a process-wide flag so Keystore stops retrying the lookup
 until the next reboot.  So the hook is a registered-service contract that
 Keystore consults by name, not a chain of post-processors or a callback the
 caller supplies.
+
 ```mermaid
 flowchart TD
     GEN["generate_key<br/>(RkpdProvisioned branch,<br/>security_level.rs)"] -->|"remote_provisioning.use_cert_processor set?"| CHECK{"flag on?"}
@@ -5099,6 +5237,7 @@ Trusty kernel and IPC hardening in QPR2 includes:
   pinning (`trusty/user/desktop/app/finger_guard/src/service.rs`).
 
 #### Trusty VM KeyMint and IDice Binder Architecture
+
 ```mermaid
 flowchart LR
     K2["Android keystore2<br/>(V7, KeyMint V6)"] -->|"accessor_trusty_keymint_device_service"| VMKM["trusty/user/app/keymint<br/>(VmKeyMintDevice + kmr_hal_conversions)"]
@@ -5223,12 +5362,10 @@ validity and strong-authentication intervals in `AuthenticationPolicySettingsSto
 
 `AgentAuthService`
 (`frameworks/base/services/core/java/com/android/server/security/authenticationpolicy/agent/AgentAuthService.java`)
-evaluates whether connected remote agents may act while the primary device is
-locked. It monitors companion agent connections per user, tracks lock-settings and
-biometric strong-authentication events, and parses tokens via
-`CrossDeviceAuthenticatedMessageParser`. Asynchronous creation results return over
-`ICreateCrossDeviceAuthenticationCallback`
-(`ICreateCrossDeviceAuthenticationCallback.aidl`).
+evaluates whether connected remote agents may act while the primary device is locked. It monitors companion
+agent connections per user, tracks lock-settings and biometric strong-authentication events, and parses tokens
+via `CrossDeviceAuthenticatedMessageParser`. Asynchronous creation results return over
+`ICreateCrossDeviceAuthenticationCallback` (`ICreateCrossDeviceAuthenticationCallback.aidl`).
 
 When Computer Control extensions apply, `AgentAuthService` runs
 `ComputerControlExtension` and records origin-device decisions in
@@ -5309,8 +5446,7 @@ that forwards private-key operations to `IKeystoreSecurityLevel`.
 
 Android 17 QPR2 extends `AdvancedProtectionService`
 (`frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java`)
-under three flags in `responsible_apis_flags.aconfig`, all `ENABLED`
-(`READ_ONLY`) in `cp4a`:
+under three flags in `responsible_apis_flags.aconfig`, all `ENABLED` (`READ_ONLY`) in `cp4a`:
 
 - **Debugging feature lockout (`aapm_feature_disable_debugging_features`)**:
   `AdvancedProtectionService.java` installs
@@ -5348,28 +5484,26 @@ LockSettings upgrades two cryptographic paths in QPR2 under flags in
 `hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml`
 keeps three v1 AIDL security HALs alongside KeyMint V6 and Gatekeeper:
 
-- **`IRebootEscrow` v1 (`hardware/interfaces/rebootescrow/aidl/android/hardware/rebootescrow/IRebootEscrow.aidl`, `compatibility_matrix.202704.xml`)**:
-  Exposes `storeKey(byte[] kek)` and `retrieveKey()` so devices can retain a
-  volatile 32-byte escrow key across an unattended Resume-on-Reboot OTA reboot
-  (Chapter 55). `RebootEscrowProviderHalImpl`
+- **`IRebootEscrow` v1
+  (`hardware/interfaces/rebootescrow/aidl/android/hardware/rebootescrow/IRebootEscrow.aidl`,
+  `compatibility_matrix.202704.xml`)**: Exposes `storeKey(byte[] kek)` and `retrieveKey()` so devices can
+  retain a volatile 32-byte escrow key across an unattended Resume-on-Reboot OTA reboot (Chapter 55).
+  `RebootEscrowProviderHalImpl`
   (`frameworks/base/services/core/java/com/android/server/locksettings/RebootEscrowProviderHalImpl.java`)
-  stores and zeroes the key in the HAL, while `RebootEscrowManager`
-  (`RebootEscrowManager.java`) binds the Synthetic Password to vbmeta
-  digests (`ro.boot.vbmeta.digest` and `ota.other.vbmeta_digest`).
-- **`IAuthSecret` v1 (`hardware/interfaces/authsecret/aidl/android/hardware/authsecret/IAuthSecret.aidl`, `compatibility_matrix.202704.xml`)**:
-  Exposes `oneway void setPrimaryUserCredential(byte[] secret)` for Insider
-  Attacker Resistance (IAR). `LockSettingsService`
-  (`LockSettingsService.java`) derives or decrypts the 16-to-64-byte
-  secret upon strong user unlock (LSKF, Resume-on-Reboot, or unguarded boot). It
-  sends that secret to secure firmware so Weaver and SE implementations can gate
-  firmware updates.
-- **`IOemLock` v1 (`hardware/interfaces/oemlock/aidl/android/hardware/oemlock/IOemLock.aidl`, `OemLockSecureStatus.aidl`, `compatibility_matrix.202704.xml`)**:
-  Enforces dual-party bootloader unlock policy across carrier and device flags
-  (`isOemUnlockAllowedByCarrier()`, `isOemUnlockAllowedByDevice()`, and
+  stores and zeroes the key in the HAL, while `RebootEscrowManager` (`RebootEscrowManager.java`) binds the
+  Synthetic Password to vbmeta digests (`ro.boot.vbmeta.digest` and `ota.other.vbmeta_digest`).
+- **`IAuthSecret` v1 (`hardware/interfaces/authsecret/aidl/android/hardware/authsecret/IAuthSecret.aidl`,
+  `compatibility_matrix.202704.xml`)**: Exposes `oneway void setPrimaryUserCredential(byte[] secret)` for
+  Insider Attacker Resistance (IAR). `LockSettingsService` (`LockSettingsService.java`) derives or decrypts
+  the 16-to-64-byte secret upon strong user unlock (LSKF, Resume-on-Reboot, or unguarded boot). It sends that
+  secret to secure firmware so Weaver and SE implementations can gate firmware updates.
+- **`IOemLock` v1 (`hardware/interfaces/oemlock/aidl/android/hardware/oemlock/IOemLock.aidl`,
+  `OemLockSecureStatus.aidl`, `compatibility_matrix.202704.xml`)**: Enforces dual-party bootloader unlock
+  policy across carrier and device flags (`isOemUnlockAllowedByCarrier()`, `isOemUnlockAllowedByDevice()`, and
   signature-verified `setOemUnlockAllowedByCarrier()`). `OemLockService`
-  (`frameworks/base/services/core/java/com/android/server/oemlock/OemLockService.java`)
-  prefers `VendorLockAidl` (`VendorLockAidl.java`) and falls back to
-  HIDL `VendorLockHidl` or `PersistentDataBlockLock`.
+  (`frameworks/base/services/core/java/com/android/server/oemlock/OemLockService.java`) prefers
+  `VendorLockAidl` (`VendorLockAidl.java`) and falls back to HIDL `VendorLockHidl` or
+  `PersistentDataBlockLock`.
 
 ### 40.16.12  `LskfResetManagerService` (Flag-Gated Stub)
 
@@ -5395,6 +5529,7 @@ subsystems.
 ### Exercise 40.1: Inspect SELinux Policy
 
 Build the sepolicy and inspect its contents:
+
 ```bash
 # In the AOSP source tree
 cd system/sepolicy
@@ -5410,6 +5545,7 @@ grep 'untrusted_app' private/seapp_contexts
 ```
 
 On a running device:
+
 ```bash
 # Check SELinux mode
 adb shell getenforce
@@ -5425,6 +5561,7 @@ adb shell ls -Z /data/data/com.example.myapp/
 ```
 
 ### Exercise 40.2: Examine Verified Boot State
+
 ```bash
 # Check the verified boot state from userspace
 adb shell getprop ro.boot.verifiedbootstate
@@ -5442,6 +5579,7 @@ avbtool info_image --image boot.img
 ```
 
 ### Exercise 40.3: Explore Keystore Keys
+
 ```bash
 # Generate a test key
 # (In an Android app)
@@ -5460,6 +5598,7 @@ adb shell dumpsys android.security.maintenance
 ```
 
 ### Exercise 40.4: Verify App Sandbox Isolation
+
 ```bash
 # Check the UID of a running app
 adb shell ps -o USER,PID,NAME | grep com.example
@@ -5478,6 +5617,7 @@ adb shell cat /proc/<pid>/attr/current
 ```
 
 ### Exercise 40.5: Inspect Encryption Status
+
 ```bash
 # Check FBE status
 adb shell getprop ro.crypto.state
@@ -5498,6 +5638,7 @@ adb shell dmctl table userdata
 ### Exercise 40.6: Test Network Security Config
 
 Create a test app with network security config:
+
 ```xml
 <!-- res/xml/network_security_config.xml -->
 <network-security-config>
@@ -5512,6 +5653,7 @@ Create a test app with network security config:
     </domain-config>
 </network-security-config>
 ```
+
 ```xml
 <!-- AndroidManifest.xml -->
 <application
@@ -5520,6 +5662,7 @@ Create a test app with network security config:
 ```
 
 Then test:
+
 ```bash
 # HTTP connection should fail (cleartext blocked)
 # HTTPS to httpbin.org should fail (pin mismatch)
@@ -5527,6 +5670,7 @@ Then test:
 ```
 
 ### Exercise 40.7: Examine Trusty Services
+
 ```bash
 # On a Trusty-enabled device, check for the Trusty IPC device
 adb shell ls -la /dev/trusty-ipc-dev0
@@ -5544,6 +5688,7 @@ adb shell service check android.hardware.gatekeeper.IGatekeeper/default
 ### Exercise 40.8: Audit SELinux Policy Changes
 
 Practice the audit2allow workflow:
+
 ```bash
 # 1. Capture denials
 adb shell dmesg | grep 'avc:  denied' > /tmp/denials.txt
@@ -5565,6 +5710,7 @@ mmm .
 ### Exercise 40.9: Trace a Key Generation through the Stack
 
 Use system tracing to follow a key generation from app to TEE:
+
 ```bash
 # Enable tracing
 adb shell atrace --async_start -b 65536 aidl hal
@@ -5594,6 +5740,7 @@ EOF
 ### Exercise 40.10: Build and Flash Custom AVB Keys
 
 For development purposes only, on an unlocked device:
+
 ```bash
 # Generate a new RSA 4096 key pair
 openssl genrsa -out custom_key.pem 4096
@@ -5627,6 +5774,7 @@ This exercise walks through creating SELinux policy from scratch for a
 hypothetical new system daemon called `my_daemon`.
 
 **Step 1: Create the type definition** (`system/sepolicy/public/my_daemon.te`):
+
 ```te
 # Type for the my_daemon process
 type my_daemon, domain;
@@ -5636,6 +5784,7 @@ type my_daemon_exec, exec_type, file_type, system_file_type;
 ```
 
 **Step 2: Create the private policy** (`system/sepolicy/private/my_daemon.te`):
+
 ```te
 # Domain transition from init
 init_daemon_domain(my_daemon)
@@ -5657,17 +5806,20 @@ net_domain(my_daemon)
 ```
 
 **Step 3: Add file_contexts**:
+
 ```
 /system/bin/my_daemon  u:object_r:my_daemon_exec:s0
 /data/misc/my_daemon(/.*)? u:object_r:my_daemon_data_file:s0
 ```
 
 **Step 4: Add service_contexts** (if registering a binder service):
+
 ```
 my_daemon_service  u:object_r:my_daemon_service:s0
 ```
 
 **Step 5: Build and verify**:
+
 ```bash
 mmm system/sepolicy
 # Check for neverallow violations
@@ -5677,6 +5829,7 @@ mmm system/sepolicy
 ### Exercise 40.12: Analyze the Authentication Flow
 
 Trace the complete flow from screen unlock to key availability:
+
 ```bash
 # Enable verbose Keystore logging
 adb shell setprop log.tag.keystore2 VERBOSE
@@ -5694,6 +5847,7 @@ adb logcat -s keystore2:* GateKeeper:* Fingerprint:*
 ### Exercise 40.13: Measure the Security Surface
 
 Quantify the security-relevant code:
+
 ```bash
 # Count SELinux rules
 grep -c 'allow ' system/sepolicy/private/*.te
@@ -5711,6 +5865,7 @@ wc -l external/avb/libavb/*.c external/avb/libavb/*.h
 ```
 
 ### Exercise 40.14: Examine Verified Boot on a Real Device
+
 ```bash
 # Dump the full vbmeta information
 adb pull /dev/block/by-name/vbmeta vbmeta.img
@@ -5732,6 +5887,7 @@ adb shell dmctl status system
 ```
 
 ### Exercise 40.15: Explore Hardware-Backed Key Properties
+
 ```java
 // In an Android app, generate a key and inspect its properties
 KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
@@ -5783,10 +5939,10 @@ compromised:
 | Network | NSC, certificate pinning, CT | Man-in-the-middle, traffic interception |
 | User auth | Gatekeeper, biometrics | Unauthorized physical access |
 
-The key insight is that these layers are not alternatives -- they are
-**cumulative**.  An attacker must defeat all of them simultaneously to fully
-compromise a device.  Each layer assumes the layer below it might be
-partially compromised and provides independent protection.
+These layers are **cumulative**, not alternatives.  An attacker must defeat all
+of them simultaneously to fully compromise a device.  Each layer assumes the
+layer below it might be partially compromised and provides independent
+protection.
 
 Android 17 and QPR2 extend the same philosophy to new fronts.  Post-quantum
 signatures and KEMs hedge against future cryptographic breaks.  Moving

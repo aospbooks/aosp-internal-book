@@ -24,12 +24,11 @@ side. A kernel primitive, `/dev/wrapfd`, backs those buffers. The primitive lets
 the kernel enforce the memory-protection state of the buffers, even as file
 descriptors move between processes.
 
-This chapter explains the module from top to bottom. First, it shows why the
-module exists in Android 17 and describes the APEX, flags, and module SDK. Then
-it covers admission control, `WorkStatusListener`, and the priority and
-permission model. Next, it details the Rust NDK, the Rust `INpuAllocator`
-service, the `android.hardware.npu` v1 HAL contract, and `libwrapfd`. Last, it
-covers CTS `DelegateApp` testing with LiteRT.
+The sections below trace the APEX packaging, flags, and module SDK, followed by
+admission control, `WorkStatusListener`, and the priority and permission model.
+They then cover the Rust NDK, the Rust `INpuAllocator` service, the
+`android.hardware.npu` v1 HAL, `libwrapfd`, and CTS `DelegateApp` testing with
+LiteRT.
 
 ---
 
@@ -46,7 +45,7 @@ Nothing in the platform says that the foreground assistant should win. Nothing
 says that the platform should politely ask the background job to release its
 model first.
 
-The NPU Manager adds exactly that missing layer. It does **not** run inferences
+The NPU Manager provides that missing layer. It does **not** run inferences
 itself and it does not replace the vendor NPU driver. It is an arbitration and
 bookkeeping service that sits between apps and the hardware. It decides *when*
 an app may load a model and *whose* model it evicts under pressure. It also
@@ -54,10 +53,10 @@ decides *how* to allocate and protect the buffers that hold those models.
 
 ### 53.1.2 Why ship it as a mainline module
 
-The manager is an updatable APEX, not part of the platform image. This lets
-Google iterate on admission-control policy independently of the yearly OS
-release. The loading policies, the budget heuristics, and the NDK can all change
-through a module update. The file `packages/modules/NpuManager/apex/Android.bp`
+The manager ships as an updatable APEX rather than in the platform image, so
+Google can update admission-control policy between yearly OS releases. The
+loading policies, the budget heuristics, and the NDK can all change through a
+module update. The file `packages/modules/NpuManager/apex/Android.bp`
 defines the APEX as `com.android.npumanager` with `min_sdk_version: "36"`. Two
 flags gate the APEX:
 
@@ -90,6 +89,7 @@ module that exposes a framework-side `@SystemApi` *and* runs logic inside
 
 Because vendor and other-module code needs to build against the manager's
 interfaces, the same `apex/Android.bp` defines a module SDK:
+
 ```
 // Source: packages/modules/NpuManager/apex/Android.bp
 sdk {
@@ -115,6 +115,7 @@ The following diagram shows the major components of the NPU Manager and the
 boundary each lives behind.
 
 #### NPU Manager component overview
+
 ```mermaid
 flowchart LR
     subgraph App["App process"]
@@ -164,6 +165,7 @@ the binder interface `INpuManagerService`. The registration happens in
 The binder contract is small and is, deliberately, *not* a "run my model"
 interface. From
 `packages/modules/NpuManager/framework/java/android/npumanager/INpuManagerService.aidl`:
+
 ```java
 // Source: framework/java/android/npumanager/INpuManagerService.aidl
 interface INpuManagerService {
@@ -272,6 +274,7 @@ arrive for that request.
 The policy drives the state machine that an app's request moves through:
 
 #### Model load admission state machine
+
 ```mermaid
 stateDiagram-v2
     [*] --> PendingLoad : canLoadModel
@@ -333,13 +336,11 @@ There are three concrete implementations.
 
 ### 53.3.1 StatusQuo: no arbitration
 
-`StatusQuoModelLoadingPolicy`
-(`service/java/com/android/server/npumanager/StatusQuoModelLoadingPolicy.java`) is
-the fallback default when no overlay overrides `config_defaultNpuModelLoadingPolicy`. Its `canLoadModel()` immediately answers `CAN_LOAD_NOW` for everyone
-and tracks callbacks only so it can fire `onModelLoadRequestComplete()` on
-cancel or unload. It is the bypass that preserves pre-17 behavior when nobody
-changes the policy. The policy "mimics the behavior prior to the introduction of
-the NpuModelManager."
+`StatusQuoModelLoadingPolicy` (`service/java/com/android/server/npumanager/StatusQuoModelLoadingPolicy.java`)
+is the fallback default when no overlay overrides `config_defaultNpuModelLoadingPolicy`. Its `canLoadModel()`
+immediately answers `CAN_LOAD_NOW` for everyone and tracks callbacks only so it can fire
+`onModelLoadRequestComplete()` on cancel or unload. It is the bypass that preserves pre-17 behavior when
+nobody changes the policy. The policy "mimics the behavior prior to the introduction of the NpuModelManager."
 
 ### 53.3.2 Budget: multiple models within a weighted cap
 
@@ -349,6 +350,7 @@ the real arbiter. It assigns each model size a **weight** and allows concurrent
 loads as long as the summed weight of loaded-and-pending models stays within a
 maximum budget. The default weights map small models to 1, medium models to 2,
 and large models to 4:
+
 ```java
 // Source: service/java/com/android/server/npumanager/BudgetModelLoadingPolicy.java
 private static final Map<Integer, Integer> DEFAULT_MODEL_WEIGHTS =
@@ -379,9 +381,8 @@ whole ranking and notifies the next winners.
 Two tie-breakers deserve attention because they shape fairness. When two UIDs have
 equal importance, the policy prefers the UID that did *not* complete work
 recently. It tracks this in `mTimeUidLastCompleted`, and `handleWorkEnded()`
-stamps that field. The policy also registers a binder death recipient for each
-calling UID. This lets the policy reclaim the models of a crashed client and
-re-evaluate the budget.
+stamps that field. The policy also registers a binder death recipient for each calling UID to reclaim
+a crashed client's models and re-evaluate the budget.
 
 ### 53.3.3 TurnTaking: exactly one model at a time
 
@@ -390,6 +391,7 @@ re-evaluate the budget.
 is a thin subclass of the budget policy. It sets every size weight to 1 and the
 maximum budget to 1. This subclass is the clearest demonstration of how general
 the budget mechanism is.
+
 ```java
 // Source: service/java/com/android/server/npumanager/TurnTakingModelLoadingPolicy.java
 super(
@@ -410,6 +412,7 @@ The following diagram shows the admission decision for the budget and turn-takin
 policies, end to end:
 
 #### Budget and turn-taking admission flow
+
 ```mermaid
 flowchart TB
     Req["canLoadModel(request)"] --> Fit{"weight fits in<br/>available budget?"}
@@ -515,8 +518,8 @@ to `MAX_PRIORITY * 2`.
 
 In `NpuManagerServiceImpl`, `onWorkRequested` flows into
 `PriorityManager.handleWorkRequested()`. This gives newly seen UIDs a priority.
-`onWorkEnded` flows into the active policy's `handleWorkEnded()`. This lets the
-budget policy stamp its fairness timestamps.
+`onWorkEnded` flows into the active policy's `handleWorkEnded()`, where the
+budget policy records its fairness timestamps.
 
 When a peer of equal priority waits, the policy can also ask the completed UID
 to unload. The actual re-evaluation happens later, when the unload arrives
@@ -531,6 +534,7 @@ The following diagram shows the control and observation loop between the service
 and the HAL:
 
 #### Priority and HAL work-callback sequence
+
 ```mermaid
 sequenceDiagram
     participant AM as ActivityManager
@@ -602,6 +606,7 @@ The buffer moves to **Loading** during `ANpuBuffer_loadAsync()` and back to
 point. `NpuBufferState` encodes the transitions directly:
 
 #### NDK buffer state transitions
+
 ```mermaid
 stateDiagram-v2
     [*] --> Allocating : allocAsync
@@ -684,6 +689,7 @@ operations (`alloc_wrap_load` and `load`) run outside the registry `Mutex`,
 locking only briefly to insert the new entry or clone its `Arc`.
 
 #### Rust INpuAllocator service architecture
+
 ```mermaid
 flowchart LR
     Java["NpuMemoryManager.nativeCreateAllocator()"] --> Bridge["create_npu_allocator_jobject()"]
@@ -744,9 +750,9 @@ ties the DMA-buf heap, `libwrapfd`, and the buffer type together (with
 Java `NpuAllocator` fallback). The sequence for one buffer (`alloc_wrapped_buf`
 and `BufferEntry::new`) is:
 
-1. Pick a DMA-buf heap by `(deviceNumber, bufferType)` from the device DMA-buf
-   heap config (`heap_utils::get_heap_name()`). This lets different NPUs and
-   buffer types map to different heaps.
+1. Pick a DMA-buf heap by `(deviceNumber, bufferType)` from the device heap
+   config (`heap_utils::get_heap_name()`), mapping each NPU and buffer type to
+   its heap.
 2. Allocate on that heap with `BufferAllocator::alloc_with_name()`. The Rust
    pool names the buffer `npu_buf_<appReqId>` (the legacy Java path uses
    `npubuf-<pid>-<appReqId>`).
@@ -775,6 +781,7 @@ that Binder error via `status_to_errno()`, so `ANpuManager_isSupported()` and
 `ENOTSUP`).
 
 #### Buffer allocation, wrapping, and load flow
+
 ```mermaid
 flowchart TB
     Get["getBuffers(request)"] --> Heap["get_heap_name(deviceNumber, bufferType)"]
@@ -814,17 +821,20 @@ These commands exercise the module on a device or emulator. Confirm that
 reachable as `npu`.
 
 - Confirm that the service appears in the service list and check the APEX:
+
   ```bash
   adb shell service list | grep npu
   adb shell ls /apex/com.android.npumanager
   ```
 
 - Inspect the live policy, requests, and priority table with `info`:
+
   ```bash
   adb shell cmd npu info
   ```
 
 - Switch admission-control policies at runtime, or reset state between tests:
+
   ```bash
   adb shell cmd npu set-turn-taking-policy
   adb shell cmd npu set-budget-policy
@@ -833,6 +843,7 @@ reachable as `npu`.
   ```
 
 - Disable and re-enable priority updates to the HAL as root:
+
   ```bash
   adb root
   adb shell cmd npu disable
@@ -840,12 +851,14 @@ reachable as `npu`.
   ```
 
 - Check whether a device advertises the NPU HAL and feature:
+
   ```bash
   adb shell dumpsys package | grep android.hardware.npu
   adb shell pm list features | grep android.hardware.npu
   ```
 
 - Read the frozen v1 HAL interface for vendor requirements:
+
   ```bash
   ls hardware/interfaces/npu/aidl/aidl_api/android.hardware.npu/1/
   ```

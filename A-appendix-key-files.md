@@ -19,7 +19,7 @@ chapter where the files are discussed. Paths are relative to the AOSP root (`$AO
 | `build/make/core/board_config.mk` | Board-level hardware configuration |
 | `build/make/core/binary.mk` | Shared rules for building native binaries |
 | `frameworks/libs/binary_translation/berberis_config.mk` | Berberis (riscv64-to-x86_64) product-package configuration for native bridge |
-| `build/make/envsetup.sh` | Shell environment setup; defines `lunch` (plus `tapas`, `banchan`, `croot`) and puts `build/soong/bin` -- home of the standalone `m`, `mm`, `mmm` scripts -- on PATH |
+| `build/make/envsetup.sh` | Shell environment setup; defines `lunch` (plus `tapas`, `banchan`, `croot`) and puts `build/soong/bin` (home of the standalone `m`, `mm`, `mmm` scripts) on PATH |
 | `build/soong/cmd/soong_build/main.go` | Soong build system entry point |
 | `build/soong/android/module.go` | Base module type definitions for Soong |
 | `build/soong/android/androidmk.go` | Emits Android.mk entries for Soong modules so Kati can consume them (Make-Soong interoperability) |
@@ -625,7 +625,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/modules/AppSearch/service/java/com/android/server/appsearch/appsindexer/appsearchtypes/AppFunctionStaticMetadata.java` | Indexed AppFunction static metadata type |
 | `packages/modules/AppSearch/service/java/com/android/server/appsearch/isolated_storage_service/VmBackend.java` | AppSearch isolated storage pVM backend |
 | `frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java` | Private Compute Core sandbox lifecycle and egress validation service |
-| `frameworks/base/services/core/java/com/android/server/personalcontext/PersonalContextManagerService.java` | System service orchestrating personal context refiners, understanders, and renderers |
+| `frameworks/base/services/core/java/com/android/server/personalcontext/PersonalContextManagerService.java` | System service coordinating personal context refiners, understanders, and renderers |
 | `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerService.java` | Voice interaction and hotword session manager service |
 | `frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerService.java` | System contextual search orchestrator service |
 | `frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerService.java` | System UI and text translation service |

@@ -1,16 +1,15 @@
 # Chapter 41: Credential Manager and Passkeys
 
 The Credential Manager framework, introduced in Android 14, provides a unified API for
-managing user credentials. The credentials are passwords, passkeys (FIDO2/WebAuthn),
-federated sign-in tokens, and digital identity documents. It replaces the fragmented landscape of
-individual autofill services and proprietary sign-in SDKs. In their place is a
-single, pluggable system service. This service mediates between requesting apps and
-credential provider apps.
+managing user credentials. These include passwords, passkeys (FIDO2/WebAuthn),
+federated sign-in tokens, and digital identity documents. It replaces separate
+autofill services and proprietary sign-in SDKs with a single, pluggable system
+service that mediates between requesting apps and credential provider apps.
 
-This chapter traces the complete architecture from the client-facing
+This chapter traces the architecture from the client-facing
 `CredentialManager` API through the system service, provider sessions, the selection
-UI, and the provider-side `CredentialProviderService`. We ground every description in
-the real AOSP source under `frameworks/base/services/credentials/` and
+UI, and `CredentialProviderService`. Descriptions reference the AOSP source under
+`frameworks/base/services/credentials/` and
 `frameworks/base/core/java/android/credentials/`.
 
 ---
@@ -43,6 +42,7 @@ The Credential Manager was designed around these principles:
 5. **Per-user isolation** -- Each Android user has independent provider configurations
 
 ### 41.1.3 High-Level Architecture
+
 ```mermaid
 graph TB
     subgraph "Client App Process"
@@ -109,6 +109,7 @@ handle diverse credential types through a uniform protocol:
 **Credential** -- A typed container holding credential data. The `Credential` class
 (`frameworks/base/core/java/android/credentials/Credential.java`) carries a type
 string and a `Bundle` of data:
+
 ```java
 // From Credential.java
 public final class Credential implements Parcelable {
@@ -140,6 +141,7 @@ it is a system provider.
 
 A fundamental design choice is the two-phase communication between system_server
 and credential providers:
+
 ```mermaid
 sequenceDiagram
     participant App as Client App
@@ -181,6 +183,7 @@ This two-phase approach has important security properties:
 ### 41.1.6 Service Registration and Discovery
 
 Credential Manager is registered as a system service during `SystemServer` startup:
+
 ```java
 // From CredentialManagerService.java
 @Override // from SystemService
@@ -190,6 +193,7 @@ public void onStart() {
 ```
 
 The service name is `Context.CREDENTIAL_SERVICE`, making it accessible via:
+
 ```java
 CredentialManager cm = context.getSystemService(CredentialManager.class);
 ```
@@ -202,6 +206,7 @@ CredentialManager cm = context.getSystemService(CredentialManager.class);
 
 `CredentialManagerService` extends `AbstractMasterSystemService`, a framework
 pattern for services that manage per-user child services. The class hierarchy is:
+
 ```mermaid
 classDiagram
     class SystemService {
@@ -230,11 +235,13 @@ classDiagram
     CredentialManagerService "1" --> "*" CredentialManagerServiceImpl : manages per-user
 ```
 
-**Source:** `frameworks/base/services/credentials/java/com/android/server/credentials/CredentialManagerService.java`
+**Source:**
+`frameworks/base/services/credentials/java/com/android/server/credentials/CredentialManagerService.java`
 
 ### 41.2.2 Constructor and Settings Resolver
 
 The constructor wires up the settings-based provider resolution:
+
 ```java
 // From CredentialManagerService.java:138
 public CredentialManagerService(@NonNull Context context) {
@@ -265,6 +272,7 @@ strings in `Settings.Secure.CREDENTIAL_SERVICE`. A separate setting,
 ### 41.2.3 System vs. User-Configurable Providers
 
 The service maintains two categories of providers:
+
 ```mermaid
 graph LR
     subgraph "Per-User Provider Lists"
@@ -282,6 +290,7 @@ They declare the standard `CredentialProviderService.SERVICE_INTERFACE` intent f
 **System providers** are OEM-installed providers that declare the
 `CredentialProviderService.SYSTEM_SERVICE_INTERFACE` intent filter. They are
 always available regardless of user settings. The system discovers them via:
+
 ```java
 // From CredentialManagerService.java
 private List<CredentialManagerServiceImpl> constructSystemServiceListLocked(
@@ -298,6 +307,7 @@ private List<CredentialManagerServiceImpl> constructSystemServiceListLocked(
 ### 41.2.4 Request Session Management
 
 All ongoing credential operations are tracked per-user through request sessions:
+
 ```java
 // From CredentialManagerService.java
 @GuardedBy("mLock")
@@ -308,6 +318,7 @@ private final SparseArray<Map<IBinder, RequestSession>> mRequestSessions =
 The `SparseArray` is keyed by user ID. Each user can have multiple concurrent
 request sessions (identified by `IBinder` tokens). Sessions are added when a
 request begins and removed when they complete or are canceled:
+
 ```java
 private void addSessionLocked(@UserIdInt int userId,
         RequestSession requestSession) {
@@ -319,6 +330,7 @@ private void addSessionLocked(@UserIdInt int userId,
 
 The one-liner delegates to the inner `SessionManager`, whose `addSession()` does
 the actual map insertion (creating the per-user map on first use):
+
 ```java
 // CredentialManagerService.SessionManager.addSession()
 @GuardedBy("mLock")
@@ -349,7 +361,8 @@ and provides the actual Binder entry points. The main operations are:
 
 ### 41.2.6 Get Credential Flow (Detailed)
 
-The `executeGetCredential()` method orchestrates the complete get flow:
+The `executeGetCredential()` method runs the complete get flow:
+
 ```mermaid
 sequenceDiagram
     participant Client as Client App
@@ -391,6 +404,7 @@ sequenceDiagram
 Step by step within the code:
 
 1. **Request validation and session creation:**
+
 ```java
 // CredentialManagerServiceStub.executeGetCredential()
 final GetRequestSession session = new GetRequestSession(
@@ -405,6 +419,7 @@ addSessionLocked(userId, session);
 
 2. **Provider session initiation:** The service iterates over all enabled providers
 and creates a `ProviderGetSession` for each that is capable of handling the request:
+
 ```java
 List<ProviderSession> providerSessions =
         initiateProviderSessions(session, request.getCredentialOptions()
@@ -416,6 +431,7 @@ remote provider and calls `onBeginGetCredential`.
 
 4. **Response aggregation:** As each provider responds, `onProviderStatusChanged()`
 is called. When all providers have responded and at least one has credentials:
+
 ```java
 // GetRequestSession.onProviderStatusChanged()
 if (!isAnyProviderPending()) {
@@ -439,6 +455,7 @@ credential, which flows back through `onFinalResponseReceived()` to the client.
 
 The create flow follows a similar pattern but uses `CreateRequestSession` and
 `ProviderCreateSession`:
+
 ```mermaid
 sequenceDiagram
     participant App as Client App
@@ -488,6 +505,7 @@ permissions) can set the origin, which providers use to verify the relying party
 ### 41.2.9 Package Lifecycle Handling
 
 When a provider package is updated or removed, the service reacts on a per-user basis:
+
 ```java
 // CredentialManagerService.handlePackageRemovedMultiModeLocked()
 protected void handlePackageRemovedMultiModeLocked(String packageName, int userId) {
@@ -519,6 +537,7 @@ manifest and capabilities.
 
 A credential provider implements `CredentialProviderService`, an abstract `Service`
 class. Providers must handle three callback categories:
+
 ```mermaid
 classDiagram
     class CredentialProviderService {
@@ -547,6 +566,7 @@ classDiagram
 ### 41.3.2 Manifest Declaration
 
 Providers register through `AndroidManifest.xml`:
+
 ```xml
 <service
     android:name=".MyCredentialProvider"
@@ -566,6 +586,7 @@ Providers register through `AndroidManifest.xml`:
 ```
 
 The metadata XML declares supported credential types:
+
 ```xml
 <!-- res/xml/provider_config.xml -->
 <credential-provider xmlns:android="http://schemas.android.com/apk/res/android">
@@ -577,6 +598,7 @@ The metadata XML declares supported credential types:
 ```
 
 System providers use a different intent filter action:
+
 ```xml
 <action android:name="android.service.credentials.system.CredentialProviderService" />
 ```
@@ -585,6 +607,7 @@ System providers use a different intent filter action:
 
 When initiating provider sessions, the system checks whether each provider supports
 the requested credential types:
+
 ```java
 // From CredentialManagerServiceImpl.java
 @GuardedBy("mLock")
@@ -607,6 +630,7 @@ prevents sending password requests to passkey-only providers and vice versa.
 ### 41.3.4 BeginGetCredentialRequest and Response
 
 The "begin" phase request contains:
+
 ```mermaid
 classDiagram
     class BeginGetCredentialRequest {
@@ -629,6 +653,7 @@ classDiagram
 ```
 
 The response describes what the provider can offer:
+
 ```mermaid
 classDiagram
     class BeginGetCredentialResponse {
@@ -654,7 +679,7 @@ classDiagram
     BeginGetCredentialResponse --> RemoteEntry
 ```
 
-**CredentialEntry** -- Represents a single available credential (e.g., "user@example.com
+**CredentialEntry** -- Represents a single available credential (e.g., "<user@example.com>
 password" or "Passkey for example.com"). The `PendingIntent` that fires when it is
 selected is not a separate field. It is embedded in the entry's `Slice` as a
 `SliceAction`. `Action` and `RemoteEntry` also carry theirs this way.
@@ -667,6 +692,7 @@ launches the provider's unlock flow. After unlocking, the provider returns the a
 
 **RemoteEntry** -- For hybrid/cross-device flows. Only honored from the OEM-configured
 hybrid service, checked via:
+
 ```java
 // From ProviderSession.java
 protected boolean enforceRemoteEntryRestrictions(
@@ -684,6 +710,7 @@ protected boolean enforceRemoteEntryRestrictions(
 
 `RemoteCredentialService` extends `ServiceConnector.Impl` to manage the binding
 lifecycle with each provider:
+
 ```java
 // From RemoteCredentialService.java
 public class RemoteCredentialService
@@ -703,6 +730,7 @@ public class RemoteCredentialService
   after 5 seconds of inactivity.
 
 The connection uses `CompletableFuture` with `orTimeout()`:
+
 ```java
 // From RemoteCredentialService.onBeginGetCredential()
 CompletableFuture<BeginGetCredentialResponse> connectThenExecute =
@@ -738,6 +766,7 @@ Error handling covers several failure modes:
 ### 41.3.6 ProviderSession State Machine
 
 Each `ProviderSession` tracks its lifecycle through a state machine:
+
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_STARTED
@@ -759,6 +788,7 @@ stateDiagram-v2
 ```
 
 The status checks are used to decide when to invoke the UI:
+
 ```java
 // From ProviderSession.java
 public static boolean isUiInvokingStatus(Status status) {
@@ -815,6 +845,7 @@ A passkey consists of:
 - A **credential ID** linking the two
 
 ### 41.4.2 Passkey Creation (Registration)
+
 ```mermaid
 sequenceDiagram
     participant RP as Relying Party (Server)
@@ -839,6 +870,7 @@ sequenceDiagram
 
 The `CreatePublicKeyCredentialRequest` carries a JSON string conforming to the
 WebAuthn `PublicKeyCredentialCreationOptions` spec:
+
 ```json
 {
     "rp": { "id": "example.com", "name": "Example" },
@@ -861,6 +893,7 @@ Algorithm identifiers follow the COSE algorithm registry:
 - `-257` (RS256): RSASSA-PKCS1-v1_5 with SHA-256
 
 ### 41.4.3 Passkey Authentication (Assertion)
+
 ```mermaid
 sequenceDiagram
     participant RP as Relying Party
@@ -885,6 +918,7 @@ sequenceDiagram
 
 The `GetPublicKeyCredentialOption` contains a JSON string conforming to
 `PublicKeyCredentialRequestOptions`:
+
 ```json
 {
     "rpId": "example.com",
@@ -901,6 +935,7 @@ the provider searches its store for any passkeys matching the relying party ID.
 
 For passkeys to provide phishing resistance, the origin must be verified. When a
 browser initiates a passkey operation, it sets the origin:
+
 ```java
 // Browser sets origin for web-initiated requests
 GetCredentialRequest request = new GetCredentialRequest.Builder()
@@ -930,6 +965,7 @@ the FIDO2 hybrid transport. In the Credential Manager model:
    via BLE + CTAP2)
 
 The hybrid service is validated through:
+
 ```java
 // From RequestSession.java constructor
 mHybridService = context.getResources().getString(
@@ -937,7 +973,7 @@ mHybridService = context.getResources().getString(
 ```
 
 Only the OEM-designated service, verified through `enforceRemoteEntryRestrictions()`,
-can offer remote entries. This prevents arbitrary apps from intercepting cross-device
+can offer remote entries, keeping arbitrary apps from intercepting cross-device
 authentication flows.
 
 ### 41.4.6 Attestation
@@ -982,6 +1018,7 @@ to the system's configured credential-autofill service. On Android 17 this calle
 check is unconditional. The `safeguard_candidate_credentials_api_caller` bugfix flag
 that previously gated it has graduated. The check rejects callers it cannot positively
 identify:
+
 ```java
 // From CredentialManagerServiceStub.getCandidateCredentials()
 String credentialManagerAutofillCompName = mContext.getResources().getString(
@@ -1004,14 +1041,14 @@ if (!Objects.equals(componentName.getPackageName(), callingProcessPackage)) {
 }
 ```
 
-This creates a `GetCandidateRequestSession` which returns candidates to the autofill
-service for display in the autofill dropdown. This gives a seamless experience in
-form fields.
+This creates a `GetCandidateRequestSession` that returns candidates to the autofill
+service for display in the autofill dropdown for form fields.
 
 ### 41.5.3 Autofill Placeholder
 
 When a credential-only provider (one without an autofill service component) is set
 as primary, the system stores a placeholder value:
+
 ```java
 // From CredentialManagerService.java
 public static final String AUTOFILL_PLACEHOLDER_VALUE = "credential-provider";
@@ -1023,6 +1060,7 @@ Credential Manager rather than a traditional `AutofillService`.
 ### 41.5.4 Migration Path
 
 The Credential Manager provides a migration path from legacy autofill providers:
+
 ```mermaid
 graph TB
     subgraph "Legacy (Android 13 and below)"
@@ -1081,12 +1119,13 @@ coordinates view tracking, fill requests, and UI selection:
     Extends `ServiceConnector.Impl<IFieldClassificationService>` with permanent binding
     (`PERMANENT_BOUND_TIMEOUT_MS`) across sessions for field classification requests.
 - **`AutofillCompatAccessibilityService` (`AutofillCompatAccessibilityService.java`)**:
-    Acts as a no-op pseudo `AccessibilityService` declared in
+    Provides a no-op pseudo `AccessibilityService` declared in
     `frameworks/base/core/res/AndroidManifest.xml`. `CompatibilityBridge`
     (`AutofillManager.java`) reports it to legacy apps running in autofill
     compatibility mode.
 
 #### Autofill Session, Provider, and Presentation UI Flow
+
 ```mermaid
 flowchart TB
     VIEW["View.onProvideAutofillStructure"] -->|"AssistStructure via ATM"| SESS["Session<br/>(mViewStates)"]
@@ -1130,14 +1169,13 @@ save prompt. As noted in Section 41.9.2, `Session` (`Session.java`) uses
 `RemoteAutofillUiPresenter` behind `autofill_ui_decoupling` and
 `enable_autofill_ui_service`.
 
-**Cross-reference to Chapter 25:** When `Session.requestAssistStructureLocked()`
-(`Session.java`) calls `ActivityTaskManager.getService.requestAutofillData`,
-the target app's view tree populates `AssistStructure` through
-`View.onProvideAutofillStructure()` (`frameworks/base/core/java/android/view/View.java`).
-On the keyboard side, `InputMethodService` (`frameworks/base/core/java/android/inputmethodservice/InputMethodService.java`)
-answers autofill's inline handshake through `onCreateInlineSuggestionsRequest()` and
-renders chips received via `onInlineSuggestionsResponse()`. See Chapter 25 (Section 25.14)
-for the view-system and IME callbacks.
+**Cross-reference to Chapter 25:** When `Session.requestAssistStructureLocked()` (`Session.java`) calls
+`ActivityTaskManager.getService.requestAutofillData`, the target app's view tree populates `AssistStructure`
+through `View.onProvideAutofillStructure()` (`frameworks/base/core/java/android/view/View.java`). On the
+keyboard side, `InputMethodService`
+(`frameworks/base/core/java/android/inputmethodservice/InputMethodService.java`) answers autofill's inline
+handshake through `onCreateInlineSuggestionsRequest()` and renders chips received via
+`onInlineSuggestionsResponse()`. See Chapter 25 (Section 25.14) for the view-system and IME callbacks.
 
 ---
 
@@ -1155,8 +1193,9 @@ ISO 18013-5, W3C Verifiable Credentials, etc.) is handled by the provider.
 ### 41.6.2 Credential Description Registry
 
 The `CredentialDescriptionRegistry` is a per-user, in-memory registry where providers
-pre-register descriptions of their available credentials. This enables the system
-to route requests to appropriate providers without querying every provider:
+pre-register descriptions of their available credentials. Using those
+descriptions, the system routes requests without querying every provider:
+
 ```java
 // From CredentialDescriptionRegistry.java
 public class CredentialDescriptionRegistry {
@@ -1168,7 +1207,8 @@ public class CredentialDescriptionRegistry {
 }
 ```
 
-**Source:** `frameworks/base/services/credentials/java/com/android/server/credentials/CredentialDescriptionRegistry.java`
+**Source:**
+`frameworks/base/services/credentials/java/com/android/server/credentials/CredentialDescriptionRegistry.java`
 
 The registry is:
 
@@ -1180,6 +1220,7 @@ The registry is:
 
 Providers register credential descriptions during startup or when their credential
 inventory changes:
+
 ```java
 // Provider registers a digital ID credential
 CredentialDescription description = new CredentialDescription(
@@ -1196,6 +1237,7 @@ credentialManager.registerCredentialDescription(request);
 
 When a get request arrives with `SUPPORTED_ELEMENT_KEYS`, the system uses the
 registry to find matching providers:
+
 ```java
 // From CredentialDescriptionRegistry.java
 public Set<FilterResult> getMatchingProviders(Set<Set<String>> supportedElementKeys) {
@@ -1220,6 +1262,7 @@ Matching uses set containment. A request carries a *set of* element-key sets
 (`Set<Set<String>>`). `canProviderSatisfyAny()` returns true if the provider's
 registered keys are a superset of *any one* of those requested sets. The
 single-set helper `checkForMatch()` does the actual `containsAll` test:
+
 ```java
 // From CredentialDescriptionRegistry.java
 private static boolean canProviderSatisfyAny(Set<String> registeredElementKeys,
@@ -1242,6 +1285,7 @@ static boolean checkForMatch(Set<String> registeredElementKeys,
 
 When a get request includes credential description options, the system takes a
 different path through `prepareProviderSessions()`:
+
 ```mermaid
 graph TB
     REQ[GetCredentialRequest]
@@ -1275,8 +1319,8 @@ For digital credential use cases, the flow typically involves:
 6. **Provider** generates a cryptographically signed presentation
 7. **Response** flows back through the system to the verifier
 
-The system never sees the actual credential data; it only facilitates the connection
-between verifier and provider.
+The system never sees the actual credential data; it only connects the verifier
+and provider.
 
 ---
 
@@ -1287,9 +1331,11 @@ between verifier and provider.
 The `CredentialManagerUi` class manages the bridge between system_server and the
 credential selector UI (typically implemented in SystemUI or a dedicated selector app).
 
-**Source:** `frameworks/base/services/credentials/java/com/android/server/credentials/CredentialManagerUi.java`
+**Source:**
+`frameworks/base/services/credentials/java/com/android/server/credentials/CredentialManagerUi.java`
 
 The UI operates through a `ResultReceiver` pattern:
+
 ```java
 // From CredentialManagerUi.java
 @NonNull
@@ -1312,6 +1358,7 @@ Result codes from the UI:
 | `RESULT_CODE_DATA_PARSING_FAILURE` | UI failed to parse data | Call `onUiSelectorInvocationFailure()` |
 
 The UI status tracking prevents duplicate operations:
+
 ```java
 // From CredentialManagerUi.java
 enum UiStatus {
@@ -1335,6 +1382,7 @@ It packages:
 `ProviderGetSession` is the concrete implementation that handles the get-credential
 provider communication. It creates the `BeginGetCredentialRequest` from the client's
 `GetCredentialRequest`:
+
 ```mermaid
 graph LR
     subgraph "Client Request"
@@ -1366,6 +1414,7 @@ the provider needs to search its store.
 
 For credential creation, `ProviderCreateSession` transforms the
 `CreateCredentialRequest` into a `BeginCreateCredentialRequest`:
+
 ```mermaid
 graph LR
     subgraph "Client Create Request"
@@ -1396,6 +1445,7 @@ Each `CreateEntry` has:
 
 The clear credential state flow is simpler -- it asks all providers to clear
 any cached state for the calling app:
+
 ```java
 // From ClearRequestSession.java
 // Sends ClearCredentialStateRequest to all providers
@@ -1410,18 +1460,21 @@ providers do not have stale authentication state.
 ### 41.7.5 Settings Integration
 
 The enabled provider list is stored in Secure Settings, one per user:
+
 ```
 Settings.Secure.CREDENTIAL_SERVICE = "credential_service"
 Settings.Secure.CREDENTIAL_SERVICE_PRIMARY = "credential_service_primary"
 ```
 
 The format is colon-separated flattened ComponentNames:
+
 ```
 com.google.android.gms/.auth.credentials.CredentialProviderService:com.example/.MyProvider
 ```
 
 Primary providers get preferential placement in the creation UI. The system reads
 these through:
+
 ```java
 // From CredentialManagerService.java
 static Set<ComponentName> getPrimaryProvidersForUserId(Context context, int userId) {
@@ -1463,6 +1516,7 @@ The Credential Manager defines a structured error taxonomy:
 
 Errors flow through the `respondToClientWithErrorAndFinish()` method in
 `RequestSession`:
+
 ```java
 // From RequestSession.java
 protected void respondToClientWithErrorAndFinish(String errorType, String errorMsg) {
@@ -1484,6 +1538,7 @@ protected void respondToClientWithErrorAndFinish(String errorType, String errorM
 ### 41.7.7 Cancellation Architecture
 
 Cancellation flows bidirectionally through the stack:
+
 ```mermaid
 graph TB
     subgraph "Client-Initiated Cancellation"
@@ -1508,6 +1563,7 @@ graph TB
 ```
 
 The client receives an `ICancellationSignal` transport when calling get or create:
+
 ```java
 // Return type from executeGetCredential()
 ICancellationSignal cancelTransport = CancellationSignal.createTransport();
@@ -1534,12 +1590,14 @@ The Credential Manager operates on multiple threads:
 | Metrics logging | Calling thread | Synchronous metric collection |
 
 The `RequestSession` uses a main-thread Handler:
+
 ```java
 // From RequestSession.java
 mHandler = new Handler(Looper.getMainLooper(), null, true);
 ```
 
 Provider responses are dispatched to the main thread via:
+
 ```java
 // From RemoteCredentialService.java
 connectThenExecute.whenComplete((result, error) ->
@@ -1551,6 +1609,7 @@ connectThenExecute.whenComplete((result, error) ->
 The Credential Manager uses `android.credentials.flags.Flags` for feature gating. The
 flag set is declared in `frameworks/base/core/java/android/credentials/flags.aconfig`
 and queried at the call sites that still branch on a flag:
+
 ```java
 // Referenced throughout the codebase:
 import android.credentials.flags.Flags;
@@ -1580,12 +1639,14 @@ The Credential Manager enforces several security boundaries:
 
 1. **Package identity verification:** Every request validates the caller's package
    name against the Binder calling UID to prevent spoofing:
+
    ```java
    enforceCallingPackage(callingPackage, callingUid);
    ```
 
 2. **Signing info for origin binding:** `CallingAppInfo` includes `SigningInfo`
    for asset link verification:
+
    ```java
    callingAppInfo = new CallingAppInfo(realPackageName, packageInfo.signingInfo, origin);
    ```
@@ -1598,6 +1659,7 @@ The Credential Manager enforces several security boundaries:
    set custom origins, preventing apps from impersonating browsers.
 
 5. **Binder death detection:** Client death is detected and sessions are cleaned up:
+
    ```java
    private class RequestSessionDeathRecipient implements IBinder.DeathRecipient {
        @Override
@@ -1623,6 +1685,7 @@ The framework includes several testing affordances:
 - `isCredentialDescriptionApiEnabled()` can be toggled via DeviceConfig
 
 Provider-side testing:
+
 ```kotlin
 // Use Jetpack Credential Manager test library
 testImplementation("androidx.credentials:credentials-testing:1.x.y")
@@ -1652,12 +1715,14 @@ developers a single API that works across all Android versions.
 ### 41.7.13 Session Management and Cleanup
 
 The `SessionManager` tracks all active request sessions and ensures cleanup:
+
 ```java
 // SessionManager implements RequestSession.SessionLifetime
 private final SessionManager mSessionManager = new SessionManager();
 ```
 
 When a session finishes (success, error, or cancellation), it calls back:
+
 ```java
 // From RequestSession.java
 public interface SessionLifetime {
@@ -1670,6 +1735,7 @@ abandoned sessions would leak memory and potentially hold references to provider
 bindings.
 
 The death recipient mechanism provides an additional safety net:
+
 ```java
 // From RequestSession.java
 private class RequestSessionDeathRecipient implements IBinder.DeathRecipient {
@@ -1706,6 +1772,7 @@ present their results coherently. The aggregation follows these rules:
 
 6. **Primary provider highlighted:** If a create request, primary providers get
    preferential placement
+
 ```mermaid
 graph TB
     subgraph "Provider Responses"
@@ -1729,7 +1796,7 @@ autofill integration:
 1. **Prepare phase:** Query providers and cache the results
 2. **Get phase:** Use cached results when the user interacts with a form field
 
-This avoids the latency of querying providers at the moment the user taps a field.
+Caching avoids querying providers at the moment the user taps a field.
 The prepare phase returns a `PrepareGetCredentialResponseInternal` indicating:
 
 - Whether any credential results are available
@@ -1739,8 +1806,8 @@ The prepare phase returns a `PrepareGetCredentialResponseInternal` indicating:
 
 ### 41.7.16 Provider Information Factory
 
-`CredentialProviderInfoFactory` is responsible for discovering and constructing
-provider metadata:
+`CredentialProviderInfoFactory` discovers and constructs provider metadata:
+
 ```java
 // From CredentialProviderInfoFactory.java (in service.credentials package)
 // Discovers providers by querying PackageManager for:
@@ -1758,8 +1825,9 @@ Factory methods:
 
 ### 41.7.17 Request Types and RequestInfo
 
-The `RequestInfo` class encapsulates the type and parameters of a credential request.
-It serves as a key input to the selector UI:
+The `RequestInfo` class encapsulates the type and parameters of a credential request
+and provides the main input to the selector UI:
+
 ```java
 // From RequestInfo.java
 public static final String TYPE_GET = "android.credentials.selection.TYPE_GET";
@@ -1783,6 +1851,7 @@ The request type determines:
 ### 41.7.18 Disabled Provider Data
 
 When the selector UI is shown, it may include information about disabled providers:
+
 ```java
 // From CredentialManagerUi.java
 // Disabled providers are shown in the UI to inform users that
@@ -1802,6 +1871,7 @@ installed but not yet activated.
 ### 41.7.19 Integration with WebView and Browsers
 
 For web-based authentication, the passkey flow has special considerations:
+
 ```mermaid
 sequenceDiagram
     participant Web as Web Page
@@ -1820,7 +1890,7 @@ sequenceDiagram
     WV-->>Web: PublicKeyCredential
 ```
 
-The browser (or WebView) is responsible for:
+The browser (or WebView) handles these steps:
 
 1. Parsing the JavaScript WebAuthn API call
 2. Setting the correct origin (requires privileged permission)
@@ -1845,8 +1915,8 @@ The Credential Manager interacts with the lock screen in several ways:
    in CE storage, so they are unavailable until the user unlocks
 
 4. **Credential Manager as keyguard input:** Some OEMs integrate passkey
-   authentication directly into the lock screen flow. This allows passkey-based
-   device unlock, but it is not part of AOSP
+   authentication directly into the lock screen flow. That integration enables
+   passkey-based device unlock, but it is not part of AOSP
 
 ### 41.7.21 Performance Characteristics
 
@@ -1918,6 +1988,7 @@ were written against `UserHandle.myUserId()` (the user that `system_server`'s ca
 happened to resolve to) rather than the user whose package actually changed. On a
 device with multiple users or a work profile, removing a provider for one user could
 read or write another user's `CREDENTIAL_SERVICE` value.
+
 ```java
 // From CredentialManagerService.updateProvidersWhenServiceRemoved(), Android 17
 if (Flags.multiUserFixEnabled()) {
@@ -1940,7 +2011,8 @@ The same `userId`-versus-`myUserId()` branch appears for the `CREDENTIAL_SERVICE
 (the service-removal counterpart of the package-removal path in section 41.2.9).
 That method threads the `userId` all the way down.
 
-**Source:** `frameworks/base/services/credentials/java/com/android/server/credentials/CredentialManagerService.java`
+**Source:**
+`frameworks/base/services/credentials/java/com/android/server/credentials/CredentialManagerService.java`
 
 ### 41.8.3 Parceling Large Provider Responses
 
@@ -1953,6 +2025,7 @@ streams large lists across Binder.
 In Android 17 QPR2, `parceled_credential_fix_enabled` was removed, making
 `ParceledListSlice` the baseline path. A new flag, `size_based_parceling_enabled`, adds
 a size threshold (`200 * 1024` bytes) so small payloads skip `ParceledListSlice` overhead:
+
 ```java
 // From GetCredentialProviderData.writeToParcel(), Android 17 QPR2 (lines 153-179)
 if (Flags.sizeBasedParcelingEnabled()) {
@@ -2006,7 +2079,9 @@ Two fixes harden the boundaries the service depends on:
   arbitrary app could have harvested credential candidates intended only for the
   autofill surface.
 
-**Source:** `frameworks/base/core/java/android/credentials/flags.aconfig` (flag declarations); `frameworks/base/services/credentials/java/com/android/server/credentials/CredentialManagerService.java` (the `getCandidateCredentials()` caller check)
+**Source:** `frameworks/base/core/java/android/credentials/flags.aconfig` (flag declarations);
+`frameworks/base/services/credentials/java/com/android/server/credentials/CredentialManagerService.java` (the
+`getCandidateCredentials()` caller check)
 
 ### 41.8.5 Identity Credential API Deprecation
 
@@ -2037,13 +2112,12 @@ screen rotation:
   and `CreateCredentialTransport` (`CredentialManager.java`) store a
   `WeakReference<Context>` instead of a strong `Context`. Their `onPendingIntent()`
   methods return early if that reference was cleared.
-- **Callback clearing:** IPC transport stubs (`CredentialManager.java`) clear
-  `mCallback = null` after delivering `onResult()` or `onError()`. Most callbacks run
-  inside `mExecutor.execute(...)`, while `GetCredentialTransportPendingUseCase` and `ClearCredentialStateTransport.onSuccess()` clear
-  `mCallback` directly on the Binder thread. Only the `SendIntentException` paths in
-  `GetCredentialTransport.onPendingIntent()` and
-  `CreateCredentialTransport.onPendingIntent()` leave `mCallback` set.
-  Because `system_server` retains Binder stubs for active sessions, clearing `mCallback`
+- **Callback clearing:** IPC transport stubs (`CredentialManager.java`) clear `mCallback = null` after
+  delivering `onResult()` or `onError()`. Most callbacks run inside `mExecutor.execute(...)`, while
+  `GetCredentialTransportPendingUseCase` and `ClearCredentialStateTransport.onSuccess()` clear `mCallback`
+  directly on the Binder thread. Only the `SendIntentException` paths in
+  `GetCredentialTransport.onPendingIntent()` and `CreateCredentialTransport.onPendingIntent()` leave
+  `mCallback` set. Because `system_server` retains Binder stubs for active sessions, clearing `mCallback`
   releases the caller's `OutcomeReceiver` once delivery completes.
 
 On the selector UI side (`frameworks/base/packages/CredentialManager/`), stale or
@@ -2115,6 +2189,7 @@ with `AutofillManager.DIRECT_ACTION_ID_REMOTE_AUTOFILL`. `ActivityThread`
 `Activity.autofillViewIfAvailable()`.
 
 #### Remote Autofill and Screen Whisper Flow
+
 ```mermaid
 flowchart LR
     subgraph SYS["system_server"]
@@ -2201,11 +2276,11 @@ HAL continue running underneath for existing callers:
     and `getDirectAccessInstance()` (`IdentityCredentialStore.java`) still
     delegate through `CredstoreIdentityCredentialStore` (`CredstoreIdentityCredentialStore.java`)
     to this daemon.
-- **HAL binding (`CredentialStoreFactory` and `CredentialStore`)**: `CredentialStoreFactory.createCredentialStore()`
-    (`CredentialStoreFactory.cpp`) resolves `"default"` or `"directAccess"` instances
-    of `IIdentityCredentialStore` via `waitForDeclaredService()`. `CredentialStore.init()`
-    (`CredentialStore.cpp`) queries `getHardwareInformation` and, when supported,
-    `getRemotelyProvisionedComponent()` for RKP attestation keys.
+- **HAL binding (`CredentialStoreFactory` and `CredentialStore`)**:
+  `CredentialStoreFactory.createCredentialStore()` (`CredentialStoreFactory.cpp`) resolves `"default"` or
+  `"directAccess"` instances of `IIdentityCredentialStore` via `waitForDeclaredService()`.
+  `CredentialStore.init()` (`CredentialStore.cpp`) queries `getHardwareInformation` and, when supported,
+  `getRemotelyProvisionedComponent()` for RKP attestation keys.
 - **`IIdentityCredentialStore` AIDL HAL (`hardware/interfaces/identity/`)**:
     `hardware/interfaces/identity/aidl/Android.bp` freezes `android.hardware.identity`
     across versions `1` through `5`, with `IIdentityCredentialStore`
@@ -2221,6 +2296,7 @@ HAL continue running underneath for existing callers:
 ### 41.10.1 Inspecting Credential Manager State
 
 **List enabled credential providers:**
+
 ```bash
 # Check the Settings.Secure value for the current user
 adb shell settings get --user 0 secure credential_service
@@ -2237,6 +2313,7 @@ The service logs provider construction, session lifecycle, and status changes
 under the `CredentialManager` tag (see section 41.10.8).
 
 ### 41.10.2 Enabling a Provider
+
 ```bash
 # Set a provider as enabled (requires WRITE_SECURE_SETTINGS)
 adb shell settings put --user 0 secure credential_service \
@@ -2252,6 +2329,7 @@ adb shell settings put --user 0 secure credential_service_primary \
 A basic password provider demonstrates the two-phase protocol.
 
 **1. Service declaration (AndroidManifest.xml):**
+
 ```xml
 <service
     android:name=".DemoCredentialProvider"
@@ -2267,6 +2345,7 @@ A basic password provider demonstrates the two-phase protocol.
 ```
 
 **2. Provider configuration (res/xml/provider_config.xml):**
+
 ```xml
 <credential-provider xmlns:android="http://schemas.android.com/apk/res/android">
     <capabilities>
@@ -2280,7 +2359,8 @@ A basic password provider demonstrates the two-phase protocol.
 their only constructors take a pre-built `Slice`. In practice providers extend the
 Jetpack `androidx.credentials.provider.CredentialProviderService`, whose typed entry
 builders (`PasswordCredentialEntry.Builder`, `CreateEntry.Builder`, ...) construct
-those Slices under the hood:
+those Slices internally:
+
 ```kotlin
 // Uses androidx.credentials.provider.* (Jetpack), not the raw framework classes
 class DemoCredentialProvider : CredentialProviderService() {
@@ -2346,6 +2426,7 @@ class DemoCredentialProvider : CredentialProviderService() {
 ```
 
 **4. Client usage:**
+
 ```kotlin
 val credentialManager = getSystemService(CredentialManager::class.java)
 
@@ -2376,17 +2457,20 @@ credentialManager.getCredential(
 ### 41.10.4 Debugging Provider Communication
 
 **Enable verbose logging:**
+
 ```bash
 adb shell setprop log.tag.CredentialManager VERBOSE
 adb logcat -s CredentialManager
 ```
 
 **Monitor provider binding:**
+
 ```bash
 adb logcat | grep -E "CredentialManagerServiceImpl|RemoteCredentialService"
 ```
 
 **Check for timeout issues:**
+
 ```bash
 # The 3-second timeout is logged when providers are slow
 adb logcat | grep "Remote provider response timed"
@@ -2395,11 +2479,13 @@ adb logcat | grep "Remote provider response timed"
 ### 41.10.5 Credential Description API
 
 **Check if the description API is enabled:**
+
 ```bash
 adb shell device_config get credential_manager enable_credential_description_api
 ```
 
 **Enable it for testing:**
+
 ```bash
 adb shell device_config put credential_manager enable_credential_description_api true
 ```
@@ -2411,6 +2497,7 @@ To test passkey creation and authentication:
 1. Set up a WebAuthn relying party (or use webauthn.io for testing)
 2. Enable a passkey-capable provider (e.g., Google Password Manager)
 3. In a test app or browser:
+
 ```kotlin
 // Create a passkey
 val createRequest = CreateCredentialRequest(
@@ -2437,6 +2524,7 @@ The Credential Manager respects several `DeviceConfig` flags:
 |---|---|---|
 | `enable_credential_manager` | `credential_manager` | Master enable/disable |
 | `enable_credential_description_api` | `credential_manager` | Enable registry-based matching |
+
 ```bash
 # Check if Credential Manager is enabled
 adb shell device_config get credential_manager enable_credential_manager
@@ -2448,6 +2536,7 @@ adb shell device_config put credential_manager enable_credential_manager false
 ### 41.10.8 Sequence of Key Log Messages
 
 When tracing a complete get-credential flow, look for these log messages in order:
+
 ```
 CredentialManager: starting executeGetCredential with callingPackage: com.example.app
 CredentialManager: CredentialManagerServiceImpl constructed for: com.provider/.Service
@@ -2463,23 +2552,22 @@ CredentialManager: finishing session with propagateCancellation false
 
 ## Summary
 
-The Credential Manager framework transforms Android's credential handling from a
-fragmented collection of APIs into a unified, secure, and extensible system. Its
-architecture rests on several key pillars:
+The Credential Manager framework replaces Android's separate credential APIs with
+a single extensible service built around six core components:
 
-- **`CredentialManagerService`** orchestrates the entire flow, managing per-user
+- **`CredentialManagerService`** coordinates the flow, managing per-user
   provider instances and request sessions
 - **The two-phase protocol** (begin/finalize) ensures credential material is never
-  unnecessarily loaded or exposed to the system
+  loaded or exposed to the system unnecessarily
 - **`ProviderSession` state machines** track each provider's progress through
-  a well-defined lifecycle
-- **`RemoteCredentialService`** handles the asynchronous binding and communication
-  with provider processes, with strict timeouts
-- **The `CredentialDescriptionRegistry`** enables efficient routing for digital
-  credential use cases
-- **System-mediated UI** via `CredentialManagerUi` ensures users always see a
-  trustworthy credential picker
+  a defined lifecycle
+- **`RemoteCredentialService`** handles asynchronous binding and communication
+  with provider processes under strict timeouts
+- **The `CredentialDescriptionRegistry`** routes digital credential requests
+  to matching providers
+- **System-mediated UI** via `CredentialManagerUi` presents a system-controlled
+  credential picker
 
 The framework supports passwords, passkeys (FIDO2/WebAuthn), and digital identity
-credentials through the same unified path. It is extensible for future credential
-types through the provider capability system.
+credentials through one path. Provider capabilities allow adding new credential
+types without changing that core flow.

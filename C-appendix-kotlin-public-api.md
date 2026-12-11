@@ -1,36 +1,27 @@
 # Appendix C: Why AOSP Doesn't Adopt Kotlin for Public Framework APIs
 
 A reader new to AOSP quickly notices an asymmetry. Kotlin is everywhere in the
-upper layers of the tree — SystemUI, Settings, Launcher3, parts of CTS. Yet the
+upper layers of the tree: SystemUI, Settings, Launcher3, and parts of CTS. Yet the
 public framework APIs that apps compile against are still defined in Java. This
-appendix lays out the constraints that produce that asymmetry. It is not
-advocacy and does not predict when, or whether, the situation will change.
+appendix lays out the constraints behind that split without advocating for or
+predicting a change.
 
-It collects the engineering facts: where Kotlin is allowed and where it is not.
-It also covers the binary contract that gates the difference and the toolchain
-that enforces that contract. After reading it, you should be able to look at any
-class in `frameworks/base/`. You should be able to predict whether Kotlin source
-there is risk-free or whether it would break something.
+It maps where Kotlin is allowed and where it is not, the binary contract behind
+that boundary, and the toolchain that enforces it. After reading it, you can
+inspect any class in `frameworks/base/` and tell whether Kotlin source there is
+safe or breaks compatibility.
 
-The rule the appendix builds toward is straightforward: trace the class outward
-to its nearest API boundary. If the boundary is a `current.txt` member, an
-`@SystemApi`, a module-library export, or anything else that apps or vendor code
-links against, the freeze applies. Kotlin source there imports kotlinc-emission
-risk. If the boundary is intra-process and recompiles in lock-step with the
-framework — a `LocalServices` interface, a binder server stub, a SystemUI
-internal — Kotlin is safe. The precise definition of "public API" used
-throughout the appendix is in the section titled "The Public API Contract".
+The core rule is straightforward: trace the class outward to its nearest API
+boundary. If the boundary is a `current.txt` member, an `@SystemApi`, a
+module-library export, or another app or vendor contract, the freeze applies.
+Kotlin source there imports kotlinc-emission risk. If the boundary is
+intra-process and recompiles with the framework (a `LocalServices` interface, a
+binder server stub, or a SystemUI internal), Kotlin is safe. "The Public API
+Contract" defines "public API" as used throughout this appendix.
 
-The appendix is organized to be read top to bottom but the sections can be
-consulted independently. The engineering core is "The Java/Kotlin ABI Gap" and
-"Toolchain Lock-In". The surrounding sections frame the freeze and expand it to
-vendor and Mainline surfaces. They also inventory where Kotlin already lives
-safely inside the platform.
-
-A note on sourcing. Every concrete file path and tool name comes from inspecting
-the AOSP checkout directly. Where the appendix speaks in terms of scale, those
-figures were measured at one point in time. They will drift as the tree evolves.
-The orders of magnitude are what the argument depends on.
+File paths and tool names come from inspecting the AOSP checkout directly.
+Scale figures reflect a single snapshot and will drift as the tree evolves,
+though the argument depends only on orders of magnitude.
 
 ## The Asymmetry
 
@@ -86,8 +77,7 @@ whether the implementing source was written in Java or Kotlin. But, as the rest
 of this appendix shows, the JVM signatures they describe are not equally stable
 to produce from the two languages.
 
-A second observation worth registering before the diagram: the inventory does
-not say Kotlin is *unsafe* in `frameworks/base/`. It says Kotlin is *absent*
+Second, the inventory does not say Kotlin is *unsafe* in `frameworks/base/`. It says Kotlin is *absent*
 from the public API surface specifically. There are 45 Kotlin files under
 `frameworks/base/core/` (all tests) and 292 under `frameworks/base/services/`
 (the production subset, in the permission subsystem, compiles, ships, and
@@ -97,7 +87,7 @@ appears in `current.txt` would be just internal code that happens to live in
 the API-bearing directory. The classification is by whether metalava picks the
 class up, not by where it lives in the source tree.
 
-A third observation: the directional asymmetry. SystemUI and the Settings app
+Third, the dependency direction creates an asymmetry. SystemUI and the Settings app
 live "below" the framework in the dependency graph — they consume the public API
 surface but do not contribute to it. Their freedom to use Kotlin is
 unconstrained because nothing depends on their internal class shapes.
@@ -108,6 +98,7 @@ stability. The same Kotlin source pattern that is risk-free in SystemUI is
 risk-bearing in `frameworks/base/core/java/android/`.
 
 Where Kotlin is allowed across the AOSP API surface layers.
+
 ```mermaid
 graph TB
     subgraph PublicAPI["Public API surface"]
@@ -145,6 +136,7 @@ The phrase "public API" inside AOSP has a precise definition. It is the set of
 class members listed in `frameworks/base/core/api/current.txt` (and the adjacent
 `system-current.txt`, `module-lib-current.txt`, `test-current.txt`). This file
 is human-readable text. Its first lines look like:
+
 ```
 // Signature format: 6.0
 // - style=java
@@ -159,7 +151,7 @@ parameter types, exceptions. There are no Kotlin keywords in the file. This is b
 format predates Kotlin and was designed to describe what the runtime sees, not
 what the source-level developer wrote.
 
-The shape of an entry is worth dwelling on. A class declaration nests inside a
+Each entry follows a fixed structure. A class declaration nests inside a
 `package` block, with each member declared as a single line containing:
 
 - The visibility (`public`, `protected`).
@@ -184,7 +176,7 @@ per- subsystem files such as `frameworks/base/services/api/current.txt`. They
 all share the same format.
 
 Each surface is produced by **metalava**, a Kotlin tool at `tools/metalava/`.
-Metalava reads framework source — Java and Kotlin alike — through its default
+Metalava reads both Java and Kotlin framework source through its default
 PSI source model and emits the language-neutral signature text. (An alternative
 Turbine-based Java-only model can be selected with
 `--source-model-provider turbine`.) The build re-runs metalava, compares the
@@ -193,6 +185,7 @@ any drift. Intentional additions go through `m update-api` plus API council
 review of the textual delta.
 
 How a framework class becomes part of the public API contract.
+
 ```mermaid
 flowchart LR
     SRC[".java framework class<br/>frameworks/base/core/java/android/..."]
@@ -224,8 +217,8 @@ cannot fix a regression in the platform's binary contract by issuing a kotlinc
 upgrade or a metadata format update. This is because the original device's
 runtime classloader is what defines compatibility.
 
-That window — roughly ten years from first ship to last realistic in-service
-use — is the time horizon every member of `current.txt` must survive. The API
+Every member of `current.txt` must survive that roughly ten-year window from
+first ship to last realistic in-service use. The API
 council applies that horizon every time it approves a new method, and once it
 ships the signature cannot be retracted.
 
@@ -239,18 +232,19 @@ of an unchanged source class can shift. For internal code that recompiles in
 lock-step with kotlinc, this is invisible. For a frozen public surface, every
 shift is a binary break.
 
-This section walks through the specific feature surfaces where the mapping is
-unstable.
+The subsections below cover the Kotlin features whose JVM mapping can shift.
 
 ### `@JvmOverloads` and default-arg overload freeze
 
 Kotlin lets a function declare default values for parameters. From a single
 source declaration:
+
 ```kotlin
 fun openFile(path: String, mode: Int = 0, encoding: String = "UTF-8"): File
 ```
 
 Without an annotation, kotlinc emits a single JVM method:
+
 ```
 openFile(Ljava/lang/String;ILjava/lang/String;)Ljava/io/File;
 ```
@@ -258,6 +252,7 @@ openFile(Ljava/lang/String;ILjava/lang/String;)Ljava/io/File;
 Java callers must pass all three arguments. With `@JvmOverloads`, the compiler
 synthesizes additional overloads — one for each truncation of trailing defaulted
 parameters:
+
 ```
 openFile(Ljava/lang/String;)Ljava/io/File;
 openFile(Ljava/lang/String;I)Ljava/io/File;
@@ -291,6 +286,7 @@ is no Java caller in the platform services that needs the synthesized overloads.
 A Kotlin `companion object` holds members that look like statics from inside
 Kotlin (`MyClass.foo()`) but are emitted as instance methods on a synthetic
 inner `Companion` class. Without `@JvmStatic`:
+
 ```kotlin
 class Foo {
     companion object {
@@ -300,6 +296,7 @@ class Foo {
 ```
 
 The Java-visible signatures are:
+
 ```
 public final class Foo
 public static final class Foo$Companion
@@ -309,6 +306,7 @@ public static final Foo$Companion Foo.Companion
 
 A Java caller writes `Foo.Companion.bar()`. Annotating with `@JvmStatic` adds a
 second, static, copy of the method on the outer class:
+
 ```kotlin
 class Foo {
     companion object {
@@ -316,6 +314,7 @@ class Foo {
     }
 }
 ```
+
 ```
 public final class Foo
     public static final int bar()
@@ -331,6 +330,7 @@ The AOSP usage pattern of `@JvmStatic` confirms the asymmetry. Every hit in
 `frameworks/base/services/` is inside the `services/tests/` subtree. There the
 JUnit runner (Java) needs to invoke `@BeforeClass`/`@AfterClass` methods
 declared on Kotlin test companions. Concrete example from `ApexUpdateTest.kt`:
+
 ```kotlin
 @JvmStatic
 @BeforeClassWithInfo
@@ -348,6 +348,7 @@ would have to commit to one of these emission shapes and freeze it.
 
 Kotlin allows the source-level function name to differ from the JVM-level method
 name:
+
 ```kotlin
 @JvmName("safeOpen")
 fun open(path: String): File
@@ -369,12 +370,14 @@ against the old name.
 ### `suspend` functions and `Continuation` in JVM signatures
 
 A `suspend` function in source:
+
 ```kotlin
 suspend fun load(): Result
 ```
 
 Becomes a JVM method whose signature appends a `kotlin.coroutines.Continuation`
 parameter:
+
 ```
 load(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 ```
@@ -401,8 +404,8 @@ signatures can evolve with the AndroidX artifact's own version cadence.
 
 ### `inline` functions exposing source bytecode
 
-An `inline` function in Kotlin is not just a hint to the optimizer. It is a
-contract that the function's body will be inlined at every call site. Kotlin
+An `inline` function in Kotlin is a compiler contract, not an optimization hint: the
+compiler copies its body at every call site. Kotlin
 uses this for `reified` type parameters (which require the type to be visible at
 the call site, not erased) and for performance-sensitive lambda-taking APIs.
 
@@ -425,6 +428,7 @@ work for Java methods do not work for inlined Kotlin bodies.
 
 A Kotlin value class (formerly inline class) wraps a single backing value at
 compile time and unwraps it at the call boundary:
+
 ```kotlin
 @JvmInline
 value class UserId(val value: Long)
@@ -434,8 +438,9 @@ fun grantAccess(user: UserId)
 
 The JVM emission for `grantAccess` is not `grantAccess(LUserId;)V`. It is
 mangled. kotlinc inserts a hash of the parameter shape into the method name.
-This avoids clashing with overloads where `UserId` and `Long` would erase to the
+The hash prevents clashes with overloads where `UserId` and `Long` erase to the
 same signature:
+
 ```
 grantAccess-{hash}(J)V
 ```
@@ -452,6 +457,7 @@ method.
 `kotlin.Result<T>` is a value class. Any function returning `Result<Foo>` is
 subject to the same name-mangling that any other value-class-returning function
 gets:
+
 ```kotlin
 fun fetch(): Result<Data>
 ```
@@ -470,6 +476,7 @@ not viable.
 
 A Kotlin `object` (declared at the top level, not as a companion) compiles to a
 class with a single static `INSTANCE` field:
+
 ```kotlin
 object UriRegistry {
     fun lookup(scheme: String): Class<*>? = ...
@@ -477,6 +484,7 @@ object UriRegistry {
 ```
 
 Becomes:
+
 ```
 public final class UriRegistry
     public static final UriRegistry INSTANCE
@@ -498,11 +506,13 @@ public fields the binary surface must preserve.
 
 A Kotlin `data class` triggers the compiler to synthesize a fixed set of members
 alongside the declared fields:
+
 ```kotlin
 data class Point(val x: Int, val y: Int)
 ```
 
 becomes, at the JVM level, approximately:
+
 ```
 public final class Point
     public Point(int x, int y)
@@ -536,6 +546,7 @@ members exist).
 ### Top-level functions and the `Kt` synthetic class
 
 Kotlin allows functions and properties at file top level, outside any class:
+
 ```kotlin
 // File: PathUtils.kt
 package android.os
@@ -546,6 +557,7 @@ const val PATH_SEPARATOR = "/"
 
 kotlinc compiles this into a synthetic class whose name is the file name with
 `Kt` appended:
+
 ```
 public final class PathUtilsKt
     public static String normalizePath(String)
@@ -590,20 +602,17 @@ and the zygote process loads it into its address space.
 `com.android.internal.os.ZygoteInit.preloadClasses()` at
 `frameworks/base/core/java/com/android/internal/os/ZygoteInit.java` reads
 the `/system/etc/preloaded-classes` text file and eagerly initializes every
-named class. As a result, the boot image's class objects, static fields, and
-JIT-compiled code are resident in the zygote's heap before any app forks. Every
+named class. The boot image's class objects, static fields, and
+JIT-compiled code then reside in the zygote's heap before any app forks. Every
 app process started afterward is forked from that zygote and inherits the
 resolved class objects directly. `android.app.Activity` is literally the same
 class object in the zygote and in every app, with no per-app load step.
 
-App-specific code sits one classloader below. An installed APK is loaded by
-`dalvik.system.PathClassLoader`
-(`libcore/dalvik/src/main/java/dalvik/system/PathClassLoader.java`) whose
-parent is the boot classloader. `ClassLoader.loadClass()`
-(`libcore/ojluni/src/main/java/java/lang/ClassLoader.java`) follows the
-standard parent-first delegation: it calls `parent.loadClass(name)` *before* it ever calls `findClass()` on its own dex. Any
-class name that resolves in BOOTCLASSPATH wins over the same name in the
-app's APK.
+App-specific code sits one classloader below. An installed APK is loaded by `dalvik.system.PathClassLoader`
+(`libcore/dalvik/src/main/java/dalvik/system/PathClassLoader.java`) whose parent is the boot classloader.
+`ClassLoader.loadClass()` (`libcore/ojluni/src/main/java/java/lang/ClassLoader.java`) follows the standard
+parent-first delegation: it calls `parent.loadClass(name)` *before* it ever calls `findClass()` on its own
+dex. Any class name that resolves in BOOTCLASSPATH wins over the same name in the app's APK.
 
 For Java this is unproblematic. The framework's transitive dependencies on
 `java.*` and `javax.*` are themselves part of the JDK's strictly-versioned core.
@@ -625,9 +634,9 @@ the prebuilt jar, but the modules that depend on it are non-boot.
 Soong's `static_kotlin_stdlib` property (documented in
 `build/soong/java/base.go` as "If true, package the kotlin stdlib into the jar.
 Defaults to true.") controls whether a Kotlin module bundles its own stdlib
-copy. SystemUI's plugin and shared subprojects set it to `false`. As a result,
-the stdlib becomes a compile-time-only dependency for them, and the containing
-APK supplies the single packaged copy.
+copy. SystemUI's plugin and shared subprojects set it to `false`. For them,
+the stdlib is a compile-time-only dependency, and the containing APK supplies
+the single packaged copy.
 
 The platform's production Kotlin (the permission subsystem, see "Where Kotlin
 Already Lives in AOSP" below) runs inside `services.jar` on
@@ -674,6 +683,7 @@ lets each app see its own `kotlin-stdlib` while still resolving `android.*` from
 the boot. Neither exists today.
 
 Java method-signature stability vs. Kotlin metadata pinning.
+
 ```mermaid
 flowchart TB
     subgraph Java["Java public API"]
@@ -690,7 +700,7 @@ flowchart TB
     end
 ```
 
-The contrast in that diagram is the engineering crux. For Java, a single source
+That contrast is the core engineering constraint. For Java, a single source
 declaration maps to a single, well-defined JVM signature, and `javac` versions
 do not change that mapping. For Kotlin, a single source declaration maps to a
 *set* of JVM artifacts. These are signatures, synthetic helpers, mangled names,
@@ -829,6 +839,7 @@ The build system merges the source text files into a single generated CSV:
   with the host-side veridex/`appcompat.sh` APK scanner (~51 MB).
 
 Sample rows from the generated file:
+
 ```
 Landroid/Manifest$permission;-><init>()V,public-api,sdk,system-api,test-api
 Landroid/Manifest$permission;->ACCEPT_HANDOVER:Ljava/lang/String;,public-api,sdk,system-api,test-api
@@ -902,14 +913,14 @@ members map to descriptors flows through this pipeline.
 ## OEM, Vendor, and Mainline Constraints
 
 The public API contract is not the only freeze in the system. Two adjacent
-surfaces — the vendor partition and Mainline modules — extend the "stable
-forever" property to additional layers.
+surfaces (the vendor partition and Mainline modules) extend the "stable
+forever" requirement to additional layers.
 
 **Vendor partition freeze**. When an OEM device launches with SDK level N, the
 vendor partition is built against the system-API and module-library surfaces
 frozen at that level. Subsequent OS upgrades on the same device (within Project
 Treble's framework-vendor split) must preserve binary compatibility with the
-existing vendor partition. The system-API surface acts as the binary contract
+existing vendor partition. The system-API surface is the binary contract
 between the framework (Java + Kotlin allowed internally, Java-shaped externally)
 and vendor code (typically C++, sometimes Java). A Kotlin emission shift on a
 `@SystemApi` class would break vendor partitions on every device that compiled
@@ -936,6 +947,7 @@ or stay Java-shaped (losing nothing).
 **kotlinc release cadence vs. AOSP cadence**. Soong's Kotlin integration
 hard-pins a specific kotlinc version. The build's prebuilt kotlinc lives at
 `external/kotlinc/`, with version stamped in `external/kotlinc/build.txt`:
+
 ```
 2.2.0-custom-branch-22
 ```
@@ -975,8 +987,7 @@ artifacts are the public stubs and the hidden API CSV. Both are regenerated as
 part of the kotlinc bump. The API and hidden API checks validate the changes
 before the bump lands.
 
-Consider what would happen if the framework added a single Kotlin public method
-to `android.os.SomeClass`. This is a concrete example of the cadence problem.
+Suppose the framework added a single Kotlin public method to `android.os.SomeClass`.
 The method ships in SDK level N, compiled by kotlinc 2.2.0. The frozen artifact
 at `prebuilts/sdk/N/public/api/android.txt` records the JVM signature kotlinc
 2.2.0 produced. Devices launch with SDK N and bake that artifact into their stub
@@ -1003,7 +1014,7 @@ cannot recompile the vendor partition. Java avoids this entirely;
 Kotlin-on-the-public-surface would create a new freeze axis (kotlinc emission
 shape) that has no counterpart in the vendor-partition contract today.
 
-The Mainline picture sharpens the problem because Mainline modules ship more
+Mainline modules sharpen this problem because they ship more
 frequently than the OS. A Mainline APEX built today targets a `min_sdk_version`
 of (say) Android 11. It must run on every device at SDK 11 or higher. If the
 framework introduced a Kotlin public API at SDK 12 and the Mainline module wants
@@ -1018,22 +1029,20 @@ Option 3 is the path of least resistance. The inventory above shows this:
 Mainline modules are Java-shaped on their entry points, even when their internal
 implementations are Kotlin.
 
-The historical context matters as well. Project Treble formalized the
-framework-vendor split, and the system-API surface was retrofitted to be a
-stable contract across that split. The Mainline initiative formalized the
-framework-module split, and the module-library surface was added on top of
-system-API to give modules a controlled inter-module contract. Each new freeze
-axis was added with explicit signature management, explicit toolchain support,
-and explicit test infrastructure. Adding "Kotlin emission shape" as a fourth
-freeze axis would require equivalent work — which has not happened.
+The historical context matters as well. Project Treble formalized the framework-vendor split, and the
+system-API surface was retrofitted to be a stable contract across that split. The Mainline initiative
+formalized the framework-module split, and the module-library surface was added on top of system-API to give
+modules a controlled inter-module contract. Each new freeze axis was added with explicit signature management,
+explicit toolchain support, and explicit test infrastructure. Adding "Kotlin emission shape" as a fourth
+freeze axis would require equivalent work, which has not happened.
 
 For deeper context on the APEX format and update flow, see [Chapter 54 —
 Mainline Modules](54-mainline-modules.md) at the repo root.
 
 ## Where Kotlin Already Lives in AOSP
 
-Kotlin's role in the platform is substantial but localized. The inventory
-introduced in "The Asymmetry" can be expanded with the role each location plays:
+Kotlin's use in the platform is substantial but localized. Expanding the
+inventory from "The Asymmetry" shows what each location does:
 
 | Path | Kotlin files | Role |
 |------|--------------|------|
@@ -1055,6 +1064,7 @@ This is the entry-point class for the new permission stack. It
 extends `SystemService`, registers manager interfaces with `LocalServices`, and
 exposes its state via the `getState { ... }` scope helper. The relevant
 fragment:
+
 ```kotlin
 @Keep
 class AccessCheckingService(context: Context) : SystemService(context) {
@@ -1077,8 +1087,8 @@ and never sees a Kotlin class. The service's binder surface (defined in
 `IPermissionManager.aidl` and friends) is AIDL, which is Java-shaped by
 construction.
 
-The internal implementation is unapologetically Kotlin-idiomatic. Near the
-bottom of the file:
+The internal implementation uses idiomatic Kotlin. Near the bottom of the file:
+
 ```kotlin
 @OptIn(ExperimentalContracts::class)
 internal inline fun <T> getState(action: GetStateScope.() -> T): T {
@@ -1111,6 +1121,7 @@ reasons the team chose to keep the implementation Kotlin and the boundary Java.
 The `AccessPolicy` class indexes a map of `SchemePolicy`
 implementations and delegates per-scheme work to subclasses. The relevant
 declaration:
+
 ```kotlin
 class AccessPolicy
 private constructor(
@@ -1131,6 +1142,7 @@ appears in any signature file.
 `frameworks/base/services/permission/java/com/android/server/permission/access/permission/Permission.kt`.
 A `data class` modeling a single permission entry with a `companion
 object` of constants:
+
 ```kotlin
 data class Permission(
     val permissionInfo: PermissionInfo,
@@ -1156,8 +1168,8 @@ parameter values; companion-object constants. All are present here without
 consequence, because nothing outside `services/permission/` references
 `Permission` by type.
 
-**Permission subsystem testing**. The `services/tests/` Kotlin files round out
-the picture. JUnit's runner is Java; when a Kotlin test wants a `@BeforeClass`
+**Permission subsystem testing**. The `services/tests/` Kotlin files show the
+test-side pattern. JUnit's runner is Java; when a Kotlin test wants a `@BeforeClass`
 setup, the Java runner needs a static method on the test class. Kotlin test code
 therefore puts the setup inside a `companion object` and annotates it
 `@JvmStatic`. The test utility files in `services/tests/displayservicetests/`
@@ -1168,7 +1180,7 @@ These usages do not appear in production, because production Kotlin in AOSP only
 calls into Java. Only the Java test runner actually needs to reach into Kotlin
 from outside.
 
-A few additional notes on where Kotlin appears help round out the picture:
+Other areas in the tree follow the same boundary:
 
 **The CTS Kotlin tests.** Roughly 1,200 Kotlin files live under `cts/`. CTS
 validates that an OEM build conforms to the Android compatibility definition.
@@ -1181,7 +1193,7 @@ apply.
 image but are functionally apps. They compile against the public SDK and share
 the same lifecycle constraints as third-party apps. Their Kotlin use is governed
 by the same rules as any well-managed Kotlin codebase. The ABI between Settings
-and the framework is the public + system-API surface — Java-shaped — even though
+and the framework is the Java-shaped public and system-API surface, even though
 Settings' internal classes are heavily Kotlin.
 
 **SystemUI's role.** SystemUI is the system_server-adjacent process that hosts
@@ -1214,24 +1226,21 @@ subsystem also jarjar-renames every stdlib class to
 `com.android.server.permission.jarjar.kotlin.**`
 (`frameworks/base/services/permission/jarjar-rules.txt`).
 
-Stdlib types like `kotlin.collections.MapsKt`, `kotlin.coroutines.Continuation`,
-and `kotlin.Result` are therefore not reachable from app processes. A future
-Kotlin-on-the-public-surface story would need to decide whether stdlib types are
-part of the public API. They would be, transitively, through any public method
-that returns a stdlib type. The alternative is that the public API can use only
-a vetted subset of stdlib.
+Stdlib types like `kotlin.collections.MapsKt`, `kotlin.coroutines.Continuation`, and `kotlin.Result` are
+therefore not reachable from app processes. Admitting Kotlin on the public surface would require deciding
+whether stdlib types are part of the public API. They would be, transitively, through any public method that
+returns a stdlib type. The alternative is that the public API can use only a vetted subset of stdlib.
 
 ## The Kotlin Features Hardest for a Public Surface
 
-The ABI gap section walked through individual emission mechanics. This section
-steps back and groups the same features by the kind of design pressure they put
-on a frozen public surface.
+The subsections below group those Kotlin features by the design constraints
+they impose on a frozen public surface.
 
 **Companion objects.** As detailed in the `@JvmStatic` subsection of "The
 Java/Kotlin ABI Gap", every companion object pins a choice. The choice is
 whether to expose statics on the outer class. The choice is observable in
-`current.txt`; once made it cannot be undone. For internal code the default —
-Java callers go through `Foo.Companion` — is fine because there are no Java
+`current.txt`; once made it cannot be undone. For internal code the default
+(Java callers go through `Foo.Companion`) is fine because there are no Java
 callers. For a public class, the choice is permanent and influences the IDE
 experience of every app developer.
 
@@ -1277,8 +1286,8 @@ The flip side is that a typealias does not carry its own identity into the API.
 Two typealiases that resolve to the same underlying type are indistinguishable
 at the JVM level. So `current.txt` can only ever show the resolved type, not the
 alias the source author used. For a public API where naming is part of the
-contract, this is a source-level pleasantry that must be flattened away at the
-API boundary.
+contract, this is a source-level convenience that disappears at the API
+boundary.
 
 **`suspend` functions.** Detailed under the suspend subsection. The
 `Continuation` parameter and the `Object` erased return type encode kotlinc's
@@ -1305,13 +1314,13 @@ Public framework Java uses the hidden platform annotations
 intent, which metalava projects into androidx-flavored annotations in the
 generated stubs. Migrating to Kotlin source would either preserve those
 annotations explicitly or rely on kotlinc to emit JetBrains-flavor annotations.
-Either way, the framework's nullability story would have to declare which
-annotation namespace is the contract. There is also a quieter concern around
+Either way, the framework would have to declare which nullability annotation
+namespace is the contract. There is also a quieter concern around
 `platform types`. When Kotlin code consumes a Java API without nullability
 annotations, the parameter or return type becomes a "platform type" with no
-compile-time null check. The reverse — a Kotlin public API consumed from Java —
-drops the nullability information entirely unless metalava is taught to project
-it into Java-callable annotations.
+compile-time null check. Conversely, a Kotlin public API consumed from Java
+drops nullability information unless metalava projects it into Java-callable
+annotations.
 
 **Sealed classes and sealed interfaces.** A Kotlin `sealed` class restricts
 subclassing to a known set of types declared in the same file or module. The
@@ -1471,6 +1480,7 @@ AOSP checkout. Each uses commands that work from the AOSP root.
 The asymmetry table at the top of the appendix is generated by counting `.kt`
 files in selected paths. Run the same `find` commands to confirm the numbers in
 your local tree. Then compare them against the inventory table in this appendix.
+
 ```bash
 cd $AOSP
 
@@ -1492,6 +1502,7 @@ Java total. The exact counts will drift as the tree evolves.
 
 Open `frameworks/base/core/api/current.txt` and look at the structure. It is
 large, so use a pager.
+
 ```bash
 cd $AOSP
 
@@ -1522,6 +1533,7 @@ time from the permission declarations in
 `AccessCheckingService` is one of the few production Kotlin services in the
 platform. Confirm that despite its Kotlin source, the contract it presents to
 other system code is Java-shaped.
+
 ```bash
 cd $AOSP
 
@@ -1550,6 +1562,7 @@ implementation never crosses the process boundary as Kotlin.
 These two annotations exist to make Kotlin code callable from Java. Production
 framework code rarely needs them, because production Kotlin calls into Java (not
 the reverse). Verify the pattern by searching the tree.
+
 ```bash
 cd $AOSP
 
@@ -1576,6 +1589,7 @@ forever.
 
 Metalava is the tool that defines the public API contract. Read its top-level
 layout, its format spec, and its compatibility doc.
+
 ```bash
 cd $AOSP
 
@@ -1632,15 +1646,14 @@ signatures one-to-one. Kotlin source declarations map to a set of JVM artifacts
 whose composition depends on the compiler. These artifacts are overloads,
 mangled names, companion accessors, synthetic helpers, `Continuation`
 parameters, and metadata blobs. Freezing the set requires freezing each piece
-independently. The "Java/Kotlin ABI Gap" section walked through eight feature
-categories where this multiplicity manifests; each category is independently a
-freezing problem.
+independently. Eight Kotlin feature categories exhibit this multiplicity, and
+each creates an independent freezing problem.
 
 The third constraint is the toolchain. Metalava, hidden API enforcement,
 Doclava, jarjar, and the `@SystemApi`/`@UnsupportedAppUsage` annotation
 pipeline all operate on JVM descriptors. They consume Kotlin source (metalava
 can read it) but their output is the language-neutral, JVM-shaped
-contract — `current.txt` text, descriptor CSVs, Javadoc HTML. A Kotlin-shape
+contract: `current.txt` text, descriptor CSVs, and Javadoc HTML. A Kotlin-shape
 public API would require parallel tooling that admits Kotlin constructs as
 first-class. The toolchain itself is not in opposition to Kotlin; it simply does
 not yet model the Kotlin source layer.
@@ -1656,11 +1669,10 @@ The OEM cannot fix this from inside the device's image. The app developer cannot
 fix it from inside the APK. The only escape is WebView-style per-process zygote
 isolation, which AOSP only pays the cost of in one well-justified case today.
 
-The result is what the inventory shows. Kotlin lives in the app and UI layer,
-in test code (including everything Kotlin under `frameworks/base/core/`), in
-metalava itself, and in the permission subsystem. It does not appear in
-`current.txt` because the cost of putting it there has not yet been paid in
-full.
+Kotlin therefore lives in the app and UI layer, in test code (including all
+Kotlin under `frameworks/base/core/`), in metalava itself, and in the permission
+subsystem. It stays out of `current.txt` because AOSP has not taken on the
+toolchain, runtime, and stability cost of freezing Kotlin's binary emission.
 
 ## Key Source Files Reference
 
@@ -1672,7 +1684,7 @@ full.
 | `tools/metalava/API-LINT.md` | API lint rule documentation. |
 | `frameworks/base/core/api/current.txt` | Public API signature snapshot (`android.*`). |
 | `frameworks/base/services/api/current.txt` | API surface for system services. |
-| `frameworks/base/api/` | Build logic (`api.go`, `Android.bp`, `StubLibraries.bp`, `ApiDocs.bp`) that orchestrates signature generation. |
+| `frameworks/base/api/` | Build logic (`api.go`, `Android.bp`, `StubLibraries.bp`, `ApiDocs.bp`) that drives signature generation. |
 | `prebuilts/sdk/<N>/public/api/android.txt` | Frozen public API signature for SDK level N (e.g. `prebuilts/sdk/34/public/api/android.txt`). |
 | `prebuilts/sdk/<N>/public/android.jar` | Frozen stub jar apps compile against at SDK level N. |
 | `frameworks/base/boot/hiddenapi/hiddenapi-unsupported.txt` | Source list: unsupported (formerly greylist) members — accessible but warned. |

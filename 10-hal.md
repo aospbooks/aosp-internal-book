@@ -4,12 +4,11 @@
 
 ### 10.1.1 Why HAL Exists: The License Divide
 
-The Hardware Abstraction Layer exists because of a fundamental legal tension at
-the heart of Android.  The Linux kernel is licensed under GPL v2, which requires
-that any derivative work also be distributed under GPL.  Android's userspace
-framework, however, is licensed under Apache 2.0, which permits proprietary
-derivatives.  This is the mechanism that lets device manufacturers
-differentiate their products without opening their source code.
+The Hardware Abstraction Layer resolves a license conflict in Android.  The
+Linux kernel is licensed under GPL v2, which requires that any derivative work
+also be distributed under GPL.  Android's userspace framework is licensed under
+Apache 2.0, which permits proprietary derivatives.  Device manufacturers use this
+model to differentiate their products without opening their source code.
 
 Hardware vendors face a dilemma.  Their device drivers must run in kernel space,
 making them subject to GPL (at least for the portions that link against kernel
@@ -25,7 +24,7 @@ separate process) that can be distributed as a closed-source binary.  The
 framework talks to the HAL through a well-defined contract, never linking
 directly against GPL kernel code.
 
-This is not merely a policy choice -- it is enforced by the platform.  Since
+The platform enforces this boundary.  Since
 Android 8.0 (Project Treble), the platform enforces linker namespace isolation.
 Framework code cannot load vendor libraries and vice versa, except through
 approved HAL interfaces.
@@ -41,6 +40,7 @@ the enforcement mechanisms.
 
 The following diagram shows how a hardware request flows from an application
 down through the Android stack to the hardware:
+
 ```mermaid
 graph TD
     A["Application<br/>(Java/Kotlin)"] --> B["Android Framework<br/>(system_server, Java APIs)"]
@@ -75,6 +75,7 @@ updated independently -- this is the core promise of Project Treble.
 ### 10.1.3 Three Generations of HAL
 
 Android has had three distinct HAL architectures:
+
 ```mermaid
 timeline
     title HAL Architecture Evolution
@@ -94,7 +95,7 @@ timeline
 | Generation | Introduced | Transport | Versioning | Current Status |
 |-----------|-----------|-----------|-----------|---------------|
 | Legacy HAL | Android 1.0 (2008) | `dlopen()` in-process | Module API version field | Deprecated, still present |
-| HIDL | Android 8.0 (2017) | HwBinder or passthrough | Package@major.minor | Deprecated since Android 13 |
+| HIDL | Android 8.0 (2017) | HwBinder or passthrough | <Package@major.minor> | Deprecated since Android 13 |
 | AIDL HAL | Android 11 (2020) | Binder | Package version int | **Current standard** |
 
 Each generation addressed limitations of its predecessor.  Legacy HALs were
@@ -104,6 +105,7 @@ interface language with the existing AIDL used throughout the Android framework,
 eliminating duplication.
 
 ### 10.1.4 HAL Evolution Timeline
+
 ```mermaid
 gantt
     title HAL Generation Lifetimes
@@ -153,6 +155,7 @@ Treble, updating Android required vendor cooperation at every step -- the system
 and vendor code were interleaved, with no clean separation.
 
 Treble's architecture enforces a strict layered model:
+
 ```mermaid
 graph TD
     subgraph "System Partition (Google/OEM)"
@@ -204,10 +207,9 @@ The key enforcement mechanisms are:
 4. **SELinux.**  Mandatory access control that prevents unauthorized
    cross-partition communication.
 
-Together, these mechanisms make sure that a system partition OTA update will
-not break vendor HALs.  They also make sure that a vendor partition update will
-not break the framework.  This holds as long as both sides honor the HAL
-contracts defined in VINTF.
+These mechanisms keep a system partition OTA update from breaking vendor HALs.
+They also keep a vendor partition update from breaking the framework, as long as
+both sides honor the VINTF contracts.
 
 ### 10.1.5.2 The Partition Layout
 
@@ -236,6 +238,7 @@ independent partition updates.
 
 On a running Android device, HAL-related files are spread across several
 partitions:
+
 ```
 /system/lib64/hw/           # Framework-side legacy HAL modules
 /vendor/lib64/hw/           # Vendor legacy HAL modules
@@ -249,6 +252,7 @@ partitions:
 ```
 
 In the AOSP source tree, the key directories are:
+
 ```
 hardware/libhardware/        # Legacy HAL framework and reference modules
 hardware/interfaces/         # HIDL and AIDL HAL interface definitions
@@ -275,6 +279,7 @@ The entire legacy HAL architecture revolves around two C structures defined in
 `hardware/libhardware/include/hardware/hardware.h`.
 
 **hw_module_t** represents a loaded HAL module (a `.so` file):
+
 ```c
 // hardware/libhardware/include/hardware/hardware.h, lines 86-154
 
@@ -327,6 +332,7 @@ as `MAKE_TAG_CONSTANT('H', 'W', 'M', 'T')`.  This is a four-byte tag encoding
 actually points to a valid HAL module structure.
 
 The `module_api_version` uses a major.minor scheme packed into 16 bits:
+
 ```c
 // hardware/libhardware/include/hardware/hardware.h, line 68
 #define HARDWARE_MODULE_API_VERSION(maj,min) HARDWARE_MAKE_API_VERSION(maj,min)
@@ -336,6 +342,7 @@ where `HARDWARE_MAKE_API_VERSION` packs major into the high byte and minor into
 the low byte.  Version 1.0 is `0x0100`, version 2.3 is `0x0203`.
 
 The `methods` pointer leads to the module's "open" function:
+
 ```c
 // hardware/libhardware/include/hardware/hardware.h, lines 156-161
 
@@ -348,6 +355,7 @@ typedef struct hw_module_methods_t {
 ```
 
 And **hw_device_t** represents an opened device instance:
+
 ```c
 // hardware/libhardware/include/hardware/hardware.h, lines 167-202
 
@@ -382,6 +390,7 @@ audio, etc.) defines its own struct that begins with `hw_module_t` or
 `hw_device_t`.  The struct adds domain-specific fields and function pointers
 after them.  The framework
 casts the generic pointer to the specific type.
+
 ```mermaid
 classDiagram
     class hw_module_t {
@@ -425,6 +434,7 @@ classDiagram
 
 Every legacy HAL shared library must export a symbol named `HMI` (for "Hardware
 Module Info"):
+
 ```c
 // hardware/libhardware/include/hardware/hardware.h, lines 213-218
 
@@ -438,6 +448,7 @@ the module's `hw_module_t` structure.  The structure is a global variable in the
 pointers.
 
 Here is a real example from the gralloc module:
+
 ```c
 // hardware/libhardware/modules/gralloc/gralloc.cpp, lines 73-99
 
@@ -482,16 +493,19 @@ variant.  The search is implemented in `hw_module_exists()` and
 `hw_get_module_by_class()`.
 
 The filename format is:
+
 ```
 <module_id>.<variant>.so
 ```
 
 For example, for the `gralloc` module on a Pixel device with `ro.hardware=oriole`:
+
 ```
 gralloc.oriole.so
 ```
 
 The variant is determined by system properties, checked in this order:
+
 ```c
 // hardware/libhardware/hardware.c, lines 63-69
 
@@ -505,6 +519,7 @@ static const char *variant_keys[] = {
 ```
 
 And the search paths are:
+
 ```c
 // hardware/libhardware/hardware.c, lines 48-50
 
@@ -516,6 +531,7 @@ And the search paths are:
 where `HAL_LIBRARY_SUBDIR` is `lib64/hw` on 64-bit devices.
 
 The complete search algorithm, from `hw_get_module_by_class()`:
+
 ```mermaid
 flowchart TD
     A["hw_get_module_by_class(class_id, inst)"] --> B{"ro.hardware.{name}<br/>property set?"}
@@ -546,6 +562,7 @@ flowchart TD
 
 The property-specific check (`hardware.c`) allows a device to
 override the search entirely:
+
 ```c
 // hardware/libhardware/hardware.c, lines 244-250
 
@@ -563,6 +580,7 @@ for `gralloc.myvendor.so` first, regardless of the device board name.
 
 If no variant-specific module is found, the system falls back to the `default`
 variant:
+
 ```c
 // hardware/libhardware/hardware.c, lines 262-265
 
@@ -576,6 +594,7 @@ if (hw_module_exists(path, sizeof(path), name, "default") == 0) {
 
 The `load()` function in `hardware/libhardware/hardware.c`
 handles the actual loading of a HAL shared library.  It is a careful sequence:
+
 ```c
 // hardware/libhardware/hardware.c, lines 79-153 (simplified)
 
@@ -645,11 +664,12 @@ link against, preventing silent ABI dependencies on unstable framework
 internals.
 
 **RTLD_NOW flag.**  The library is loaded with `RTLD_NOW` to resolve all symbols
-immediately rather than lazily.  This ensures that any missing symbol dependency
-is caught at load time rather than at an unpredictable point during execution.
+immediately rather than lazily.  Missing symbol dependencies fail at load time
+rather than during execution.
 
 **APEX awareness.**  When running inside a VAPEX (Vendor APEX), the search is
 restricted to the APEX's own library directory:
+
 ```c
 // hardware/libhardware/hardware.c, lines 181-193
 
@@ -669,8 +689,8 @@ restricted to the APEX's own library directory:
 
 ### 10.2.5 A Complete Legacy HAL: The Gralloc Module
 
-To see all the pieces working together, let us trace the gralloc (graphics memory
-allocator) module from definition to usage.
+The gralloc (graphics memory allocator) module illustrates how these pieces fit
+together from definition to usage.
 
 **1. The header defines the module ID and extended structures:**
 
@@ -687,6 +707,7 @@ and function pointers.
 **3. The framework loads the module:**
 
 A framework component (like SurfaceFlinger's gralloc wrapper) calls:
+
 ```c
 const hw_module_t *module;
 int err = hw_get_module(GRALLOC_HARDWARE_MODULE_ID, &module);
@@ -697,6 +718,7 @@ if (err == 0) {
 ```
 
 **4. The framework opens a device:**
+
 ```c
 alloc_device_t *allocDev;
 err = module->methods->open(module, GRALLOC_HARDWARE_GPU0,
@@ -709,6 +731,7 @@ if (err == 0) {
 ```
 
 The complete flow:
+
 ```mermaid
 sequenceDiagram
     participant SF as SurfaceFlinger
@@ -878,6 +901,7 @@ contracts.
 
 HIDL has its own syntax for defining interfaces.  Here is a representative
 example from the IServiceManager interface used by HIDL's own service manager:
+
 ```
 // system/libhidl/transport/manager/1.0/IServiceManager.hal (excerpt, lines 17-52)
 
@@ -926,11 +950,13 @@ Key syntax elements:
 | `import` | `import IServiceNotification` | Import from same package |
 
 The HIDL naming convention uses fully-qualified names of the form:
+
 ```
 package@major.minor::InterfaceName/instance
 ```
 
 For example:
+
 ```
 android.hardware.camera.provider@2.4::ICameraProvider/internal/0
 android.hardware.audio@7.0::IDevicesFactory/default
@@ -940,6 +966,7 @@ android.hardware.audio@7.0::IDevicesFactory/default
 
 HIDL supports two transport modes, enabling a gradual migration from legacy
 HALs:
+
 ```mermaid
 graph LR
     subgraph "Binderized Mode"
@@ -965,8 +992,8 @@ graph LR
 
 **Binderized mode** is the standard mode.  The HAL runs in its own process and
 communicates with the framework through HwBinder (a variant of Android's Binder
-IPC optimized for HAL use).  This provides process isolation, SELinux-enforced
-access control, and the ability to run HALs with minimal permissions.
+IPC optimized for HAL use).  This isolates each HAL in its own process under
+SELinux access control with minimal permissions.
 
 **Passthrough mode** wraps a legacy in-process HAL implementation with HIDL
 interfaces.  The framework calls HIDL methods, which are forwarded to the
@@ -976,6 +1003,7 @@ HIDL interfaces without rewriting them.
 
 The transport mode for each HAL is declared in the device's VINTF manifest.
 For binderized:
+
 ```xml
 <hal format="hidl">
     <name>android.hardware.camera.provider</name>
@@ -989,6 +1017,7 @@ For binderized:
 ```
 
 For passthrough:
+
 ```xml
 <hal format="hidl">
     <name>android.hardware.graphics.mapper</name>
@@ -1010,6 +1039,7 @@ Binder.
 
 From `system/hwservicemanager/ServiceManager.cpp`, the service
 manager maintains a map of registered services:
+
 ```c++
 // system/hwservicemanager/ServiceManager.cpp, lines 64-71
 
@@ -1033,7 +1063,7 @@ The hwservicemanager performs two critical functions:
    `IFoo::getService("instance_name")`.  The HIDL runtime contacts
    hwservicemanager, which returns the HwBinder proxy.
 
-Notably, hwservicemanager does *not* require every registered HAL to appear in
+The hwservicemanager daemon does *not* require every registered HAL to appear in
 the device's VINTF manifest.  A comment in
 `system/hwservicemanager/ServiceManager.cpp` explains why:
 requiring manifest entries for every registration would prevent tests from
@@ -1046,6 +1076,7 @@ refuses the registration (`ServiceManager.cpp`).
 With HIDL now deprecated, newer devices may not ship hwservicemanager at all.
 The `NoHwServiceManager` class in `ServiceManagement.cpp` acts
 as a stub that returns empty results when hwservicemanager is absent:
+
 ```c++
 // system/libhidl/transport/ServiceManagement.cpp, lines 204-221
 
@@ -1077,6 +1108,7 @@ defined in `system/libhidl/transport/base/1.0/IBase.hal`.  This is analogous
 to `java.lang.Object` in Java.
 
 IBase provides several critical methods that all HAL services inherit:
+
 ```
 // system/libhidl/transport/base/1.0/IBase.hal (lines 30-141, key methods)
 
@@ -1107,6 +1139,7 @@ The `interfaceChain()` method is particularly important.  It returns the full
 inheritance chain, allowing the framework to verify exactly which interfaces a
 service implements.  For example, calling `interfaceChain()` on a
 `ICameraProvider@2.6` service returns:
+
 ```
 ["android.hardware.camera.provider@2.6::ICameraProvider",
  "android.hardware.camera.provider@2.5::ICameraProvider",
@@ -1143,6 +1176,7 @@ includes:
 The passthrough mode wrapping logic is in
 `system/libhidl/transport/HidlPassthroughSupport.cpp`.  When a passthrough HAL
 is requested, the runtime loads the vendor `.so` and wraps it:
+
 ```c++
 // system/libhidl/transport/HidlPassthroughSupport.cpp, lines 30-74
 
@@ -1179,15 +1213,15 @@ sp<IBase> wrapPassthroughInternal(sp<IBase> iface) {
 
 The `BsConstructorMap` is populated by the generated `Bs*` (passthrough
 shim) classes.  Each HIDL interface library registers its wrapper at
-library-load time (via static constructors).  This lets the runtime find the
-right wrapper by walking the `interfaceChain` when a passthrough HAL is
-loaded.
+library-load time (via static constructors).  When a passthrough HAL is loaded,
+the runtime walks `interfaceChain` to find the matching wrapper.
 
 ### 10.3.8 HIDL Transport Layer
 
 The HIDL transport support layer is implemented in
 `system/libhidl/transport/HidlTransportSupport.cpp`.  It provides the thread
 pool management for binderized HAL services:
+
 ```c++
 // system/libhidl/transport/HidlTransportSupport.cpp, lines 31-38
 
@@ -1201,6 +1235,7 @@ void joinRpcThreadpool() {
 ```
 
 A typical binderized HIDL HAL service main() function looks like:
+
 ```c++
 int main() {
     // Configure thread pool
@@ -1222,6 +1257,7 @@ int main() {
 The `setMinSchedulerPolicy()` function allows HAL services to
 request elevated scheduling priority, which is important for latency-sensitive
 HALs like audio:
+
 ```c++
 // system/libhidl/transport/HidlTransportSupport.cpp, lines 62-96
 
@@ -1255,10 +1291,11 @@ bool setMinSchedulerPolicy(const sp<IBase>& service, int policy, int priority) {
 
 ### 10.3.8.1 HIDL Service Registration Flow (Detailed)
 
-The complete HIDL service registration flow involves several components working
-together.  Let us trace through the full sequence:
+HIDL service registration spans the service process, the runtime, and
+hwservicemanager:
 
 **1. Service starts and creates implementation:**
+
 ```c++
 // In the HAL service's main()
 sp<IFoo> service = new FooImpl();
@@ -1268,6 +1305,7 @@ sp<IFoo> service = new FooImpl();
 
 The generated `IFoo::registerAsService()` calls into
 `system/libhidl/transport/ServiceManagement.cpp`:
+
 ```c++
 // system/libhidl/transport/include/hidl/ServiceManagement.h (lines 69-70)
 
@@ -1279,6 +1317,7 @@ status_t registerAsServiceInternal(
 **3. The runtime contacts hwservicemanager:**
 
 The HIDL runtime gets the hwservicemanager singleton:
+
 ```c++
 // system/libhidl/transport/ServiceManagement.cpp (lines 193-195)
 
@@ -1289,15 +1328,13 @@ sp<IServiceManager1_0> defaultServiceManager() {
 
 **4. The client library validates against VINTF:**
 
-The manifest check happens on the *client* side, not inside hwservicemanager.
-`registerAsServiceInternal()` (`system/libhidl/transport/ServiceManagement.cpp`) queries hwservicemanager for the HAL's declared transport via
-`getTransport()`.  `system/hwservicemanager/Vintf.cpp` serves this lookup from
-the VINTF manifests.  The client function refuses to register unless the transport is
-`HWBINDER`, and it logs "must be in VINTF manifest in order to register/get".
-hwservicemanager's own `add()` deliberately does not require a manifest entry.
-A comment in `system/hwservicemanager/ServiceManager.cpp` explains that doing
-so would prevent tests from running, so HIDL relies on VTS for full
-enforcement.
+The manifest check happens on the *client* side, not inside hwservicemanager. `registerAsServiceInternal()`
+(`system/libhidl/transport/ServiceManagement.cpp`) queries hwservicemanager for the HAL's declared transport
+via `getTransport()`. `system/hwservicemanager/Vintf.cpp` serves this lookup from the VINTF manifests. The
+client function refuses to register unless the transport is `HWBINDER`, and it logs "must be in VINTF manifest
+in order to register/get". hwservicemanager's own `add()` deliberately does not require a manifest entry. A
+comment in `system/hwservicemanager/ServiceManager.cpp` explains that doing so would prevent tests from
+running, so HIDL relies on VTS for full enforcement.
 
 The only rejection hwservicemanager makes is for a declared HAL whose
 superclasses in the interface chain are missing from the manifest.
@@ -1308,12 +1345,14 @@ The service's HwBinder reference is stored in the `mServiceMap` indexed by
 fully-qualified interface name and instance name.
 
 **6. Client calls getService():**
+
 ```c++
 sp<IFoo> service = IFoo::getService("default");
 ```
 
 This triggers `getRawServiceInternal()` which contacts hwservicemanager to
 get the HwBinder proxy:
+
 ```c++
 // system/libhidl/transport/include/hidl/ServiceManagement.h (lines 65-67)
 
@@ -1332,6 +1371,7 @@ is available (true for `getService()`) or returns immediately (false for
 If the VINTF manifest declares the HAL as `transport=passthrough`, the runtime
 does not contact hwservicemanager.  Instead, it uses the passthrough service
 manager to dlopen the vendor library and call `HIDL_FETCH_IFoo()`.
+
 ```mermaid
 flowchart TD
     A["IFoo::getService('default')"] --> B["getRawServiceInternal()"]
@@ -1365,6 +1405,7 @@ HIDL uses a strict versioning scheme based on major.minor versions:
   interface is independent of the old one.
 
 Interface inheritance across minor versions is enforced:
+
 ```
 // Example: ICameraProvider evolves through minor versions
 package android.hardware.camera.provider@2.4;
@@ -1411,15 +1452,15 @@ vendor partition that froze a HIDL HAL.
 
 Key files reflecting this deprecation:
 
-- `system/libhidl/transport/ServiceManagement.cpp` contains `NoHwServiceManager`.  This is a stand-in `IServiceManager`.  It is returned on devices that
-  have fully migrated away from HIDL.  As a result, callers that still reach for the
-  HwBinder service manager get a well-behaved no-op rather than a crash.
-- The `isHidlSupported()` function checks whether HwBinder is even
+- `system/libhidl/transport/ServiceManagement.cpp` contains `NoHwServiceManager`. This stand-in
+  `IServiceManager` is returned on devices that no longer ship HIDL. Callers that still query the HwBinder
+  service manager get a no-op stub instead of a crash.
+- The `isHidlSupported()` function checks whether HwBinder is
   available on the device.  Where it returns false,
   `gDefaultServiceManager` is set to the `NoHwServiceManager`
   and HIDL `getService` lookups short-circuit.
 
-In other words, a device launching with Android 17 can ship with no HIDL stack
+A device launching with Android 17 can ship with no HIDL stack
 at all.  `system/libhidl` and `system/hwservicemanager` exist for backward
 compatibility.  A clean AIDL-only device never instantiates a real
 `hwservicemanager`.
@@ -1472,7 +1513,8 @@ The key advantages of AIDL HALs:
 An AIDL HAL interface looks almost identical to a regular framework AIDL
 interface, with one critical addition: the `@VintfStability` annotation.
 
-Here is the Lights HAL interface, frozen at version 3 in Android 17:
+The Lights HAL interface below is frozen at version 3 in Android 17:
+
 ```java
 // hardware/interfaces/light/aidl/android/hardware/light/ILights.aidl (lines 17-62)
 
@@ -1549,6 +1591,7 @@ for understanding the full stack.  The reference implementation uses Rust.
 **Interface definition** (`hardware/interfaces/light/aidl/`):
 
 The `Android.bp` file defines the AIDL interface module:
+
 ```
 // hardware/interfaces/light/aidl/Android.bp (lines 10-38)
 
@@ -1596,6 +1639,7 @@ Key fields:
 **Reference implementation in Rust** (`hardware/interfaces/light/aidl/default/`):
 
 The main entry point (`main.rs`):
+
 ```rust
 // hardware/interfaces/light/aidl/default/main.rs (lines 28-46)
 
@@ -1624,6 +1668,7 @@ fn main() {
 ```
 
 The implementation (`lights.rs`):
+
 ```rust
 // hardware/interfaces/light/aidl/default/lights.rs (lines 132-168)
 
@@ -1672,6 +1717,7 @@ frame rate) before mutating any light, so an ill-formed request throws
 `IllegalArgumentException` without leaving the lights half-updated.
 
 **VINTF manifest fragment** (`lights-default.xml`):
+
 ```xml
 <!-- hardware/interfaces/light/aidl/default/lights-default.xml -->
 <manifest version="1.0" type="device">
@@ -1683,15 +1729,15 @@ frame rate) before mutating any light, so an ill-formed request throws
 </manifest>
 ```
 
-The fragment still declares `<version>2</version>` even though the interface is
-frozen at version 3 and the implementation links the V3 library.  The manifest
-`<version>` is the *highest* interface version the service provides.  libvintf's
-`VersionRange::supportedBy()` (`system/libvintf/include/vintf/VersionRange.h`) accepts a manifest version against any matrix requirement at or
-below it.  Declaring 2 while shipping V3 code is therefore simply a stale,
-under-declared reference fragment.  It works because the framework matrix
-still accepts version 2, not because of any "minimum version" convention.
+The fragment still declares `<version>2</version>` even though the interface is frozen at version 3 and the
+implementation links the V3 library. The manifest `<version>` is the *highest* interface version the service
+provides. libvintf's `VersionRange::supportedBy()` (`system/libvintf/include/vintf/VersionRange.h`) accepts a
+manifest version against any matrix requirement at or below it. Declaring 2 while shipping V3 code is
+therefore simply a stale, under-declared reference fragment. It works because the framework matrix still
+accepts version 2, not because of any "minimum version" convention.
 
 **init.rc service definition** (`lights-default.rc`):
+
 ```
 # hardware/interfaces/light/aidl/default/lights-default.rc
 service vendor.light-default /vendor/bin/hw/android.hardware.lights-service.example
@@ -1702,6 +1748,7 @@ service vendor.light-default /vendor/bin/hw/android.hardware.lights-service.exam
 ```
 
 **Build definition** (`Android.bp`):
+
 ```
 // hardware/interfaces/light/aidl/default/Android.bp (lines 10-23)
 
@@ -1722,6 +1769,7 @@ rust_binary {
 ```
 
 The complete flow from build to runtime:
+
 ```mermaid
 flowchart TD
     subgraph "Build Time"
@@ -1759,6 +1807,7 @@ flowchart TD
 The Lights HAL uses two supporting AIDL types.  `HwLight` describes a physical
 light, and `HwLightState` describes the desired state of that light.  These are
 defined as parcelables in the same package:
+
 ```java
 // android/hardware/light/HwLight.aidl (representative)
 
@@ -1774,6 +1823,7 @@ parcelable HwLight {
     LightType type;
 }
 ```
+
 ```java
 // android/hardware/light/HwLightState.aidl (representative)
 
@@ -1799,11 +1849,11 @@ using `Mutex<HashMap<i32, Light>>` to handle concurrent access.  The
 `NUM_DEFAULT_LIGHTS` constant (set to 3) creates three default backlight
 instances.
 
-The error handling pattern is notable: when `setLightState` receives an
+When `setLightState` receives an
 unknown ID, it returns `ExceptionCode::UNSUPPORTED_OPERATION`, which maps to
-`EX_UNSUPPORTED_OPERATION` in the Binder protocol.  This is a standard
-AIDL HAL convention -- capability queries and unsupported operations use
-this exception code, allowing clients to gracefully fall back.
+`EX_UNSUPPORTED_OPERATION` in the Binder protocol.  Capability queries and
+unsupported operations in AIDL HALs use this exception code so clients can fall
+back.
 
 ### 10.4.5 Walkthrough: The Audio Core HAL
 
@@ -1813,6 +1863,7 @@ the full power of the AIDL HAL framework.
 The IModule interface
 (`hardware/interfaces/audio/aidl/aidl_api/android.hardware.audio.core/current/android/hardware/audio/core/IModule.aidl`)
 defines 35+ methods for audio device management:
+
 ```java
 // IModule.aidl (excerpt, lines 36-77)
 
@@ -1854,6 +1905,7 @@ interface IModule {
 ```
 
 The interface uses nested parcelable types for complex arguments:
+
 ```java
 // IModule.aidl (lines 80-99)
 
@@ -1882,6 +1934,7 @@ The interface uses nested parcelable types for complex arguments:
 The default implementation in `hardware/interfaces/audio/aidl/default/Module.cpp`
 demonstrates the scale of a production HAL.  The file begins with a block of
 just `using` declarations:
+
 ```c++
 // hardware/interfaces/audio/aidl/default/Module.cpp (lines 37-67, excerpt)
 
@@ -1898,6 +1951,7 @@ using aidl::android::media::audio::common::AudioFormatType;
 
 The Audio HAL VINTF manifest fragment from
 `hardware/interfaces/audio/aidl/default/android.hardware.audio.service-aidl.xml`:
+
 ```xml
 <!-- hardware/interfaces/audio/aidl/default/android.hardware.audio.service-aidl.xml -->
 <manifest version="1.0" type="device">
@@ -1936,6 +1990,7 @@ with servicemanager.
 The init.rc service definition
 (`hardware/interfaces/audio/aidl/default/android.hardware.audio.service-aidl.example.rc`)
 shows the security and performance configuration for a latency-critical HAL:
+
 ```
 # android.hardware.audio.service-aidl.example.rc (lines 2-12)
 
@@ -1962,12 +2017,12 @@ Key configuration details:
 - **Restart cascade**: `onrestart restart audioserver` ensures that if the HAL
   crashes, the audio server also restarts to re-initialize.
 
-**System/vendor version split and effects consolidation (Android 17 QPR2).**
-Starting in Android 17 QPR2, `system/hardware/interfaces/media/Android.bp`
-defines the `fcm_version` variable and `vendor_audio_hal_version_*` module types.  It splits `android.media.audio.common.types` defaults into
-`system_*` and `latest_*` (vendor) variants.  Likewise,
-`hardware/interfaces/audio/aidl/Android.bp` imports those module types and splits `android.hardware.audio.common` defaults the same way.  This split lets system modules unfreeze and advance without creating
-diamond-dependency conflicts on vendor targets.
+**System/vendor version split and effects consolidation (Android 17 QPR2).** Starting in Android 17 QPR2,
+`system/hardware/interfaces/media/Android.bp` defines the `fcm_version` variable and
+`vendor_audio_hal_version_*` module types. It splits `android.media.audio.common.types` defaults into
+`system_*` and `latest_*` (vendor) variants. Likewise, `hardware/interfaces/audio/aidl/Android.bp` imports
+those module types and splits `android.hardware.audio.common` defaults the same way. This split lets system
+modules unfreeze and advance without creating diamond-dependency conflicts on vendor targets.
 
 The Soong configuration variable `audio_hal.fcm_version` controls which version
 vendor audio HAL targets select.  When unset, vendor modules target FCM 202604
@@ -1986,6 +2041,7 @@ default effect plugins (such as `downmix/`, `equalizer/`, and
 The Power HAL (`hardware/interfaces/power/aidl/android/hardware/power/IPower.aidl`)
 demonstrates how modern AIDL HALs handle advanced features like hint sessions
 and FMQ (Fast Message Queue) channels:
+
 ```java
 // hardware/interfaces/power/aidl/android/hardware/power/IPower.aidl (excerpt, lines 33-200)
 
@@ -2038,6 +2094,7 @@ The Vibrator HAL reference implementation
 (`hardware/interfaces/vibrator/aidl/default/main.cpp`) demonstrates the NDK
 (Native Development Kit) C++ backend, which is the preferred backend for
 vendor HAL implementations:
+
 ```c++
 // hardware/interfaces/vibrator/aidl/default/main.cpp (lines 17-45)
 
@@ -2094,6 +2151,7 @@ Sensor events (accelerometer readings, gyroscope samples, etc.) can arrive at
 rates of hundreds of Hz.  Individual Binder calls for each event would be
 prohibitively expensive.  Instead, the Sensors HAL uses FMQ -- shared-memory
 ring buffers with lock-free synchronization:
+
 ```java
 // hardware/interfaces/sensors/aidl/android/hardware/sensors/ISensors.aidl (excerpt)
 
@@ -2129,6 +2187,7 @@ memory without any Binder overhead.
 
 This pattern of "Binder for setup, FMQ for data" is common in
 performance-critical HALs:
+
 ```mermaid
 sequenceDiagram
     participant FW as SensorService (Framework)
@@ -2154,6 +2213,7 @@ sequenceDiagram
 The Health HAL (`hardware/interfaces/health/aidl/android/hardware/health/IHealth.aidl`)
 demonstrates the callback interface pattern, where the HAL pushes data to
 the framework asynchronously:
+
 ```java
 // hardware/interfaces/health/aidl/android/hardware/health/IHealth.aidl (lines 33-258, excerpt)
 
@@ -2224,6 +2284,7 @@ areas are a write counter, a read counter, the ring buffer itself, and, if
 blocking operations are needed, a 32-bit EventFlag word.  Each area is described by a
 `GrantorDescriptor`, and the descriptor positions are fixed by an enum in
 `system/libfmq/base/fmq/MQDescriptorBase.h`:
+
 ```c++
 // system/libfmq/base/fmq/MQDescriptorBase.h (GrantorType enum)
 enum GrantorType : int {
@@ -2254,6 +2315,7 @@ The single most important design choice in FMQ is that the read and write
 counters are *monotonically increasing absolute byte positions*.  They are
 never reduced modulo the buffer size.  The amount of data available to read is
 simply `writePtr - readPtr`, computed in `availableToReadBytes()`:
+
 ```c++
 // system/libfmq/include/fmq/MessageQueueBase.h (availableToReadBytes, condensed)
 uint64_t writePtr = mWritePtr->load(std::memory_order_acquire);
@@ -2280,6 +2342,7 @@ acquire-load sees the new data.
 
 The diagram below shows the relationship between the absolute counters and the
 physical ring buffer.
+
 ```mermaid
 flowchart TB
     subgraph SHM["Ashmem region (one MQDescriptor)"]
@@ -2334,6 +2397,7 @@ shared 32-bit word manipulated with the Linux `futex` syscall
 (`system/libfmq/EventFlag.cpp`).  Each bit is an independent wakeup channel.
 `EventFlag::wake(bitmask)` atomically ORs the bits into the word and, only if it
 actually flipped a bit that was clear, issues `FUTEX_WAKE_BITSET`:
+
 ```c++
 // system/libfmq/EventFlag.cpp (wake, condensed)
 uint32_t old = std::atomic_fetch_or(mEfWordPtr, bitmask);
@@ -2362,6 +2426,7 @@ When a HAL method takes an `MQDescriptor<T, Flavor>` parameter (as
 `ISensors.initialize()` does), what actually travels over Binder is the stable
 parcelable in
 `hardware/interfaces/common/fmq/aidl/android/hardware/common/fmq/MQDescriptor.aidl`:
+
 ```java
 @VintfStability
 parcelable MQDescriptor<@FixedSize T, Flavor> {
@@ -2397,6 +2462,7 @@ atomic queries on the underlying queue.  The `libfmq_rust_defaults` stanza in
 
 The `aidl_interface` Soong module type is the build system entry point for
 AIDL HALs.  Here is the complete definition from the Lights HAL:
+
 ```
 // hardware/interfaces/light/aidl/Android.bp
 
@@ -2448,6 +2514,7 @@ The naming convention is `<package>-V<version>-<backend>`.
 
 AIDL HALs use integer versioning.  Each version is a complete snapshot of the
 interface, stored in the `aidl_api/` directory:
+
 ```
 hardware/interfaces/light/aidl/
     android/hardware/light/ILights.aidl          # Current (development) version
@@ -2472,6 +2539,7 @@ hardware/interfaces/light/aidl/
 ```
 
 The frozen version snapshots are immutable -- the files contain a header warning:
+
 ```java
 // From any frozen AIDL snapshot (e.g., IModule.aidl, lines 17-18)
 
@@ -2495,12 +2563,12 @@ Backward compatibility is enforced: version N+1 must be a superset of version N.
 You can add new methods, types, and fields, but cannot remove or change
 existing ones.
 
-**The `@VersionSupport` annotation.**  The AIDL compiler grew an
-interface-level annotation that pins an interface to a single declared version.
-Its schema is registered in `system/tools/aidl/aidl_language.cpp`: it is named `VersionSupport`, applies only to interface declarations
-(`CONTEXT_TYPE_INTERFACE`), and takes one required integer parameter,
-`version`.  In source it reads like this (from the AIDL toolchain's own test
+**The `@VersionSupport` annotation.** The AIDL compiler grew an interface-level annotation that pins an
+interface to a single declared version. Its schema is registered in `system/tools/aidl/aidl_language.cpp`: it
+is named `VersionSupport`, applies only to interface declarations (`CONTEXT_TYPE_INTERFACE`), and takes one
+required integer parameter, `version`. In source it reads like this (from the AIDL toolchain's own test
 interface, `system/tools/aidl/tests/trunk_stable_test/.../ITrunkStableTest.aidl`):
+
 ```java
 @VersionSupport(version=2)
 interface ITrunkStableTest {
@@ -2566,6 +2634,7 @@ family, and the Android 17 QPR2 updates -- are covered in detail in section
 10.7.
 
 Each interface directory typically contains:
+
 ```
 hardware/interfaces/<name>/
     aidl/                          # AIDL interface definition
@@ -2580,6 +2649,7 @@ hardware/interfaces/<name>/
 
 The following diagram shows the complete lifecycle of an AIDL HAL service from
 startup to client access:
+
 ```mermaid
 sequenceDiagram
     participant Init as init
@@ -2608,6 +2678,7 @@ sequenceDiagram
 
 If the HAL is not declared in the VINTF manifest, `servicemanager` rejects the
 registration:
+
 ```mermaid
 sequenceDiagram
     participant HAL as HAL Service Process
@@ -2625,6 +2696,7 @@ sequenceDiagram
 
 One of AIDL's major advantages is its multi-language support.  A single `.aidl`
 file generates bindings for four language backends:
+
 ```mermaid
 graph TD
     A["ILights.aidl<br/>(interface definition)"] --> B["AIDL Compiler"]
@@ -2679,16 +2751,16 @@ two source trees:
   listeners via `registerCheckpointListener()`. Each service ships a matching
   VINTF fragment (`system/netd/server/android.system.net.netd-service.xml`,
   `system/vold/android.system.vold-service.xml`).
-- **`frameworks/hardware/interfaces/` (framework HALs).** Exposes system-server
-  and native-framework capabilities back to vendor code.
-  `frameworks/hardware/interfaces/devicestate/aidl/android/frameworks/devicestate/IDeviceStateService.aidl` notifies vendor HALs of foldable and hinge state changes.
-  `frameworks/hardware/interfaces/vibrator/aidl/android/frameworks/vibrator/IVibratorControlService.aidl` lets vendor controllers push `VibrationParam` updates to the
-  framework vibrator service.
-  `frameworks/hardware/interfaces/sensorservice/aidl/android/frameworks/sensorservice/ISensorManager.aidl` gives vendor clients direct access to sensors and ashmem
-  `IDirectReportChannel` streams. Under
-  `frameworks/hardware/interfaces/automotive/`, subpackages expose
-  `ICarDisplayProxy`, `ICarPowerServer`, `ICarTelemetry`, and
-  `IPackageManagerProxy` to automotive vendor services.
+- **`frameworks/hardware/interfaces/` (framework HALs).** Exposes system-server and native-framework
+  capabilities back to vendor code.
+  `frameworks/hardware/interfaces/devicestate/aidl/android/frameworks/devicestate/IDeviceStateService.aidl`
+  notifies vendor HALs of foldable and hinge state changes.
+  `frameworks/hardware/interfaces/vibrator/aidl/android/frameworks/vibrator/IVibratorControlService.aidl` lets
+  vendor controllers push `VibrationParam` updates to the framework vibrator service.
+  `frameworks/hardware/interfaces/sensorservice/aidl/android/frameworks/sensorservice/ISensorManager.aidl`
+  gives vendor clients direct access to sensors and ashmem `IDirectReportChannel` streams. Under
+  `frameworks/hardware/interfaces/automotive/`, subpackages expose `ICarDisplayProxy`, `ICarPowerServer`,
+  `ICarTelemetry`, and `IPackageManagerProxy` to automotive vendor services.
 
 Section 10.7.9 details two Android 17 QPR2 additions to
 `frameworks/hardware/interfaces/`: `debugfileupload` and `stats` pulled-atom
@@ -2720,6 +2792,7 @@ VINTF provides a formal compatibility checking mechanism:
    compatibility matrix).
 
 Compatibility is verified at three points:
+
 ```mermaid
 graph LR
     A["Build Time"] --> B["OTA Time"]
@@ -2742,6 +2815,7 @@ A VINTF manifest declares what a partition provides.  There are two types:
 
 Located at `/vendor/etc/vintf/manifest.xml`, it lists all HAL services the
 vendor partition implements.  Here is a representative fragment:
+
 ```xml
 <manifest version="1.0" type="device">
     <!-- AIDL HAL -->
@@ -2794,6 +2868,7 @@ The framework compatibility matrix
 (`hardware/interfaces/compatibility_matrices/compatibility_matrix.202504.xml`)
 is an XML file listing every HAL the framework may require.  Here is
 an excerpt:
+
 ```xml
 <!-- hardware/interfaces/compatibility_matrices/compatibility_matrix.202504.xml (lines 1-36) -->
 
@@ -2850,10 +2925,10 @@ Key elements of the compatibility matrix:
 | `updatable-via-apex="true"` | HAL can be updated through APEX |
 | `level="202504"` | FCM (Framework Compatibility Matrix) level |
 
-Note the version range `<version>1-3</version>` for audio.core.  This means the
-framework can work with any vendor providing version 1, 2, or 3 of the audio
-core HAL.  This range is critical for compatibility -- it allows older vendor
-images to work with newer framework images.
+The `<version>1-3</version>` range for audio.core lets the
+framework work with any vendor providing version 1, 2, or 3 of the audio
+core HAL.  That range keeps older vendor images compatible with newer framework
+images.
 
 HALs that are absent from the compatibility matrix are simply not required.
 For entries that are present, optionality is expressed by the
@@ -2890,6 +2965,7 @@ The build-time `check_vintf` tooling and the VTS VINTF tests
 (`test/vts-testcase/hal/treble/vintf/`) enforce HAL presence, version-range,
 and instance matching against the FCM.  `VintfObject::checkCompatibility()`
 does not enforce them.
+
 ```mermaid
 flowchart TD
     A["VintfObject::checkCompatibility()"] --> B{"All four VINTF<br/>documents present?"}
@@ -2936,6 +3012,7 @@ from the Android 17 matrix):
 | `android.hardware.vibrator` | 1-4 | default (IVibrator and IVibratorManager) |
 
 Some entries use `<regex-instance>` for dynamic naming:
+
 ```xml
 <!-- Camera provider uses regex to allow provider/id naming -->
 <hal format="aidl" updatable-via-apex="true">
@@ -3000,12 +3077,11 @@ date-based levels, with `202704` newly added for the next release:
 | `compatibility_matrix.202604.xml` | 202604 | Android 17 |
 | `compatibility_matrix.202704.xml` | 202704 | Android 18 |
 
-The level naming changed from simple integers to date-based identifiers
-(`YYYYMM`, where the month is always `04`) starting with Android 15.  The
-mapping is not folklore.  The enum `Level` in
-`system/libvintf/include/vintf/Level.h` assigns symbolic letters
-to each level (`V = 202404`, `B = 202504`, `C = 202604`, `D = 202704`).
-`GetDescription()` in `system/libvintf/analyze_matrix/analyze_matrix.cpp` prints them as "Android 15 (V)" through "Android 18 (D)".
+The level naming changed from simple integers to date-based identifiers (`YYYYMM`, where the month is always
+`04`) starting with Android 15. The mapping is not folklore. The enum `Level` in
+`system/libvintf/include/vintf/Level.h` assigns symbolic letters to each level (`V = 202404`, `B = 202504`,
+`C = 202604`, `D = 202704`). `GetDescription()` in `system/libvintf/analyze_matrix/analyze_matrix.cpp` prints
+them as "Android 15 (V)" through "Android 18 (D)".
 
 By that table, the **target FCM level for a device launching with Android 17 is
 202604**.  The `202704` matrix in the same tree is the in-development matrix for
@@ -3018,16 +3094,16 @@ older devices can continue to work with newer frameworks.  The framework knows
 what HAL versions the device era supports and only requires those.
 
 The runtime also derives an FCM level straight from the GKI kernel release.
-`RuntimeInfo::gkiAndroidReleaseToLevel()` in `system/libvintf/RuntimeInfo.cpp` maps an Android release number to a `Level`: release 17 maps to
-`Level::C` (202604) and release 18 to `Level::D` (202704).  That gives VINTF a
-second, independent signal for what the kernel was built for when it validates
-compatibility at boot.
+`RuntimeInfo::gkiAndroidReleaseToLevel()` in `system/libvintf/RuntimeInfo.cpp` maps an Android release number
+to a `Level`: release 17 maps to `Level::C` (202604) and release 18 to `Level::D` (202704). That gives VINTF a
+second, independent signal for what the kernel was built for when it validates compatibility at boot.
 
 ### 10.5.6 libvintf Internals
 
 The VINTF checking logic is implemented in `system/libvintf/`.  The main entry
 point is the `VintfObject` class defined in
 `system/libvintf/include/vintf/VintfObject.h`:
+
 ```c++
 // system/libvintf/include/vintf/VintfObject.h (lines 93-151, key methods)
 
@@ -3070,6 +3146,7 @@ class VintfObject {
 
 The `HalManifest` class (`system/libvintf/include/vintf/HalManifest.h`)
 provides the manifest data model:
+
 ```c++
 // system/libvintf/include/vintf/HalManifest.h (lines 64-91, key members)
 
@@ -3103,6 +3180,7 @@ struct HalManifest : public HalGroup<ManifestHal>,
 The `CompatibilityMatrix` class
 (`system/libvintf/include/vintf/CompatibilityMatrix.h`) provides the matrix
 data model:
+
 ```c++
 // system/libvintf/include/vintf/CompatibilityMatrix.h (lines 49-80)
 
@@ -3133,16 +3211,17 @@ required scanning manifest entries on every lookup.  Android 17 QPR2 adds
 `system/libvintf/VintfObject.cpp`).  The method checks the
 device manifest first and then falls back to the framework manifest.
 
-Inside `HalManifest::getAidlAccessorName()` (`system/libvintf/HalManifest.cpp`), each manifest memoizes results in `mAidlAccessorCache` under
-`mAidlAccessorCacheMutex` (`system/libvintf/include/vintf/HalManifest.h`).  Because `VintfObject` reloads manifests whenever APEX modification
-times change, the cache invalidates automatically after APEX updates.  On cache
-hits, lookup latency drops by roughly 50x (from about 165 us to about 3 us in
-Cuttlefish measurements).
+Inside `HalManifest::getAidlAccessorName()` (`system/libvintf/HalManifest.cpp`), each manifest memoizes
+results in `mAidlAccessorCache` under `mAidlAccessorCacheMutex`
+(`system/libvintf/include/vintf/HalManifest.h`). Because `VintfObject` reloads manifests whenever APEX
+modification times change, the cache invalidates automatically after APEX updates. On cache hits, lookup
+latency drops by roughly 50x (from about 165 us to about 3 us in Cuttlefish measurements).
 
 ### 10.5.7 VINTF at Boot Time
 
 During boot, `servicemanager` uses libvintf to validate HAL registrations.  From
 `frameworks/native/cmds/servicemanager/ServiceManager.cpp`:
+
 ```c++
 // frameworks/native/cmds/servicemanager/ServiceManager.cpp (lines 76-97)
 
@@ -3186,6 +3265,7 @@ outside the allowlist pulls in libvintf, `GetInstance()` logs a
 `libvintf-usage-violation` error to discourage the extra memory cost.  But it
 then builds and returns the object anyway.  It does not actually block those
 processes from querying VINTF data:
+
 ```c++
 // system/libvintf/VintfObject.cpp (lines 82-107)
 
@@ -3215,6 +3295,7 @@ static bool isAllowedToUseLibvintf() {
 
 The device manifest is not a single file.  It is assembled from fragments
 spread across multiple partitions and APEX modules.  The assembly process:
+
 ```mermaid
 flowchart TD
     A["/vendor/etc/vintf/manifest.xml<br/>(main vendor manifest)"] --> M["Merged Device<br/>Manifest"]
@@ -3264,6 +3345,7 @@ well-formedness and internal consistency.
 **check_vintf** (`system/libvintf/check_vintf.cpp`):
 Verifies that a device image's manifests and matrices are mutually compatible.
 This tool is run as part of `make check-vintf-all` and during VTS testing.
+
 ```bash
 # Check a tree of VINTF metadata pulled from a device or a build output
 # (from the tool's own usage text in system/libvintf/check_vintf.cpp)
@@ -3280,14 +3362,13 @@ which HAL is missing or at an incompatible version.
 
 ### 10.5.8 VINTF and OTA Updates
 
-VINTF plays a critical role in OTA (Over The Air) updates.  When a system
-partition update is being applied, the update system checks the new framework's
-compatibility matrix against the existing vendor's manifest.  If they are
-incompatible, the OTA is rejected.
+During an OTA (Over The Air) system partition update, the update system checks the
+new framework's compatibility matrix against the existing vendor's manifest.  If
+they are incompatible, the OTA is rejected.
 
-This is what makes Project Treble's independent update promise possible.  The
-framework can be updated without touching the vendor partition, as long as the
-VINTF compatibility check passes.
+Because of that check, the framework can be updated without touching the vendor
+partition.
+
 ```mermaid
 sequenceDiagram
     participant OTA as OTA System
@@ -3327,6 +3408,7 @@ parser.  This makes the schema file the single source of truth.
 `xsdc` is wired into the build by the `xsd_config` module type, registered in
 `system/tools/xsdc/build/xsdc.go`.  A consumer points the rule at one `.xsd`
 file and names the package the generated code should live in:
+
 ```
 // system/libvintf/xsd/halManifest/Android.bp (excerpt)
 xsd_config {
@@ -3372,6 +3454,7 @@ is a Java generator under `.../xsdc/java/`.  The other is a C++ generator under
 produces an enum plus string-conversion helpers.  The C++ enums cooperate with the tiny runtime header
 `system/tools/xsdc/utils/include/xsdc/XsdcSupport.h`, which defines
 `xsdc_enum_range<Enum>` so callers can iterate every enumerator:
+
 ```c++
 // system/tools/xsdc/utils/include/xsdc/XsdcSupport.h (usage)
 for (const auto v : android::xsdc_enum_range<Enum>()) { /* ... */ }
@@ -3393,13 +3476,11 @@ the VINTF schemas.  `system/libvintf/xsd/halManifest/` and
 matrix XML shown in §10.5.2 and §10.5.3.  The generated parsers back the VTS
 tests that validate the manifest of every device against the schema.
 
-Other heavy users include
-`system/apex/apexd/` (the `apex-info-list` parser *and* writer for
-`/apex/apex-info-list.xml`) and `frameworks/av/media/libstagefright/xmlparser/`
-(the `media_codecs` schema behind `MediaCodecsXmlParser`) and
-`frameworks/av/media/libmedia/xsd/` (the `media_profiles` schema).  In every case the pattern is the same.  The `.xsd` is
-checked in as the contract.  `xsdc` turns it into the parser.  No one
-hand-maintains XML-walking code that could quietly disagree with the schema.
+Other heavy users include `system/apex/apexd/` (the `apex-info-list` parser *and* writer for
+`/apex/apex-info-list.xml`) and `frameworks/av/media/libstagefright/xmlparser/` (the `media_codecs` schema
+behind `MediaCodecsXmlParser`) and `frameworks/av/media/libmedia/xsd/` (the `media_profiles` schema). In every
+case the pattern is the same. The `.xsd` is checked in as the contract. `xsdc` turns it into the parser. No
+one hand-maintains XML-walking code that could quietly disagree with the schema.
 
 ---
 
@@ -3409,6 +3490,7 @@ hand-maintains XML-walking code that could quietly disagree with the schema.
 
 HAL services go through a lifecycle of registration, discovery, use, and
 potentially unregistration:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Starting : init starts service
@@ -3426,12 +3508,14 @@ stateDiagram-v2
 For AIDL HALs, the registration API differs by language:
 
 **C++ (NDK backend):**
+
 ```c++
 // Used by most vendor HAL implementations
 AServiceManager_addService(binder.get(), "android.hardware.foo.IFoo/default");
 ```
 
 **Rust:**
+
 ```rust
 // Used by Rust HAL implementations
 binder::add_service(&service_name, binder_object.as_binder())
@@ -3439,6 +3523,7 @@ binder::add_service(&service_name, binder_object.as_binder())
 ```
 
 **C++ (platform backend):**
+
 ```c++
 // Used by framework-side services (not typical for HALs)
 defaultServiceManager()->addService(String16("android.hardware.foo.IFoo/default"),
@@ -3446,11 +3531,13 @@ defaultServiceManager()->addService(String16("android.hardware.foo.IFoo/default"
 ```
 
 For HIDL HALs, registration uses:
+
 ```c++
 service->registerAsService("default");
 ```
 
 Discovery follows a similar pattern.  For AIDL:
+
 ```c++
 // C++ (NDK)
 auto binder = AServiceManager_getService("android.hardware.foo.IFoo/default");
@@ -3465,6 +3552,7 @@ IFoo service = IFoo.Stub.asInterface(
 ```
 
 For HIDL:
+
 ```c++
 sp<IFoo> service = IFoo::getService("default");
 ```
@@ -3472,6 +3560,7 @@ sp<IFoo> service = IFoo::getService("default");
 ### 10.6.2 servicemanager vs hwservicemanager
 
 Android has two service managers for two eras:
+
 ```mermaid
 graph TD
     subgraph "Current Architecture (AIDL HALs)"
@@ -3507,6 +3596,7 @@ The `servicemanager` performs VINTF manifest checks from
 `frameworks/native/cmds/servicemanager/ServiceManager.cpp`.  When a service
 tries to register, `servicemanager` calls `forEachManifest()` to verify the
 HAL is declared:
+
 ```c++
 // frameworks/native/cmds/servicemanager/ServiceManager.cpp (lines 140-142)
 
@@ -3517,6 +3607,7 @@ static std::string getAidlInstanceName(
 ```
 
 The service name format for AIDL HALs in `servicemanager` is:
+
 ```
 <package>.<Interface>/<instance>
 ```
@@ -3526,6 +3617,7 @@ simpler `<package>/<instance>` names used for `format="native"` manifest
 entries.)
 
 For example:
+
 ```
 android.hardware.light.ILights/default
 android.hardware.audio.core.IModule/bluetooth
@@ -3545,6 +3637,7 @@ optimization -- each idle HAL process consumes several megabytes of RAM.
 For HIDL HALs, lazy support is implemented in
 `system/libhidl/transport/HidlLazyUtils.cpp`.  The `LazyServiceRegistrar`
 class provides the registration mechanism:
+
 ```c++
 // system/libhidl/transport/HidlLazyUtils.cpp (lines 280-305)
 
@@ -3574,6 +3667,7 @@ void LazyServiceRegistrar::reRegister() {
 
 The core mechanism is a `ClientCounterCallback` that receives
 notifications from hwservicemanager when clients connect or disconnect:
+
 ```c++
 // system/libhidl/transport/HidlLazyUtils.cpp (lines 157-191)
 
@@ -3604,6 +3698,7 @@ Return<void> ClientCounterCallback::onClients(
 
 When `tryShutdownLocked()` determines no clients remain, it unregisters all
 services and exits:
+
 ```c++
 // system/libhidl/transport/HidlLazyUtils.cpp (lines 231-243)
 
@@ -3625,6 +3720,7 @@ For AIDL HALs, the same pattern exists but uses the standard
 `LazyServiceRegistrar` from `libbinder`.
 
 The lazy HAL lifecycle:
+
 ```mermaid
 sequenceDiagram
     participant Init as init
@@ -3659,10 +3755,11 @@ sequenceDiagram
 
 ### 10.6.3.1 Lazy HALs for AIDL
 
-For AIDL HALs, the lazy registration pattern is simpler.  An NDK-backend HAL
-uses `AServiceManager_registerLazyService()` from `libbinder_ndk`
-(`frameworks/native/libs/binder/ndk/include_platform/android/binder_manager.h`), the same call real in-tree lazy HALs make (for example
-`hardware/interfaces/health/storage/aidl/default/main.cpp`):
+For AIDL HALs, the lazy registration pattern is simpler. An NDK-backend HAL uses
+`AServiceManager_registerLazyService()` from `libbinder_ndk`
+(`frameworks/native/libs/binder/ndk/include_platform/android/binder_manager.h`), the same call real in-tree
+lazy HALs make (for example `hardware/interfaces/health/storage/aidl/default/main.cpp`):
+
 ```c++
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
@@ -3690,6 +3787,7 @@ service holds.)
 
 The init.rc for a lazy HAL uses `interface` declarations to tell init which
 service names to watch for:
+
 ```
 service vendor.greeting-lazy /vendor/bin/hw/android.hardware.greeting-service.lazy
     interface aidl android.hardware.greeting.IGreeting/default
@@ -3727,6 +3825,7 @@ HAL services are started by Android's init system.  The init.rc service
 definition controls security, priority, and restart behavior.
 
 A typical HAL service definition:
+
 ```
 service vendor.light-default /vendor/bin/hw/android.hardware.lights-service.example
     class hal
@@ -3750,6 +3849,7 @@ Key directives:
 | `onrestart restart <service>` | Cascade restart if this HAL crashes |
 
 For latency-critical HALs like audio, the init.rc includes elevated privileges:
+
 ```
 # From audio HAL init.rc
 service vendor.audio-hal-aidl ...
@@ -3765,10 +3865,11 @@ service vendor.audio-hal-aidl ...
 
 ### 10.6.5 Death Recipients and Recovery
 
-When a HAL process crashes, clients need to know so they can recover gracefully.
-Both HIDL and AIDL provide death notification mechanisms.
+When a HAL process crashes, clients need a signal so they can clear stale proxies
+and reconnect.  Both HIDL and AIDL provide death notification mechanisms.
 
 In HIDL, death recipients are built into IBase:
+
 ```
 // From IBase.hal (lines 87-97)
 
@@ -3779,6 +3880,7 @@ unlinkToDeath(death_recipient recipient) generates (bool success);
 ```
 
 In AIDL, the Binder framework provides equivalent death notification:
+
 ```c++
 // C++ (NDK)
 AIBinder_DeathRecipient* deathRecipient =
@@ -3801,6 +3903,7 @@ restarted to re-establish its HAL connections.
 
 Here is a concrete example of how a framework service handles HAL death.
 Consider the Light Service in system_server:
+
 ```java
 // Simplified Java client with death handling
 public class LightService {
@@ -3836,7 +3939,8 @@ The death notification pattern ensures that:
    death notification, not polling).
 2. The framework nullifies its stale reference to prevent use-after-death.
 3. The framework can attempt reconnection when init restarts the HAL.
-4. In-flight Binder calls fail gracefully with `DeadObjectException`.
+4. In-flight Binder calls fail with `DeadObjectException`.
+
 ```mermaid
 sequenceDiagram
     participant FW as Framework Client
@@ -3866,8 +3970,8 @@ sequenceDiagram
 
 ### 10.6.5.2 SELinux and HAL Services
 
-SELinux plays a critical role in HAL service security.  Every HAL service runs
-in a specific SELinux domain, and the policy controls:
+Every HAL service runs in a dedicated SELinux domain.  The SELinux policy
+controls:
 
 1. **Service registration**: The `add` permission on `service_manager_type`
    controls which domains can register which service names.
@@ -3882,6 +3986,7 @@ in a specific SELinux domain, and the policy controls:
    device nodes (e.g., `/dev/lights`, `/sys/class/leds/`).
 
 A typical SELinux policy for a HAL service includes:
+
 ```
 # Type declarations
 type hal_greeting_default, domain;
@@ -3908,6 +4013,7 @@ Without correct SELinux policy, the HAL service will:
 - Crash when trying to access hardware device nodes
 
 Debugging SELinux issues:
+
 ```bash
 # Check for AVC denials
 adb shell dmesg | grep "avc: denied"
@@ -3924,6 +4030,7 @@ There are three common patterns for accessing HAL services:
 
 The client obtains a reference to the HAL at startup and holds it for the
 lifetime of the process.
+
 ```c++
 // Obtained once during initialization
 auto service = IFoo::fromBinder(
@@ -3940,6 +4047,7 @@ is appropriate for system services that start during boot.
 
 The client obtains a reference to the HAL only when needed, and releases it
 when done.  This pairs well with lazy HALs.
+
 ```c++
 void doOperation() {
     auto service = IFoo::fromBinder(
@@ -3960,6 +4068,7 @@ service is not currently registered.
 **Pattern 3: Notification-based**
 
 The client registers for notifications when a service becomes available.
+
 ```c++
 AServiceManager_NotificationRegistration* reg =
     AServiceManager_registerForServiceNotifications(
@@ -4000,6 +4109,7 @@ A client subscribes to coarse motion signals (walking, in-vehicle, still, and
 so on).  The HAL delivers events from a low-power island instead of waking the
 application processor for every sample.  The root interface is tiny.  It is a
 factory that hands back a per-client object:
+
 ```java
 // hardware/interfaces/motioncontext/aidl/android/hardware/motioncontext/IMotionContext.aidl (lines 28-44)
 
@@ -4023,6 +4133,7 @@ The reference implementation under
 `default` instance.  Its `init` service definition runs the daemon as the
 `context_hub` user, tying it to the same low-power subsystem that owns the
 Context Hub HAL:
+
 ```
 # hardware/interfaces/motioncontext/aidl/default/motioncontext-service-default.rc
 
@@ -4046,6 +4157,7 @@ removed from `compatibility_matrix.202704.xml` as on-device ML shifts toward
 `NpuManager` and standalone runtimes.  Through `android.hardware.npu`, the
 framework feeds the NPU per-UID priorities so high-priority work runs ahead of
 background work:
+
 ```java
 // hardware/interfaces/npu/aidl/android/hardware/npu/IScheduling.aidl (lines 35-67)
 
@@ -4057,20 +4169,18 @@ interface IScheduling {
 }
 ```
 
-Each `SchedulingConfig` carries a Linux `uid` and a `priority` in the range
-`MIN_PRIORITY = 0` (highest) to `MAX_PRIORITY = 1000` (lowest).  It also carries
-two policy booleans.  `hasDirectAccess` says whether this UID may submit work
-straight to the NPU.  `canAttributeOtherUid` says whether it may bill work to
-other UIDs.  The file
-`hardware/interfaces/npu/aidl/android/hardware/npu/SchedulingConfig.aidl` defines them.  The `ISchedulingCallback` lets the NPU report scheduling
-decisions back, using the `WorkInfo`, `StartReason`, `EndReason`, and `Uuid`
-parcelables in the same package.
+Each `SchedulingConfig` carries a Linux `uid` and a `priority` in the range `MIN_PRIORITY = 0` (highest) to
+`MAX_PRIORITY = 1000` (lowest). It also carries two policy booleans. `hasDirectAccess` says whether this UID
+may submit work straight to the NPU. `canAttributeOtherUid` says whether it may bill work to other UIDs. The
+file `hardware/interfaces/npu/aidl/android/hardware/npu/SchedulingConfig.aidl` defines them. The
+`ISchedulingCallback` lets the NPU report scheduling decisions back, using the `WorkInfo`, `StartReason`,
+`EndReason`, and `Uuid` parcelables in the same package.
 
 What is notable for the platform story is how the NPU HAL is delivered.  Its
 `aidl_interface` module in `hardware/interfaces/npu/aidl/Android.bp` marks the
 Java and NDK backends `apex_available` for both `//apex_available:platform` and
-`com.android.npumanager`, with `min_sdk_version: "36"`.  In other words, the NPU
-HAL contract is packaged for the NPU Manager APEX, a Mainline-style updatable
+`com.android.npumanager`, with `min_sdk_version: "36"`.  The NPU
+HAL contract ships inside the NPU Manager APEX, a Mainline-style updatable
 module.  It is not baked permanently into the system image.  The HAL is
 listed in the Android 17 matrix as an `aidl` entry at `<version>1</version>`
 with a `default` instance.
@@ -4117,7 +4227,7 @@ The entry
 point is `IHwCryptoKey`
 (`hardware/interfaces/security/see/hwcrypto/aidl/android/hardware/security/see/hwcrypto/IHwCryptoKey.aidl`).
 
-The AuthMgr HAL is the gatekeeper.  `IAuthMgrAuthorization`
+The AuthMgr HAL is the gatekeeper. `IAuthMgrAuthorization`
 (`hardware/interfaces/security/see/authmgr/aidl/android/hardware/security/see/authmgr/IAuthMgrAuthorization.aidl`)
 runs a two-phase protocol.
 
@@ -4144,6 +4254,7 @@ trusted binder can carry it, an incorrectly built one cannot.
 The Trusted HALs introduce a VINTF concept this chapter has not needed before:
 a HAL that is not reachable from the Android host at all.  In the Android 17
 matrix, three of the `security.see` entries carry a new attribute:
+
 ```xml
 <!-- hardware/interfaces/compatibility_matrices/compatibility_matrix.202604.xml (security.see.storage stanza) -->
 <hal format="aidl" exclusive-to="virtual-machine">
@@ -4173,6 +4284,7 @@ way; `hwcrypto` is not, because it is reachable from the host as well.
 
 This diagram shows where each new HAL sits relative to the host OS, a protected
 VM, and the TEE.
+
 ```mermaid
 graph TD
     subgraph "Application Processor (Android host)"
@@ -4219,6 +4331,7 @@ requirements for the upcoming release while the current one is still shipping.
 
 The new HALs in this section appear in both the 202604 and 202704 matrices.  So
 a device that adopts them is forward-compatible with the next level as well.
+
 ```mermaid
 flowchart LR
     A["compatibility_matrix.202404.xml<br/>Level V (Android 15)"] --> B["compatibility_matrix.202504.xml<br/>Level B (Android 16)"]
@@ -4250,16 +4363,13 @@ The table below summarizes the matrix shifts relative to `202604`:
 | `android.hardware.audio.core` / `effect` | `1-5` (unfrozen) | System/vendor build split (`audio_hal.fcm_version`) | Unfrozen (`frozen: false`) |
 | `android.hardware.neuralnetworks` | Removed | `IDevice` dropped from `202704` matrix | Remains `1-4` in `202604` |
 
-**KeyMint V6 (ML-KEM) and Keystore2 V7.**
-`compatibility_matrix.202704.xml` raises
+**KeyMint V6 (ML-KEM) and Keystore2 V7.** `compatibility_matrix.202704.xml` raises
 `android.hardware.security.keymint` (`IKeyMintDevice`) to `1-6`.
-`hardware/interfaces/security/keymint/aidl/Android.bp` unfreezes the
-package to add post-quantum ML-KEM support (FIPS 203).  New definitions include
-`MlKemVariant` (`ML_KEM_768 = 1`, `ML_KEM_1024 = 2` in
-`hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/MlKemVariant.aidl`), `Algorithm::ML_KEM` (`Algorithm.aidl`),
-`KeyPurpose::DECAPSULATE` (`KeyPurpose.aidl`), `Tag::ML_KEM_VARIANT`
-(`Tag.aidl`), and `ErrorCode::UNSUPPORTED_ML_KEM_VARIANT`
-(`ErrorCode.aidl`).
+`hardware/interfaces/security/keymint/aidl/Android.bp` unfreezes the package to add post-quantum ML-KEM
+support (FIPS 203). New definitions include `MlKemVariant` (`ML_KEM_768 = 1`, `ML_KEM_1024 = 2` in
+`hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/MlKemVariant.aidl`),
+`Algorithm::ML_KEM` (`Algorithm.aidl`), `KeyPurpose::DECAPSULATE` (`KeyPurpose.aidl`), `Tag::ML_KEM_VARIANT`
+(`Tag.aidl`), and `ErrorCode::UNSUPPORTED_ML_KEM_VARIANT` (`ErrorCode.aidl`).
 
 Dependent AIDL interfaces also update to import KeyMint V6.
 `android.system.keystore2` unfreezes at V7
@@ -4286,24 +4396,22 @@ HAL can correlate frames for end-to-end tracing and synchronization.
 and `setVibrationMetadata(in VibrationMetadata[] metadata)`.
 
 Each `VibrationMetadata` parcelable
-(`hardware/interfaces/vibrator/aidl/android/hardware/vibrator/VibrationMetadata.aidl`) carries a 32-bit `vibratorMask`, a `VibrationUsage`, and an OEM
-`extension` `ParcelableHolder`.  Framework callers gate metadata dispatch behind
-`android.os.vibrator.context_aware_vibration`
-(`frameworks/base/core/java/android/os/vibrator/flags.aconfig`).
-That flag is enabled in `trunk_staging` but remains off by default in `cp4a`.
+(`hardware/interfaces/vibrator/aidl/android/hardware/vibrator/VibrationMetadata.aidl`) carries a 32-bit
+`vibratorMask`, a `VibrationUsage`, and an OEM `extension` `ParcelableHolder`. Framework callers gate metadata
+dispatch behind `android.os.vibrator.context_aware_vibration`
+(`frameworks/base/core/java/android/os/vibrator/flags.aconfig`). That flag is enabled in `trunk_staging` but
+remains off by default in `cp4a`.
 
-**Vibrator V5 FMQ haptic generation (`HapticGeneratorSession`).**
-`IVibratorManager` also adds `CAP_HAPTIC_GENERATOR = 1 << 9`
-(`IVibratorManager.aidl`) and `startHapticGeneratorSession`, gated by `android.os.vibrator.haptic_pcm_generation`
-(`frameworks/base/core/java/android/os/vibrator/flags.aconfig`).
+**Vibrator V5 FMQ haptic generation (`HapticGeneratorSession`).** `IVibratorManager` also adds
+`CAP_HAPTIC_GENERATOR = 1 << 9` (`IVibratorManager.aidl`) and `startHapticGeneratorSession`, gated by
+`android.os.vibrator.haptic_pcm_generation` (`frameworks/base/core/java/android/os/vibrator/flags.aconfig`).
 The returned `HapticGeneratorSession`
-(`hardware/interfaces/vibrator/aidl/android/hardware/vibrator/HapticGeneratorSession.aidl`) holds a `HapticGeneratorQueues` list
-(`HapticGeneratorQueues.aidl`) keyed by `vibratorId`. Each entry
-bundles four `SynchronizedReadWrite` FMQs: `command`, `effect`, `reply`, and
-`pcm`. The framework streams `VibrationEffectContent` to the HAL and reads back
-raw haptic PCM bytes for audio-coupled playback. See **Chapter 12 (Native
-Services, Section 12.12.6)** for the `libvibrationflinger` host implementation
-and `VibratorManagerService` JNI wiring.
+(`hardware/interfaces/vibrator/aidl/android/hardware/vibrator/HapticGeneratorSession.aidl`) holds a
+`HapticGeneratorQueues` list (`HapticGeneratorQueues.aidl`) keyed by `vibratorId`. Each entry bundles four
+`SynchronizedReadWrite` FMQs: `command`, `effect`, `reply`, and `pcm`. The framework streams
+`VibrationEffectContent` to the HAL and reads back raw haptic PCM bytes for audio-coupled playback. See
+**Chapter 12 (Native Services, Section 12.12.6)** for the `libvibrationflinger` host implementation and
+`VibratorManagerService` JNI wiring.
 
 **Wi-Fi Supplicant V6 (`ISupplicantNanIface`).**
 `compatibility_matrix.202704.xml` updates
@@ -4317,44 +4425,41 @@ host-centric Wi-Fi Aware operation.  Runtime selection stays gated off by
 default via the `wifi.aware.use_supplicant` property
 (`hardware/interfaces/wifi/aidl/default/wifi_chip.cpp`).
 
-**Direct data-plane DRM decryption (`IDecrypt` and `IDecryptFactory`).**
-`compatibility_matrix.202704.xml` updates
-`android.hardware.drm` to `1-3` (`hardware/interfaces/drm/aidl/Android.bp`, unfrozen) and adds `IDecryptFactory` alongside `IDrmFactory`.
-`IDecryptFactory`
-(`hardware/interfaces/drm/aidl/android/hardware/drm/IDecryptFactory.aidl`) exposes `getDecryptChannel(OpenDecryptChannelArgs)`,
-`initialize()`, `terminate()`, `openSession()`, and `closeSession()`.
+**Direct data-plane DRM decryption (`IDecrypt` and `IDecryptFactory`).** `compatibility_matrix.202704.xml`
+updates `android.hardware.drm` to `1-3` (`hardware/interfaces/drm/aidl/Android.bp`, unfrozen) and adds
+`IDecryptFactory` alongside `IDrmFactory`. `IDecryptFactory`
+(`hardware/interfaces/drm/aidl/android/hardware/drm/IDecryptFactory.aidl`) exposes
+`getDecryptChannel(OpenDecryptChannelArgs)`, `initialize()`, `terminate()`, `openSession()`, and
+`closeSession()`.
 
 Calling `getDecryptChannel()` mints an `IDecrypt` binder channel
-(`hardware/interfaces/drm/aidl/android/hardware/drm/IDecrypt.aidl`) with `setSharedBufferBase` and `decrypt`.  Each `IDecrypt` instance
-binds permanently to one `keyId`
-(`hardware/interfaces/drm/aidl/android/hardware/drm/OpenDecryptChannelArgs.aidl`).  Video and audio frames can therefore decrypt directly over the
-channel without traversing the CDM process.
+(`hardware/interfaces/drm/aidl/android/hardware/drm/IDecrypt.aidl`) with `setSharedBufferBase` and `decrypt`.
+Each `IDecrypt` instance binds permanently to one `keyId`
+(`hardware/interfaces/drm/aidl/android/hardware/drm/OpenDecryptChannelArgs.aidl`). Video and audio frames can
+therefore decrypt directly over the channel without traversing the CDM process.
 
-**TV MediaQuality (`DisplayPipelineFeature`) and GNSS (`DgnssCorrection`).**
-Optional `android.hardware.tv.mediaquality` advances to `1-3` in
-`compatibility_matrix.202704.xml` (
-`hardware/interfaces/tv/mediaquality/aidl/Android.bp`, unfrozen).
-`DisplayPipelineFeature`
-(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DisplayPipelineFeature.aidl`) defines five panel and SoC features: `PIXEL_SHIFT`,
-`DUAL_LINE_GATE`, `VIEWING_ANGLE_COMPENSATION`, `DIRECT_DRIVE_MODE`, and
-`SUPER_FRAME`.  `IMediaQuality` adds `isDisplayPipelineFeatureSupported()`
-(`IMediaQuality.aidl`), `setPanelMute`, and `isPanelMuted`.  Framework adoption is gated off by default behind
+**TV MediaQuality (`DisplayPipelineFeature`) and GNSS (`DgnssCorrection`).** Optional
+`android.hardware.tv.mediaquality` advances to `1-3` in `compatibility_matrix.202704.xml` (
+`hardware/interfaces/tv/mediaquality/aidl/Android.bp`, unfrozen). `DisplayPipelineFeature`
+(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DisplayPipelineFeature.aidl`)
+defines five panel and SoC features: `PIXEL_SHIFT`, `DUAL_LINE_GATE`, `VIEWING_ANGLE_COMPENSATION`,
+`DIRECT_DRIVE_MODE`, and `SUPER_FRAME`. `IMediaQuality` adds `isDisplayPipelineFeatureSupported()`
+(`IMediaQuality.aidl`), `setPanelMute`, and `isPanelMuted`. Framework adoption is gated off by default behind
 `android.media.tv.flags.media_quality_fw_d`
 (`frameworks/base/media/java/android/media/tv/flags/media_tv.aconfig`).
 
-`IMediaQuality` also adds `getDolbyAudioProcessingCapabilities()`
-(`IMediaQuality.aidl`) and `getDtsVirtualXCapabilities` (`IMediaQuality.aidl`).
-These methods return `DolbyAudioProcessingCapabilities`
-(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.aidl`) and `DtsVirtualXCapabilities` (`DtsVirtualXCapabilities.aidl`) to advertise supported sound modes and audio effects.
+`IMediaQuality` also adds `getDolbyAudioProcessingCapabilities()` (`IMediaQuality.aidl`) and
+`getDtsVirtualXCapabilities` (`IMediaQuality.aidl`). These methods return `DolbyAudioProcessingCapabilities`
+(`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.aidl`)
+and `DtsVirtualXCapabilities` (`DtsVirtualXCapabilities.aidl`) to advertise supported sound modes and audio
+effects.
 
-For location services, `android.hardware.gnss` advances to `2-8`
-(`compatibility_matrix.202704.xml`;
-`hardware/interfaces/gnss/aidl/Android.bp`, unfrozen).
-`android.hardware.gnss.gnss_assistance` adds `DgnssCorrection`
-(`hardware/interfaces/gnss/aidl/android/hardware/gnss/gnss_assistance/DgnssCorrection.aidl`) containing `carrierFrequencyHz` and `GnssCorrectionComponent`.
-The nested `GnssAssistance.GnssSatelliteCorrections` parcelable
-(`GnssAssistance.aidl`) exposes it through the `dgnssCorrections`
-field.
+For location services, `android.hardware.gnss` advances to `2-8` (`compatibility_matrix.202704.xml`;
+`hardware/interfaces/gnss/aidl/Android.bp`, unfrozen). `android.hardware.gnss.gnss_assistance` adds
+`DgnssCorrection` (`hardware/interfaces/gnss/aidl/android/hardware/gnss/gnss_assistance/DgnssCorrection.aidl`)
+containing `carrierFrequencyHz` and `GnssCorrectionComponent`. The nested
+`GnssAssistance.GnssSatelliteCorrections` parcelable (`GnssAssistance.aidl`) exposes it through the
+`dgnssCorrections` field.
 
 **NNAPI HAL deprecation and removal from `202704`.**
 `android.hardware.neuralnetworks` (`IDevice`) remains at `1-4` in
@@ -4383,8 +4488,8 @@ ownership.  Key modules include `OffloadHciProxy` (`hci/offload_proxy.rs`),
 
 The Rust Bluetooth HAL is scaffolded behind the vendor flag
 `com.android.bluetooth.bluetooth_hal.flags.bluetooth_hal_rust`
-(`hardware/interfaces/bluetooth/bluetooth_hal/flags/bluetooth_hal.aconfig`).  That flag stays off by default in Android 17 QPR2 with no
-release-config override enabled yet.
+(`hardware/interfaces/bluetooth/bluetooth_hal/flags/bluetooth_hal.aconfig`). That flag stays off by default in
+Android 17 QPR2 with no release-config override enabled yet.
 
 Alongside the Rust crate,
 `hardware/interfaces/bluetooth/ranging/aidl/algorithm/Android.bp`
@@ -4394,10 +4499,10 @@ Bluetooth 6.0 Channel Sounding against `android.hardware.bluetooth.ranging-V2-nd
 
 ### 10.7.8 BPF-Backed SystemSuspend Wakelock Reporting
 
-`SystemSuspend` (`system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp`)
-historically collected kernel wakelock statistics by scanning hundreds of sysfs
-files on every query.  In Android 17 QPR2,
-`WakeLockEntryList::getKernelWakelockStats()` (`WakeLockEntryList.cpp`) tries a BPF iterator path first via `getKernelWakelockStatsBpf()`.
+`SystemSuspend` (`system/hardware/interfaces/suspend/aidl/default/WakeLockEntryList.cpp`) historically
+collected kernel wakelock statistics by scanning hundreds of sysfs files on every query. In Android 17 QPR2,
+`WakeLockEntryList::getKernelWakelockStats()` (`WakeLockEntryList.cpp`) tries a BPF iterator path first via
+`getKernelWakelockStatsBpf()`.
 
 On first invocation, `getKernelWakelockStatsBpf()` checks
 `android.bpfprogs.flags.use_bpf_wakeup_sources`
@@ -4410,15 +4515,13 @@ runs `access()` checks on two pinned BPF paths:
 - `/sys/fs/bpf/wakeupsources/map_wakeupsourcesIter_rb` (the BPF ring buffer
   map)
 
-When both checks pass, `SystemSuspend` invokes the iterator with
-`bpf_prog_test_run_opts()` and drains records via `ring_buffer__consume()`.  `consume_ws_callback()` translates each
-`wakeup_event_t` into a `WakeLockInfo` entry and replaces any non-UTF-8 bytes
-in kernel wakelock names via `sanitizeUtf8()`.
+When both checks pass, `SystemSuspend` invokes the iterator with `bpf_prog_test_run_opts()` and drains records
+via `ring_buffer__consume()`. `consume_ws_callback()` translates each `wakeup_event_t` into a `WakeLockInfo`
+entry and replaces any non-UTF-8 bytes in kernel wakelock names via `sanitizeUtf8()`.
 
-The BPF path is skipped when the flag is off, the pinned paths are missing, or
-the BPF call fails.  In those cases, `getKernelWakelockStats()` trims any
-partial entries and falls back to `getKernelWakelockStatsSysfs()`.  This preserves compatibility on older kernels without
-sysfs overhead on supported ones.
+The BPF path is skipped when the flag is off, the pinned paths are missing, or the BPF call fails. In those
+cases, `getKernelWakelockStats()` trims any partial entries and falls back to `getKernelWakelockStatsSysfs()`.
+This preserves compatibility on older kernels without sysfs overhead on supported ones.
 
 `SystemSuspend` also supports aborting suspend during kernel filesystem sync.
 When `suspend_service.flags.enable_pm_fs_abort`
@@ -4435,30 +4538,27 @@ Two `@VintfStability` framework HALs under `frameworks/hardware/interfaces/`
 expand telemetry and debug-report transport without widening manifest
 permissions.
 
-**`android.frameworks.debugfileupload`.**
-This new `@VintfStability` AIDL HAL
-(`frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl`) defines a single one-way upload contract.  Its build definition
-(`frameworks/hardware/interfaces/debugfileupload/aidl/Android.bp`)
-sets `vendor_available: true` and keeps the interface unfrozen with Java, NDK,
-and Rust backends.  `IDebugFileUploadService.upload()` accepts a `category`, a
-`ParcelFileDescriptor`, and a 16-byte `uuid` under `@RequiresNoPermission`.
+**`android.frameworks.debugfileupload`.** This new `@VintfStability` AIDL HAL
+(`frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl`)
+defines a single one-way upload contract. Its build definition
+(`frameworks/hardware/interfaces/debugfileupload/aidl/Android.bp`) sets `vendor_available: true` and keeps the
+interface unfrozen with Java, NDK, and Rust backends. `IDebugFileUploadService.upload()` accepts a `category`,
+a `ParcelFileDescriptor`, and a 16-byte `uuid` under `@RequiresNoPermission`.
 
-Instead of manifest permissions, both endpoints enforce dynamic trust checks.
-Before binding, `ProfcollectForwardingService`
-(`frameworks/base/services/profcollect/src/com/android/server/profcollect/ProfcollectForwardingService.java`) verifies `PackageManager.SIGNATURE_MATCH` against
-`"android"`.  It then creates a pipe, passes the read end to `upload()`, and
-streams the profile file on a worker thread.  The receiver must verify that the
-caller UID is `Process.SYSTEM_UID` (`1000`) or holds a platform signature.
-The `trunk_staging` release config enables
+Instead of manifest permissions, both endpoints enforce dynamic trust checks. Before binding,
+`ProfcollectForwardingService`
+(`frameworks/base/services/profcollect/src/com/android/server/profcollect/ProfcollectForwardingService.java`)
+verifies `PackageManager.SIGNATURE_MATCH` against `"android"`. It then creates a pipe, passes the read end to
+`upload()`, and streams the profile file on a worker thread. The receiver must verify that the caller UID is
+`Process.SYSTEM_UID` (`1000`) or holds a platform signature. The `trunk_staging` release config enables
 `com.android.server.profcollect.enable_profcollect_service_uploader`
 (`frameworks/base/services/profcollect/flags.aconfig`) to gate this path.
 
-**`android.frameworks.stats` vendor pulled-atom callbacks.**
-Previously, `IStats` only supported pushed vendor atoms through
-`reportVendorAtom()`.  `IStats`
-(`frameworks/hardware/interfaces/stats/aidl/android/frameworks/stats/IStats.aidl`) now adds `setPullAtomCallback` and
-`clearPullAtomCallback()`.  Three supporting `@VintfStability` files
-live alongside it:
+**`android.frameworks.stats` vendor pulled-atom callbacks.** Previously, `IStats` only supported pushed vendor
+atoms through `reportVendorAtom()`. `IStats`
+(`frameworks/hardware/interfaces/stats/aidl/android/frameworks/stats/IStats.aidl`) now adds
+`setPullAtomCallback` and `clearPullAtomCallback()`. Three supporting `@VintfStability` files live alongside
+it:
 
 - `IVendorPullAtomCallback.aidl`: defines
   `oneway void onPullAtom(int atomTag, IVendorPullAtomResultReceiver resultReceiver)`.
@@ -4467,13 +4567,12 @@ live alongside it:
 - `VendorPullAtomMetadata.aidl`: configures `coolDownMillis`,
   `timeoutMillis`, and optional `additiveFields` for UID-attributed atoms.
 
-The native `StatsHal` implementation
-(`frameworks/native/services/stats/StatsAidl.cpp`) enforces
-`android.permission.REGISTER_STATS_PULL_ATOM` via
-`APermissionManager_checkPermission()`.  It scopes one registration per UID and
-atom tag in `PullCallbackRegistry`, then registers a trampoline with
-`AStatsManager_setPullAtomCallback()`.  The flag `com.android.server.stats_hal.vendor_pulled_atoms_enabled`
-(`frameworks/hardware/interfaces/stats/aidl/flags/stats_hal_flags.aconfig`) gates the mechanism and stays `ENABLED` (`READ_WRITE`) in `trunk_staging`.
+The native `StatsHal` implementation (`frameworks/native/services/stats/StatsAidl.cpp`) enforces
+`android.permission.REGISTER_STATS_PULL_ATOM` via `APermissionManager_checkPermission()`. It scopes one
+registration per UID and atom tag in `PullCallbackRegistry`, then registers a trampoline with
+`AStatsManager_setPullAtomCallback()`. The flag `com.android.server.stats_hal.vendor_pulled_atoms_enabled`
+(`frameworks/hardware/interfaces/stats/aidl/flags/stats_hal_flags.aconfig`) gates the mechanism and stays
+`ENABLED` (`READ_WRITE`) in `trunk_staging`.
 
 ### 10.7.10 Pure-Rust AIDL V2 NFC HAL
 
@@ -4496,49 +4595,42 @@ The service lives inside the vendor APEX `com.android.hardware.nfc` (`Android.bp
 Several subsystems refine existing AIDL HAL transport and framework integration
 under release-gated flags.
 
-**`bluetooth_hal_multi_transport`.**
-`TransportFactory`
-(`hardware/interfaces/bluetooth/bluetooth_hal/transport/transport_factory.cc`) replaces a single `main_transport_` pointer with a map
-keyed by `TransportType`.  In `HciRouterAsync::SendToTransport()`
-(`hardware/interfaces/bluetooth/bluetooth_hal/hci_router_async.cc`),
-the router inspects `packet.GetTransport()` and dispatches each packet to
-`GetMainTransport()` or `GetTransport(dest_type)`.  It also initializes inactive
-transports on demand.  `com.android.bluetooth.bluetooth_hal.flags.bluetooth_hal_multi_transport`
-(`bluetooth_hal.aconfig`) is `ENABLED` and `READ_ONLY` in `cp4a`.
-
-**`leaudio_bidirectional_sw_offload`.**
-`BluetoothAudioSession.cpp`
-(`hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothAudioSession.cpp`) updates `resolveOffloadAudioConfiguration` and
-`IsSessionReady()` for bidirectional LE Audio software offload.  When active,
-the session tracks both TX encoding (`is_using_tx_swoffload_`) and RX decoding
-(`is_using_rx_swoffload_`) offload states.
-`com.android.btaudio.hal.flags.leaudio_bidirectional_sw_offload`
-(`hardware/interfaces/bluetooth/audio/flags/btaudiohal.aconfig`) is
+**`bluetooth_hal_multi_transport`.** `TransportFactory`
+(`hardware/interfaces/bluetooth/bluetooth_hal/transport/transport_factory.cc`) replaces a single
+`main_transport_` pointer with a map keyed by `TransportType`. In `HciRouterAsync::SendToTransport()`
+(`hardware/interfaces/bluetooth/bluetooth_hal/hci_router_async.cc`), the router inspects
+`packet.GetTransport()` and dispatches each packet to `GetMainTransport()` or `GetTransport(dest_type)`. It
+also initializes inactive transports on demand.
+`com.android.bluetooth.bluetooth_hal.flags.bluetooth_hal_multi_transport` (`bluetooth_hal.aconfig`) is
 `ENABLED` and `READ_ONLY` in `cp4a`.
 
-**Thermal HAL skin-temperature forecast.**
-`ThermalManagerService`
-(`frameworks/base/services/core/java/com/android/server/power/thermal/ThermalManagerService.java`) checks `Flags.allowThermalHalSkinForecast` alongside
-`mHalWrapper.forecastSkinTemperature(10)` when one `SKIN` severe threshold exists.
-When both succeed, `getThermalHeadroom()` delegates forecasts to
+**`leaudio_bidirectional_sw_offload`.** `BluetoothAudioSession.cpp`
+(`hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothAudioSession.cpp`) updates
+`resolveOffloadAudioConfiguration` and `IsSessionReady()` for bidirectional LE Audio software offload. When
+active, the session tracks both TX encoding (`is_using_tx_swoffload_`) and RX decoding
+(`is_using_rx_swoffload_`) offload states. `com.android.btaudio.hal.flags.leaudio_bidirectional_sw_offload`
+(`hardware/interfaces/bluetooth/audio/flags/btaudiohal.aconfig`) is `ENABLED` and `READ_ONLY` in `cp4a`.
+
+**Thermal HAL skin-temperature forecast.** `ThermalManagerService`
+(`frameworks/base/services/core/java/com/android/server/power/thermal/ThermalManagerService.java`) checks
+`Flags.allowThermalHalSkinForecast` alongside `mHalWrapper.forecastSkinTemperature(10)` when one `SKIN` severe
+threshold exists. When both succeed, `getThermalHeadroom()` delegates forecasts to
 `IThermal.forecastSkinTemperature()` instead of extrapolating samples in Java.
-`android.os.allow_thermal_hal_skin_forecast`
-(`frameworks/base/core/java/android/os/flags.aconfig`) is `ENABLED`
-and `READ_ONLY` in `cp4a`.
+`android.os.allow_thermal_hal_skin_forecast` (`frameworks/base/core/java/android/os/flags.aconfig`) is
+`ENABLED` and `READ_ONLY` in `cp4a`.
 
 ---
 
 ## 10.8 Try It: Write a Minimal AIDL HAL
 
-In this section, we will write a complete AIDL HAL from scratch.  We will write
-the interface definition and the implementation in both C++ and Rust.  We will
-also write the VINTF manifest, init.rc, the build rules, and a client.  We will
-create a simple "Greeting" HAL that demonstrates
-all the concepts covered in this chapter.
+This example builds a complete "Greeting" AIDL HAL from scratch.  It covers the
+interface definition, C++ and Rust implementations, VINTF manifest, init.rc,
+build rules, and a client.
 
 ### 10.8.1 Step 1: Define the AIDL Interface
 
 Create the directory structure:
+
 ```
 hardware/interfaces/greeting/aidl/
     Android.bp
@@ -4555,6 +4647,7 @@ hardware/interfaces/greeting/aidl/
 ```
 
 First, define the interface types.  A response parcelable:
+
 ```java
 // android/hardware/greeting/GreetingResponse.aidl
 
@@ -4572,6 +4665,7 @@ parcelable GreetingResponse {
 ```
 
 Then the main interface:
+
 ```java
 // android/hardware/greeting/IGreeting.aidl
 
@@ -4627,6 +4721,7 @@ Key observations:
   `EX_SERVICE_SPECIFIC` in the Binder protocol.
 
 ### 10.8.2 Step 2: Create the Build Definition
+
 ```
 // hardware/interfaces/greeting/aidl/Android.bp
 
@@ -4670,6 +4765,7 @@ This generates libraries for all four backends:
 The NDK backend is the recommended choice for C++ vendor HAL implementations.
 
 **Greeting.h:**
+
 ```c++
 // hardware/interfaces/greeting/aidl/default/Greeting.h
 
@@ -4698,6 +4794,7 @@ private:
 ```
 
 **Greeting.cpp:**
+
 ```c++
 // hardware/interfaces/greeting/aidl/default/Greeting.cpp
 
@@ -4753,6 +4850,7 @@ ndk::ScopedAStatus Greeting::getGreetingCount(int32_t* _aidl_return) {
 ```
 
 **main.cpp:**
+
 ```c++
 // hardware/interfaces/greeting/aidl/default/main.cpp
 
@@ -4795,6 +4893,7 @@ int main() {
 ```
 
 **Android.bp for the implementation:**
+
 ```
 // hardware/interfaces/greeting/aidl/default/Android.bp
 
@@ -4831,6 +4930,7 @@ Key build flags:
 An alternative implementation in Rust (as shown by the Lights HAL):
 
 **main.rs:**
+
 ```rust
 // hardware/interfaces/greeting/aidl/default-rust/main.rs
 
@@ -4919,6 +5019,7 @@ fn main() {
 ```
 
 **Android.bp for the Rust implementation:**
+
 ```
 // hardware/interfaces/greeting/aidl/default-rust/Android.bp
 
@@ -4939,6 +5040,7 @@ rust_binary {
 ```
 
 ### 10.8.5 Step 5: Write the VINTF Manifest Fragment
+
 ```xml
 <!-- hardware/interfaces/greeting/aidl/default/greeting-default.xml -->
 <manifest version="1.0" type="device">
@@ -4961,6 +5063,7 @@ The fragment declares:
 - **fqname**: `InterfaceName/instance`
 
 ### 10.8.6 Step 6: Write the init.rc Service Definition
+
 ```
 # hardware/interfaces/greeting/aidl/default/greeting-default.rc
 service vendor.greeting-default /vendor/bin/hw/android.hardware.greeting-service.example
@@ -4977,6 +5080,7 @@ For a simple HAL like this, the minimal configuration is sufficient:
 - `shutdown critical` ensures orderly shutdown.
 
 If the HAL needed additional permissions, we would add them:
+
 ```
 # Example with additional permissions (not needed for greeting HAL)
 service vendor.greeting-default /vendor/bin/hw/android.hardware.greeting-service.example
@@ -4990,6 +5094,7 @@ service vendor.greeting-default /vendor/bin/hw/android.hardware.greeting-service
 ### 10.8.7 Step 7: Write a Client
 
 **C++ client (NDK):**
+
 ```c++
 // greeting_client.cpp
 
@@ -5054,6 +5159,7 @@ int main() {
 ```
 
 **Rust client:**
+
 ```rust
 // greeting_client.rs
 
@@ -5104,6 +5210,7 @@ fn main() {
 ### 10.8.8 Step 8: Build and Test
 
 **Build the HAL:**
+
 ```bash
 # Build the AIDL interface library
 m android.hardware.greeting
@@ -5116,6 +5223,7 @@ m greeting_client
 ```
 
 **Deploy and test on device:**
+
 ```bash
 # Push the HAL service binary
 adb push out/target/product/<device>/vendor/bin/hw/android.hardware.greeting-service.example \
@@ -5133,6 +5241,7 @@ adb shell /data/local/tmp/greeting_client
 ```
 
 **Expected output:**
+
 ```
 I greeting_client: Greeting: Hello from the Greeting HAL!
 I greeting_client:   Timestamp: 1710763200000
@@ -5143,6 +5252,7 @@ I greeting_client: Total greetings served: 2
 ```
 
 **Verify with dumpsys:**
+
 ```bash
 # List all registered services
 adb shell dumpsys -l | grep greeting
@@ -5157,6 +5267,7 @@ adb shell service check android.hardware.greeting.IGreeting/default
 
 Before shipping the HAL, freeze the API to create an immutable version
 snapshot:
+
 ```bash
 # Generate the frozen version snapshot
 m android.hardware.greeting-freeze-api
@@ -5165,6 +5276,7 @@ m android.hardware.greeting-freeze-api
 This copies the current `.aidl` files to
 `aidl_api/android.hardware.greeting/1/` and adds version 1 to the
 `versions_with_info` list in `Android.bp`:
+
 ```
 versions_with_info: [
     {
@@ -5202,6 +5314,7 @@ us walk through how you would add a new method to the Greeting HAL in version 2.
 **Step 1: Modify the current .aidl file:**
 
 Add a new method (never remove or change existing ones):
+
 ```java
 // android/hardware/greeting/IGreeting.aidl (version 2)
 
@@ -5227,6 +5340,7 @@ interface IGreeting {
 ```
 
 **Step 2: Update the parcelable if needed:**
+
 ```java
 // android/hardware/greeting/GreetingResponse.aidl (version 2)
 
@@ -5246,11 +5360,13 @@ compatibility: old clients that do not know about this field will see it
 as null/default.
 
 **Step 3: Freeze version 2:**
+
 ```bash
 m android.hardware.greeting-freeze-api
 ```
 
 **Step 4: Update Android.bp:**
+
 ```
 versions_with_info: [
     {
@@ -5267,6 +5383,7 @@ versions_with_info: [
 **Step 5: Implement in the HAL service:**
 
 The implementation adds the new method while maintaining all existing methods:
+
 ```c++
 ndk::ScopedAStatus Greeting::greetInLanguage(
         const std::string& name,
@@ -5301,14 +5418,15 @@ ndk::ScopedAStatus Greeting::greetInLanguage(
 
 - A version-2 client talking to a version-1 server: the client can call
   `greetInLanguage()`, but the server will return `EX_UNSUPPORTED_OPERATION`
-  or a transaction error.  The client must handle this gracefully, typically
-  by falling back to `greetByName()`.
+  or a transaction error.  The client must catch that error and fall back to
+  `greetByName()`.
 
 ### 10.8.10 Debugging HAL Services
 
 Several tools are available for debugging HAL services at runtime:
 
 **dumpsys -- list all services:**
+
 ```bash
 # List all services registered with servicemanager
 adb shell dumpsys -l
@@ -5323,6 +5441,7 @@ adb shell service check android.hardware.greeting.IGreeting/default
 HALs. (for AIDL HALs, see `dumpsys`)"
 (frameworks/native/cmds/lshal/Lshal.cpp).  For an AIDL HAL like the Greeting
 service, use `dumpsys` and `service check` as shown above.
+
 ```bash
 # List all HIDL HAL services with their transport and status
 adb shell lshal
@@ -5332,6 +5451,7 @@ adb shell lshal debug android.hardware.foo@1.0::IFoo/default
 ```
 
 **logcat -- HAL service logs:**
+
 ```bash
 # Filter for HAL logs
 adb logcat -s GreetingHAL:* HidlServiceManagement:*
@@ -5341,6 +5461,7 @@ adb logcat -s servicemanager:*
 ```
 
 **VINTF checks:**
+
 ```bash
 # Dump the device's VINTF manifest
 adb shell cat /vendor/etc/vintf/manifest.xml
@@ -5360,6 +5481,7 @@ check is the job of the host-side `check_vintf --check-compat --rootdir=...` flo
 in Section 10.5.7.2.)
 
 **Binder debugging:**
+
 ```bash
 # Show binder transactions for a specific service
 adb shell cat /sys/kernel/debug/binder/transactions
@@ -5391,13 +5513,14 @@ enforced.
 
 **5. Not handling version differences.**  When a framework is newer than the
 vendor HAL, the framework may call methods that do not exist in the HAL.  The
-framework must check the HAL's interface version and handle
-`EX_UNSUPPORTED_OPERATION` gracefully.
+framework must check the HAL's interface version and catch
+`EX_UNSUPPORTED_OPERATION` with a fallback path.
 
 **6. SELinux policy.**  Every HAL service needs appropriate SELinux policy to:
-   - Register with servicemanager
-   - Be found by clients
-   - Access the hardware devices it manages
+
+- Register with servicemanager
+- Be found by clients
+- Access the hardware devices it manages
 
 Missing SELinux policy causes silent failures where `addService()` returns
 success but clients get `nullptr` from `getService()`.
@@ -5410,6 +5533,7 @@ success but clients get `nullptr` from `getService()`.
 
 The following diagram summarizes the three HAL generations and their
 relationship to the system architecture:
+
 ```mermaid
 graph TD
     subgraph "Generation 1: Legacy HAL (2008)"
@@ -5460,6 +5584,7 @@ graph TD
 | Memory per HAL | Shared with host | 2-8 MB per process | 2-8 MB per process |
 
 ### 10.9.3 Decision Tree: Which HAL Technology to Use
+
 ```mermaid
 flowchart TD
     A["Starting a new HAL?"] --> B{"New or existing<br/>interface?"}
@@ -5544,9 +5669,8 @@ The key files for further exploration:
 
 ### 10.9.5 What Happens When You Press the Power Button: A HAL Trace
 
-To make the HAL architecture concrete, let us trace what happens when a user
-presses the power button to wake the device.  This involves multiple HALs
-working in concert:
+Waking the device with the power button exercises several HALs in sequence:
+
 ```mermaid
 sequenceDiagram
     participant HW as Hardware (Power Button)
@@ -5577,8 +5701,8 @@ In this sequence:
 3. The **Graphics HAL** (`IComposer`) turns on the display hardware.
 
 Each HAL is a separate process, running in its own SELinux domain, accessed
-through Binder IPC.  The framework orchestrates them without knowing their
-implementation details -- only their AIDL interfaces.
+through Binder IPC.  The framework drives them through their AIDL interfaces
+without knowing their implementation details.
 
 ### 10.9.6 Future Directions
 
@@ -5604,8 +5728,5 @@ The HAL architecture continues to evolve:
    cross-partition interfaces use stable AIDL, including interfaces that
    currently use other mechanisms.
 
-The evolution from `dlopen()` to versioned Binder IPC reflects a change in
-Android.  It was a phone OS.  It is now a platform that must support independent
-updates across tens of thousands of device configurations.  Understanding the
-HAL layer is essential for anyone working on device bring-up, system
-architecture, or framework-vendor compatibility.
+Moving from `dlopen()` to versioned Binder IPC lets the framework and vendor
+partitions update independently across diverse device configurations.

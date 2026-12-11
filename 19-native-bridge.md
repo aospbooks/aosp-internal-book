@@ -1,14 +1,13 @@
 # Chapter 19: Native Bridge and Binary Translation
 
-Android's **Native Bridge** is the framework that allows applications with native
-code compiled for one CPU architecture to run on devices with a different
-architecture.  An ARM-only game, for example, can run on an x86 tablet -- or, in
-the newest scenario, a RISC-V application can run on an x86_64 host.
+Android's **Native Bridge** lets applications with native code compiled for one
+CPU architecture run on devices with a different architecture. An ARM-only
+game can run on an x86 tablet, and a RISC-V application can run on an x86_64
+host.
 
-This chapter dissects the Native Bridge interface that ART exposes.  It explores
-Berberis (Google's open-source binary translator) and examines the
-`native_bridge_support` proxy libraries.  It also touches on Intel's
-closed-source Houdini translator and looks ahead to RISC-V.
+This chapter covers the ART Native Bridge interface, Berberis (Google's open-source
+binary translator), and the `native_bridge_support` proxy libraries. It also
+covers Intel's Houdini translator and RISC-V support.
 
 ---
 
@@ -19,9 +18,9 @@ closed-source Houdini translator and looks ahead to RISC-V.
 Android's app ecosystem is built on Java/Kotlin, but performance-critical code
 is compiled to native shared libraries (`.so` files) through the NDK.  Those
 libraries target a specific instruction set -- `armeabi-v7a`, `arm64-v8a`,
-`x86`, or `x86_64`.  When a device's ISA does not match the ISA of an app's
-native library, a **native bridge** can translate the foreign instructions at
-run time.  As a result, the app still works.
+`x86`, or `x86_64`.  When a device's ISA differs from an app's native library, a **native bridge**
+translates the foreign instructions at run time. The app runs without
+modification.
 
 From the ART README in `art/libnativebridge/README.md`:
 
@@ -44,6 +43,7 @@ Key design points:
    and JNI calls work exactly as if the library were native.
 
 ### 19.1.2  Source Layout
+
 ```
 art/libnativebridge/
     Android.bp                     # Build rules
@@ -64,6 +64,7 @@ The central contract between ART and a bridge implementation is the
 `NativeBridgeCallbacks` structure.  Any bridge implementation must export a
 global symbol named `NativeBridgeItf` of this type.  ART discovers it with
 `dlsym`:
+
 ```c
 // art/libnativebridge/native_bridge.cc, line 125
 static constexpr const char* kNativeBridgeInterfaceSymbol = "NativeBridgeItf";
@@ -71,8 +72,8 @@ static constexpr const char* kNativeBridgeInterfaceSymbol = "NativeBridgeItf";
 
 The structure is defined in
 `art/libnativebridge/include/nativebridge/native_bridge.h`.
-Here is the complete callback table with the version in which each field was
-introduced:
+The callback table below shows when each field was introduced:
+
 ```c
 // art/libnativebridge/include/nativebridge/native_bridge.h
 struct NativeBridgeCallbacks {
@@ -146,6 +147,7 @@ library which callbacks are safe to call.
 | 9 | 17 QPR2 | `getTrampolineGeneric` for generic non-JNI trampolines |
 
 The version enum in `native_bridge.cc`:
+
 ```c
 enum NativeBridgeImplementationVersion {
   DEFAULT_VERSION = 1,
@@ -164,7 +166,8 @@ enum NativeBridgeImplementationVersion {
 
 The bridge is not a one-way street.  ART passes a
 `NativeBridgeRuntimeCallbacks` structure *to* the bridge during initialization,
-giving the translator the ability to query method information from ART:
+so the translator can query method information from ART:
+
 ```c
 // art/libnativebridge/include/nativebridge/native_bridge.h, lines 556-587
 struct NativeBridgeRuntimeCallbacks {
@@ -185,6 +188,7 @@ guest register layouts.
 ### 19.1.6  State Machine
 
 The bridge progresses through a strict state machine:
+
 ```mermaid
 stateDiagram-v2
     [*] --> kNotSetup
@@ -198,6 +202,7 @@ stateDiagram-v2
 ```
 
 From `native_bridge.cc`:
+
 ```c
 enum class NativeBridgeState {
   kNotSetup,           // Initial state.
@@ -211,6 +216,7 @@ enum class NativeBridgeState {
 ### 19.1.7  Loading Sequence -- What Happens During Boot
 
 The complete loading sequence is:
+
 ```mermaid
 sequenceDiagram
     participant ART as ART Runtime
@@ -237,8 +243,8 @@ sequenceDiagram
     NB->>NB: state = kInitialized
 ```
 
-Let us walk through the most important function, `LoadNativeBridge`, from
-`native_bridge.cc`:
+In `native_bridge.cc`, `LoadNativeBridge` loads and validates the bridge library:
+
 ```c
 bool LoadNativeBridge(const char* nb_library_filename,
                       const NativeBridgeRuntimeCallbacks* runtime_cbs) {
@@ -282,6 +288,7 @@ Key observations:
 
 When Zygote prepares to load a library, it first asks whether a bridge is
 needed:
+
 ```c
 // native_bridge.cc, line 347
 bool NeedsNativeBridge(const char* instruction_set) {
@@ -298,6 +305,7 @@ function returns `true` and ART routes the library load through the bridge.
 
 The trampoline mechanism is how JNI calls cross the ISA boundary.  When ART
 resolves a native method, it calls:
+
 ```c
 // native_bridge.cc, lines 531-548
 void* NativeBridgeGetTrampoline2(
@@ -351,6 +359,7 @@ boundaries as host libraries.  Vendor code cannot access platform internals,
 and platform libraries are separated from app libraries.
 
 The namespace operations are all gated on version checking:
+
 ```c
 // native_bridge.cc, lines 625-645
 native_bridge_namespace_t* NativeBridgeCreateNamespace(...) {
@@ -367,12 +376,14 @@ native_bridge_namespace_t* NativeBridgeCreateNamespace(...) {
 
 The library name is set via a system property during product configuration.
 From `frameworks/libs/binary_translation/enable_riscv64_to_x86_64.mk`:
+
 ```makefile
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.dalvik.vm.native.bridge=libberberis_riscv64.so
 ```
 
 Other relevant properties:
+
 ```makefile
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.dalvik.vm.isa.riscv64=x86_64 \
@@ -386,6 +397,7 @@ the standalone program runner for non-Android executables.
 ### 19.1.12  Architecture Diagram
 
 The complete architecture of the NativeBridge layer:
+
 ```mermaid
 graph TB
     subgraph "App Process"
@@ -428,6 +440,7 @@ The name "Berberis" comes from a genus of shrubs.  The project's public mailing
 list is `berberis-discuss@googlegroups.com`.
 
 The source tree lives at:
+
 ```
 frameworks/libs/binary_translation/
 ```
@@ -446,6 +459,7 @@ hosts it* explicit.
 The translator dispatcher itself was also split out of
 `runtime/` into its own `cpu_emulation/translator/` module.  Section 19.8
 walks the three-tier engine that lives there.
+
 ```
 frameworks/libs/binary_translation/
     Android.bp              # Top-level build
@@ -547,6 +561,7 @@ frameworks/libs/binary_translation/
 ### 19.2.3  Translation Pipeline
 
 Berberis uses a multi-tier translation strategy:
+
 ```mermaid
 graph LR
     GUEST["Guest RISC-V<br/>instruction bytes"] --> DECODE["Decoder<br/>(template)"]
@@ -585,6 +600,7 @@ executes semantics immediately) and the translators (where the consumer emits
 host instructions).
 
 From `frameworks/libs/binary_translation/cpu_emulation/decoder/include/berberis/decoder/riscv64/decoder.h`:
+
 ```cpp
 template <class InsnConsumer>
 class Decoder {
@@ -595,6 +611,7 @@ class Decoder {
 
 The decoder defines enumerations for every RISC-V opcode family.  A sampling of
 the `OpOpcode` enum:
+
 ```cpp
 enum class OpOpcode : uint16_t {
   kAdd = 0b0000'000'000,
@@ -624,13 +641,13 @@ The decoder supports:
   single/double float, and vector extensions.
 - **Zba/Zbb/Zbs**: Bit manipulation extensions (address generation, basic bit
   operations, single-bit operations).
-- **Compressed instructions**: 16-bit encodings that the decoder transparently
-  expands.
+- **Compressed instructions**: 16-bit encodings that the decoder expands.
 
 ### 19.2.5  The Interpreter
 
 The interpreter is the simplest execution backend.  In
 `frameworks/libs/binary_translation/cpu_emulation/interpreter/riscv64/interpreter-main.cc`:
+
 ```cpp
 void InterpretInsn(ThreadState* state) {
   GuestAddr pc = state->cpu.insn_addr;
@@ -655,6 +672,7 @@ The execution model:
 
 This is a classic **decode-dispatch** interpreter.  For vector instructions,
 the implementation is split across multiple files:
+
 ```
 interpreter-VLoadIndexedArgs.cc
 interpreter-VLoadStrideArgs.cc
@@ -684,6 +702,7 @@ The guest CPU state is the fundamental data structure that holds a
 RISC-V core's register file.  It is defined per-architecture.
 
 From `frameworks/libs/binary_translation/guest_state/include/berberis/guest_state/guest_addr.h`:
+
 ```cpp
 using GuestAddr = uintptr_t;
 
@@ -709,12 +728,14 @@ The RISC-V `CPUState` is defined in a shared header (included from
 `guest_state/riscv64/include/berberis/guest_state/guest_state_arch.h`.
 
 The register file:
+
 ```cpp
 constexpr uint32_t kNumGuestRegs = std::size(CPUState{}.x);     // 32
 constexpr uint32_t kNumGuestFpRegs = std::size(CPUState{}.f);   // 32
 ```
 
 ABI-named register constants for RISC-V:
+
 ```cpp
 constexpr uint8_t RA  = 1;    // Return address
 constexpr uint8_t SP  = 2;    // Stack pointer
@@ -728,6 +749,7 @@ constexpr uint8_t S0  = 8;    // Saved 0 / frame pointer
 ```
 
 Templated register access:
+
 ```cpp
 template <uint8_t kIndex>
 inline uint64_t GetXReg(const CPUState& state) {
@@ -745,6 +767,7 @@ inline void SetXReg(CPUState& state, uint64_t val) {
 ```
 
 The `ThreadState` structure wraps `CPUState` and adds process-level metadata:
+
 ```cpp
 // guest_state/riscv64/include/berberis/guest_state/guest_state_arch.h
 struct ThreadState {
@@ -764,6 +787,7 @@ generated (translated) code or outside it -- essential for signal handling and
 garbage collection safepoints.
 
 CSR (Control and Status Register) support for RISC-V:
+
 ```cpp
 enum class CsrName {
   kFFlags = 0b00'00'0000'0001,   // FP exception flags
@@ -787,6 +811,7 @@ files: the main executable, the VDSO (virtual dynamic shared object), and the
 dynamic linker.
 
 From `frameworks/libs/binary_translation/guest_loader/include/berberis/guest_loader/guest_loader.h`:
+
 ```cpp
 class GuestLoader {
  public:
@@ -810,6 +835,7 @@ class GuestLoader {
 ```
 
 The initialization sequence in `guest_loader.cc`:
+
 ```mermaid
 sequenceDiagram
     participant NB as NativeBridge
@@ -846,6 +872,7 @@ Key points:
    its key functions through `LinkerCallbacks`.
 
 The `LinkerCallbacks` structure mirrors Android's dynamic linker API:
+
 ```cpp
 struct LinkerCallbacks {
   using android_create_namespace_fn_t = android_namespace_t* (*)(...);
@@ -861,8 +888,9 @@ struct LinkerCallbacks {
 ### 19.2.8  The NativeBridge Implementation in Berberis
 
 Berberis implements the NativeBridge interface in
-`frameworks/libs/binary_translation/native_bridge/native_bridge.cc`.  The
-crucial export at the bottom of the file:
+`frameworks/libs/binary_translation/native_bridge/native_bridge.cc`, exporting
+the callback table at the bottom of the file:
+
 ```cpp
 extern "C" {
 android::NativeBridgeCallbacks NativeBridgeItf = {
@@ -892,6 +920,7 @@ android::NativeBridgeCallbacks NativeBridgeItf = {
 ```
 
 The version is set at compile time:
+
 ```cpp
 const constexpr uint32_t kNativeBridgeCallbackMinVersion = 2;
 const constexpr uint32_t kNativeBridgeCallbackVersion = 8;
@@ -908,6 +937,7 @@ Berberis's v7/v8 `getTrampolineWithJNICallType` path.
 
 Berberis maintains **two parallel linker namespaces** for every logical
 namespace -- one for guest libraries and one for host libraries:
+
 ```cpp
 // native_bridge/native_bridge.cc, lines 77-81
 struct native_bridge_namespace_t {
@@ -918,6 +948,7 @@ struct native_bridge_namespace_t {
 
 This dual-namespace design is critical.  When ART asks the bridge to create a
 namespace, Berberis creates both:
+
 ```cpp
 native_bridge_namespace_t* BerberisNativeBridge::CreateNamespace(
     const char* name, ..., native_bridge_namespace_t* parent_ns) {
@@ -932,6 +963,7 @@ native_bridge_namespace_t* BerberisNativeBridge::CreateNamespace(
 When loading a library, the system first tries the guest namespace.  If the
 guest loader fails (the library does not exist for the guest ISA), Berberis
 falls back to the host namespace:
+
 ```cpp
 void* BerberisNativeBridge::LoadLibrary(const char* libpath, int flags,
     const native_bridge_namespace_t* ns) {
@@ -964,6 +996,7 @@ sometimes drop libraries of one architecture into the folder of another (x86_64
 binaries under an `arm64` directory, say).  Those load fine when the architecture
 happens to match the host.  One library is explicitly excluded from the
 fallback: `libRS.so` never resolves to a host binary (b/206676167).
+
 ```mermaid
 graph TB
     subgraph "Namespace Pair"
@@ -984,9 +1017,8 @@ graph TB
 
 ### 19.2.10  JNI Trampolines
 
-The JNI trampoline system is the most intricate part of the bridge.  When ART
-calls a native method in a guest library, it passes through a host-side
-**trampoline** that:
+When ART calls a native method in a guest library, it routes through a
+host-side **trampoline** that:
 
 1. Converts the host calling convention to the guest calling convention.
 2. Translates `JNIEnv*` and `JavaVM*` pointers between host and guest
@@ -995,6 +1027,7 @@ calls a native method in a guest library, it passes through a host-side
 4. Converts the return value back to the host convention.
 
 From `frameworks/libs/binary_translation/jni/jni_trampolines.cc`:
+
 ```cpp
 HostCode WrapGuestJNIFunction(GuestAddr pc,
                                const char* shorty,
@@ -1012,6 +1045,7 @@ HostCode WrapGuestJNIFunction(GuestAddr pc,
 
 The **shorty-to-wrapper conversion** maps Dalvik type characters to wrapper
 type characters:
+
 ```cpp
 char ConvertDalvikTypeCharToWrapperTypeChar(char c) {
   switch (c) {
@@ -1036,6 +1070,7 @@ For a JNI method `jint foo(JNIEnv*, jobject, jint, jfloat)` with shorty
 the same as the host `JNIEnv*`.  This is because the function pointer table needs to
 contain trampolines that convert guest calls back to host JNI calls.  Berberis
 maintains per-thread bidirectional mappings:
+
 ```cpp
 GuestType<JNIEnv*> ToGuestJNIEnv(JNIEnv* host_jni_env) {
   // Wrap host JNI functions (once)
@@ -1052,6 +1087,7 @@ GuestType<JNIEnv*> ToGuestJNIEnv(JNIEnv* host_jni_env) {
 ```
 
 Similarly, `JavaVM*` is wrapped:
+
 ```cpp
 void WrapJavaVM(void* java_vm) {
   HostCode* vtable = *reinterpret_cast<HostCode**>(java_vm);
@@ -1071,6 +1107,7 @@ guest and host representations.
 
 When a guest library is loaded, the bridge needs to intercept `JNI_OnLoad` to
 convert the `JavaVM*` parameter:
+
 ```cpp
 template <typename FnT>
 void ConvertJavaVMToGuest(GuestArgumentBuffer* buf) {
@@ -1090,6 +1127,7 @@ HostCode WrapGuestJNIOnLoad(GuestAddr pc) {
 ```
 
 The wrapper is registered during JNI initialization:
+
 ```cpp
 void InitializeJNI() {
   RegisterKnownGuestFunctionWrapper("JNI_OnLoad", WrapGuestJNIOnLoad);
@@ -1099,6 +1137,7 @@ void InitializeJNI() {
 ### 19.2.12  Trampoline Request Flow
 
 The complete flow when ART resolves a native method:
+
 ```mermaid
 sequenceDiagram
     participant ART as ART Runtime
@@ -1134,6 +1173,7 @@ A guest library can call a function that exists in a system library (like
 **proxy** that handles the ISA translation.
 
 From `frameworks/libs/binary_translation/proxy_loader/proxy_loader.cc`:
+
 ```cpp
 bool LoadProxyLibrary(ProxyLibraryBuilder* builder,
                       const char* library_name,
@@ -1167,6 +1207,7 @@ are built from the `android_api/` subdirectories.
 
 The Berberis runtime is initialized through `InitBerberis()`, in
 `frameworks/libs/binary_translation/runtime/berberis.cc`:
+
 ```cpp
 // runtime/berberis.cc
 bool InitBerberisUnsafe() {
@@ -1203,6 +1244,7 @@ When guest code is overwritten (for example a self-modifying JIT inside the
 guest, or `dlclose`), the runtime invalidates the affected compiled regions.
 In Android 17 this lives in
 `frameworks/libs/binary_translation/runtime/runtime_library/runtime_library.cc`:
+
 ```cpp
 // runtime/runtime_library/runtime_library.cc
 void InvalidateGuestRange(GuestAddr start, GuestAddr end) {
@@ -1220,12 +1262,14 @@ The `TranslationCache::InvalidateGuestRange` implementation is in
 
 Berberis provides detailed crash reports that include both host and guest
 thread state.  From the README's tombstone example:
+
 ```
 ABI: 'x86_64'
 Guest architecture: 'riscv64'
 ```
 
 The tombstone includes the x86_64 host backtrace:
+
 ```
 backtrace:
   #00 pc .../libc.so (syscall+24)
@@ -1236,6 +1280,7 @@ backtrace:
 ```
 
 Followed by the RISC-V guest thread information:
+
 ```
 Guest thread information for tid: 2896
     pc  00007442942e4e64  ra  00007442ecc88b08
@@ -1245,6 +1290,7 @@ Guest thread information for tid: 2896
 ```
 
 And the guest backtrace:
+
 ```
 backtrace:
   #00 pc .../riscv64/libc.so (tgkill+4)
@@ -1259,6 +1305,7 @@ doing at that point.
 ### 19.2.16  Building Berberis
 
 From the README:
+
 ```bash
 source build/envsetup.sh
 lunch sdk_phone64_x86_64_riscv64-trunk_staging-eng
@@ -1267,11 +1314,13 @@ m berberis_all
 
 The `sdk_phone64_x86_64_riscv64` target is an x86_64 emulator image with
 RISC-V binary translation support.  To build all targets:
+
 ```bash
 mmm frameworks/libs/binary_translation
 ```
 
 To run a simple test:
+
 ```bash
 out/host/linux-x86/bin/berberis_program_runner_riscv64 \
   out/target/product/emu64xr/testcases/\
@@ -1290,6 +1339,7 @@ variants exist:
   handler so the kernel automatically invokes it for RISC-V binaries
 
 Build artifacts installed on device:
+
 ```
 system/bin/berberis_program_runner_riscv64
 system/bin/berberis_program_runner_binfmt_misc_riscv64
@@ -1313,6 +1363,7 @@ That guest `libc.so` is a **modified** version that routes certain operations
 through the bridge to the host system.
 
 **Source**: `frameworks/libs/native_bridge_support/`
+
 ```
 frameworks/libs/native_bridge_support/
     Android.bp
@@ -1333,6 +1384,7 @@ frameworks/libs/native_bridge_support/
 
 `native_bridge_support.mk` is the central manifest that defines which libraries
 are included in a native-bridge-enabled build.  It exports several variables:
+
 ```makefile
 # frameworks/libs/native_bridge_support/native_bridge_support.mk
 
@@ -1357,6 +1409,7 @@ The makefile distinguishes two categories:
 
 **Original guest libraries** -- cross-compiled from the same AOSP source as the
 host version, without modifications:
+
 ```makefile
 # frameworks/libs/native_bridge_support/native_bridge_support.mk, lines 63-78
 NATIVE_BRIDGE_ORIG_GUEST_LIBS := \
@@ -1377,17 +1430,16 @@ NATIVE_BRIDGE_ORIG_GUEST_LIBS := \
     libz
 ```
 
-These are pure libraries that do not make system calls requiring ISA-specific
-handling.  They can be compiled directly for the guest ISA and will work without
-translation issues.  In Android 17 QPR2, `native_bridge_support.mk`
-adds `libandroid_native_denylist` (`build/soong/cc/Android.bp`)
-to `NATIVE_BRIDGE_ORIG_GUEST_LIBS`.  For ARTless (native-only) app processes,
-`native_activity_thread` preloads this `all_artless_denylists` library with
-`RTLD_GLOBAL | RTLD_NOW`
-(`frameworks/base/libs/native_activity_thread/src/library_loader.rs`).  It uses ELF symbol interposition to replace unsupported NDK APIs
-with `abort()` (`build/soong/cc/artless_denylist.go`).
+These are pure libraries that do not make system calls requiring ISA-specific handling. They can be compiled
+directly for the guest ISA and will work without translation issues. In Android 17 QPR2,
+`native_bridge_support.mk` adds `libandroid_native_denylist` (`build/soong/cc/Android.bp`) to
+`NATIVE_BRIDGE_ORIG_GUEST_LIBS`. For ARTless (native-only) app processes, `native_activity_thread` preloads
+this `all_artless_denylists` library with `RTLD_GLOBAL | RTLD_NOW`
+(`frameworks/base/libs/native_activity_thread/src/library_loader.rs`). It uses ELF symbol interposition to
+replace unsupported NDK APIs with `abort()` (`build/soong/cc/artless_denylist.go`).
 
 **Modified guest libraries** -- require host-side proxy support:
+
 ```makefile
 NATIVE_BRIDGE_MODIFIED_GUEST_LIBS := \
     libaaudio \
@@ -1421,6 +1473,7 @@ talks to the audio HAL.  Each needs a corresponding proxy on the host side.
 ### 19.3.4  Build Rules
 
 Modified guest libraries use a naming convention:
+
 ```makefile
 NATIVE_BRIDGE_PRODUCT_PACKAGES += \
     $(addprefix libnative_bridge_guest_,\
@@ -1431,6 +1484,7 @@ So `libc` becomes `libnative_bridge_guest_libc.native_bridge`, which is
 built for the guest ISA and installed at `/system/lib64/riscv64/libc.so`.
 
 Original guest libraries use a simpler pattern:
+
 ```makefile
 NATIVE_BRIDGE_PRODUCT_PACKAGES += \
     $(addsuffix .native_bridge,$(NATIVE_BRIDGE_ORIG_GUEST_LIBS))
@@ -1439,6 +1493,7 @@ NATIVE_BRIDGE_PRODUCT_PACKAGES += \
 ### 19.3.5  APEX Compatibility
 
 The makefile includes a workaround for APEX-enabled libraries:
+
 ```makefile
 # If library is APEX-enabled:
 #   "libraryname.native_bridge" is not installed anywhere.
@@ -1455,6 +1510,7 @@ variant is the mechanism that makes this work.
 
 On an x86_64 device with RISC-V bridge support, guest libraries are installed
 under a subdirectory named by guest ISA:
+
 ```
 /system/lib64/riscv64/
     libc.so
@@ -1481,6 +1537,7 @@ under a subdirectory named by guest ISA:
 ```
 
 ### 19.3.7  Library Flow
+
 ```mermaid
 graph TB
     subgraph "Guest Address Space"
@@ -1516,6 +1573,7 @@ triggers `LoadProxyLibrary` to load the corresponding
 
 `berberis_config.mk` ties everything together by defining the complete product
 package list:
+
 ```makefile
 # frameworks/libs/binary_translation/berberis_config.mk
 include frameworks/libs/native_bridge_support/native_bridge_support.mk
@@ -1536,13 +1594,14 @@ BERBERIS_PRODUCT_PACKAGES_RISCV64_TO_X86_64 := \
 ### 19.3.9  Synchronization Between Berberis and NBS
 
 The build files contain explicit synchronization comments:
+
 ```makefile
 # Note: keep in sync with `berberis_all_riscv64_to_x86_64_defaults` in
 #       frameworks/libs/binary_translation/Android.bp.
 ```
 
-This comment appears three times in `native_bridge_support.mk`. It shows that the two projects are tightly coupled. A change to one must
-be reflected in the other.
+This comment appears three times in `native_bridge_support.mk`. It shows that the two projects are tightly
+coupled. A change to one must be reflected in the other.
 
 ---
 
@@ -1564,6 +1623,7 @@ Houdini implements exactly the same `NativeBridgeCallbacks` interface that
 Berberis does.  It exports the same `NativeBridgeItf` symbol with the same
 structure layout.  The system property that activates it follows the same
 pattern:
+
 ```
 ro.dalvik.vm.native.bridge=libhoudini.so
 ```
@@ -1623,6 +1683,7 @@ While the interfaces are identical, the implementations differ significantly:
 
 Houdini integrates with the same system properties and init scripts.  A typical
 integration looks like:
+
 ```
 # Device configuration
 PRODUCT_SYSTEM_PROPERTIES += \
@@ -1641,12 +1702,11 @@ the bridge.
 
 ### 19.4.7  Berberis as the Reference
 
-The AOSP codebase makes it clear that Berberis serves as the reference
-implementation for the NativeBridge interface.  The `native_bridge_support`
-libraries in AOSP are designed to work with any bridge implementation that
-follows the `NativeBridgeCallbacks` contract.  The `native_bridge_support.mk`
-file defines the library lists without any Berberis-specific references --
-Houdini could (and does) reuse the same lists.
+Berberis is the AOSP reference implementation for the NativeBridge interface.
+The `native_bridge_support` libraries in AOSP work with any bridge
+implementation that follows the `NativeBridgeCallbacks` contract.  The
+`native_bridge_support.mk` file defines the library lists without
+Berberis-specific references -- Houdini can (and does) reuse the same lists.
 
 The three explicit "keep in sync" comments in `native_bridge_support.mk`
 show that the support libraries and the translator are designed as
@@ -1682,6 +1742,7 @@ configured via the same `ro.dalvik.vm.native.bridge` system property.
 ### 19.4.9  Houdini Deployment Scenarios
 
 Houdini and its successors are deployed across several product categories:
+
 ```mermaid
 graph TB
     subgraph "Houdini / IBT Deployments"
@@ -1735,6 +1796,7 @@ by a top-level `repo` manifest:
 
 The project pins to the `android-latest-release` AOSP branch. A typical
 build flow is:
+
 ```bash
 repo init -b android-latest-release \
     -u git@github.com:DigitalisX64/manifest.git
@@ -1747,10 +1809,9 @@ m
 emulator
 ```
 
-The lunch target produces a Goldfish x86_64 system image with the Berberis
-runtime preinstalled and `ro.dalvik.vm.native.bridge` configured. This lets ARM64-only
-APKs installed inside the emulator route through the translator
-via the standard NativeBridge dispatch path described in section 19.1.
+The lunch target produces a Goldfish x86_64 system image with Berberis
+preinstalled and `ro.dalvik.vm.native.bridge` configured. ARM64-only APKs inside
+the emulator then run through the NativeBridge dispatch path from section 19.1.
 
 ### 19.5.3  Relationship to Berberis and Houdini
 
@@ -1790,6 +1851,7 @@ is not required.
 
 The Goldfish board that pairs x86_64 with translated ARM declares ARM64 as its
 native bridge architecture:
+
 ```makefile
 # Source: device/generic/goldfish/board/emu64xa/BoardConfig.mk
 # x86_64 emulator specific definitions
@@ -1819,6 +1881,7 @@ there is no 32-bit x86 or `armeabi-v7a` slot to fill.
 
 The build system constructs the device's ABI list by placing native ABIs
 first, then appending native bridge ABIs as fallbacks:
+
 ```makefile
 # Source: build/make/core/board_config.mk
 # Add NATIVE_BRIDGE_ABIs at the end to keep order of preference.
@@ -1840,6 +1903,7 @@ emulator — only apps with ARM-only native libraries go through translation.
 
 The `ndk_translation_package` Soong module bundles ARM libraries for x86
 devices:
+
 ```go
 // Source: build/soong/cc/ndk_translation_package.go
 func init() {
@@ -1862,6 +1926,7 @@ its dependencies. It zips them (under `system/...` entries, together with a
 generated `Android.bp` and `product.mk`) into a distributable
 `ndk_translation_package.zip`. There is no direct system-image install
 rule.  A product that consumes the package then places the ARM libraries at:
+
 ```
 /system/lib/arm/           # 32-bit ARM libraries
 /system/lib64/arm64/       # 64-bit ARM64 libraries
@@ -1874,6 +1939,7 @@ ARM-architecture binaries that the native bridge translates at runtime.
 
 Soong's build system creates special "native bridge" variants for each
 module when building for an x86 target with ARM bridge support:
+
 ```go
 // Illustrative pseudocode (simplified from build/soong/android/arch.go:396-405).
 // The real ArchVariation() also has an `else if target.LFI` branch and builds
@@ -1900,6 +1966,7 @@ compiled twice:
 ### 19.6.5  Graphics and Vulkan Bridge Support
 
 Both graphics loaders link against `libnativebridge_lazy`:
+
 ```
 // Source: frameworks/native/opengl/libs/Android.bp
 "libnativebridge_lazy",   // in the libEGL shared_libs list
@@ -1931,6 +1998,7 @@ bridges the two ISAs in both paths. Only the layer-loading path goes through
 libnativebridge's public API.
 
 ### 19.6.6  Emulator vs. Device Bridge Comparison
+
 ```mermaid
 graph TB
     subgraph Emulator["Android Emulator (x86_64)"]
@@ -1974,8 +2042,8 @@ architecture means:
 
 1. **App developers don't need to care** which bridge is in use — their ARM
    APK runs identically across all of them
-2. **The framework handles fallback transparently** — PackageManager selects
-   the best ABI from the device's list, using the bridge only when necessary
+2. **The framework selects the fallback ABI automatically** — PackageManager
+   picks the best ABI from the device's list and uses the bridge only when needed
 3. **Testing on the emulator validates real-device behavior** — the same
    translation path is used on an x86 emulator. It is also used on an
    Intel Chromebook with Houdini and on a DigitalisX64-built emulator image
@@ -1996,6 +2064,7 @@ investment is in RISC-V-to-x86_64 translation through Berberis.
 
 The toolchain configuration for RISC-V is in
 `build/soong/cc/config/riscv64_device.go`:
+
 ```go
 var (
   riscv64Cflags = []string{
@@ -2023,6 +2092,7 @@ The `-march=rv64gcv_zba_zbb_zbs_zvbb` flag specifies:
 | zvbb | Vector bit manipulation |
 
 The `-mno-implicit-float` flag is a workaround:
+
 ```go
 // TODO: remove when qemu V works
 // (Note that we'll probably want to wait for berberis to be good enough
@@ -2038,6 +2108,7 @@ limitations can be removed.
 ### 19.7.2  The Toolchain
 
 The RISC-V toolchain is registered in the Soong build system:
+
 ```go
 func (t *toolchainRiscv64) ClangTriple() string {
   return "riscv64-linux-android"
@@ -2057,6 +2128,7 @@ typical configuration for mobile devices.
 
 The RISC-V bridge is activated through product configuration.  From
 `enable_riscv64_to_x86_64.mk`:
+
 ```makefile
 include frameworks/libs/binary_translation/berberis_config.mk
 
@@ -2085,6 +2157,7 @@ The complete set of files installed on device for RISC-V bridge support
 (`berberis_config.mk`):
 
 **Binaries:**
+
 ```
 system/bin/berberis_program_runner_binfmt_misc_riscv64
 system/bin/berberis_program_runner_riscv64
@@ -2093,6 +2166,7 @@ system/bin/riscv64/linker64
 ```
 
 **Configuration:**
+
 ```
 system/etc/binfmt_misc/riscv64_dyn
 system/etc/binfmt_misc/riscv64_exe
@@ -2101,6 +2175,7 @@ system/etc/ld.config.riscv64.txt
 ```
 
 **Host-side libraries (x86_64):**
+
 ```
 system/lib64/libberberis_riscv64.so
 system/lib64/libberberis_exec_region.so
@@ -2108,6 +2183,7 @@ system/lib64/libberberis_proxy_lib*.so   (21 proxy libraries)
 ```
 
 **Guest-side libraries (RISC-V):**
+
 ```
 system/lib64/riscv64/libc.so
 system/lib64/riscv64/libm.so
@@ -2121,6 +2197,7 @@ system/lib64/riscv64/libvulkan.so
 
 The binfmt_misc registration files allow the Linux kernel to automatically
 invoke Berberis when a RISC-V ELF binary is executed:
+
 ```
 system/etc/binfmt_misc/riscv64_dyn    # Dynamic executables
 system/etc/binfmt_misc/riscv64_exe    # Static executables
@@ -2154,6 +2231,7 @@ Berberis's architecture supports multiple guest-to-host translation pairs, and
 the Android 17 tree carries scaffolding for two directions beyond the production
 RISC-V-to-x86_64 path.  Per-architecture state and ABI directories exist for
 both ARM (32-bit) and ARM64 guests:
+
 ```
 frameworks/libs/binary_translation/guest_state/arm/
 frameworks/libs/binary_translation/guest_state/arm64/
@@ -2167,6 +2245,7 @@ detail.  The short version: ARM64 work is scaffolding, not production.  The
 ARM64-host translator only interprets, and its syscall bridge is an `-ENOSYS`
 stub.  The ARM64-*guest* path, by contrast, has implemented syscall emulation
 but no translator tiers yet.
+
 ```mermaid
 graph TD
     subgraph "Berberis Translation Matrix"
@@ -2219,13 +2298,15 @@ Before Android 17 the per-region translation dispatcher lived inside the
 runtime therefore no longer depends on the full code generator.  The public entry point is
 a single function in
 `frameworks/libs/binary_translation/cpu_emulation/translator/include/berberis/translator/translator.h`:
+
 ```cpp
 void InitTranslator();
 ```
 
 The arch-independent half of the implementation is in
-`frameworks/libs/binary_translation/cpu_emulation/translator/riscv64/translator.cc`.  It wires up the per-host dispatcher, the virtual call frame used
-to return into the host, and the interpreter:
+`frameworks/libs/binary_translation/cpu_emulation/translator/riscv64/translator.cc`. It wires up the per-host
+dispatcher, the virtual call frame used to return into the host, and the interpreter:
+
 ```cpp
 void InitTranslator() {
   InitTranslatorArch();
@@ -2242,7 +2323,9 @@ end target either an x86_64 or an ARM64 host (section 19.9).
 ### 19.8.2  Translation Modes
 
 The x86_64 dispatcher in
-`frameworks/libs/binary_translation/cpu_emulation/translator/riscv64/translator_x86_64.cc` enumerates the policies that decide which tier runs:
+`frameworks/libs/binary_translation/cpu_emulation/translator/riscv64/translator_x86_64.cc` enumerates the
+policies that decide which tier runs:
+
 ```cpp
 enum class TranslationMode {
   kInterpretOnly,
@@ -2267,6 +2350,7 @@ to a single tier.
 ### 19.8.3  Two-Gear Promotion
 
 The dispatcher distinguishes two *gears*:
+
 ```cpp
 enum class TranslationGear {
   kFirst,
@@ -2280,6 +2364,7 @@ The decision lives in `TranslateRegion`
 (`translator_x86_64.cc`).  In two-gear mode the first gear calls
 `TryLiteTranslateAndInstallRegion` with self-profiling enabled, threading the
 region's invocation counter into the generated code:
+
 ```cpp
 } else if (g_translation_mode == TranslationMode::kTwoGear &&
            kGear == TranslationGear::kFirst) {
@@ -2301,6 +2386,7 @@ Each tier reports back the kind of code it produced, and the result is committed
 to the translation cache with `SetTranslatedAndUnlock`.  The kinds
 themselves are aliases declared near the top of the same file
 (`translator_x86_64.cc`):
+
 ```cpp
 GuestCodeEntry::Kind kInterpreted = GuestCodeEntry::Kind::kInterpreted;
 GuestCodeEntry::Kind kLiteTranslated = GuestCodeEntry::Kind::kLiteTranslated;
@@ -2315,6 +2401,7 @@ that no JIT can handle still runs correctly, just slowly.
 ### 19.8.4  Tier Promotion State Machine
 
 The lifecycle of a single guest region under the default two-gear policy:
+
 ```mermaid
 stateDiagram-v2
     [*] --> NotTranslated
@@ -2366,6 +2453,7 @@ to conflate them.  Both are scaffolding -- enough structure to build and test
 the path, but not a production translator.
 
 ### 19.9.1  Two ARM64 Directions
+
 ```mermaid
 graph LR
     subgraph "ARM64 as host"
@@ -2396,6 +2484,7 @@ the stub in
 Compare it with the x86_64 dispatcher from section 19.8: there are no tiers at
 all.  `InitTranslatorArch()` is empty, and `TranslateRegion` records every
 executable region as `kInterpreted`:
+
 ```cpp
 void InitTranslatorArch() {}
 
@@ -2411,9 +2500,9 @@ void TranslateRegion(GuestAddr pc) {
 }
 ```
 
-In other words, RISC-V-on-ARM64 currently *only interprets*; there is no lite or
-heavy JIT for that host yet.  In Android 17 QPR2, the per-host execution entry
-points moved out of `runtime/runtime_library/` into
+RISC-V-on-ARM64 currently *only interprets*; there is no lite or heavy JIT for
+that host yet.  In Android 17 QPR2, the per-host execution entry points moved
+out of `runtime/runtime_library/` into
 `frameworks/libs/binary_translation/cpu_emulation/cpu_emulation_library/cpu_emulation_library_arm64.cc`.
 The assembly stub remains in `frameworks/libs/binary_translation/base/raw_syscall_arm64.S`.
 `frameworks/libs/binary_translation/Android.bp` also disables
@@ -2426,6 +2515,7 @@ stub for `clone3` alongside the earlier stubs.
 The ARM64-guest direction is further along on the data-structure side than on
 the translation side.  The tree carries per-architecture guest state and ABI
 modules:
+
 ```
 frameworks/libs/binary_translation/guest_state/arm64/
 frameworks/libs/binary_translation/guest_abi/arm64/
@@ -2448,6 +2538,7 @@ belongs to the *other* direction.
 is compiled only for the ARM64 *host* (a RISC-V guest on an ARM64 machine,
 section 19.9.2).  Every entry point in it is a stub that returns `-ENOSYS`
 and traces the call:
+
 ```cpp
 long RunGuestSyscall___NR_rt_sigaction(long sig_num_arg,
                                        long act_arg,
@@ -2491,31 +2582,28 @@ stay behind runtime configuration flags during bring-up.
 ### 19.10.1  x86_64 Global SSA and Late Lowering
 
 The `x86_64` optimizing backend in
-`frameworks/libs/binary_translation/cpu_emulation/backend/x86_64/code_gen.cc` reworks SSA construction and lowering inside `GenCode`.  In
-earlier builds, SSA instructions were lowered early and virtual register
-renaming ran only within single basic blocks.  Android 17 QPR2 moves
-`LowerSSAInstructions` late in `GenCode` and adds a full global SSA
-pass (`ssa.cc`).
+`frameworks/libs/binary_translation/cpu_emulation/backend/x86_64/code_gen.cc` reworks SSA construction and
+lowering inside `GenCode`. In earlier builds, SSA instructions were lowered early and virtual register
+renaming ran only within single basic blocks. Android 17 QPR2 moves `LowerSSAInstructions` late in `GenCode`
+and adds a full global SSA pass (`ssa.cc`).
 
-Global SSA mode is controlled by the `kUseGlobalSSA` configuration flag.  It is
-**off by default** and enabled via `"opt-ssa"` in `BERBERIS_FLAGS` or
-`ro.berberis.flags` (`frameworks/libs/binary_translation/base/config_globals.cc`).  After `RemoveCriticalEdges`, the default
-mode validates local SSA with `CheckSSA(machine_ir, false)` (
-skipped under `kOptimizedInterRegionABI`).  This check runs before
-`MoveColdBlocksToEnd` and `RemoveLoopGuestContextAccesses`
-because `RemoveLoopGuestContextAccesses` breaks SSA invariants.
-After `RemoveLoopGuestContextAccesses`, `GenCode` branches on `kUseGlobalSSA`:
+Global SSA mode is controlled by the `kUseGlobalSSA` configuration flag. It is **off by default** and enabled
+via `"opt-ssa"` in `BERBERIS_FLAGS` or `ro.berberis.flags`
+(`frameworks/libs/binary_translation/base/config_globals.cc`). After `RemoveCriticalEdges`, the default mode
+validates local SSA with `CheckSSA(machine_ir, false)` ( skipped under `kOptimizedInterRegionABI`). This check
+runs before `MoveColdBlocksToEnd` and `RemoveLoopGuestContextAccesses` because
+`RemoveLoopGuestContextAccesses` breaks SSA invariants. After `RemoveLoopGuestContextAccesses`, `GenCode`
+branches on `kUseGlobalSSA`:
 
 - **Default path (`!kUseGlobalSSA`)**: `GenCode` runs `RenameVRegs(machine_ir)` before `LowerSSAInstructions`.
 - **Global SSA path (`kUseGlobalSSA`)**: `GenCode` runs
   `BuildLiveInsLiveOuts(machine_ir)`, `BuildSSA(machine_ir)`, and `CheckSSA(machine_ir, true)` (skipped if
   `kOptimizedInterRegionABI` is also set).
 
-Rather than emitting explicit Phi instructions, `BuildSSA` models Phi functions
-as **basic-block arguments**.  Each `MachineBasicBlock` holds index-aligned
-`live_in`, `live_out`, and `live_in_reg_classes` vectors
-(`cpu_emulation/backend/include/berberis/backend/common/machine_ir.h`).  `RemoveCriticalEdges` guarantees that every merge-block predecessor has one
-outgoing edge.  Slot `i` in each predecessor's `live_out` therefore maps
+Rather than emitting explicit Phi instructions, `BuildSSA` models Phi functions as **basic-block arguments**.
+Each `MachineBasicBlock` holds index-aligned `live_in`, `live_out`, and `live_in_reg_classes` vectors
+(`cpu_emulation/backend/include/berberis/backend/common/machine_ir.h`). `RemoveCriticalEdges` guarantees that
+every merge-block predecessor has one outgoing edge. Slot `i` in each predecessor's `live_out` therefore maps
 directly to slot `i` in the merge block's `live_in`.
 
 `BuildSSA` (`ssa.cc`) avoids precomputing a global dominator
@@ -2524,6 +2612,7 @@ CFG and detects convergence at multi-predecessor merge blocks.  When
 predecessors pass distinct registers at slot `i`, `BuildSSA` records a register
 class in `live_in_reg_classes` (`IsLiveInPhi` becomes true).  It then allocates
 a new Phi destination register and propagates it downstream.
+
 ```cpp
 // cpu_emulation/backend/x86_64/code_gen.cc, lines 80-107
 if (IsConfigFlagSet(kUseGlobalSSA)) {
@@ -2541,10 +2630,10 @@ if (IsConfigFlagSet(kUseGlobalSSA)) {
 LowerSSAInstructions(machine_ir);
 ```
 
-`LowerSSAInstructions` (`ssa.cc`) converts virtual 3-operand SSA
-instructions into 2-operand `x86_64` machine instructions.  When
-`kUseGlobalSSA` is enabled, it then calls `ConvertSSAToNonSSA` (`ssa.cc`).  That pass inserts a `Copy` instruction before the terminating branch
-of every single-successor predecessor whenever `live_out[i] != live_in[i]`.
+`LowerSSAInstructions` (`ssa.cc`) converts virtual 3-operand SSA instructions into 2-operand `x86_64` machine
+instructions. When `kUseGlobalSSA` is enabled, it then calls `ConvertSSAToNonSSA` (`ssa.cc`). That pass
+inserts a `Copy` instruction before the terminating branch of every single-successor predecessor whenever
+`live_out[i] != live_in[i]`.
 
 Android 17 QPR2 also adds an off-by-default direct-jump linking prototype under
 `kLinkDirectJumpsUnsafePrototype` (`"link-direct-jumps-unsafe-prototype"` in
@@ -2560,12 +2649,10 @@ and `x86_32::Assembler` (`x86_32.h`) default their
 `kJumpOptimizations` constructor parameter to
 `x86_32_or_x86_64::JumpOptimizations::kAllJumps` (`x86_32_or_x86_64.h`).
 
-When `kAllJumps` is active, `Jcc` and `Jmp` record flexible jump entries
-(`kFlexibleConditionalJump` and `kFlexibleUnconditionalJump`) initially
-encoded as 8-bit short jumps (`x86_32_or_x86_64.h`).  Callers
-that require fixed 32-bit displacements can still emit `JccNear` or `JmpNear`.  When `CodeEmitter::Finalize()` invokes `ResolveJumps()`
-(`x86_32_or_x86_64.h`), the assembler runs a two-stage
-relaxation algorithm:
+When `kAllJumps` is active, `Jcc` and `Jmp` record flexible jump entries (`kFlexibleConditionalJump` and
+`kFlexibleUnconditionalJump`) initially encoded as 8-bit short jumps (`x86_32_or_x86_64.h`). Callers that
+require fixed 32-bit displacements can still emit `JccNear` or `JmpNear`. When `CodeEmitter::Finalize()`
+invokes `ResolveJumps()` (`x86_32_or_x86_64.h`), the assembler runs a two-stage relaxation algorithm:
 
 1. **Iterative sizing stage (up to five passes)**: Phase 1 checks each
    flexible jump displacement against `int8_t` range.  Out-of-range jumps get a
@@ -2581,6 +2668,7 @@ alignment directives.  The five-pass cap falls back to near jumps on
 pathological inputs so compilation time stays bounded.
 
 #### Code generation and jump relaxation flow
+
 ```mermaid
 flowchart TD
     IR["MachineIR input"] --> CRIT["MergeBasicBlocks &<br/>RemoveCriticalEdges"]
@@ -2632,6 +2720,7 @@ then deadlock on the held lock.
 
 Android 17 QPR2 closes this window with `ScopedEnterTranslationRuntime`
 (`kernel_api/include/berberis/kernel_api/scoped_enter_translation_runtime.h`):
+
 ```cpp
 // kernel_api/include/berberis/kernel_api/scoped_enter_translation_runtime.h
 class ScopedEnterTranslationRuntime {
@@ -2648,13 +2737,13 @@ class ScopedEnterTranslationRuntime {
 ```
 
 `ScopedEnterTranslationRuntime` wraps `ScopedPendingSignalsEnabler`
-(`guest_os_primitives/include/berberis/guest_os_primitives/scoped_pending_signals.h`).  Its constructor re-enables guest pending signals before runtime
-locks are acquired, so arriving signals queue safely.  Its destructor processes
-any queued signals and restores the disabled state on return.  In Android 17
-QPR2, it guards `rt_sigaction`, `sigaltstack`, `clone`, `clone3`, `mmap`,
-`mmap2`, `munmap`, `mprotect`, and `mremap` (`kernel_api/runtime_bridge.cc`).  It also guards `riscv_flush_icache`
-(`kernel_api/riscv64/syscall_emulation.cc`) and ARM32 `cacheflush`,
-`fork`, `open`, and `sigaction` (`kernel_api/arm/syscall_emulation.cc`).
+(`guest_os_primitives/include/berberis/guest_os_primitives/scoped_pending_signals.h`). Its constructor
+re-enables guest pending signals before runtime locks are acquired, so arriving signals queue safely. Its
+destructor processes any queued signals and restores the disabled state on return. In Android 17 QPR2, it
+guards `rt_sigaction`, `sigaltstack`, `clone`, `clone3`, `mmap`, `mmap2`, `munmap`, `mprotect`, and `mremap`
+(`kernel_api/runtime_bridge.cc`). It also guards `riscv_flush_icache`
+(`kernel_api/riscv64/syscall_emulation.cc`) and ARM32 `cacheflush`, `fork`, `open`, and `sigaction`
+(`kernel_api/arm/syscall_emulation.cc`).
 
 ### 19.10.4  Expanded Translation Host Stack and Guard Pages
 
@@ -2665,11 +2754,11 @@ builds, large translation frames such as `CallIntrinsic` could exceed 16 KB and
 overflow that stack with a host `SIGSEGV`.
 
 Android 17 QPR2 expands `GetStackSizeForTranslation()`
-(`runtime_primitives/include/berberis/runtime_primitives/host_stack.h`) from 16 KB to 1 MB (`AlignUpPageSize(1u * 1024u * 1024u)`), matching
-Bionic's default thread stack size (`PTHREAD_STACK_SIZE_DEFAULT`).  At the same
-time, `GuestThread::CreateClone()`
-(`guest_os_primitives/guest_thread.cc`) surrounds the usable 1 MB
-stack with two `PROT_NONE` guard pages:
+(`runtime_primitives/include/berberis/runtime_primitives/host_stack.h`) from 16 KB to 1 MB
+(`AlignUpPageSize(1u * 1024u * 1024u)`), matching Bionic's default thread stack size
+(`PTHREAD_STACK_SIZE_DEFAULT`). At the same time, `GuestThread::CreateClone()`
+(`guest_os_primitives/guest_thread.cc`) surrounds the usable 1 MB stack with two `PROT_NONE` guard pages:
+
 ```cpp
 // guest_os_primitives/guest_thread.cc, lines 99-113
 size_t host_stack_size = GetStackSizeForTranslation() + 2 * kPageSize;
@@ -2682,14 +2771,12 @@ void* top_guard_addr =
 MprotectOrDie(top_guard_addr, kPageSize, PROT_NONE);
 ```
 
-`GuestThread::GetHostStackTop()` (`guest_thread.cc`) returns the
-address immediately below the top guard page (`host_stack_ + kPageSize +
-GetStackSizeForTranslation()`).  Both `GuestThread::Destroy()` and
+`GuestThread::GetHostStackTop()` (`guest_thread.cc`) returns the address immediately below the top guard page
+(`host_stack_ + kPageSize + GetStackSizeForTranslation()`). Both `GuestThread::Destroy()` and
 `GuestThread::Exit()` (via `berberis_UnmapAndExit`) unmap the full
-`GetStackSizeForTranslation() + 2 * kPageSize` mapping.  Android 17 QPR2 also assigns distinct anonymous VMA names via `SetVmaAnonName`.
-It labels thread structs `"guest_thread"` (`Create`) and guest stacks
-`"guest_stack"` (`AllocStack`) for clearer `/proc/<pid>/maps`
-diagnostics.
+`GetStackSizeForTranslation() + 2 * kPageSize` mapping. Android 17 QPR2 also assigns distinct anonymous VMA
+names via `SetVmaAnonName`. It labels thread structs `"guest_thread"` (`Create`) and guest stacks
+`"guest_stack"` (`AllocStack`) for clearer `/proc/<pid>/maps` diagnostics.
 
 ### 19.10.5  `clone3` and `execveat` Syscall Emulation
 
@@ -2698,8 +2785,8 @@ Modern Linux and Bionic code paths increasingly rely on `clone3` and `execveat`
 syscall emulation for both across Berberis's syscall tables.
 
 **`clone3` emulation (`RunGuestSyscall___NR_clone3`)** lives in
-`frameworks/libs/binary_translation/kernel_api/runtime_bridge.cc` and is wired into the generated dispatch tables for `riscv64`,
-`arm64`, and `arm` (syscall 435).  The handler:
+`frameworks/libs/binary_translation/kernel_api/runtime_bridge.cc` and is wired into the generated dispatch
+tables for `riscv64`, `arm64`, and `arm` (syscall 435). The handler:
 
 1. Validates `guest_args_size` and copies up to `sizeof(Guest_clone_args)` into
    a zero-initialized local struct.
@@ -2713,9 +2800,10 @@ syscall emulation for both across Berberis's syscall tables.
    delegates thread creation to `CloneGuestThread`.
 
 **`execveat` emulation (`RunGuestSyscall___NR_execveat`)** is defined in
-`kernel_api/include/berberis/kernel_api/syscall_emulation_common.h` and calls `ExecveatForGuest` in `kernel_api/exec_emulation.cc`.  Like `ExecveForGuest`, it mangles guest platform environment
-variables via `MangleGuestEnvp` before calling host `__NR_execveat`.  This
-prevents guest library paths from polluting the host loader environment.
+`kernel_api/include/berberis/kernel_api/syscall_emulation_common.h` and calls `ExecveatForGuest` in
+`kernel_api/exec_emulation.cc`. Like `ExecveForGuest`, it mangles guest platform environment variables via
+`MangleGuestEnvp` before calling host `__NR_execveat`. This prevents guest library paths from polluting the
+host loader environment.
 
 ### 19.10.6  Native Zygote (`zygote_next`) `libnativebridge` Wiring
 
@@ -2726,12 +2814,11 @@ section 18.12).  The FlatBuffers schema in
 `instruction_set: string` field to `SpawnAndroidNative`,
 `SpawnSubspeciesAndroidNative`, and `SpawnAndroidManaged`.
 
-On the framework side, `NativeZygoteProcess`
-(`frameworks/base/core/java/android/os/NativeZygoteProcess.java`) passes `instructionSet` through JNI
-(`frameworks/base/core/jni/android_os_NativeZygoteProcess.cpp`) into the FlatBuffer `Parcel`.  In
-`system/zygote/species/android-native/src/lib.rs`, both `AndroidNative::gestate()` and `AndroidNativeSubspecies::speciate()`
-extract `instruction_set` and `app_data_dir` from `SpawnPayload` and pass them
-to `app_process_init()`.
+On the framework side, `NativeZygoteProcess` (`frameworks/base/core/java/android/os/NativeZygoteProcess.java`)
+passes `instructionSet` through JNI (`frameworks/base/core/jni/android_os_NativeZygoteProcess.cpp`) into the
+FlatBuffer `Parcel`. In `system/zygote/species/android-native/src/lib.rs`, both `AndroidNative::gestate()` and
+`AndroidNativeSubspecies::speciate()` extract `instruction_set` and `app_data_dir` from `SpawnPayload` and
+pass them to `app_process_init()`.
 
 Inside `frameworks/base/libs/native_activity_thread/src/lib.rs`,
 `app_process_init()` calls `pre_initialize_native_bridge(instruction_set,
@@ -2747,6 +2834,7 @@ and drive `PreInitializeNativeBridge()` and `InitializeNativeBridge()` when
 ### Exercise 19.1: Inspect the NativeBridge State
 
 Check whether a native bridge is configured on your device or emulator:
+
 ```bash
 adb shell getprop ro.dalvik.vm.native.bridge
 ```
@@ -2754,6 +2842,7 @@ adb shell getprop ro.dalvik.vm.native.bridge
 If a bridge is configured, you will see a library name (e.g.
 `libberberis_riscv64.so` or `libhoudini.so`).  If the output is `0`, no bridge
 is loaded.
+
 ```bash
 # Check ISA mappings
 adb shell getprop ro.dalvik.vm.isa.riscv64
@@ -2764,6 +2853,7 @@ adb shell getprop ro.dalvik.vm.isa.arm64
 ### Exercise 19.2: Examine the Bridge Library
 
 On a Berberis-enabled emulator:
+
 ```bash
 # Verify the bridge library exists
 adb shell ls -la /system/lib64/libberberis_riscv64.so
@@ -2776,6 +2866,7 @@ adb shell readelf -s /system/lib64/libberberis_riscv64.so | \
 The output should show a GLOBAL symbol named `NativeBridgeItf` of type OBJECT.
 
 ### Exercise 19.3: List Guest Libraries
+
 ```bash
 # List guest RISC-V libraries
 adb shell ls /system/lib64/riscv64/
@@ -2791,6 +2882,7 @@ corresponding proxy.
 ### Exercise 19.4: Run a Guest Binary
 
 If `berberis_program_runner_riscv64` is installed:
+
 ```bash
 # Run on device
 adb shell /system/bin/berberis_program_runner_riscv64 \
@@ -2799,6 +2891,7 @@ adb shell /system/bin/berberis_program_runner_riscv64 \
 ```
 
 Or from a host build:
+
 ```bash
 # Run on host
 out/host/linux-x86/bin/berberis_program_runner_riscv64 \
@@ -2821,6 +2914,7 @@ buffer.
 sets `LOG_TAG "nativebridge"` but contains no `ALOGV` calls at all, only
 warnings and errors.)  So the way to watch a load is to turn Berberis tracing
 on:
+
 ```bash
 # Destination is a file path, ":<port>" for localhost, or "1"/"2" for stdout/stderr.
 # A relative path lands in the app's private directory; prefix "<package>=" to
@@ -2834,6 +2928,7 @@ adb shell run-as com.example.game cat berberis.trace
 The same destination can be supplied through the `BERBERIS_TRACING` environment
 variable for host runs (`base/config_globals.cc`,
 `base/tracing.cc`).  In the resulting trace you should see lines like:
+
 ```
 native_bridge_initialize(runtime_callbacks=0x..., private_dir='...', app_isa='riscv64')
 native_bridge_loadLibraryExt(path=libgame.so)
@@ -2865,6 +2960,7 @@ Open `art/libnativebridge/include/nativebridge/native_bridge.h` and:
    convention.
 
 ### Exercise 19.7: Build Berberis from Source
+
 ```bash
 source build/envsetup.sh
 lunch sdk_phone64_x86_64_riscv64-trunk_staging-eng
@@ -2872,11 +2968,13 @@ m berberis_all
 ```
 
 After building, run the host tests:
+
 ```bash
 m berberis_all berberis_run_host_tests
 ```
 
 Or directly:
+
 ```bash
 out/host/linux-x86/nativetest64/berberis_host_tests/berberis_host_tests
 ```
@@ -2904,6 +3002,7 @@ Open these two files side by side:
   (Berberis's local copy)
 
 The Berberis header notes:
+
 ```cpp
 // ATTENTION: this is a local copy of system/core/include/nativebridge/
 // native_bridge.h for v3, modded to remove interfaces used by the
@@ -2925,12 +3024,13 @@ and:
 1. Find the `BranchOpcode` enum and list all branch types.
 2. Find the `AmoOpcode` enum and identify which atomic operations are
    supported.
-3. Look for compressed instruction handling -- the decoder transparently
-   handles 16-bit compressed instructions alongside 32-bit base instructions.
+3. Look for compressed instruction handling -- the decoder handles 16-bit
+   compressed instructions alongside 32-bit base instructions.
 
 ### Exercise 19.11: Test Global SSA Mode on Host
 
 Run a guest binary with global SSA enabled via `BERBERIS_FLAGS`:
+
 ```bash
 BERBERIS_FLAGS=opt-ssa \
   out/host/linux-x86/bin/berberis_program_runner_riscv64 \
@@ -2946,24 +3046,22 @@ Add `verbose-translation` (`BERBERIS_FLAGS=opt-ssa,verbose-translation`) with
 
 ## Summary
 
-The NativeBridge system is one of Android's most architecturally elegant
-subsystems.  By defining a clean callback interface (`NativeBridgeCallbacks`
-v1-v9) in `libnativebridge`, AOSP allows any binary translator to plug in
-without modifying ART.  Android 17 QPR2 adds version 9 (`getTrampolineGeneric`)
-for non-JNI native entry points while keeping a `CriticalNative` fallback for
-v7/v8 bridges such as Berberis.
+By defining a callback interface (`NativeBridgeCallbacks` v1-v9) in
+`libnativebridge`, AOSP lets any binary translator plug in without modifying
+ART.  Android 17 QPR2 adds version 9 (`getTrampolineGeneric`) for non-JNI
+native entry points while keeping a `CriticalNative` fallback for v7/v8
+bridges such as Berberis.
 
-Berberis, Google's open-source reference implementation, demonstrates the full
-complexity of binary translation on Android.  It shows multi-tier translation
-(interpreter, lite JIT, heavy optimizer), dual linker namespaces, and JNI
-trampoline generation from method shorty strings.  It also shows guest CPU state
-management, proxy library interception, and crash reporting with dual stack
-traces.  In Android 17 the engine was consolidated under `cpu_emulation/`, and its
-two-gear dispatcher split out of `runtime/`.  Android 17 QPR2 adds a default-on
-optimizing `x86_64` jump-relaxation pass and flag-gated global SSA
-(`kUseGlobalSSA` / `opt-ssa`) with late lowering.  It also adds signal-safe
-syscall transitions (`ScopedEnterTranslationRuntime`), a 1 MB guarded
-translation host stack, and `clone3`/`execveat` emulation.
+Berberis, Google's open-source reference implementation, provides multi-tier
+translation (interpreter, lite JIT, heavy optimizer), dual linker namespaces,
+and JNI trampoline generation from method shorty strings.  It also implements
+guest CPU state management, proxy library interception, and crash reporting
+with dual stack traces.  In Android 17 the engine was consolidated under
+`cpu_emulation/`, and its two-gear dispatcher split out of `runtime/`.  Android
+17 QPR2 adds a default-on optimizing `x86_64` jump-relaxation pass and
+flag-gated global SSA (`kUseGlobalSSA` / `opt-ssa`) with late lowering.  It
+also adds signal-safe syscall transitions (`ScopedEnterTranslationRuntime`), a
+1 MB guarded translation host stack, and `clone3`/`execveat` emulation.
 
 The `native_bridge_support` libraries provide the guest-side runtime
 environment.  They include 21 modified guest API libraries, original guest
@@ -2974,14 +3072,12 @@ matching host-side `libberberis_proxy_*` proxies are built from
 implementation, they form a complete execution environment for foreign-ISA
 applications.
 
-The RISC-V focus positions Berberis as a strategic investment in Android's
-future.  The comments in `riscv64_device.go` explicitly position it as a QEMU
-successor, and the comprehensive vector extension support and CTS compatibility
-demonstrate production-grade ambition.  Alongside the production
-RISC-V-to-x86_64 path, the Android 17 tree carries ARM64 scaffolding in two
-directions.  One is an interpreter-only RISC-V-on-ARM64 host path whose runtime
-syscall bridge is an `-ENOSYS` stub.  The other is an ARM64-guest path whose
-syscall emulation is implemented but which has no translator tiers yet.
+The comments in `riscv64_device.go` describe Berberis as a QEMU successor,
+backed by vector extension support and CTS compatibility.  Alongside the
+production RISC-V-to-x86_64 path, the Android 17 tree carries ARM64 scaffolding
+in two directions.  One is an interpreter-only RISC-V-on-ARM64 host path whose
+runtime syscall bridge is an `-ENOSYS` stub.  The other is an ARM64-guest path
+whose syscall emulation is implemented but which has no translator tiers yet.
 
 ### Key source files
 

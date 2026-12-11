@@ -1,17 +1,14 @@
 # Chapter 18: ART Runtime
 
-The Android Runtime (ART) is the managed execution environment at the heart of
-every Android application. It loads, verifies, and executes DEX bytecode --
-the compiled output of Java and Kotlin source files. ART replaced Dalvik in
-Android 5.0 (Lollipop). Since then it has changed in a dramatic way. It was a simple
-interpreter-plus-AOT model. It is now a sophisticated, multi-tier compilation
-engine with concurrent garbage collection, on-device profile-guided
-optimization, and modular delivery through Project Mainline.
+The Android Runtime (ART) is the managed execution environment for Android
+applications. It loads, verifies, and executes DEX bytecode -- the compiled
+output of Java and Kotlin source files. ART replaced Dalvik in Android 5.0
+(Lollipop). It evolved from an interpreter-plus-AOT model into a multi-tier
+compilation engine with concurrent garbage collection, profile-guided
+optimization, and Project Mainline delivery.
 
-This chapter traces the entire lifecycle of managed code on Android. It starts
-with the DEX file format. It then covers ahead-of-time and just-in-time
-compilation, memory management, and native interop. The text is based on the AOSP
-source.
+This chapter covers the DEX file format, ahead-of-time and just-in-time
+compilation, memory management, class loading, and native interop.
 
 ---
 
@@ -57,6 +54,7 @@ subdirectories:
 The `Runtime` class is the central singleton that owns every major subsystem.
 It is declared in `art/runtime/runtime.h` and implemented in
 `art/runtime/runtime.cc`.
+
 ```
 // art/runtime/runtime.h, line 130
 class Runtime {
@@ -112,6 +110,7 @@ runtime follows this initialization sequence:
 7. **Start** -- `Runtime::Start()` transitions to a fully running state:
    starts the signal catcher thread, the heap task processor, and the
    finalizer daemon.
+
 ```
 // art/runtime/runtime.cc, lines 96-97 (include chain)
 #include "jit/jit.h"
@@ -140,6 +139,7 @@ This model means that the ART runtime's startup cost is paid only once
 (in the Zygote). All apps share the memory pages of the boot image through
 copy-on-write semantics. Android 17 QPR2 also introduces Zygote-Aware Page Table
 Sharing (ZAPTS) for consolidated native libraries (see section 18.13.3).
+
 ```mermaid
 flowchart TD
     A["Zygote Process"] -->|"fork()"| B["App Process 1"]
@@ -157,6 +157,7 @@ flowchart TD
 ```
 
 Key runtime methods for Zygote operations:
+
 ```
 // art/runtime/runtime.h (selected methods)
 bool IsZygote() const { return is_zygote_; }
@@ -192,6 +193,7 @@ decoupled app images (section 18.13.5).
 ### 18.1.6 Compilation Pipeline Overview
 
 ART uses a multi-tier compilation strategy:
+
 ```mermaid
 flowchart LR
     A[".java / .kt\nsource"] --> B["javac / kotlinc"]
@@ -227,6 +229,7 @@ ART provides four execution modes for a given method:
    files.
 
 The `CompilationKind` enum in `art/runtime/compilation_kind.h` defines:
+
 ```
 // art/runtime/compilation_kind.h, lines 27-32
 enum class CompilationKind {
@@ -286,6 +289,7 @@ Each `Thread` object contains:
   the interpreter
 
 Thread states control GC cooperation:
+
 ```mermaid
 flowchart LR
     START(( )) -->|Thread created| kStarting
@@ -361,6 +365,7 @@ table in the CodeItem is consulted.
 
 The `CommonThrows` module (`art/runtime/common_throws.h`) provides factory
 functions for common exceptions:
+
 ```
 // art/runtime/common_throws.h (selected)
 void ThrowNullPointerExceptionForFieldAccess(ArtField*, ArtMethod*, bool is_read);
@@ -387,6 +392,7 @@ ART uses a two-tier locking scheme:
    directly in the object's lock word. The lock word is the second word of
    every object, after the class pointer. Thin lock acquisition is a single CAS
    (compare-and-swap) operation:
+
       ```
       Lock Word layout (32 bits):
       [31:30] State (00=thin/unlocked, 01=fat, 10=hash, 11=forwarding address)
@@ -400,6 +406,7 @@ ART uses a two-tier locking scheme:
    acquire a thin lock that a different thread holds. Then the thin lock is
    "inflated" to a fat lock. Fat locks use a `Monitor` object with a
    condition variable for `wait()` / `notify()` support.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Unlocked
@@ -439,6 +446,7 @@ significant speedups for:
 Intrinsic recognition is controlled by the `kAccIntrinsic` access flag bit
 in `ArtMethod::access_flags_`. The specific intrinsic is identified by
 additional bits in the access flags:
+
 ```
 // art/runtime/art_method.h, lines 256-258
 bool IsIntrinsic() const {
@@ -498,6 +506,7 @@ Every Java/Kotlin method is represented internally by an `ArtMethod` object
 (declared in `art/runtime/art_method.h`). `ArtMethod` is not a
 managed GC object -- it is allocated in LinearAlloc and pointed to by the
 managed `java.lang.reflect.Method` object.
+
 ```
 // art/runtime/art_method.h, lines 89-99
 class EXPORT ArtMethod final {
@@ -529,6 +538,7 @@ to the interpreter bridge, JIT-compiled code, AOT-compiled code, or a
 resolution trampoline (for unresolved methods).
 
 ArtMethod provides rich query methods for checking method properties:
+
 ```
 // art/runtime/art_method.h, lines 168-258 (selected)
 // Each predicate is an instance/static pair: the instance method reads
@@ -565,6 +575,7 @@ The distinction between "direct" and "virtual" methods is critical for dispatch:
   interface method table (IMT).
 
 #### ArtMethod Entry Points
+
 ```mermaid
 flowchart TD
     A["Method Invocation"] --> B{"entry_point_from_\nquick_compiled_code_"}
@@ -651,6 +662,7 @@ Source: `art/libdexfile/` (library that parses and validates DEX files).
 ### 18.2.1 Header Structure
 
 The DEX header is defined in `art/libdexfile/dex/dex_file.h`:
+
 ```
 // art/libdexfile/dex/dex_file.h, lines 134-179
 struct Header {
@@ -686,6 +698,7 @@ extra header words that point back at the enclosing container. The DEX-container
 version constant is `DexFile::kDexContainerVersion = 41`
 (`art/libdexfile/dex/dex_file.h`), and the extended header is
 `HeaderV41`:
+
 ```
 // art/libdexfile/dex/dex_file.h, lines 181-184
 struct HeaderV41 : public Header {
@@ -694,17 +707,15 @@ struct HeaderV41 : public Header {
 };
 ```
 
-`DexFile::HasDexContainer()` returns true for V41-or-newer files (even a
-container holding a single DEX). `GetDexContainerRange()` reconstructs the
-whole container span. It walks back `header_offset_` bytes from `Begin()` and
-spans `container_size_` bytes (`art/libdexfile/dex/dex_file.h`). The loader keys multi-entry handling off this. It opens container
-entries one at a time via `DexFileLoader::OpenOne(header_offset, ...)` and
-walks forward through the container by header offset. The single-file `Open()`
-helper asserts `IsDexContainerLastEntry()` once the final entry has been
-consumed.
+`DexFile::HasDexContainer()` returns true for V41-or-newer files (even a container holding a single DEX).
+`GetDexContainerRange()` reconstructs the whole container span. It walks back `header_offset_` bytes from
+`Begin()` and spans `container_size_` bytes (`art/libdexfile/dex/dex_file.h`). The loader keys multi-entry
+handling off this. It opens container entries one at a time via `DexFileLoader::OpenOne(header_offset, ...)`
+and walks forward through the container by header offset. The single-file `Open()` helper asserts
+`IsDexContainerLastEntry()` once the final entry has been consumed.
 
-Multi-dex checksum computation is container-aware too. In
-`DexFileLoader::GetMultiDexChecksum()` (`art/libdexfile/dex/dex_file_loader.h`), a non-primary V41 entry whose location checksum matches the previous
+Multi-dex checksum computation is container-aware too. In `DexFileLoader::GetMultiDexChecksum()`
+(`art/libdexfile/dex/dex_file_loader.h`), a non-primary V41 entry whose location checksum matches the previous
 entry's is counted only once.
 
 Two Android 17 hardening fixes tightened this path. First, the verifier now
@@ -716,6 +727,7 @@ ignore superfluous data after dex container"). See section 18.11 (Android 17 cha
 for how the V41 rollout interacts with profiles and dex2oat.
 
 ### 18.2.2 File Layout
+
 ```mermaid
 block-beta
     columns 1
@@ -738,6 +750,7 @@ The DEX format uses index tables to deduplicate data. Each table is an array
 of fixed-size structures, and indices into these tables are used throughout.
 
 **StringId** (`art/libdexfile/dex/dex_file_structs.h`):
+
 ```
 struct StringId {
   uint32_t string_data_off_;  // offset to MUTF-8 string data
@@ -745,6 +758,7 @@ struct StringId {
 ```
 
 **TypeId**:
+
 ```
 struct TypeId {
   dex::StringIndex descriptor_idx_;  // index into string_ids
@@ -752,6 +766,7 @@ struct TypeId {
 ```
 
 **FieldId**:
+
 ```
 struct FieldId {
   dex::TypeIndex class_idx_;   // defining class
@@ -761,6 +776,7 @@ struct FieldId {
 ```
 
 **MethodId**:
+
 ```
 struct MethodId {
   dex::TypeIndex class_idx_;   // defining class
@@ -770,6 +786,7 @@ struct MethodId {
 ```
 
 **ProtoId**:
+
 ```
 struct ProtoId {
   dex::StringIndex shorty_idx_;     // shorty descriptor (e.g., "VIL")
@@ -783,6 +800,7 @@ struct ProtoId {
 
 The **ClassDef** structure (`art/libdexfile/dex/dex_file_structs.h`)
 defines a class:
+
 ```
 struct ClassDef {
   dex::TypeIndex class_idx_;       // this class's type
@@ -826,6 +844,7 @@ In standard DEX format, it includes:
 
 The map list at the end of the DEX file provides a typed table of contents.
 Map item type codes are defined in `art/libdexfile/dex/dex_file.h`:
+
 ```
 enum MapItemType : uint16_t {
   kDexTypeHeaderItem               = 0x0000,
@@ -899,6 +918,7 @@ lower 8 bits. The opcode space encompasses approximately 256 instructions,
 organized into categories:
 
 #### Move Instructions
+
 ```
 00: nop
 01: move vA, vB               (4-bit registers)
@@ -913,6 +933,7 @@ organized into categories:
 ```
 
 #### Return Instructions
+
 ```
 0e: return-void
 0f: return vAA
@@ -921,6 +942,7 @@ organized into categories:
 ```
 
 #### Const Instructions
+
 ```
 12: const/4 vA, #+B           (4-bit constant)
 13: const/16 vAA, #+BBBB      (16-bit constant)
@@ -932,6 +954,7 @@ organized into categories:
 ```
 
 #### Instance and Static Operations
+
 ```
 52-58: iget, iget-wide, iget-object, iget-boolean, ...
 59-5f: iput, iput-wide, iput-object, iput-boolean, ...
@@ -940,6 +963,7 @@ organized into categories:
 ```
 
 #### Invoke Instructions
+
 ```
 6e: invoke-virtual {vC..vG}, method@BBBB
 6f: invoke-super {vC..vG}, method@BBBB
@@ -950,6 +974,7 @@ organized into categories:
 ```
 
 #### Arithmetic and Logic
+
 ```
 90-af: add, sub, mul, div, rem, and, or, xor, shl, shr, ushr
        (for int, long, float, double variants)
@@ -960,6 +985,7 @@ d0-d7: add-int/lit16, rsub-int, mul-int/lit16, ...
 ```
 
 #### Comparison and Branch
+
 ```
 2d-31: cmpl-float, cmpg-float, cmpl-double, cmpg-double, cmp-long
 32-37: if-eq, if-ne, if-lt, if-ge, if-gt, if-le
@@ -970,6 +996,7 @@ d0-d7: add-int/lit16, rsub-int, mul-int/lit16, ...
 ```
 
 #### Array Operations
+
 ```
 44-4a: aget, aget-wide, aget-object, aget-boolean, ...
 4b-51: aput, aput-wide, aput-object, aput-boolean, ...
@@ -979,6 +1006,7 @@ d0-d7: add-int/lit16, rsub-int, mul-int/lit16, ...
 ```
 
 #### Object Operations
+
 ```
 1f: check-cast vAA, type@BBBB
 20: instance-of vA, vB, type@CCCC
@@ -996,8 +1024,8 @@ DEX files use Modified UTF-8 (MUTF-8) for string encoding, which differs
 from standard UTF-8 in two ways:
 
 1. **Null character** (U+0000) is encoded as two bytes `0xC0 0x80` instead
-   of a single zero byte. This allows C-style null-terminated string
-   handling.
+   of a single zero byte, keeping C-style null-terminated string handling
+   working.
 2. **Supplementary characters** (U+10000 and above) are encoded as two
    three-byte sequences representing a UTF-16 surrogate pair, rather than
    a single four-byte UTF-8 sequence.
@@ -1027,6 +1055,7 @@ LEB128 is used for:
 
 The DEX format supports Java annotations with three visibility levels
 (defined in `art/libdexfile/dex/dex_file.h`):
+
 ```
 enum class DexVisibility : uint8_t {
   kBuild         = 0x00,  // visible at build time only
@@ -1038,6 +1067,7 @@ enum class DexVisibility : uint8_t {
 Annotation data is organized as:
 
 1. **AnnotationsDirectoryItem** -- Per-class directory of all annotations:
+
    ```
    struct AnnotationsDirectoryItem {
      uint32_t class_annotations_off_;
@@ -1054,6 +1084,7 @@ Annotation data is organized as:
    flag and encoded annotation data.
 
 Annotation data uses a tagged encoding scheme with type codes:
+
 ```
 // art/libdexfile/dex/dex_file.h, lines 237-255
 kDexAnnotationByte          = 0x00,
@@ -1086,6 +1117,7 @@ The DEX debug info section contains information for source-level debugging:
 
 Debug info is optional and can be stripped from release builds to reduce
 DEX file size. The debug info bytecodes include:
+
 ```
 DBG_END_SEQUENCE       = 0x00  // End of debug info
 DBG_ADVANCE_PC         = 0x01  // Advance PC, no line change
@@ -1103,6 +1135,7 @@ DBG_SET_FILE           = 0x09  // Set source file name
 ### 18.2.15 DEX File Walkthrough
 
 To illustrate the complete DEX file structure, consider a simple class:
+
 ```java
 package com.example;
 
@@ -1176,6 +1209,7 @@ the runtime or enable code execution exploits.
 
 The `DexFile` class (`art/libdexfile/dex/dex_file.h`) provides
 the primary API for accessing DEX file contents:
+
 ```
 // art/libdexfile/dex/dex_file.h (selected API)
 class DexFile {
@@ -1212,6 +1246,7 @@ Source: `art/dex2oat/` (5 subdirectories) with the main entry in
 `art/dex2oat/dex2oat.cc`.
 
 ### 18.3.1 Architecture
+
 ```mermaid
 flowchart TD
     A["dex2oat\n(art/dex2oat/dex2oat.cc)"] --> B["CompilerDriver\n(art/dex2oat/driver/)"]
@@ -1231,11 +1266,11 @@ flowchart TD
 
 ### 18.3.2 dex2oat Entry Point
 
-The `dex2oat` binary's main function invokes the `Dex2Oat` class, which
-orchestrates the entire compilation pipeline. The main source file
-(`art/dex2oat/dex2oat.cc`) is one of the larger files in ART.
+The `dex2oat` binary's main function invokes the `Dex2Oat` class to
+run the compilation pipeline (`art/dex2oat/dex2oat.cc`).
 
 Return codes are defined:
+
 ```
 // art/dex2oat/dex2oat.cc, lines 114-118
 enum class ReturnCode : int {
@@ -1249,6 +1284,7 @@ enum class ReturnCode : int {
 
 Compiler filters control how much work `dex2oat` performs. They are defined in
 `art/libartbase/base/compiler_filter.h`:
+
 ```
 // art/libartbase/base/compiler_filter.h, lines 34-43
 enum Filter {
@@ -1264,12 +1300,14 @@ enum Filter {
 ```
 
 The default filter is `kSpeed`:
+
 ```
 static const Filter kDefaultCompilerFilter = kSpeed;
 ```
 
-In practice, the Android package manager uses `speed-profile` for most app
-installations, falling back to `verify` for very large apps:
+The Android package manager uses `speed-profile` for most app
+installations and falls back to `verify` for very large apps:
+
 ```
 // art/dex2oat/dex2oat.cc, line 129
 static constexpr CompilerFilter::Filter kLargeAppFilter = CompilerFilter::kVerify;
@@ -1319,6 +1357,7 @@ the Zygote fork model.
 
 The OAT file is an ELF shared library containing compiled native code. Its
 header is defined in `art/runtime/oat/oat.h`:
+
 ```
 // art/runtime/oat/oat.h, lines 47-51
 class EXPORT PACKED(4) OatHeader {
@@ -1345,6 +1384,7 @@ The OAT header stores key-value metadata including:
 
 Trampoline stubs are defined as `StubType` enum values
 (`art/runtime/oat/oat.h`):
+
 ```
 enum class StubType {
   kJNIDlsymLookupTrampoline,
@@ -1361,6 +1401,7 @@ enum class StubType {
 
 The VDEX file stores verified DEX data and verifier dependencies. Its format
 is described in `art/runtime/vdex_file.h`:
+
 ```
 // File format:
 //   VdexFileHeader
@@ -1373,6 +1414,7 @@ is described in `art/runtime/vdex_file.h`:
 ```
 
 VDEX sections are enumerated as:
+
 ```
 // art/runtime/vdex_file.h, lines 80-86
 enum VdexSection : uint32_t {
@@ -1407,7 +1449,7 @@ The `dex2oat` compilation pipeline follows these steps:
 
 ### 18.3.8 CompilerDriver
 
-The `CompilerDriver` (`art/dex2oat/driver/compiler_driver.h`) orchestrates
+`CompilerDriver` (`art/dex2oat/driver/compiler_driver.h`) drives
 the compilation of all methods in the input DEX files. It manages:
 
 1. **Parallelism** -- Uses a thread pool to compile multiple methods
@@ -1449,6 +1491,7 @@ back-end used by the JIT. The key difference is that AOT compilation:
 - Resolves and inlines more aggressively (knows the full classpath)
 
 The compilation pipeline for each method:
+
 ```mermaid
 flowchart TD
     A["DEX bytecode"] --> B["HGraph Builder"]
@@ -1521,6 +1564,7 @@ network, writing files). The Transaction mechanism
    rolled back, restoring the heap to its pre-initialization state.
 3. If initialization succeeds, the transaction is committed and the
    initialized state is captured in the image.
+
 ```
 // art/dex2oat/transaction.h (purpose)
 // Track all changes that happen during class initialization in AOT
@@ -1546,8 +1590,7 @@ code must be compatible with the device's SDK level.
 
 ### 18.3.15 dex2oat Argument Processing
 
-`dex2oat` accepts a comprehensive set of command-line arguments. The most
-important ones include:
+`dex2oat` accepts many command-line arguments. Common options include:
 
 | Argument | Purpose |
 |----------|---------|
@@ -1580,6 +1623,7 @@ using a declarative option definition format.
 ### 18.3.16 OAT File Structure (Detailed)
 
 The OAT file is an ELF shared library with the following structure:
+
 ```mermaid
 block-beta
     columns 1
@@ -1630,6 +1674,7 @@ ones, creating a layered dependency structure.
 `dex2oat` includes a watchdog thread that kills the process if compilation
 takes too long. The default timeout is 9 minutes 30 seconds (slightly less
 than PackageManagerService's 10-minute watchdog):
+
 ```
 // art/dex2oat/dex2oat.cc, lines 337-350
 static constexpr int64_t kWatchdogSlowdownFactor = kIsDebugBuild ? 5U : 1U;
@@ -1641,6 +1686,7 @@ static constexpr int64_t kWatchDogTimeoutSeconds =
 
 For devices with limited RAM, `dex2oat` can use a swap file to reduce peak
 memory usage. The swap threshold is configured by:
+
 ```
 // art/dex2oat/dex2oat.cc, lines 125-126
 static constexpr size_t kDefaultMinDexFilesForSwap = 2;
@@ -1658,6 +1704,7 @@ install time, the JIT operates in the app process during execution.
 Source: `art/runtime/jit/` (front-end) and `art/compiler/` (back-end).
 
 ### 18.4.1 JIT Architecture
+
 ```mermaid
 flowchart TD
     A["Method Invocation"] --> B{"Hotness\nCounter"}
@@ -1676,6 +1723,7 @@ flowchart TD
 
 The `Jit` class (`art/runtime/jit/jit.h`) manages the JIT
 subsystem:
+
 ```
 // art/runtime/jit/jit.h, lines 197-212
 class Jit {
@@ -1708,6 +1756,7 @@ takes action:
 
 The `Jit::AddSamples()` method is the hotspot detection entry
 point:
+
 ```
 // art/runtime/jit/jit.h, lines 269-270
 ALWAYS_INLINE void AddSamples(Thread* self, ArtMethod* method)
@@ -1715,6 +1764,7 @@ ALWAYS_INLINE void AddSamples(Thread* self, ArtMethod* method)
 ```
 
 Special constants control JIT behavior:
+
 ```
 // art/runtime/jit/jit.h, lines 66-68
 static constexpr int16_t kJitCheckForOSR = -1;
@@ -1726,6 +1776,7 @@ static constexpr uint16_t kIndividualSharedMethodHotnessThreshold = 0x3f;
 
 The JIT uses a custom thread pool (`JitThreadPool`) that
 prioritizes compilations by type. It maintains four separate queues:
+
 ```
 // art/runtime/jit/jit.h, lines 167-172
 std::deque<ArtMethod*> osr_queue_;       // On-Stack Replacement
@@ -1741,6 +1792,7 @@ waiting in a hot loop. But a pending generic task (for example a zygote
 verification task) always preempts even an OSR compile.
 
 Each queue also has a corresponding set to prevent duplicate enqueuing:
+
 ```
 // art/runtime/jit/jit.h, lines 177-180
 std::set<ArtMethod*> osr_enqueued_methods_;
@@ -1753,6 +1805,7 @@ std::set<ArtMethod*> optimized_enqueued_methods_;
 
 The JIT front-end talks to the compiler through the `JitCompilerInterface`
 abstract class (`art/runtime/jit/jit.h`):
+
 ```
 // art/runtime/jit/jit.h, lines 71-86
 class JitCompilerInterface {
@@ -1778,6 +1831,7 @@ class JitCompilerInterface {
 
 When a method becomes hot, `Jit::CompileMethodInternal()` is called
 (`art/runtime/jit/jit.cc`):
+
 ```
 // art/runtime/jit/jit.cc, lines 157-163
 bool Jit::CompileMethodInternal(ArtMethod* method,
@@ -1805,6 +1859,7 @@ ART includes a fast path for simple methods -- the "small pattern matcher"
 ARM/ARM64 methods. Some methods match known patterns (e.g., simple getters,
 setters, trivial returns). For these, the JIT can install a prewritten native
 stub instead of running the full compiler:
+
 ```
 // art/runtime/jit/jit.cc, lines 138-154
 bool Jit::TryPatternMatch(ArtMethod* method_to_compile,
@@ -1831,6 +1886,7 @@ bool Jit::TryPatternMatch(ArtMethod* method_to_compile,
 OSR allows the JIT to replace an interpreted method frame with compiled code
 while the method is still executing (typically inside a hot loop). The
 `OsrData` structure (`art/runtime/jit/jit.h`) stores:
+
 ```
 // art/runtime/jit/jit.h, lines 93-102
 struct OsrData {
@@ -1841,6 +1897,7 @@ struct OsrData {
 ```
 
 OSR is checked with a prime-number interval to avoid aliasing patterns:
+
 ```
 // art/runtime/jit/jit.h, line 192
 static constexpr int16_t kJitRecheckOSRThreshold = 101;
@@ -1862,6 +1919,7 @@ collect stale compiled code when it runs low on space.
 ### 18.4.10 Tiered Compilation
 
 ART implements a tiered compilation model:
+
 ```mermaid
 flowchart LR
     A["Nterp\nInterpreter"] -->|"warmup_threshold"| B["Baseline JIT\n(fast, no optimizations)"]
@@ -1880,8 +1938,9 @@ Each tier provides increasing performance at the cost of compilation time:
 
 ### 18.4.11 Zygote JIT Compilation
 
-In the Zygote process, the JIT pre-compiles boot classpath methods during
-early boot. The `ZygoteMap` class (`art/runtime/jit/jit_code_cache.h`) manages a shared memory region that maps methods to compiled code:
+In the Zygote process, the JIT pre-compiles boot classpath methods during early boot. The `ZygoteMap` class
+(`art/runtime/jit/jit_code_cache.h`) manages a shared memory region that maps methods to compiled code:
+
 ```
 // art/runtime/jit/jit_code_cache.h, lines 111-117
 struct Entry {
@@ -1891,6 +1950,7 @@ struct Entry {
 ```
 
 The zygote compilation state machine tracks progress:
+
 ```
 // art/runtime/jit/jit_code_cache.h, lines 95-100
 enum class ZygoteCompilationState : uint8_t {
@@ -2032,6 +2092,7 @@ for operations it cannot handle inline.
 Key entrypoint categories:
 
 #### Quick Entrypoints (`runtime_entrypoints_list.h`)
+
 ```
 // art/runtime/entrypoints/quick/runtime_entrypoints_list.h (selected)
 // Allocation entrypoints
@@ -2124,6 +2185,7 @@ technique:
 Both mappings point to the same physical memory (via `memfd` or `ashmem`).
 This enforces W^X (Write XOR Execute) security policy: no memory region is
 simultaneously writable and executable.
+
 ```mermaid
 flowchart LR
     A["JIT Compiler\nThread"] -->|"write"| B["Writable Map\n(RW-, not exec)"]
@@ -2135,6 +2197,7 @@ The JIT code cache is divided into:
 
 - **Code region** -- Stores compiled native code (executable)
 - **Data region** -- Stores metadata, profiling info, roots (not executable)
+
 ```
 // art/runtime/jit/jit_code_cache.h, line 84
 using CodeCacheBitmap = gc::accounting::MemoryRangeBitmap<kJitCodeAccountingBytes>;
@@ -2212,6 +2275,7 @@ field and can be inspected with `oatdump`.
 
 The `ProfileSaver` (`art/runtime/jit/profile_saver.h`) runs in a background
 thread and periodically writes profiling data to disk:
+
 ```
 // art/runtime/jit/jit.h, lines 288-292
 void StartProfileSaver(const std::string& profile_filename,
@@ -2239,6 +2303,7 @@ Source: `art/runtime/gc/` (including `heap.h`, `heap.cc`, `collector/`,
 `space/`, `accounting/`).
 
 ### 18.5.1 GC Architecture Overview
+
 ```mermaid
 flowchart TD
     A["gc::Heap\n(art/runtime/gc/heap.h)"] --> B["Spaces"]
@@ -2268,6 +2333,7 @@ flowchart TD
 
 ART supports multiple collector types, defined in
 `art/runtime/gc/collector_type.h`:
+
 ```
 enum CollectorType {
   kCollectorTypeNone,
@@ -2284,6 +2350,7 @@ enum CollectorType {
 ```
 
 The default collector is determined at build time:
+
 ```
 // art/runtime/gc/collector_type.h, lines 71-83
 static constexpr CollectorType kCollectorTypeDefault =
@@ -2309,6 +2376,7 @@ the older collector, still used on some configurations and devices.
 ### 18.5.3 Allocator Types
 
 ART supports multiple allocator types for different heap spaces:
+
 ```
 // art/runtime/gc/allocator_type.h
 enum AllocatorType {
@@ -2389,6 +2457,7 @@ userfaultfd support. CMC is the collector that AOSP builds select today
 (`ART_DEFAULT_GC_TYPE` defaults to `CMC` in `art/build/art.go`). CC
 uses a region-based copying algorithm that runs mostly concurrently with
 application (mutator) threads.
+
 ```
 // art/runtime/gc/collector/concurrent_copying.h, lines 59-76
 class ConcurrentCopying : public GarbageCollector {
@@ -2410,6 +2479,7 @@ class ConcurrentCopying : public GarbageCollector {
 #### CC Collection Phases
 
 The CC collector runs in five phases:
+
 ```mermaid
 sequenceDiagram
     participant M as Mutator Threads
@@ -2459,6 +2529,7 @@ When a mutator reads a reference to a from-space object, the read barrier
 triggers a copy to to-space and updates the reference.
 
 The mark stack mode controls how references are tracked:
+
 ```
 // art/runtime/gc/collector/concurrent_copying.h, lines 393-401
 enum MarkStackMode {
@@ -2478,6 +2549,7 @@ allows:
 - Other threads encountering the from-space object to find its to-space copy
 - The GC to avoid double-copying the same object
 - Read barriers to redirect references efficiently
+
 ```
 // art/runtime/gc/collector/concurrent_copying.h, lines 155-156
 static mirror::Object* GetFwdPtrUnchecked(mirror::Object* from_ref)
@@ -2493,6 +2565,7 @@ to find references into the collection space. This is done efficiently using:
 1. **Mod union tables** for tracking dirty pages in immune spaces
 2. **Card table scanning** for finding modified references
 3. **Gray marking** of immune objects that reference from-space objects
+
 ```
 // art/runtime/gc/collector/concurrent_copying.h, line 386
 ImmuneSpaces immune_spaces_;
@@ -2519,6 +2592,7 @@ The mark stack can be in different modes depending on the GC phase:
 
 The CC collector supports generational collection through the
 `use_generational_cc_` flag:
+
 ```
 // art/runtime/gc/collector/concurrent_copying.h, lines 340-344
 // If true, enable generational collection when using the CC collector,
@@ -2536,6 +2610,7 @@ In generational mode:
   from-space objects.
 
 The GC type reflects this:
+
 ```
 // art/runtime/gc/collector/concurrent_copying.h, lines 95-99
 GcType GetGcType() const override {
@@ -2548,6 +2623,7 @@ GcType GetGcType() const override {
 ### 18.5.7 Heap Spaces
 
 The `gc::Heap` class manages multiple memory spaces:
+
 ```
 // art/runtime/gc/heap.h, lines 135-151 (selected constants)
 class Heap {
@@ -2572,6 +2648,7 @@ The primary allocation space for the CC collector. It divides memory into
 fixed-size regions (typically 256 KB each).
 
 Source: `art/runtime/gc/space/region_space.h`
+
 ```
 // art/runtime/gc/space/region_space.h, lines 47-55
 class RegionSpace final : public ContinuousMemMapAllocSpace {
@@ -2614,6 +2691,7 @@ Android 17 memory-management story.
 Each thread gets a TLAB from the region space for lock-free allocation.
 The default TLAB size is 32 KB, with partial TLABs of 16 KB when the
 region is partially full:
+
 ```
 // art/runtime/gc/heap.h, lines 138-139
 static constexpr size_t kPartialTlabSize = 16 * KB;
@@ -2629,6 +2707,7 @@ are allocated in the non-moving space (64 MB default capacity).
 
 Primitive arrays larger than 12 KB are placed in the large object space,
 which uses either a free-list or map-based allocator:
+
 ```
 // art/runtime/gc/heap.h, lines 167-170
 static constexpr space::LargeObjectSpaceType kDefaultLargeObjectSpaceType =
@@ -2646,6 +2725,7 @@ and app images.
 
 GC can be triggered by various causes, enumerated in
 `art/runtime/gc/gc_cause.h`:
+
 ```
 enum GcCause {
   kGcCauseNone,                    // Invalid placeholder
@@ -2676,6 +2756,7 @@ enum GcCause {
 The `ReferenceProcessor` (`art/runtime/gc/reference_processor.h`) handles
 Java reference objects (`SoftReference`, `WeakReference`,
 `PhantomReference`, `FinalizerReference`):
+
 ```
 // art/runtime/gc/reference_processor.h, lines 47-64
 class ReferenceProcessor {
@@ -2711,7 +2792,8 @@ scanned for cross-generational or cross-space references.
 
 ### 18.5.11 GC Performance Targets
 
-ART's GC is designed to minimize pauses:
+ART's GC targets short pause times:
+
 ```
 // art/runtime/gc/heap.h, lines 146-149
 static constexpr size_t kDefaultLongPauseLogThreshold = MsToNs(5);
@@ -2728,6 +2810,7 @@ identify GC-related jank.
 
 ART monitors native memory allocations and triggers GC when native allocation
 exceeds a watermark. The notification interval is platform-dependent:
+
 ```
 // art/runtime/gc/heap.h, lines 179-183
 #ifdef __ANDROID__
@@ -2742,6 +2825,7 @@ static constexpr uint32_t kNotifyNativeInterval = 384;
 Object allocation follows a fast path through the TLAB and a slow path
 through the heap allocator. The primary allocation entry point is
 `Heap::AllocObject()`:
+
 ```
 // art/runtime/gc/heap.h, lines 256-272
 template <bool kInstrumented = true, typename PreFenceVisitor>
@@ -2757,6 +2841,7 @@ mirror::Object* AllocObject(Thread* self,
 
 For objects that must not be moved (e.g., class objects referenced by native
 code), a separate allocator is used:
+
 ```
 // art/runtime/gc/heap.h, lines 274-292
 template <bool kInstrumented = true, typename PreFenceVisitor>
@@ -2796,6 +2881,7 @@ When the fast path fails:
 
 The Heap constructor takes numerous parameters reflecting the complexity of
 GC configuration:
+
 ```
 // art/runtime/gc/heap.h, lines 208-251 (constructor signature)
 Heap(size_t initial_size,
@@ -2844,6 +2930,7 @@ The GC adjusts its behavior based on the app's process state:
 
 The `foreground_heap_growth_multiplier` (default 2.0) controls how much the
 heap can grow beyond the target utilization when the app is in the foreground:
+
 ```
 // art/runtime/gc/heap.h, line 155
 static constexpr double kDefaultHeapGrowthMultiplier = 2.0;
@@ -2854,6 +2941,7 @@ static constexpr double kDefaultHeapGrowthMultiplier = 2.0;
 The heap can be trimmed to release unused memory back to the operating
 system. This happens when the app goes to background or after a period of
 inactivity:
+
 ```
 // art/runtime/gc/heap.h, line 192
 static constexpr uint64_t kHeapTrimWait = MsToNs(5000);
@@ -2866,8 +2954,8 @@ thrashing between allocation and trimming.
 
 The mark-compact collector (`art/runtime/gc/collector/mark_compact.h`) is a
 newer alternative to CC that compacts the heap in-place using Linux's
-userfaultfd mechanism. This avoids the need for a separate to-space, reducing
-memory overhead. CMC is the default collector in AOSP builds (the
+userfaultfd mechanism. Compacting in-place eliminates the separate to-space and
+reduces memory overhead. CMC is the default collector in AOSP builds (the
 `ART_DEFAULT_GC_TYPE` build variable defaults to `CMC`).
 
 CMC operates in two main phases:
@@ -2887,6 +2975,7 @@ Advantages of CMC over CC:
 ### 18.5.18 GC Verification
 
 In debug builds, ART can perform extensive GC verification:
+
 ```
 // art/runtime/gc/heap.h, lines 366-371
 void VerifyHeap() REQUIRES(!Locks::heap_bitmap_lock_);
@@ -2908,13 +2997,13 @@ Verification checks include:
 
 ## 18.6 Class Loading and Linking
 
-The class linker is responsible for loading, verifying, resolving, and
-initializing Java classes. It is one of the most complex components in ART,
-implemented in `art/runtime/class_linker.cc`.
+The class linker loads, verifies, resolves, and initializes Java classes
+(`art/runtime/class_linker.cc`).
 
 Source: `art/runtime/class_linker.h`, `art/runtime/class_linker.cc` (~514 KiB).
 
 ### 18.6.1 Class Loading Pipeline
+
 ```mermaid
 flowchart TD
     A["FindClass(descriptor, class_loader)"] --> B{"In boot\nclass path?"}
@@ -2936,6 +3025,7 @@ flowchart TD
 
 The `ClassLinker` class (`art/runtime/class_linker.h`) is created
 during runtime startup:
+
 ```
 // art/runtime/class_linker.h, lines 168-173
 class ClassLinker {
@@ -2958,6 +3048,7 @@ Two initialization paths are available:
 ### 18.6.3 FindClass
 
 The primary entry point for class loading is `FindClass()`:
+
 ```
 // art/runtime/class_linker.h, lines 213-218
 ObjPtr<mirror::Class> FindClass(Thread* self,
@@ -2977,6 +3068,7 @@ This method implements the standard Java class loading delegation model:
 4. If no class loader is specified (`null`), search the boot class path.
 
 A convenience overload for system classes:
+
 ```
 // art/runtime/class_linker.h, lines 230-234
 ObjPtr<mirror::Class> FindSystemClass(Thread* self, const char* descriptor)
@@ -2991,6 +3083,7 @@ ObjPtr<mirror::Class> FindSystemClass(Thread* self, const char* descriptor)
 
 Once a class's DEX file location is found, `DefineClass()` creates the
 `mirror::Class` object:
+
 ```
 // art/runtime/class_linker.h, lines 247-250
 ObjPtr<mirror::Class> DefineClass(Thread* self,
@@ -3080,6 +3173,7 @@ mask their method index with `kSizeTruncToPowerOfTwo - 1` (31):
 - **Conflict entry** -- If multiple interface methods hash to the same slot,
   the slot points to a conflict resolution table that performs a linear
   search.
+
 ```mermaid
 flowchart TD
     A["invokeinterface\nmethod_idx"] --> B["Hash class+name+signature\n(mixed_hash % 43)"]
@@ -3105,10 +3199,10 @@ implementation for a virtual method call.
 
 ### 18.6.10 Class Linking Internals
 
-The class linking process is one of the most intricate parts of ART. Here
-is a more detailed view of each linking step:
+Class linking proceeds through the following steps:
 
 #### Step 1: Superclass Resolution
+
 ```mermaid
 flowchart TD
     A["LinkClass(klass)"] --> B["Resolve superclass"]
@@ -3196,6 +3290,7 @@ Resolution converts symbolic references (indices) into direct runtime
 pointers, caching strings, types, and methods in the DexCache.
 
 #### String Resolution
+
 ```
 // art/runtime/class_linker.h, lines 277-288
 ObjPtr<mirror::String> ResolveString(dex::StringIndex string_idx,
@@ -3211,6 +3306,7 @@ creates a `mirror::String` object on the heap, and caches it in the DexCache.
 The intern table is consulted to ensure string deduplication.
 
 #### Type Resolution
+
 ```
 // art/runtime/class_linker.h, lines 299-316
 ObjPtr<mirror::Class> ResolveType(dex::TypeIndex type_idx,
@@ -3231,6 +3327,7 @@ Type resolution converts a `TypeIndex` into a `mirror::Class*` by:
 3. Caching the result in the DexCache.
 
 #### Method Resolution
+
 ```
 // art/runtime/class_linker.h, lines 343-385
 ArtMethod* LookupResolvedMethod(uint32_t method_idx,
@@ -3255,6 +3352,7 @@ Method resolution:
 5. Caches the resolved `ArtMethod*` in the DexCache.
 
 #### Field Resolution
+
 ```
 // art/runtime/class_linker.h, lines 390-416
 std::pair<ObjPtr<mirror::Class>, ArtField*> ResolveField(uint32_t field_idx,
@@ -3310,15 +3408,16 @@ by the JIT compiler during devirtualization. When a class is loaded that
 overrides a method previously assumed to have a single implementation, CHA
 invalidates the compiled code and triggers deoptimization.
 
-This enables speculative devirtualization. The JIT can inline virtual method
-calls when only one implementation is known. It must be prepared to
-deoptimize if dynamic class loading breaks the assumption.
+Speculative devirtualization lets the JIT inline virtual method
+calls when only one implementation is known. The runtime
+deoptimizes that code if dynamic class loading adds another implementation.
 
 ### 18.6.16 AddImageSpace
 
 For boot images and app images, `AddImageSpace()` registers a precompiled
 `.art` image space (already mapped and added to the heap) with the class
 linker. This makes its classes available:
+
 ```
 // art/runtime/class_linker.h, lines 196-201
 bool AddImageSpace(gc::space::ImageSpace* space,
@@ -3341,6 +3440,7 @@ code to call native (C/C++) code and vice versa. ART's JNI implementation
 lives in `art/runtime/jni/` (25 files).
 
 ### 18.7.1 JNI Architecture
+
 ```mermaid
 flowchart TD
     A["Java code:\nnative void foo()"] --> B["JNI Trampoline\n(entry point)"]
@@ -3357,6 +3457,7 @@ flowchart TD
 
 `JavaVMExt` (`art/runtime/jni/java_vm_ext.h`) extends the standard
 JNI `JavaVM` interface with ART-specific functionality:
+
 ```
 // art/runtime/jni/java_vm_ext.h, lines 50-57
 class JavaVMExt : public JavaVM {
@@ -3376,6 +3477,7 @@ Key responsibilities:
 - **Global references** -- manages the global and weak-global reference
   tables.
 - **CheckJNI** -- optional JNI argument validation for debugging.
+
 ```
 // art/runtime/jni/java_vm_ext.h, lines 106-110
 bool LoadNativeLibrary(JNIEnv* env,
@@ -3389,6 +3491,7 @@ bool LoadNativeLibrary(JNIEnv* env,
 
 `JNIEnvExt` (`art/runtime/jni/jni_env_ext.h`) extends the standard
 JNI `JNIEnv` with per-thread state:
+
 ```
 // art/runtime/jni/jni_env_ext.h, lines 40-44
 class JNIEnvExt : public JNIEnv {
@@ -3473,6 +3576,7 @@ globally with `-Xcheck:jni`.
 `GetPrimitiveArrayCritical()` and `GetStringCritical()` provide direct
 pointers to array/string data without copying. While a critical section is
 active, the GC cannot move objects, which can degrade GC performance:
+
 ```
 // art/runtime/jni/jni_env_ext.h, lines 95-100
 uint32_t GetCritical() const { return critical_; }
@@ -3507,6 +3611,7 @@ and the reference-decoding fast paths use this tag to tell them apart.
 ### 18.7.10 JNI Trampoline Types
 
 The OAT file includes several types of JNI-related trampolines:
+
 ```mermaid
 flowchart TD
     A["Native Method Call"] --> B{"Entry Point\nType?"}
@@ -3578,9 +3683,8 @@ ISA's calling conventions and frame layouts.
 
 ## 18.8 odrefresh and OTA
 
-`odrefresh` (On-Device Refresh) is responsible for ensuring that AOT-compiled
-artifacts are up-to-date after system updates (OTA), APEX module updates, or
-changes to system properties.
+`odrefresh` (On-Device Refresh) keeps AOT-compiled artifacts current
+after system updates (OTA), APEX module updates, or changes to system properties.
 
 Source: `art/odrefresh/` (33 files).
 
@@ -3598,6 +3702,7 @@ server artifacts may be stale because:
 `dex2oat`.
 
 ### 18.8.2 Architecture
+
 ```mermaid
 flowchart TD
     A["Device Boot"] --> B["init starts odsign"]
@@ -3618,6 +3723,7 @@ flowchart TD
 ### 18.8.3 OnDeviceRefresh Class
 
 The main class is `OnDeviceRefresh` (`art/odrefresh/odrefresh.h`):
+
 ```
 // art/odrefresh/odrefresh.h, lines 159-177
 class OnDeviceRefresh final {
@@ -3642,6 +3748,7 @@ class OnDeviceRefresh final {
 ### 18.8.4 Precondition Checking
 
 Before compiling, `odrefresh` checks preconditions using a layered approach:
+
 ```
 // art/odrefresh/odrefresh.h, lines 109-157
 class PreconditionCheckResult {
@@ -3671,6 +3778,7 @@ The check examines:
 ### 18.8.5 Compilation Options
 
 The `CompilationOptions` struct defines what needs to be compiled:
+
 ```
 // art/odrefresh/odrefresh.h, lines 57-67
 struct CompilationOptions {
@@ -3686,6 +3794,7 @@ struct CompilationOptions {
 ```
 
 Boot images are structured as:
+
 ```
 // art/odrefresh/odrefresh.h, lines 46-55
 struct BootImages {
@@ -3718,6 +3827,7 @@ The cache info includes:
 ### 18.8.7 Compilation Results
 
 The `CompilationResult` struct tracks the outcome of each compilation:
+
 ```
 // art/odrefresh/odrefresh.h, lines 69-107
 struct CompilationResult {
@@ -3746,6 +3856,7 @@ compilation health.
 ### 18.8.9 odrefresh Execution Flow (Detailed)
 
 The full execution flow of `odrefresh` at boot time:
+
 ```mermaid
 flowchart TD
     A["odrefresh --compile"] --> B["GetApexInfoList()"]
@@ -3789,7 +3900,7 @@ staging directory pattern:
    location.
 4. On failure, delete the staging directory.
 
-This ensures that the artifact directory always contains either the old
+The artifact directory always holds either the old
 valid artifacts or the new complete set, never a partially-written state.
 
 ### 18.8.12 fs-verity Integration
@@ -3799,6 +3910,7 @@ through odsign (On-Device Signing). After `odrefresh` produces new artifacts,
 odsign adds them to fs-verity to detect tampering. The
 `RefreshExistingArtifacts()` method works around older odsign versions that
 had issues with re-adding existing files:
+
 ```
 // art/odrefresh/odrefresh.h, lines 259-260
 // Loads artifacts to memory and writes them back. This is a workaround
@@ -3844,6 +3956,7 @@ Android's namespace-based library loading serves several goals:
    to exploit internal APIs.
 
 ### 18.9.2 Architecture
+
 ```mermaid
 flowchart TD
     A["System.loadLibrary('foo')"] --> B["Runtime.loadLibrary0()"]
@@ -3860,6 +3973,7 @@ flowchart TD
 ### 18.9.3 Library Namespaces
 
 The `LibraryNamespaces` class (`art/libnativeloader/library_namespaces.h`) is the core manager:
+
 ```
 // art/libnativeloader/library_namespaces.h, lines 67-99
 class LibraryNamespaces {
@@ -3886,6 +4000,7 @@ class LibraryNamespaces {
 ### 18.9.4 API Domains
 
 Libraries are organized into API domains based on their partition:
+
 ```
 // art/libnativeloader/library_namespaces.h, lines 52-57
 using ApiDomain = enum {
@@ -3899,6 +4014,7 @@ using ApiDomain = enum {
 ### 18.9.5 Named Namespaces
 
 Several well-known namespace names are defined:
+
 ```
 // art/libnativeloader/library_namespaces.h, lines 41-48
 constexpr const char* kVendorNamespaceName = "sphal";
@@ -3931,6 +4047,7 @@ When an app's class loader first needs to load a native library,
 APEX modules have their own linker namespaces, identified by their APEX name.
 The `FindApexNamespace()` function resolves a native library's location to
 the appropriate APEX namespace:
+
 ```
 // art/libnativeloader/native_loader.cpp, lines 84-98
 std::optional<NativeLoaderNamespace> FindApexNamespace(
@@ -3967,6 +4084,7 @@ parameter that selects between the native bridge and the direct linker.
 The APEX lookup path shows the parameter in use. Here it is hard-coded to
 `false`, because the source comment above this call notes that native bridge
 is never used for APEXes:
+
 ```
 // art/libnativeloader/native_loader.cpp, lines 87-89
 // Native Bridge is never used for APEXes.
@@ -3979,6 +4097,7 @@ Result<NativeLoaderNamespace> ns =
 
 When `System.loadLibrary("foo")` is called in Java, the following
 sequence occurs:
+
 ```mermaid
 sequenceDiagram
     participant Java as Java Code
@@ -4037,6 +4156,7 @@ Debugging tips:
 Namespace linking is the mechanism by which one linker namespace can access
 libraries from another. Links are directional and specify which libraries
 can be accessed:
+
 ```mermaid
 flowchart LR
     A["App Namespace\n(classloader-namespace)"] -->|"public libs"| B["Default\nNamespace"]
@@ -4074,6 +4194,7 @@ encouraging new apps to use only stable APIs.
 
 The `NATIVELOADER_DEFAULT_NAMESPACE_LIBS` environment variable provides a
 testing escape hatch:
+
 ```
 // art/libnativeloader/native_loader.cpp, lines 59-77
 // NATIVELOADER_DEFAULT_NAMESPACE_LIBS is an environment variable that
@@ -4090,13 +4211,14 @@ APEX environment.
 
 ## 18.10 ART Debugging
 
-ART provides comprehensive debugging support through JVMTI (JVM Tool
-Interface) agents, method tracing, and various diagnostic tools.
+ART supports debugging through JVMTI (JVM Tool
+Interface) agents, method tracing, and diagnostic tools.
 
 Source: `art/openjdkjvmti/` (JVMTI implementation),
 `art/runtime/debugger.h` (debug support in the runtime).
 
 ### 18.10.1 Debugging Architecture
+
 ```mermaid
 flowchart TD
     A["Debugger\n(Android Studio)"] --> B["adb / jdwp"]
@@ -4115,6 +4237,7 @@ flowchart TD
 
 The runtime supports three debug states, defined in
 `art/runtime/runtime.h`:
+
 ```
 // art/runtime/runtime.h, lines 145-156
 enum class RuntimeDebugState {
@@ -4169,6 +4292,7 @@ implements the `JvmtiFunctions` class containing all JVMTI function
 implementations.
 
 Global JVMTI infrastructure:
+
 ```
 // art/openjdkjvmti/OpenjdkJvmTi.cc, lines 81-83
 EventHandler* gEventHandler;
@@ -4237,11 +4361,11 @@ ART installs signal handlers for diagnostics:
 
 - **SIGSEGV** -- The `FaultHandler` inspects segfaults to determine if
   they are:
-  - Null pointer dereferences on the managed heap (throws
+    - Null pointer dereferences on the managed heap (throws
     `NullPointerException`)
-  - Stack overflow (throws `StackOverflowError`)
-  - Implicit suspend checks (for GC suspension)
-  - Genuine crashes (forwards to the default handler)
+    - Stack overflow (throws `StackOverflowError`)
+    - Implicit suspend checks (for GC suspension)
+    - Genuine crashes (forwards to the default handler)
 
 ### 18.10.8 dexdump and oatdump
 
@@ -4288,6 +4412,7 @@ from the host:
 #### SIGQUIT Thread Dump
 
 Sending SIGQUIT (signal 3) to a process triggers a full thread dump:
+
 ```bash
 adb shell kill -3 <pid>
 # tombstoned writes the dump to /data/anr/trace_<NN> (and a copy to logcat)
@@ -4306,6 +4431,7 @@ The dump includes:
 - Loaded native library list
 
 #### dumpsys meminfo
+
 ```bash
 adb shell dumpsys meminfo <pid>
 ```
@@ -4393,8 +4519,7 @@ level 37+ preview and 38+ builds via `hiddenapi_platform_enforcement` (section
 
 ### 18.10.16 ART Test Infrastructure
 
-The ART test suite (`art/test/`) is one of the most comprehensive test suites
-in AOSP, containing:
+The ART test suite (`art/test/`) contains:
 
 - **JNI tests** -- Verify JNI function correctness
 - **GC tests** -- Stress test the garbage collector
@@ -4473,6 +4598,7 @@ optimizing compiler the exact feature set the CPU has. They then emit wider
 vectorized code. Without the name, they conservatively assume a baseline x86
 chip. Android 17 adds it as a known
 variant:
+
 ```
 // art/runtime/arch/x86/instruction_set_features_x86.cc, lines 43-115
 static constexpr const char* x86_known_variants[] = {
@@ -4510,6 +4636,7 @@ round-trips correctly.
 With AVX2 detected, the optimizing compiler widens its SIMD code generation from
 128-bit XMM registers to 256-bit YMM registers. The decision is made in
 `CodeGeneratorX86_64::GetSIMDRegisterWidth()`:
+
 ```
 // art/compiler/optimizing/code_generator_x86_64.h, lines 460-462
 size_t GetSIMDRegisterWidth() const override {
@@ -4530,6 +4657,7 @@ for x86-64;
 the matching vector emitters in
 `art/compiler/optimizing/code_generator_vector_x86_64.cc` branch on
 `GetInstructionSetFeatures().HasAVX2()` to emit YMM forms.
+
 ```mermaid
 flowchart TD
     A["x86-64 CPU variant<br/>(e.g. pantherlake)"] --> B["X86InstructionSetFeatures::<br/>FromVariant"]
@@ -4576,6 +4704,7 @@ fast paths. Android 17 makes two related changes here.
 
 **Value classes (new flag and runtime operations).** A new bit marks
 value-based classes:
+
 ```
 // art/runtime/mirror/class_flags.h, line 79
 static constexpr uint32_t kClassFlagValue             = 0x00008000;
@@ -4584,6 +4713,7 @@ static constexpr uint32_t kClassFlagValue             = 0x00008000;
 During class linking, `ClassLinker::VerifyValueClass()` checks bootstrap
 classes for the `Ljdk/internal/ValueBased;` annotation and sets
 `kClassFlagValue`:
+
 ```
 // art/runtime/class_linker.cc, lines 10619-10631
 bool ClassLinker::VerifyValueClass(Handle<mirror::Class> klass) {
@@ -4621,6 +4751,7 @@ the `@dalvik.annotation.Record` annotation drives `SetRecordClass()`, which sets
 `kClassFlagRecord = 0x00000800` (`art/runtime/mirror/class_flags.h`).
 The Android 17 change is that setting the record flag no longer *clears*
 `kClassFlagNormal`:
+
 ```
 // art/runtime/mirror/class.h, lines 350-352
 ALWAYS_INLINE void SetRecordClass() REQUIRES_SHARED(Locks::mutator_lock_) {
@@ -4644,6 +4775,7 @@ the backing pages through `ZeroMemory()` in
 `art/libartbase/base/mem_map.cc`. For *resident* pages that helper hands the
 range to the kernel with `MADV_FREE`; only non-resident pages use
 `MADV_DONTNEED`:
+
 ```
 // art/libartbase/base/mem_map.cc, lines 1300-1315
 static inline void ClearMemory(uint8_t* page_begin, size_t size, bool resident, size_t page_size) {
@@ -4736,6 +4868,7 @@ In Android 17 QPR2, `use_generational_cmc` is removed and generational CMC is
 permanent. `ShouldUseGenerationalGC()` now checks only the
 `persist.device_config.runtime_native_boot.use_generational_gc` property
 (default `true`):
+
 ```
 // art/runtime/gc/collector/mark_compact.cc, lines 333-337
 bool ShouldUseGenerationalGC() {
@@ -4754,6 +4887,7 @@ When generational CMC is on, `MarkCompact` keeps `use_generational_` set
 
 Unlike the two-generation CC scheme, generational CMC tracks three generations
 and promotes by age rather than after a single survival:
+
 ```
 // art/runtime/gc/collector/mark_compact.cc, lines 1436-1442 (condensed)
 // All allocations since the last GC are in the young generation. Objects that
@@ -4781,6 +4915,7 @@ keep working until they recompile against the new target.
 
 The decision lives in `ArtField::IsUnmodifiable()`, which short-circuits for
 apps targeting Android B (SDK 36) or older:
+
 ```
 // art/runtime/art_field-inl.h, lines 611-617
 // Before and on Android B any field could be overwritten using reflection with
@@ -4794,6 +4929,7 @@ if (IsSdkVersionSetAndAtMost(target_sdk_version, SdkVersion::kB)) {
 
 For an app targeting SDK 37 or higher the method returns true for an ordinary
 `static final` field, and the reflection path throws:
+
 ```
 // art/runtime/native/java_lang_reflect_Field.cc, lines 360-414 (condensed)
 ALWAYS_INLINE inline static bool ThrowIAEIfFieldIsNotOverwritable(
@@ -4822,7 +4958,7 @@ there -- `IllegalAccessException` is the reflection behavior only.
 Two carve-outs survive. One is the write-protected `System.in`/`out`/`err`
 fields (mutable only through `System.setIn/setOut/setErr`). The other is class
 redefinition under a Java-debuggable runtime, which Android Studio relies on to
-hot-swap fields. Apps targeting SDK 37 and higher also lose the ability to
+hot-swap fields. Apps targeting SDK 37 and higher also cannot
 modify `static final` fields whose type is `MethodHandle`, `VarHandle`, an
 `Atomic*FieldUpdater`, or `Unsafe`. This holds even where a plain field would
 still be writable (`art/runtime/art_field-inl.h`).
@@ -4940,6 +5076,7 @@ carries the restricted library paths, RELRO info, UID/GID range, and preload
 function that the subspecies enforces.
 
 #### Native Zygote Species and Subspecies Spawn Flow
+
 ```mermaid
 flowchart TD
     Init["init starts zygote_next<br/>(disabled by default)"] --> Preload["Preload libraries + Species::preload()<br/>+ assert_single_threaded()"]
@@ -5072,9 +5209,9 @@ apps in Android 17 QPR2**. The evidence is consistent across three layers:
   `SpawnSubspeciesAndroidNative`, and awaits
   `ZygoteProcess.waitForConnectionToNativeZygote()` (`WebViewZygote.java`).
 
-In other words, the classic C++/Java zygote of section 18.1.4 remains the
+The classic C++/Java zygote of section 18.1.4 remains the
 default process launcher in Android 17 QPR2. The Rust `zygote_next` handles
-opt-in native isolated services and lays managed-app groundwork, without
+opt-in native isolated services and lays managed-app groundwork without
 replacing the classic zygote yet.
 
 ---
@@ -5119,6 +5256,7 @@ wildcard `"*"` (`kWildcardProcessName`), to slice offsets and sizes.
 slices together at the end of the file.
 
 #### Multi-Process `.art` Container Layout
+
 ```mermaid
 flowchart TB
     subgraph DISK["Sequential .art File Layout (offset 0 to EOF)"]
@@ -5421,6 +5559,7 @@ history.
 
 The following diagram shows the major data flow between ART's subsystems
 during a typical app execution:
+
 ```mermaid
 flowchart TD
     subgraph "Install Time"
@@ -5559,6 +5698,7 @@ Key source files for further exploration:
 ### Exercise 18.1 -- Inspect a DEX File
 
 Use `dexdump` to examine the contents of a DEX file:
+
 ```bash
 # Build dexdump if needed
 m dexdump
@@ -5578,6 +5718,7 @@ Section 18.2.
 ### Exercise 18.2 -- Examine OAT Header Metadata
 
 Use `oatdump` to inspect the OAT header of the boot image:
+
 ```bash
 m oatdump
 
@@ -5594,6 +5735,7 @@ Compare the `kOatVersion` with the value in `art/runtime/oat/oat.h`.
 ### Exercise 18.3 -- Observe JIT Compilation
 
 Enable JIT logging and observe compilation in real-time:
+
 ```bash
 # Enable JIT verbose logging
 adb shell setprop dalvik.vm.extra-opts "-verbose:jit"
@@ -5612,6 +5754,7 @@ code cache operations. Look for:
 ### Exercise 18.4 -- Trigger and Observe GC
 
 Force a garbage collection and observe the GC log:
+
 ```bash
 # Enable GC verbose logging
 adb shell setprop dalvik.vm.extra-opts "-verbose:gc"
@@ -5634,6 +5777,7 @@ GC log entries include:
 ### Exercise 18.5 -- Profile an App and Trigger bg-dexopt
 
 Capture a profile and trigger background optimization:
+
 ```bash
 # Get the current profile for an app
 adb shell dumpsys package <package> | grep -A5 "dexopt state"
@@ -5651,6 +5795,7 @@ a higher optimization level.
 ### Exercise 18.6 -- Examine odrefresh Behavior
 
 Check the odrefresh status after a simulated APEX update:
+
 ```bash
 # Check current odrefresh status
 adb shell cat /data/misc/apexdata/com.android.art/cache-info.xml
@@ -5665,6 +5810,7 @@ adb shell /apex/com.android.art/bin/odrefresh --check
 ### Exercise 18.7 -- Inspect Native Library Namespaces
 
 Examine how libnativeloader configures namespaces for an app:
+
 ```bash
 # List public libraries
 adb shell cat /system/etc/public.libraries.txt
@@ -5682,6 +5828,7 @@ adb logcat -s nativeloader
 ### Exercise 18.8 -- Use JVMTI for Debugging
 
 Attach a JVMTI agent to a running process:
+
 ```bash
 # Enable debuggable mode for an app
 adb shell setprop wrap.<package> \
@@ -5697,6 +5844,7 @@ Native" debug type to see both Java and native stack frames.
 ### Exercise 18.9 -- Walk the Class Loading Chain
 
 Write a small test that demonstrates class loader delegation:
+
 ```java
 // In an Android test
 ClassLoader cl = getClass().getClassLoader();
@@ -5715,6 +5863,7 @@ Section 18.6.3.
 ### Exercise 18.10 -- Measure GC Pause Times
 
 Collect GC metrics for a running app:
+
 ```bash
 # Dump ART runtime info
 adb shell kill -3 <pid>  # SIGQUIT
@@ -5735,6 +5884,7 @@ Look for the "Cumulative GC" section showing:
 ### Exercise 18.11 -- Build and Run dex2oat Manually
 
 Invoke dex2oat manually to understand its command-line interface:
+
 ```bash
 # Run dex2oat with verbose output
 /apex/com.android.art/bin/dex2oat \
@@ -5752,6 +5902,7 @@ Compare the available options with the code in `art/dex2oat/dex2oat.cc`.
 ### Exercise 18.12 -- Trace ART Startup
 
 Use Perfetto to trace ART's startup sequence:
+
 ```bash
 # Record a Perfetto trace with ART categories
 perfetto -c - --txt <<EOF
@@ -5780,6 +5931,7 @@ In the Perfetto UI, look for:
 ### Exercise 18.13 -- Examine ArtMethod Internals
 
 Use `adb` to dump method information for a running process:
+
 ```bash
 # Dump all methods of a specific class
 adb shell cmd activity dumpheap <process-name> /data/local/tmp/heap.hprof
@@ -5794,6 +5946,7 @@ adb shell cat /data/anr/trace_00 | grep -A5 "ArtMethod"
 ### Exercise 18.14 -- Compare Compiler Filters
 
 Compile the same APK with different compiler filters and compare the results:
+
 ```bash
 # Verify only (fastest compile, slowest run)
 dex2oat --compiler-filter=verify --dex-file=app.apk --oat-file=verify.oat
@@ -5814,6 +5967,7 @@ Observe the difference in OAT file size and the number of compiled methods.
 ### Exercise 18.15 -- Monitor Class Loading
 
 Enable class loading verbose logging and observe the class loader delegation:
+
 ```bash
 # Enable verbose class loading
 adb shell setprop dalvik.vm.extra-opts "-verbose:class"
@@ -5831,6 +5985,7 @@ You should see the progression: Loading -> Loaded -> Linking -> Verified
 ### Exercise 18.16 -- Inspect the Boot Image
 
 Examine the contents of the boot image:
+
 ```bash
 # List boot image files
 adb shell ls -la /system/framework/arm64/boot*.art
@@ -5848,6 +6003,7 @@ oatdump --image=/system/framework/arm64/boot.art | \
 ### Exercise 18.17 -- Profile-Guided Optimization Workflow
 
 Simulate the full PGO workflow:
+
 ```bash
 # Step 1: Install app (gets verify filter initially)
 adb install app.apk
@@ -5867,6 +6023,7 @@ adb shell dumpsys package com.example.app | grep "compilation"
 ### Exercise 18.18 -- Explore GC Spaces
 
 Dump the heap space layout for a running process:
+
 ```bash
 # Trigger heap dump via SIGQUIT
 adb shell kill -3 <pid>
@@ -5887,6 +6044,7 @@ You should see:
 ### Exercise 18.19 -- VDEX File Analysis
 
 Examine the contents of a VDEX file:
+
 ```bash
 # Find the VDEX file for an app
 adb shell find /data/dalvik-cache -name "*.vdex" | head -5
@@ -5900,6 +6058,7 @@ oatdump --oat-file=/path/to/file.odex
 ### Exercise 18.20 -- Understand ArtMethod Entry Points
 
 Write a simple app and observe how method entry points change:
+
 ```java
 public class EntryPointDemo {
     // This method starts interpreted
@@ -5925,6 +6084,7 @@ public class EntryPointDemo {
 ```
 
 Monitor the JIT compilation:
+
 ```bash
 adb shell setprop dalvik.vm.extra-opts "-verbose:jit"
 adb logcat -s art | grep "compute"
@@ -5937,6 +6097,7 @@ to optimized-compiled.
 
 Create a multi-threaded app with monitor contention and observe the thin
 lock to fat lock inflation:
+
 ```java
 public class MonitorDemo {
     static final Object lock = new Object();
@@ -5961,6 +6122,7 @@ public class MonitorDemo {
 ```
 
 Monitor contention can be observed through:
+
 ```bash
 # Enable monitor logging
 adb shell setprop dalvik.vm.extra-opts "-verbose:monitor"
@@ -5970,6 +6132,7 @@ adb logcat | grep "monitor"
 ### Exercise 18.22 -- Profile-Guided Compilation End-to-End
 
 Perform a complete profile-guided compilation cycle:
+
 ```bash
 # 1. Check initial compilation state
 adb shell dumpsys package com.example.app | grep "status"
@@ -5996,6 +6159,7 @@ time adb shell am start -W com.example.app/.MainActivity
 ### Exercise 18.23 -- Examine the Lock Word
 
 Inspect object lock states using a heap dump:
+
 ```bash
 # Capture a heap dump
 adb shell am dumpheap <pid> /data/local/tmp/heap.hprof
@@ -6009,6 +6173,7 @@ adb pull /data/local/tmp/heap.hprof
 ### Exercise 18.24 -- Compare Interpreter vs Compiled Performance
 
 Create a micro-benchmark and run it with different compilation settings:
+
 ```bash
 # Run with interpreter only (no JIT, no AOT)
 adb shell setprop dalvik.vm.usejit false
@@ -6034,6 +6199,7 @@ Typical speedup ratios:
 ### Exercise 18.25 -- Simulate an OTA and Observe odrefresh
 
 Simulate what happens after an OTA update:
+
 ```bash
 # Check current odrefresh cache info
 adb shell cat /data/misc/apexdata/com.android.art/cache-info.xml
@@ -6054,9 +6220,7 @@ adb shell cat /data/misc/apexdata/com.android.art/cache-info.xml
 
 ## Summary
 
-The ART runtime is a multi-layered execution engine that balances startup
-latency, peak throughput, memory efficiency, and debuggability. Its key
-architectural decisions include:
+The ART runtime combines the following components:
 
 1. **Multi-tier compilation** -- Interpreter, baseline JIT, optimized JIT,
    and AOT compilation work together. Profile-guided optimization bridges
@@ -6079,14 +6243,13 @@ architectural decisions include:
    between app, vendor, and platform native libraries. This supports both
    Treble compatibility and security.
 
-6. **Rich debugging** -- JVMTI support enables full-featured debugging
-   including breakpoints, class redefinition, heap inspection, and method
-   tracing -- all built on a solid foundation of runtime instrumentation.
+6. **Debugging** -- JVMTI agents support breakpoints, class redefinition,
+   heap inspection, and method tracing on top of runtime instrumentation.
 
 7. **JNI bridge** -- The JNI implementation supports multiple optimization
-   tiers (@CriticalNative, @FastNative, standard JNI) and provides
-   comprehensive debugging support through CheckJNI. Indirect reference
-   tables protect against GC-induced object movement.
+   tiers (@CriticalNative, @FastNative, standard JNI) and CheckJNI
+   validation. Indirect reference tables protect against GC-induced
+   object movement.
 
 8. **On-device refresh** -- `odrefresh` makes sure that compilation artifacts
    survive system updates. It detects changes in APEX versions, boot

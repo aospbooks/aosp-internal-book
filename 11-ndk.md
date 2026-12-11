@@ -6,27 +6,15 @@ Java/Kotlin framework APIs that evolve freely across releases, NDK APIs carry a
 strict stability guarantee. A symbol exported in API level 21 must remain
 available and ABI-compatible on every later release.
 
-This constraint
-fundamentally shapes three things. It shapes how the NDK is built. It shapes how
-its headers and stub libraries are generated inside AOSP. It also shapes how three nested
-library categories -- NDK, LL-NDK, and VNDK -- divide the native world into
-stable tiers.
+That stability contract governs how the NDK is built and how Soong generates its
+headers and stub libraries inside AOSP. It also defines three stable library
+tiers: NDK, LL-NDK, and VNDK.
 
-This chapter follows the NDK from the perspective of the platform builder. We
-start with the architecture that separates app-facing APIs from internal
-framework code. Then we inspect the Soong module types (`ndk_library`,
-`ndk_headers`, `llndk_libraries_txt`, `vndk_prebuilt_shared`) that generate the
-sysroot shipped to app developers.
-
-Next we trace how the LL-NDK and VNDK layers
-extend the same stability principles to vendor code. We examine the framework
-bindings for Camera, Media, and Binder that expose native services through NDK
-headers. We explore the `ndk_translation_package` module type that packages
-NativeBridge dependencies. We conclude with a hands-on exercise that ties it
-all together.
-
-Throughout this chapter, we reference real files in the AOSP source tree. Every
-path, struct definition, and build rule cited here can be found in that tree.
+The sections below cover how AOSP builds and enforces the NDK. They start with
+the split between app-facing APIs and internal framework code, then inspect
+`ndk_library`, `ndk_headers`, `llndk_libraries_txt`, and `vndk_prebuilt_shared`.
+Later sections cover LL-NDK and VNDK vendor layers, Camera, Media, and Binder
+bindings, `ndk_translation_package` for NativeBridge, and a minimal native app.
 
 ---
 
@@ -43,7 +31,7 @@ in a purely native `NativeActivity`. "Stable" means two things:
 2. **Header stability** -- every header installed into the NDK sysroot is
    verified to be self-contained and valid C at build time.
 
-The NDK is explicitly _not_ the totality of native code in the platform. Most
+The NDK is explicitly *not* the totality of native code in the platform. Most
 of the C/C++ code under `frameworks/`, `system/`, and `hardware/` is
 **framework-internal** and is never exposed to applications. The boundary
 between "NDK" and "non-NDK" is enforced at two levels:
@@ -57,6 +45,7 @@ between "NDK" and "non-NDK" is enforced at two levels:
 
 The following diagram traces a typical call from Java application code through
 JNI into NDK APIs and down to system libraries:
+
 ```mermaid
 graph TD
     A["Java/Kotlin Application Code"] --> B["JNI Layer<br/>(System.loadLibrary)"]
@@ -116,6 +105,7 @@ libraries come from ordinary `cc_library` modules. The `ndk` singleton
 registered in the same file collects their sysroot-installed outputs. The file
 even carries a `TODO(danalbert): Write ndk_static_library rule.` comment that
 notes the missing module type:
+
 ```mermaid
 graph LR
     subgraph "Sysroot Inputs"
@@ -145,6 +135,7 @@ graph LR
 
 The comment at the top of `build/soong/cc/ndk_sysroot.go` spells out these four
 components explicitly:
+
 ```
 // The platform needs to provide the following artifacts for the NDK:
 // 1. Bionic headers.
@@ -154,6 +145,7 @@ components explicitly:
 ```
 
 The file `ndk_sysroot.go` registers three module types and a singleton:
+
 ```go
 // build/soong/cc/ndk_sysroot.go (lines 81-86)
 func RegisterNdkModuleTypes(ctx android.RegistrationContext) {
@@ -221,6 +213,7 @@ for `ndk_library {` reveals the complete list:
 | `libopenxr` | 38 | `frameworks/native/libs/openxr/Android.bp` |
 
 Each entry in this table corresponds to a Soong `ndk_library` block such as:
+
 ```
 // frameworks/av/camera/ndk/Android.bp (lines 51-56)
 ndk_library {
@@ -233,7 +226,8 @@ ndk_library {
 
 ### 11.2.2 API Categories
 
-The NDK APIs span a wide range of functionality. Here is a conceptual grouping:
+The NDK groups its APIs into nine functional domains:
+
 ```mermaid
 graph TD
     NDK["NDK API Surface"]
@@ -262,7 +256,7 @@ graph TD
 
 ### 11.2.3 Key NDK APIs
 
-This section examines the most important NDK APIs that applications use.
+Applications rely most heavily on the core NDK APIs summarized below.
 
 #### AHardwareBuffer
 
@@ -299,6 +293,7 @@ API starting with API 26. Defined in `libaaudio`:
   playback
 
 The NDK headers for AAudio are declared in:
+
 ```
 // frameworks/av/media/libaaudio/Android.bp (lines 24-31)
 ndk_headers {
@@ -328,6 +323,7 @@ gyroscope, and other hardware sensors:
 
 The NDK includes a helper library called "native app glue" that simplifies
 writing purely native applications. It is shipped as source code at:
+
 ```
 prebuilts/ndk/current/sources/android/native_app_glue/
     android_native_app_glue.c
@@ -337,6 +333,7 @@ prebuilts/ndk/current/sources/android/native_app_glue/
 The glue library provides a threading model where the application runs its main
 loop in a separate thread from the Activity's UI thread. The core data structure
 is `struct android_app`:
+
 ```c
 // prebuilts/ndk/current/sources/android/native_app_glue/
 //     android_native_app_glue.h (lines 109-183)
@@ -372,6 +369,7 @@ The app receives lifecycle events through command codes:
 | `APP_CMD_DESTROY` | The activity is being destroyed |
 
 The application entry point is `android_main()` rather than `main()`:
+
 ```c
 // prebuilts/ndk/current/sources/android/native_app_glue/
 //     android_native_app_glue.h (line 346)
@@ -383,6 +381,7 @@ extern void android_main(struct android_app* app);
 Every NDK library is controlled by a `.map.txt` symbol file. This file is the
 definitive specification of the library's API surface. Here is an excerpt from
 the Camera NDK symbol file:
+
 ```
 // frameworks/av/camera/ndk/libcamera2ndk.map.txt (excerpt)
 LIBCAMERA2NDK {
@@ -460,6 +459,7 @@ or later.
 
 The bionic C library contributes the largest collection of NDK headers. In
 `bionic/libc/Android.bp`, there are multiple `ndk_headers` modules:
+
 ```
 // bionic/libc/Android.bp (lines 2365-2376)
 ndk_headers {
@@ -475,6 +475,7 @@ ndk_headers {
 Additional header modules cover kernel UAPI headers (updated to Linux `v7.1` in
 `bionic/libc/kernel/uapi/linux/version.h`), architecture-specific headers,
 and more:
+
 ```
 // bionic/libc/Android.bp (lines 2378-2396)
 ndk_headers {
@@ -501,6 +502,7 @@ These bionic headers form the foundation of the NDK sysroot and include:
 
 The `cpufeatures` library allows native code to query CPU capabilities at
 runtime. Located at:
+
 ```
 prebuilts/ndk/current/sources/android/cpufeatures/
     cpu-features.c
@@ -508,6 +510,7 @@ prebuilts/ndk/current/sources/android/cpufeatures/
 ```
 
 The primary API consists of two functions:
+
 ```c
 // prebuilts/ndk/current/sources/android/cpufeatures/cpu-features.h (line 58)
 extern AndroidCpuFamily android_getCpuFamily(void);
@@ -525,6 +528,7 @@ The `android_getCpuFamily()` function returns one of:
 
 The `android_getCpuFeatures()` function returns a bitmask of CPU capabilities.
 For ARM64, the flags include:
+
 ```c
 // cpu-features.h (lines 246-254)
 enum {
@@ -539,6 +543,7 @@ enum {
 ```
 
 For x86/x86_64 architectures:
+
 ```c
 // cpu-features.h (lines 260-271)
 enum {
@@ -583,6 +588,7 @@ is what runs on the device.
 
 The module type is implemented by `NdkLibraryFactory()` in
 `build/soong/cc/ndk_library.go`:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 665-669)
 func NdkLibraryFactory() android.Module {
@@ -596,6 +602,7 @@ func NdkLibraryFactory() android.Module {
 #### Properties
 
 The `ndk_library` module type accepts these properties:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 93-129)
 type libraryProperties struct {
@@ -648,6 +655,7 @@ every finalized API level from `first_version` onward. It also generates one
 extra unreleased level named "current" (called `FutureApiLevel` in Soong).
 
 #### Stub Generation Process
+
 ```mermaid
 sequenceDiagram
     participant BP as Android.bp
@@ -665,6 +673,7 @@ sequenceDiagram
 ```
 
 The stub generation begins in the `compile()` method of `stubDecorator`:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 491-524)
 func (c *stubDecorator) compile(ctx ModuleContext, flags Flags,
@@ -684,6 +693,7 @@ func (c *stubDecorator) compile(ctx ModuleContext, flags Flags,
 ```
 
 The `ParseNativeAbiDefinition()` function invokes the `ndkstubgen` tool:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 275-303)
 func ParseNativeAbiDefinition(ctx android.ModuleContext,
@@ -715,6 +725,7 @@ func ParseNativeAbiDefinition(ctx android.ModuleContext,
 ```
 
 This invokes the `genStubSrc` rule:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 42-47)
 genStubSrc = pctx.AndroidStaticRule("genStubSrc",
@@ -736,6 +747,7 @@ The tool reads the `.map.txt` symbol file and produces:
 
 Stub libraries are compiled with special flags that suppress warnings about
 the placeholder implementations:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 237-249, comments elided)
 var stubLibraryCompilerFlags = []string{
@@ -757,6 +769,7 @@ the generated stubs.
 
 Each `ndk_library` produces stubs for every API level from `first_version` to
 the current release:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 157-167)
 func ndkLibraryVersions(ctx VersionedInterfaceContext,
@@ -773,7 +786,7 @@ func ndkLibraryVersions(ctx VersionedInterfaceContext,
 }
 ```
 
-This means that `libcamera2ndk` with `first_version: "24"` generates stubs for
+For example, `libcamera2ndk` with `first_version: "24"` generates stubs for
 API 24, 25, 26, ..., and "current" (the string `FutureApiLevel` renders to).
 Each versioned stub exports only
 the symbols that were available at that API level.
@@ -781,6 +794,7 @@ the symbols that were available at that API level.
 #### Stub Installation
 
 Stubs are installed into a versioned path within the sysroot:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 596-599)
 func getVersionedLibraryInstallPath(ctx ModuleContext,
@@ -791,6 +805,7 @@ func getVersionedLibraryInstallPath(ctx ModuleContext,
 ```
 
 This produces paths like:
+
 ```
 sysroot/usr/lib/aarch64-linux-android/24/libcamera2ndk.so
 sysroot/usr/lib/aarch64-linux-android/26/libaaudio.so
@@ -803,6 +818,7 @@ The `ndk_headers` module type installs header files into the NDK sysroot. It is
 implemented in `build/soong/cc/ndk_headers.go`.
 
 #### Properties
+
 ```go
 // build/soong/cc/ndk_headers.go (lines 42-73)
 type headerProperties struct {
@@ -828,6 +844,7 @@ type headerProperties struct {
 
 The `from` and `to` properties control how header paths are mapped from the
 source tree into the sysroot. The comment in the source explains the mapping:
+
 ```
 // ndk_headers {
 //     name: "foo",
@@ -843,6 +860,7 @@ source tree into the sysroot. The comment in the source explains the mapping:
 
 Every NDK header is verified to be self-contained and valid C. This happens in
 the `NdkSingleton` in `ndk_sysroot.go`:
+
 ```go
 // build/soong/cc/ndk_sysroot.go (lines 122-160)
 func verifyNdkHeaderIsCCompatible(ctx android.SingletonContext,
@@ -878,6 +896,7 @@ should be extremely rare.
 
 Some NDK headers require preprocessing before installation (e.g., architecture-
 specific definitions). The `preprocessed_ndk_headers` module type handles this:
+
 ```go
 // build/soong/cc/ndk_headers.go (lines 196-219)
 type preprocessedHeadersProperties struct {
@@ -911,6 +930,7 @@ monitoring in the build system. The implementation lives in
 
 The system uses STG (Symbol/Type Graph), a tool that extracts ABI information
 from ELF binaries using DWARF debug information:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 55-58)
 stg = pctx.AndroidStaticRule("stg",
@@ -922,10 +942,11 @@ stg = pctx.AndroidStaticRule("stg",
 
 The `headersList` is critical: it tells STG to only monitor types that are
 defined in NDK public headers. Types from internal headers are excluded from
-monitoring. This prevents false positives from internal implementation details
+monitoring, blocking false positives from internal implementation details
 leaking through DWARF.
 
 The header filtering logic is in `ndk_sysroot.go`:
+
 ```go
 // build/soong/cc/ndk_sysroot.go (lines 187-196)
 func writeNdkAbiSrcFilter(ctx android.BuilderContext,
@@ -945,6 +966,7 @@ func writeNdkAbiSrcFilter(ctx android.BuilderContext,
 
 When an ABI dump exists for a given API level, the build compares it against
 the prebuilt reference dump stored in `prebuilts/abi-dumps/ndk/`:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 60-67)
 stgdiff = pctx.AndroidStaticRule("stgdiff",
@@ -967,6 +989,7 @@ The diff logic checks two things:
    level exactly. Any change is an error.
 2. **Next API level**: the ABI must be a superset of the current level. New
    additions are allowed, but removals or modifications are not.
+
 ```go
 // build/soong/cc/ndk_library.go (lines 414-488)
 func (this *stubDecorator) diffAbi(ctx ModuleContext) {
@@ -995,6 +1018,7 @@ The `--ignore=interface_addition` flag is key: it allows new symbols to appear
 in the next API level but flags any removal or signature change.
 
 #### ABI Monitoring Flow
+
 ```mermaid
 graph TD
     SRC["Implementation .so<br/>(from real cc_library_shared)"] --> STG["STG Tool<br/>Extract ABI from DWARF"]
@@ -1013,6 +1037,7 @@ graph TD
 #### Bionic Exception
 
 Interestingly, bionic libraries are currently exempted from ABI monitoring:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 353-368)
 func (this *stubDecorator) canDumpAbi(ctx ModuleContext) bool {
@@ -1042,6 +1067,7 @@ confuses the STG tool. Bionic ABI stability is maintained through other means
 
 Every `ndk_library` module registers itself in a global list of known NDK
 libraries:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 207-235)
 func getNDKKnownLibs(config android.Config) *[]string {
@@ -1078,8 +1104,9 @@ list because `ndkLibsMutator()` runs during parallel mutator execution.
 
 ### 11.3.5 End-to-End: How an NDK Library Is Built
 
-Let us trace the complete lifecycle of `libcamera2ndk` from declaration to
-sysroot installation:
+The diagram below traces `libcamera2ndk` from its Soong declaration to sysroot
+installation:
+
 ```mermaid
 sequenceDiagram
     participant BP as frameworks/av/camera/ndk/Android.bp
@@ -1144,6 +1171,7 @@ everything depends on:
 
 A library declares itself as LL-NDK by including an `llndk` block within its
 `cc_library` or `cc_library_shared` definition. For example, `libnativewindow`:
+
 ```
 // frameworks/native/libs/nativewindow/Android.bp (lines 76-86)
 cc_library {
@@ -1158,6 +1186,7 @@ cc_library {
 ```
 
 And `libbinder_ndk`:
+
 ```
 // frameworks/native/libs/binder/ndk/Android.bp (lines 77-85)
 cc_library {
@@ -1169,6 +1198,7 @@ cc_library {
 ```
 
 Similarly, `libmediandk`:
+
 ```
 // frameworks/av/media/ndk/Android.bp (lines 88-92)
 cc_library_shared {
@@ -1182,6 +1212,7 @@ cc_library_shared {
 
 The LL-NDK property structure is defined in
 `build/soong/cc/llndk_library.go`:
+
 ```go
 // build/soong/cc/llndk_library.go (lines 36-69)
 type LlndkLibraryProperties struct {
@@ -1221,6 +1252,7 @@ without exposing it to all vendor modules.
 
 The `llndkMutator` in `llndk_library.go` marks modules as LL-NDK during the
 build:
+
 ```go
 // build/soong/cc/llndk_library.go (lines 297-322)
 func llndkMutator(mctx android.BottomUpMutatorContext) {
@@ -1248,6 +1280,7 @@ func llndkMutator(mctx android.BottomUpMutatorContext) {
 
 The mutator skips modules that are disabled, not device targets, or NativeBridge
 targets:
+
 ```go
 // build/soong/cc/llndk_library.go (lines 325-336)
 func shouldSkipLlndkMutator(mctx android.BottomUpMutatorContext,
@@ -1271,6 +1304,7 @@ The `llndk_libraries_txt` module generates a text file listing all
 LL-NDK libraries. This file is used by Make and by the linker configuration
 generator. The module type is registered alongside a companion singleton
 (`llndkLibrariesTxtSingletonFactory`) that validates the library names:
+
 ```go
 // build/soong/cc/llndk_library.go (lines 138-147)
 // llndk_libraries_txt is a singleton module whose content is a list
@@ -1287,6 +1321,7 @@ func llndkLibrariesTxtModuleFactory() android.Module {
 
 `AndroidMkEntries()` exports the Make variable `ALL_MODULES.<name>.LLNDK_LIBRARIES`
 with the collected module names:
+
 ```go
 // build/soong/cc/llndk_library.go (lines 279-283)
 ExtraFooters: []android.AndroidMkExtraFootersFunc{
@@ -1298,6 +1333,7 @@ ExtraFooters: []android.AndroidMkExtraFootersFunc{
 ```
 
 ### 11.4.6 LL-NDK vs NDK: Architecture Comparison
+
 ```mermaid
 graph TD
     subgraph "Application Process"
@@ -1331,6 +1367,7 @@ libraries form the minimal shared ABI between system and vendor partitions.
 
 Some LL-NDK libraries have been moved into APEX modules. The
 `movedToApexLlndkLibraries` singleton tracks these:
+
 ```go
 // build/soong/cc/llndk_library.go (lines 84-105)
 func (s *movedToApexLlndkLibraries) GenerateBuildActions(
@@ -1379,6 +1416,7 @@ carry frozen VNDK snapshots. The section then closes by mapping that design onto
 the current state.
 
 ### 11.5.2 VNDK Architecture
+
 ```mermaid
 graph TD
     subgraph "System Partition (/system)"
@@ -1417,6 +1455,7 @@ The VNDK is divided into several categories:
 
 A library declares itself as VNDK by including a `vndk` block. The properties
 are defined in `build/soong/cc/vndk.go`:
+
 ```go
 // build/soong/cc/vndk.go (lines 45-77)
 type VndkProperties struct {
@@ -1440,6 +1479,7 @@ type VndkProperties struct {
 ```
 
 A typical VNDK declaration looks like:
+
 ```
 cc_library_shared {
     name: "libbinder",
@@ -1452,6 +1492,7 @@ cc_library_shared {
 ```
 
 For VNDK-SP (Same-Process) libraries, such as `libcutils`:
+
 ```
 cc_library_shared {
     name: "libcutils",
@@ -1477,6 +1518,7 @@ constraints are:
 | **System** | Any system library |
 
 These rules create a strict hierarchy:
+
 ```mermaid
 graph BT
     LLNDK_LAYER["LL-NDK<br/>(libc, libm, liblog, ...)"]
@@ -1504,6 +1546,7 @@ dependency problems that plagued pre-Oreo Android.
 ### 11.5.5 VNDK Library List Files
 
 The build system generates several text files that enumerate the VNDK:
+
 ```go
 // build/soong/cc/vndk.go (lines 23-29)
 const (
@@ -1516,6 +1559,7 @@ const (
 ```
 
 Each file is versioned:
+
 ```go
 // build/soong/cc/vndk.go (lines 78-83)
 func insertVndkVersion(filename string, vndkVersion string) string {
@@ -1532,10 +1576,11 @@ So for VNDK version 34, the file names become `vndkcore.libraries.34.txt`,
 
 ### 11.5.6 VNDK Prebuilt Snapshots
 
-When Google releases a new platform version, it also ships a VNDK snapshot --
-a set of prebuilt VNDK libraries for the previous version. This allows vendors
-to use an older platform's VNDK without rebuilding. The `vndk_prebuilt_shared`
+When Google releases a new platform version, it also ships a VNDK snapshot of
+prebuilt VNDK libraries for the previous version. Vendors can link against an
+older platform's VNDK without rebuilding. The `vndk_prebuilt_shared`
 module type handles this:
+
 ```go
 // build/soong/cc/vndk_prebuilt.go (lines 51-73)
 type vndkPrebuiltProperties struct {
@@ -1562,6 +1607,7 @@ type vndkPrebuiltProperties struct {
 ```
 
 A VNDK prebuilt declaration:
+
 ```
 // Example from build/soong/cc/vndk_prebuilt.go comments
 vndk_prebuilt_shared {
@@ -1588,6 +1634,7 @@ vndk_prebuilt_shared {
 ```
 
 The prebuilt module matches against the device configuration:
+
 ```go
 // build/soong/cc/vndk_prebuilt.go (lines 196-208)
 func (p *vndkPrebuiltLibraryDecorator) MatchesWithDevice(
@@ -1615,6 +1662,7 @@ linker's namespace isolation. The configuration is generated by the
 
 The static `ld.config.txt` at `system/core/rootdir/etc/ld.config.txt` now
 contains only a redirect:
+
 ```
 # This file is no longer in use.
 # Please update linker configuration generator instead.
@@ -1626,6 +1674,7 @@ The generated configuration (visible in test golden files at
 shows the namespace architecture:
 
 For the **vendor** section:
+
 ```
 [vendor]
 additional.namespaces = ...,system,vndk
@@ -1639,6 +1688,7 @@ namespace.default.search.paths += /vendor/${LIB}/egl
 Vendor code in the `default` namespace can only load libraries from
 `/odm/${LIB}` and `/vendor/${LIB}`. To access system libraries, it must go
 through explicit links to other namespaces:
+
 ```
 namespace.default.links = rs,system,vndk,...
 namespace.default.link.system.shared_libs = libc.so:libm.so:libdl.so:
@@ -1651,6 +1701,7 @@ namespace.default.link.vndk.shared_libs = libcutils.so:libutils.so:
 
 The `link.system.shared_libs` list corresponds to LL-NDK libraries.
 The `link.vndk.shared_libs` list corresponds to VNDK libraries.
+
 ```mermaid
 graph TD
     subgraph "Vendor Process Namespaces"
@@ -1727,6 +1778,7 @@ Camera2 API -- the same camera pipeline used by the Java
 `android.hardware.camera2` package -- through C functions.
 
 #### Source Structure
+
 ```
 frameworks/av/camera/ndk/
     Android.bp                      # Build rules
@@ -1761,6 +1813,7 @@ frameworks/av/camera/ndk/
 
 The Camera NDK declares both its stub library and its headers in the same
 `Android.bp`:
+
 ```
 // frameworks/av/camera/ndk/Android.bp (lines 51-64)
 ndk_library {
@@ -1783,6 +1836,7 @@ ndk_headers {
 
 The Camera NDK functions follow a consistent pattern: a thin C wrapper that
 delegates to an internal C++ implementation. Here is `ACameraManager_create()`:
+
 ```cpp
 // frameworks/av/camera/ndk/NdkCameraManager.cpp (lines 37-42)
 EXPORT
@@ -1793,6 +1847,7 @@ ACameraManager* ACameraManager_create() {
 ```
 
 And `ACameraDevice_close()`:
+
 ```cpp
 // frameworks/av/camera/ndk/NdkCameraDevice.cpp (lines 30-40)
 EXPORT
@@ -1808,10 +1863,10 @@ camera_status_t ACameraDevice_close(ACameraDevice* device) {
 }
 ```
 
-The `EXPORT` macro is defined as `__attribute__((visibility("default")))`, and
-the library is compiled with `-fvisibility=hidden`. This ensures that only
-functions explicitly marked with `EXPORT` appear in the shared library's dynamic
-symbol table:
+The `EXPORT` macro expands to `__attribute__((visibility("default")))`, and
+the library compiles with `-fvisibility=hidden`. Only functions marked with
+`EXPORT` enter the dynamic symbol table:
+
 ```
 // frameworks/av/camera/ndk/Android.bp (lines 102-105)
 cflags: [
@@ -1824,6 +1879,7 @@ cflags: [
 
 The Camera NDK has two variants. The standard library (`libcamera2ndk`) uses
 the framework's internal `CameraService` binder interface:
+
 ```cpp
 // frameworks/av/camera/ndk/NdkCameraManager.cpp (lines 26-32)
 #ifdef __ANDROID_VNDK__
@@ -1846,6 +1902,7 @@ So vendor code gets a stable interface to the system camera service. It does not
 get a way around the service.
 
 #### Camera NDK Call Flow
+
 ```mermaid
 sequenceDiagram
     participant App as Native App
@@ -1881,6 +1938,7 @@ The Media NDK at `frameworks/av/media/ndk/` provides native access to media
 codecs, extractors, DRM, and image readers.
 
 #### Source Structure
+
 ```
 frameworks/av/media/ndk/
     Android.bp                  # Build rules
@@ -1899,6 +1957,7 @@ frameworks/av/media/ndk/
 ```
 
 #### NDK Declarations
+
 ```
 // frameworks/av/media/ndk/Android.bp (lines 50-63)
 ndk_library {
@@ -1917,8 +1976,9 @@ ndk_headers {
 }
 ```
 
-The Media NDK is one of the most widely used NDK libraries. It was introduced
-at API 21 and has been expanded significantly over the years. The Media NDK is also marked as LL-NDK, making it accessible to vendor code:
+The Media NDK is one of the most widely used NDK libraries. It was introduced at API 21 and has been expanded
+significantly over the years. The Media NDK is also marked as LL-NDK, making it accessible to vendor code:
+
 ```
 // frameworks/av/media/ndk/Android.bp (lines 88-92)
 cc_library_shared {
@@ -1960,6 +2020,7 @@ to Android's Binder IPC mechanism. This is critical for AIDL services that
 need to be accessed from native code.
 
 #### Source Structure
+
 ```
 frameworks/native/libs/binder/ndk/
     Android.bp                 # Build rules
@@ -1990,6 +2051,7 @@ frameworks/native/libs/binder/ndk/
 
 The Binder NDK is both an NDK library (for apps) and an LL-NDK library (for
 vendor code):
+
 ```
 // frameworks/native/libs/binder/ndk/Android.bp (lines 78-138, 283-291)
 cc_library {
@@ -2022,6 +2084,7 @@ ndk_library {
 
 The Binder NDK wraps `libbinder`'s C++ classes in C-compatible types. The
 implementation in `ibinder.cpp` shows the pattern:
+
 ```cpp
 // frameworks/native/libs/binder/ndk/ibinder.cpp (lines 17-42)
 #include <android/binder_ibinder.h>
@@ -2066,11 +2129,12 @@ The Binder NDK provides:
 - `AParcel_writeStrongBinder()` / `AParcel_readStrongBinder()` -- pass binders
 
 **AIDL Integration:**
-AIDL-generated code for NDK backends produces C++ wrappers that call through
-the `libbinder_ndk` C API. This allows services defined in AIDL to be
-implemented and consumed in pure native code without any Java dependency.
+AIDL-generated code for NDK backends produces C++ wrappers over the
+`libbinder_ndk` C API. Native services and clients can implement and call AIDL
+interfaces without any Java dependency.
 
 #### Binder NDK Call Flow
+
 ```mermaid
 sequenceDiagram
     participant Client as Client Process
@@ -2104,6 +2168,7 @@ sequenceDiagram
 ### 11.6.4 Framework Binding Architecture Summary
 
 All three framework bindings share a common architecture:
+
 ```mermaid
 graph TD
     subgraph "NDK Layer (C API)"
@@ -2175,6 +2240,7 @@ API 37 only in their doc comments. The service handle
 is opaque. The entry point is a free function that the loader resolves by name.
 The lifecycle callbacks are *registered* through setter functions rather than
 filled into a struct:
+
 ```c
 // Source: frameworks/native/include/android/native_service.h
 typedef struct ANativeService ANativeService;
@@ -2227,6 +2293,7 @@ implementation makes the second point explicit. When ActivityManager sends a
 `bindApplication` request, the handler does the process-level setup it can. It
 resets the time zone and loads the shared font map. Then it *finishes the
 attach without ever creating an `Application`*:
+
 ```rust
 // Source: frameworks/base/libs/native_activity_thread/src/
 //   native_activity_thread.rs:317
@@ -2262,6 +2329,7 @@ The crate is written in Rust: eight top-level source files, a
 
 The build wires that wrapper as one `rust_bindgen` module and feeds it to the
 `rust_library` as an `rlib`:
+
 ```blueprint
 // Source: frameworks/base/libs/native_activity_thread/Android.bp
 rust_bindgen {
@@ -2290,6 +2358,7 @@ to start a native-only process.
 When zygote forks a native-only app process, it calls
 `run_native_activity_thread(start_seq)`. The function never returns; it
 hands the thread over to `ALooper`:
+
 ```mermaid
 sequenceDiagram
     participant Zygote as zygote
@@ -2341,6 +2410,7 @@ different libraries, and those libraries must not see each other's
 symbols. `library_loader.rs` enforces this by giving every service its
 own isolated linker namespace, wrapped in a safe `LinkerNamespace::create`
 helper over bionic's `android_create_namespace`:
+
 ```rust
 // Source: frameworks/base/libs/native_activity_thread/src/library_loader.rs
 let mut ns_flags = ANDROID_NAMESPACE_TYPE_ISOLATED as u64;
@@ -2365,7 +2435,7 @@ process. For shared libraries, it is also built `SHARED`. The framework uses the
 same flag combination for the WebView and Java app classloaders.
 
 The `permitted_path` allowlist restricts which paths the namespace can load
-from. This prevents one service from reaching into another service's private
+from, keeping one service out of another service's private
 dependencies. The explicit `link_*` calls then bridge the new namespace to the
 public library sets. These are the NDK/LL-NDK libraries, APEX public libraries,
 and vendor and product public libraries. A service can therefore still reach the platform
@@ -2384,6 +2454,7 @@ resolved symbol to `ANativeService_createFunc` and a call into it.
 
 `scheduleTrimMemory` and `setProcessState` keep the native process
 participating in the same lifecycle the rest of the system uses:
+
 ```rust
 // Source: frameworks/base/libs/native_activity_thread/src/
 //   native_activity_thread.rs:300
@@ -2458,6 +2529,7 @@ dependencies and produces a distributable zip archive.
 ### 11.7.2 The `ndk_translation_package` Module Type
 
 The module type is registered as:
+
 ```go
 // build/soong/cc/ndk_translation_package.go (lines 28-29)
 func init() {
@@ -2467,6 +2539,7 @@ func init() {
 ```
 
 The factory creates a module that targets multiple architectures:
+
 ```go
 // build/soong/cc/ndk_translation_package.go (lines 32-37)
 func NdkTranslationPackageFactory() android.Module {
@@ -2482,6 +2555,7 @@ func NdkTranslationPackageFactory() android.Module {
 
 The `ndk_translation_package` module type has a rich set of dependency
 properties that reflect the multi-architecture nature of translation:
+
 ```go
 // build/soong/cc/ndk_translation_package.go (lines 46-80)
 type ndkTranslationPackageProperties struct {
@@ -2527,6 +2601,7 @@ type ndkTranslationPackageProperties struct {
 
 The `DepsMutator` maps each dependency category to the appropriate architecture
 variant:
+
 ```go
 // build/soong/cc/ndk_translation_package.go (lines 108-127)
 func (n *ndkTranslationPackage) DepsMutator(
@@ -2559,7 +2634,7 @@ func (n *ndkTranslationPackage) DepsMutator(
 }
 ```
 
-This allows the package to collect:
+The package then collects:
 
 - **NativeBridge variants** -- ARM/ARM64 libraries compiled for an x86 device
   that the translation layer will use
@@ -2569,6 +2644,7 @@ This allows the package to collect:
 ### 11.7.5 RISC-V Consideration
 
 The dependency tag includes a special allowance for disabled RISC-V modules:
+
 ```go
 // build/soong/cc/ndk_translation_package.go (lines 90-93)
 func (_ ndkTranslationPackageDepTag) AllowDisabledModuleDependency(
@@ -2579,15 +2655,15 @@ func (_ ndkTranslationPackageDepTag) AllowDisabledModuleDependency(
 }
 ```
 
-This is forward-looking: RISC-V native bridge support is still emerging, and
-some translation dependencies may not have RISC-V variants yet. Rather than
-breaking the build, the module type gracefully handles missing RISC-V
-dependencies.
+RISC-V native bridge support is still incomplete, so some translation
+dependencies lack RISC-V variants. Instead of failing the build, the module type
+skips missing RISC-V dependencies.
 
 ### 11.7.6 Package Generation
 
 The `GenerateAndroidBuildActions` method collects all dependency files and
 packages them into a zip archive:
+
 ```go
 // build/soong/cc/ndk_translation_package.go (lines 129-181)
 func (n *ndkTranslationPackage) GenerateAndroidBuildActions(
@@ -2640,6 +2716,7 @@ The package generates two types of build files:
 2. **product.mk** -- for inclusion in device makefiles
 
 The Android.bp generator:
+
 ```go
 // build/soong/cc/ndk_translation_package.go (lines 184-199)
 func (n *ndkTranslationPackage) genAndroidBp(
@@ -2668,6 +2745,7 @@ func (n *ndkTranslationPackage) genAndroidBp(
 
 The product.mk generator creates two variants -- one for ARM64+ARM and one
 for ARM64-only:
+
 ```go
 // build/soong/cc/ndk_translation_package.go (lines 203-239)
 func (n *ndkTranslationPackage) genProductMk(
@@ -2694,6 +2772,7 @@ func (n *ndkTranslationPackage) genProductMk(
 ```
 
 ### 11.7.8 NDK Translation Package Architecture
+
 ```mermaid
 graph TD
     subgraph "ndk_translation_package Module"
@@ -2756,6 +2835,7 @@ while the `Device_*_deps` properties target the host architecture variants.
 Android 17 finalizes NDK **API level 37**. The level is defined in
 `build/soong/android/api_levels.go`, where the codename `CinnamonBun` maps to
 37 (just past `Baklava` = 36, which was Android 16's level):
+
 ```go
 // build/soong/android/api_levels.go (lines 504-505)
 "Baklava":     36,
@@ -2792,6 +2872,7 @@ A few of these are worth a closer look.
 is CPU-throttled at queue time. `eglSwapBuffers()` or `vkPresentKHR()` stalls the
 CPU while the consumer still processes the previous buffer. The two new
 accessors turn that queue-time stall on or off:
+
 ```c
 // frameworks/native/libs/nativewindow/include/android/native_window.h:414
 int32_t ANativeWindow_setProducerThrottlingEnabled(
@@ -2813,6 +2894,7 @@ a remote binder's process can be frozen out from under a caller. The new
 transitions, mirroring the C++ `IBinder::FrozenStateChangeCallback`. These join
 a set of new platform/`systemapi` binder symbols collected under a fresh version
 node in the symbol map:
+
 ```
 // frameworks/native/libs/binder/ndk/libbinder_ndk.map.txt:225
 LIBBINDER_NDK37 { # introduced=37
@@ -2849,9 +2931,9 @@ a non-null `onUnlinked` callback.
 
 **`free_sized` / `free_aligned_sized` in bionic.** These match the C23 standard
 library additions. A caller that knows the original allocation size (or size and
-alignment) can pass it back to the allocator. This lets bionic's `malloc`
-implementation skip a size lookup (full allocator dispatch landed in Android 17
-QPR2, covered in Section 11.9.3):
+alignment) can pass it back so bionic's `malloc` skips a size lookup. Full
+allocator dispatch landed in Android 17 QPR2 (Section 11.9.3):
+
 ```c
 // bionic/libc/include/stdlib.h:184, 191
 void free_sized(void* _Nullable __ptr, size_t __size) __INTRODUCED_IN(37);
@@ -2874,6 +2956,7 @@ blocked-symbol list; the actual rejection happens at runtime.
 
 The file registers two singleton module types and a build rule that runs
 `ndkstubgen` in a new mode:
+
 ```go
 // build/soong/cc/artless_denylist.go (lines 29-41)
 func RegisterBuildComponents(ctx android.RegistrationContext) {
@@ -2904,6 +2987,7 @@ Linking itself does not fail.
 
 The symbol-map parser learned a matching
 `artless` tag for opting individual symbols back in:
+
 ```python
 # build/soong/cc/symbolfile/__init__.py (line 58, 116)
 Tag('artless'),
@@ -2917,6 +3001,7 @@ from its symbol file. The setting `bypass_artless_denylist: true` instead create
 *empty* denylist. This declares every symbol safe. That is why bionic, `liblog`,
 the OpenGL ES libraries, and `libnativewindow` (none of which touch the Android
 Runtime) set it:
+
 ```go
 // build/soong/cc/ndk_library.go (lines 633-645)
 if proptools.Bool(stub.properties.Bypass_artless_denylist) {
@@ -2944,6 +3029,7 @@ also support NativeBridge guest architectures (Section 11.9.4).
 The 17 additions slot cleanly into the stability tiers this chapter has built up.
 The diagram below groups the new symbols by their tier; nothing changes about
 how the tiers relate, only what each one now contains.
+
 ```mermaid
 graph TD
     NDK37["API 37 additions"]
@@ -3018,6 +3104,7 @@ and calls `xrNegotiateLoaderRuntimeInterface`. API layer discovery in
 load `openxr/1/api_layers/{implicit,explicit}.d/*.json` via `AAssetManager`.
 
 #### Platform OpenXR Runtime Discovery Flow
+
 ```mermaid
 flowchart LR
     APP["App calls xrInitializeLoaderKHR"] --> LID["LoaderInitData<br/>(JavaVM + Context)"]
@@ -3135,7 +3222,7 @@ Two cross-boundary stability updates complete the QPR2 NDK picture:
   `libmediametrics.map.txt` carry `# systemapi`. Updatable modules such as
   `libmediaparser-jni` inside `com.android.media`
   (`packages/modules/Media/apex/framework/Android.bp`) therefore link against
-  platform stubs instead of bundling a private copy. This prevents Binder
+  platform stubs instead of bundling a private copy. Linking to stubs avoids Binder
   payload mismatches with `/system/bin/mediametrics` on older OS trains.
 - **`libandroid_native_denylist` for translated guest services**: To enforce the
   artless NDK restrictions on NativeBridge-translated native services,
@@ -3159,11 +3246,11 @@ can be excluded from generated stubs by target API level.
 
 ## 11.10 Try It: Write a Native NDK App
 
-This section walks through creating a minimal native Android application that
-uses several NDK APIs. We will build a native activity that initializes a
+The minimal native application below builds a native activity that initializes a
 window, logs messages, and queries sensor information.
 
 ### 11.10.1 Project Structure
+
 ```
 native-demo/
     AndroidManifest.xml
@@ -3175,6 +3262,7 @@ native-demo/
 ### 11.10.2 The Manifest
 
 A native activity requires a specific manifest configuration:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -3216,6 +3304,7 @@ Key points:
 ### 11.10.3 The Build File
 
 For an AOSP tree build using Soong:
+
 ```
 cc_library_shared {
     name: "libnative-demo",
@@ -3238,6 +3327,7 @@ cc_library_shared {
 ```
 
 For an external NDK build using CMake:
+
 ```cmake
 cmake_minimum_required(VERSION 3.18)
 project(native-demo)
@@ -3262,6 +3352,7 @@ target_link_libraries(native-demo app-glue)
 ```
 
 ### 11.10.4 The Application Code
+
 ```cpp
 // src/main.cpp -- Minimal NDK native activity
 
@@ -3529,6 +3620,7 @@ This example uses four NDK libraries:
 4. **Native app glue** (static library) -- `android_app`, event loop glue
 
 #### Event Flow
+
 ```mermaid
 sequenceDiagram
     participant UI as UI Thread (NativeActivity)
@@ -3559,6 +3651,7 @@ sequenceDiagram
 
 If the module is placed in the AOSP tree (e.g., under
 `packages/apps/NativeDemo/`), build it with:
+
 ```bash
 source build/envsetup.sh
 lunch <target>
@@ -3566,6 +3659,7 @@ m libnative-demo
 ```
 
 The output `.so` will be at:
+
 ```
 out/target/product/<device>/system/lib64/libnative-demo.so
 ```
@@ -3575,6 +3669,7 @@ Package it into an APK using `aapt2` or the Android Gradle plugin.
 #### Building with the Standalone NDK
 
 If building outside the AOSP tree using the NDK toolchain:
+
 ```bash
 # Set NDK path
 export ANDROID_NDK=/path/to/android-ndk-r27
@@ -3593,6 +3688,7 @@ cmake --build .
 ```
 
 #### Running on Device
+
 ```bash
 # Install the APK
 adb install native-demo.apk
@@ -3605,6 +3701,7 @@ adb logcat -s NativeDemo:V
 ```
 
 Expected output:
+
 ```
 I NativeDemo: === Native Demo Starting ===
 I NativeDemo: Sensors initialized successfully
@@ -3643,6 +3740,7 @@ From this minimal example, a real application would add:
 #### Logcat Filtering
 
 Use tag-based filtering to focus on your application's output:
+
 ```bash
 # Filter by tag
 adb logcat -s NativeDemo:V
@@ -3657,6 +3755,7 @@ adb logcat -s DEBUG:V
 #### Address Sanitizer (ASan)
 
 The NDK supports ASan for detecting memory errors. Add to your build:
+
 ```
 cc_library_shared {
     name: "libnative-demo",
@@ -3668,6 +3767,7 @@ cc_library_shared {
 ```
 
 Or with CMake:
+
 ```cmake
 target_compile_options(native-demo PRIVATE -fsanitize=address)
 target_link_options(native-demo PRIVATE -fsanitize=address)
@@ -3684,6 +3784,7 @@ ASan detects:
 #### GDB / LLDB Debugging
 
 For debugging native crashes:
+
 ```bash
 # Start the app in debug mode
 adb shell am start -D -n com.example.nativedemo/android.app.NativeActivity
@@ -3699,6 +3800,7 @@ lldb
 #### Simpleperf Profiling
 
 For performance analysis of NDK code:
+
 ```bash
 # Record CPU profile
 adb shell simpleperf record -p $(adb shell pidof com.example.nativedemo) \
@@ -3722,6 +3824,7 @@ simpleperf report -i perf.data
 3. **Thread safety** -- the native app glue uses a pipe to communicate between
    the UI thread and the app thread. Accessing `android_app` fields from both
    threads without proper synchronization causes races. Always use the mutex:
+
    ```c
    pthread_mutex_lock(&app->mutex);
    // access shared state
@@ -3741,12 +3844,8 @@ simpleperf report -i perf.data
 
 ## Summary
 
-This chapter examines the Android NDK from the platform builder's
-perspective. It treats the NDK not as a download from developer.android.com.
-It treats the NDK as a set of build rules, header modules, stub generators, and
-ABI monitors in the AOSP source tree.
-
-The key architectural layers that we covered are:
+Inside AOSP, the Android NDK is built from Soong rules, header modules, stub
+generators, and ABI monitors. Its stability tiers are:
 
 | Layer | Stability scope | Key Soong module types |
 |-------|---------------|----------------------|

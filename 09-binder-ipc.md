@@ -1,16 +1,13 @@
 # Chapter 9: Binder IPC
 
-Binder is the heart of Android's inter-process communication. Every activity
-launch, every service call, every permission check, every surface composition
-passes through Binder. It is not merely an IPC mechanism -- it is the
-object-oriented middleware that makes Android's component architecture possible.
-Understanding Binder is prerequisite to understanding everything else in AOSP.
+Every activity launch, service call, permission check, and surface composition in
+Android uses Binder. Beyond raw message passing, Binder provides object
+references, per-transaction caller identity, and reference-counted lifecycles
+across processes.
 
-This chapter dissects Binder from the kernel driver through the C++ and Rust
-userspace libraries and into the AIDL code-generation toolchain. It ends at the
-`servicemanager` that acts as the system's name-service. By the end you will be
-able to trace a complete transaction from a client process through the kernel
-into a server process. You will have built your own Binder service.
+This chapter covers Binder from the kernel driver through the C++ and Rust
+userspace libraries, the AIDL compiler, and `servicemanager`. The final section
+builds and inspects a working Binder service.
 
 ---
 
@@ -53,11 +50,11 @@ When Palm acquired Be's technology, OpenBinder continued development. When
 Google built Android, the team (which included Hackborn) adapted OpenBinder into
 what became the Android Binder.
 
-The key insight of the original design was that mobile devices need a
-*capability-based* IPC system where object references serve as capabilities.
-Unix IPC mechanisms are channel-oriented (you connect to a named endpoint), not
-object-oriented (you hold a reference to a specific object). Binder bridges this
-gap by providing object-reference semantics through a kernel driver.
+The original design treated mobile IPC as *capability-based*, with object
+references acting as capabilities. Unix IPC mechanisms are channel-oriented (you
+connect to a named endpoint), not object-oriented (you hold a reference to a
+specific object). Binder bridges this gap by providing object-reference semantics
+through a kernel driver.
 
 The kernel driver was initially out-of-tree (in the Android kernel `drivers/
 staging/android/` directory). Over the years, it was cleaned up and merged into
@@ -93,6 +90,7 @@ an additional copy.
 
 When a process opens `/dev/binder`, it calls `mmap()` to map the binder
 buffer. As defined in `ProcessState.cpp`:
+
 ```cpp
 // frameworks/native/libs/binder/ProcessState.cpp
 #define BINDER_VM_SIZE ((1 * 1024 * 1024) - sysconf(_SC_PAGE_SIZE) * 2)
@@ -102,6 +100,7 @@ This creates a ~1 MB buffer (minus two pages for guard pages). When a
 transaction arrives, the binder driver allocates space within the receiver's
 mapped region and copies the sender's data directly there. The receiver reads
 from its own virtual address space -- a single copy.
+
 ```
 Sender                    Kernel                    Receiver
 ┌─────────┐    copy_from_user     ┌──────────────┐
@@ -123,6 +122,7 @@ Sender                    Kernel                    Receiver
 Every Binder transaction carries the sender's UID and PID, injected by the
 kernel driver (not by userspace). The sender cannot forge these values. The
 receiving process reads them via:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IPCThreadState.h
 [[nodiscard]] pid_t getCallingPid() const;
@@ -145,6 +145,7 @@ garbage-collected.
 
 If the server process dies, the kernel driver sends a `BR_DEAD_BINDER`
 notification to every client that registered a `DeathRecipient`:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IBinder.h
 class DeathRecipient : public virtual RefBase {
@@ -165,6 +166,7 @@ This is how Android detects when an app crashes and triggers cleanup in
 Modern Android has three separate binder device nodes, each with its own
 context manager. Project Treble (Android 8.0) introduced this split to
 enforce the framework/vendor boundary at the IPC layer:
+
 ```mermaid
 graph TB
     subgraph "Framework Domain"
@@ -213,6 +215,7 @@ vendor libraries default to `/dev/vndbinder` in the first place. The reverse
 direction is stricter: on full-Treble devices a `neverallow` bars framework
 (`coredomain`) processes from `/dev/vndbinder` entirely. The default device
 for a process depends on the build variant:
+
 ```cpp
 // frameworks/native/libs/binder/ProcessState.cpp
 #ifdef __ANDROID_VNDK__
@@ -247,6 +250,7 @@ The driver exposes several ioctl commands. The most important are:
 | `BINDER_GET_NODE_INFO_FOR_REF` | Gets reference count info for a handle |
 
 The `binder_module.h` header bridges userspace to the kernel interface:
+
 ```cpp
 // frameworks/native/libs/binder/binder_module.h
 #include <linux/android/binder.h>
@@ -256,6 +260,7 @@ The `binder_module.h` header bridges userspace to the kernel interface:
 ### 9.2.2 The BINDER_WRITE_READ Structure
 
 All transaction data flows through the `binder_write_read` structure:
+
 ```c
 struct binder_write_read {
     binder_size_t write_size;       /* bytes to write */
@@ -270,6 +275,7 @@ struct binder_write_read {
 A single `ioctl(fd, BINDER_WRITE_READ, &bwr)` can both send outgoing commands
 and receive incoming responses. This is how `IPCThreadState::talkWithDriver()`
 works:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~1268)
 status_t IPCThreadState::talkWithDriver(bool doReceive)
@@ -315,13 +321,14 @@ status_t IPCThreadState::talkWithDriver(bool doReceive)
 }
 ```
 
-### 9.2.3 Transaction Protocol: BC_ and BR_ Commands
+### 9.2.3 Transaction Protocol: `BC_` and `BR_` Commands
 
 The write buffer contains **BC_ (Binder Command)** codes. The read buffer
 returns **BR_ (Binder Return)** codes. The complete set is defined in the
 kernel header and echoed in `IPCThreadState.cpp`:
 
 **BC_ (Commands -- userspace to driver):**
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~135)
 static const char* kCommandStrings[] = {
@@ -351,6 +358,7 @@ static const char* kCommandStrings[] = {
 ```
 
 **BR_ (Returns -- driver to userspace):**
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~109)
 static const char* kReturnStrings[] = {
@@ -383,6 +391,7 @@ static const char* kReturnStrings[] = {
 ### 9.2.4 Transaction Data Structure
 
 Each `BC_TRANSACTION` and `BR_TRANSACTION` carries a `binder_transaction_data`:
+
 ```c
 struct binder_transaction_data {
     union {
@@ -413,6 +422,7 @@ not by userspace. This is what makes Binder identity unforgeable.
 
 The following diagram shows the full lifecycle of a synchronous Binder
 transaction:
+
 ```mermaid
 sequenceDiagram
     participant Client as Client Process
@@ -437,6 +447,7 @@ sequenceDiagram
 ```
 
 For **oneway (asynchronous)** transactions, the flow is shorter:
+
 ```mermaid
 sequenceDiagram
     participant Client as Client Process
@@ -455,6 +466,7 @@ sequenceDiagram
 ### 9.2.6 Memory Mapping and Buffer Management
 
 When `ProcessState` opens the binder driver, it calls `mmap()`:
+
 ```cpp
 // frameworks/native/libs/binder/ProcessState.cpp
 #define BINDER_VM_SIZE ((1 * 1024 * 1024) - sysconf(_SC_PAGE_SIZE) * 2)
@@ -483,6 +495,7 @@ references:
 | `BC_DECREFS` | Decrement weak reference count |
 
 In `IPCThreadState.cpp`:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~996)
 void IPCThreadState::incStrongHandle(int32_t handle, BpBinder *proxy)
@@ -510,6 +523,7 @@ the kernel driver cleans up the node.
 When a process dies, the kernel driver iterates all references held to binder
 nodes in that process. It sends `BR_DEAD_BINDER` to each process that
 registered a death notification:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~1050)
 status_t IPCThreadState::requestDeathNotification(int32_t handle, BpBinder* proxy)
@@ -529,6 +543,7 @@ recent is the binder freeze-notification protocol
 `FrozenStateChangeCallback`), whose availability is probed at runtime via
 `ProcessState::DriverFeature::FREEZE_NOTIFICATION`. When a process is frozen
 (e.g., a cached app in the freezer cgroup), the driver can notify clients:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~1047)
 status_t IPCThreadState::addFrozenStateChangeCallback(int32_t handle, BpBinder* proxy) {
@@ -547,6 +562,7 @@ status_t IPCThreadState::addFrozenStateChangeCallback(int32_t handle, BpBinder* 
 ```
 
 The `FrozenStateChangeCallback` interface lets clients react:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IBinder.h
 class FrozenStateChangeCallback : public virtual RefBase {
@@ -560,14 +576,13 @@ public:
 ```
 
 At API level 37, `libbinder_ndk` also exposes a C frozen-state callback API
-(`frameworks/native/libs/binder/ndk/include_ndk/android/binder_ibinder.h`).
-The header defines `__ANDROID_BINDER_HAS_FROZEN_CALLBACK__` so
-callers can test for compile-time availability. Native and APEX clients create
-a callback handle with `AIBinder_FrozenStateChangeCallback_new()`, passing `onStateChanged(void* cookie, bool frozen)` and
-`onBinderUnlinked(void* cookie)` function pointers. They register and remove
-it with `AIBinder_addFrozenStateChangeCallback()` and
-`AIBinder_removeFrozenStateChangeCallback()`, then free the
-handle with `AIBinder_FrozenStateChangeCallback_delete()`.
+(`frameworks/native/libs/binder/ndk/include_ndk/android/binder_ibinder.h`). The header defines
+`__ANDROID_BINDER_HAS_FROZEN_CALLBACK__` so callers can test for compile-time availability. Native and APEX
+clients create a callback handle with `AIBinder_FrozenStateChangeCallback_new()`, passing
+`onStateChanged(void* cookie, bool frozen)` and `onBinderUnlinked(void* cookie)` function pointers. They
+register and remove it with `AIBinder_addFrozenStateChangeCallback()` and
+`AIBinder_removeFrozenStateChangeCallback()`, then free the handle with
+`AIBinder_FrozenStateChangeCallback_delete()`.
 
 ### 9.2.10 Thread Pool Management
 
@@ -575,6 +590,7 @@ The driver manages a pool of threads in each process. A new transaction can
 arrive when all existing threads are busy handling transactions. The driver
 then sends `BR_SPAWN_LOOPER` to tell the process to create a new thread. The
 maximum is configured by:
+
 ```cpp
 // frameworks/native/libs/binder/ProcessState.cpp (line ~451)
 status_t ProcessState::setThreadPoolMaxThreadCount(size_t maxThreads) {
@@ -592,6 +608,7 @@ status_t ProcessState::setThreadPoolMaxThreadCount(size_t maxThreads) {
 ```
 
 The default maximum is 15 threads:
+
 ```cpp
 #define DEFAULT_MAX_BINDER_THREADS 15
 ```
@@ -600,6 +617,7 @@ The default maximum is 15 threads:
 
 Only one process per binder domain can become the "context manager" -- the
 process that holds handle 0. This is how `servicemanager` registers itself:
+
 ```cpp
 // frameworks/native/libs/binder/ProcessState.cpp (line ~234)
 bool ProcessState::becomeContextManager()
@@ -634,6 +652,7 @@ Source directory: `frameworks/native/libs/binder/`
 
 This directory contains approximately 80 source files implementing the userspace
 Binder framework. The key classes form a clear hierarchy:
+
 ```mermaid
 classDiagram
     class RefBase {
@@ -687,6 +706,7 @@ classDiagram
 
 `IBinder` is the abstract base class for all binder objects. Its most important
 member is `transact()`:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IBinder.h (line ~186)
 virtual status_t transact(uint32_t code,
@@ -696,6 +716,7 @@ virtual status_t transact(uint32_t code,
 ```
 
 It also defines the well-known transaction codes:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IBinder.h (line ~54)
 enum {
@@ -727,6 +748,7 @@ Interface-specific transactions use codes starting from
 
 `BBinder` represents a local binder object -- one that lives in the current
 process. It is the server side.
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/Binder.h (line ~31)
 class BBinder : public IBinder {
@@ -755,6 +777,7 @@ interface-specific calls to `onTransact()`.
 
 The size of these classes is carefully controlled and enforced with
 `static_assert`:
+
 ```cpp
 // frameworks/native/libs/binder/Binder.cpp (line ~54)
 #ifdef __LP64__
@@ -773,6 +796,7 @@ libraries.
 
 `BpBinder` is a proxy to a binder object in another process. It holds a kernel
 handle (an integer) or an RPC session reference:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/BpBinder.h (line ~180)
 struct BinderHandle {
@@ -788,6 +812,7 @@ using Handle = std::variant<BinderHandle, RpcHandle>;
 When you call `transact()` on a `BpBinder`, it delegates to
 `IPCThreadState::transact()`, which packages the data and sends it to the
 kernel:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~919)
 status_t IPCThreadState::transact(int32_t handle,
@@ -823,6 +848,7 @@ status_t IPCThreadState::transact(int32_t handle,
 
 BpBinder includes sophisticated proxy count tracking to prevent binder proxy
 leaks (a common cause of system instability):
+
 ```cpp
 // frameworks/native/libs/binder/BpBinder.cpp (line ~56)
 uint32_t BpBinder::sBinderProxyCountHighWatermark = 2500;
@@ -838,6 +864,7 @@ offending process.
 
 `ProcessState` is a singleton that manages the binder driver connection for
 the entire process:
+
 ```cpp
 // frameworks/native/libs/binder/ProcessState.cpp (line ~106)
 sp<ProcessState> ProcessState::self()
@@ -853,6 +880,7 @@ mapping. Key responsibilities:
    mmaps the transaction buffer.
 
 2. **Handle table:** Maps kernel handles to `BpBinder` objects:
+
    ```cpp
    struct handle_entry {
        IBinder* binder;
@@ -862,6 +890,7 @@ mapping. Key responsibilities:
    ```
 
 3. **Context object:** Handle 0 is the context manager (`servicemanager`):
+
    ```cpp
    sp<IBinder> ProcessState::getContextObject(const sp<IBinder>& /*caller*/)
    {
@@ -872,6 +901,7 @@ mapping. Key responsibilities:
    ```
 
 4. **Thread pool:** Spawns and manages binder threads:
+
    ```cpp
    void ProcessState::startThreadPool()
    {
@@ -885,6 +915,7 @@ mapping. Key responsibilities:
 
 5. **Fork safety:** Binder cannot be used after `fork()` because the kernel
    driver state is per-process. `ProcessState` installs `pthread_atfork` handlers:
+
    ```cpp
    int ret = pthread_atfork(ProcessState::onFork,
                             ProcessState::parentPostFork,
@@ -895,6 +926,7 @@ mapping. Key responsibilities:
 
 `IPCThreadState` is a thread-local object that manages the actual
 communication with the binder driver:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~374)
 IPCThreadState* IPCThreadState::self()
@@ -911,6 +943,7 @@ restart:
 ```
 
 Key members:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IPCThreadState.h (line ~240)
 const sp<ProcessState>    mProcess;
@@ -926,6 +959,7 @@ int32_t                   mWorkSource;
 
 The `mIn` and `mOut` `Parcel` objects act as write and read buffers for
 `BINDER_WRITE_READ` ioctls. They are initialized with a 256-byte capacity:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~1127)
 IPCThreadState::IPCThreadState()
@@ -943,6 +977,7 @@ IPCThreadState::IPCThreadState()
 
 When a thread joins the binder thread pool, it enters a loop that processes
 transactions:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~839)
 void IPCThreadState::joinThreadPool(bool isMain)
@@ -977,6 +1012,7 @@ thread should never time out. Spawned threads can be retired.
 ### 9.3.7 Transaction Execution
 
 When a transaction arrives, `getAndExecuteCommand()` reads it and dispatches:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~730)
 status_t IPCThreadState::getAndExecuteCommand()
@@ -1004,6 +1040,7 @@ status_t IPCThreadState::getAndExecuteCommand()
 
 The starvation detection is notable: if all threads are busy for more than
 100ms, the system logs an error:
+
 ```cpp
 if (starvationTime > 100ms) {
     ALOGE("binder thread pool (%zu threads) starved for %" PRId64 " ms",
@@ -1013,8 +1050,9 @@ if (starvationTime > 100ms) {
 
 ### 9.3.8 Caller Identity Management
 
-A critical feature of Binder is the ability to temporarily clear the caller
-identity to perform privileged operations on behalf of a caller:
+Binder lets a server temporarily clear the caller identity to run privileged
+operations under its own identity:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~562)
 int64_t IPCThreadState::clearCallingIdentity()
@@ -1030,6 +1068,7 @@ int64_t IPCThreadState::clearCallingIdentity()
 ```
 
 The identity is packed into a 64-bit token:
+
 ```
  32b          1b              1b                 30b
 [ calling uid | calling pid(sign) | has explicit identity | calling pid(rest) ]
@@ -1043,6 +1082,7 @@ pattern used ubiquitously in system_server.
 `IInterface` is the base class for typed Binder interfaces. The template
 classes `BnInterface<T>` and `BpInterface<T>` create the server and client
 sides:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IInterface.h (line ~69)
 template <typename INTERFACE>
@@ -1066,6 +1106,7 @@ protected:
 ```
 
 The `interface_cast<>` template converts an `IBinder` to a typed interface:
+
 ```cpp
 template<typename INTERFACE>
 inline sp<INTERFACE> interface_cast(const sp<IBinder>& obj)
@@ -1078,6 +1119,7 @@ inline sp<INTERFACE> interface_cast(const sp<IBinder>& obj)
 
 `Parcel` is the serialization container for Binder transactions. It holds
 typed data, binder object references, and file descriptors:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/Parcel.h (line ~64)
 class Parcel {
@@ -1105,12 +1147,14 @@ Source directory: `frameworks/native/libs/binder/rust/`
 
 Android supports Binder services written in Rust through a safe wrapper around
 the NDK binder library. The key types mirror the C++ hierarchy:
+
 ```rust
 // frameworks/native/libs/binder/rust/src/proxy.rs
 /// A strong reference to a Binder remote object.
 /// This struct encapsulates the generic C++ `sp<IBinder>` class.
 pub struct SpIBinder(ptr::NonNull<sys::AIBinder>);
 ```
+
 ```rust
 // frameworks/native/libs/binder/rust/src/native.rs
 /// Rust wrapper around Binder remotable objects.
@@ -1123,6 +1167,7 @@ pub struct Binder<T: Remotable> {
 ```
 
 The `Interface` trait is the Rust equivalent of `IInterface`:
+
 ```rust
 // frameworks/native/libs/binder/rust/src/binder.rs
 /// Super-trait for Binder interfaces.
@@ -1140,6 +1185,7 @@ pub trait Interface: Send + Sync + DowncastSync {
 
 The AIDL compiler generates Rust code that uses the `declare_binder_interface!`
 macro:
+
 ```rust
 // frameworks/native/libs/binder/rust/src/lib.rs (example from docs)
 declare_binder_interface! {
@@ -1155,6 +1201,7 @@ The Rust binder library is built on top of the NDK binder API
 the platform's `libbinder.so`.
 
 ### 9.3.12 The Complete Class Hierarchy
+
 ```mermaid
 graph TD
     subgraph "Server Side (BBinder)"
@@ -1195,6 +1242,7 @@ C++, and Rust stubs.
 ### 9.4.1 AIDL Compiler Architecture
 
 The AIDL compiler is a single binary that handles all backend targets:
+
 ```
 system/tools/aidl/
 ├── main.cpp                 # Main entry point
@@ -1220,6 +1268,7 @@ system/tools/aidl/
 ```
 
 #### AIDL Compiler Pipeline
+
 ```mermaid
 flowchart LR
     A[".aidl file"] --> B["Lexer<br/>(flex)"]
@@ -1239,6 +1288,7 @@ flowchart LR
 ### 9.4.2 AIDL Syntax
 
 A typical AIDL interface definition:
+
 ```aidl
 // android/os/IServiceManager.aidl
 package android.os;
@@ -1288,13 +1338,14 @@ AIDL types map to different target types per backend:
 | `ParcelFileDescriptor` | `ParcelFileDescriptor` | `ParcelFileDescriptor` | `ParcelFileDescriptor` |
 | `T[]` | `T[]` | `vector<T>` | `Vec<T>` |
 | `List<T>` | `List<T>` | `vector<T>` | `Vec<T>` |
-| `Map` | `Map` | -- (not supported) | -- |
+| `Map` | `Map` | Not supported | Not supported |
 
 The NDK backend also rejects `FileDescriptor`. Both the NDK backend and the
 Rust backend report the error "Prefer ParcelFileDescriptor"
 (`system/tools/aidl/aidl_language.cpp`).
 
 The C++ backend helpers are defined in:
+
 ```cpp
 // system/tools/aidl/aidl_to_cpp.h
 std::string CppNameOf(const AidlTypeSpecifier& type,
@@ -1308,6 +1359,7 @@ std::string ParcelWriteMethodOf(const AidlTypeSpecifier& type,
 ### 9.4.4 Direction Specifiers: in, out, inout
 
 AIDL method parameters can have direction specifiers that control marshalling:
+
 ```aidl
 interface IFoo {
     void process(in ParcelFileDescriptor input,
@@ -1329,6 +1381,7 @@ for parcelable types, arrays, and other non-primitive types.
 
 Methods marked `oneway` are fire-and-forget -- the client does not wait for a
 reply:
+
 ```aidl
 oneway interface ICallback {
     void onResult(int status);
@@ -1337,6 +1390,7 @@ oneway interface ICallback {
 
 In an `oneway` interface, ALL methods must be `oneway`. Alternatively,
 individual methods can be marked:
+
 ```aidl
 interface IFoo {
     void syncMethod();              // synchronous
@@ -1354,6 +1408,7 @@ Oneway calls:
 ### 9.4.6 Parcelable Types
 
 AIDL supports structured parcelable types:
+
 ```aidl
 // Structured parcelable (AIDL-defined)
 parcelable ConnectionInfo {
@@ -1372,6 +1427,7 @@ opaque references to Java classes that implement `Parcelable`.
 ### 9.4.7 Generated Code: Java
 
 For an interface `IFoo`, the Java backend generates:
+
 ```
 IFoo.java
 ├── interface IFoo extends android.os.IInterface
@@ -1382,6 +1438,7 @@ IFoo.java
 
 The `Stub` class is the server side. Its `onTransact()` unmarshalls the incoming
 parcel and dispatches to the appropriate method:
+
 ```java
 // Generated code (simplified)
 @Override
@@ -1403,6 +1460,7 @@ public boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
 
 The `Stub.Proxy` class is the client side. Each method marshalls arguments into
 a Parcel and calls `transact()`:
+
 ```java
 // Generated code (simplified)
 @Override
@@ -1425,6 +1483,7 @@ public IBinder getService(String name) throws RemoteException {
 ### 9.4.8 Generated Code: C++
 
 The C++ backend generates header and implementation files:
+
 ```
 IFoo.h      - Pure virtual interface
 BnFoo.h     - Server-side stub (extends BnInterface<IFoo>)
@@ -1433,6 +1492,7 @@ IFoo.cpp    - Implementation of BnFoo::onTransact() and BpFoo methods
 ```
 
 The code generation context is defined in:
+
 ```cpp
 // system/tools/aidl/aidl_to_cpp.h
 struct CodeGeneratorContext {
@@ -1445,6 +1505,7 @@ struct CodeGeneratorContext {
 ```
 
 The generated `BpFoo` methods call `remote()->transact()`:
+
 ```cpp
 // Generated code (simplified)
 ::android::binder::Status BpFoo::getService(
@@ -1465,6 +1526,7 @@ The generated `BpFoo` methods call `remote()->transact()`:
 ### 9.4.9 Generated Code: Rust
 
 The Rust backend generates implementations of the AIDL interface trait:
+
 ```rust
 // Generated code (simplified)
 impl IFoo for BpFoo {
@@ -1500,6 +1562,7 @@ AIDL generates two different C++ backends:
 - This is what the Rust binder library uses underneath
 
 The build system chooses the backend based on the `backend` configuration:
+
 ```
 aidl_interface {
     name: "android.hardware.foo",
@@ -1526,6 +1589,7 @@ For system_server services, the CPP backend is typically used.
 ### 9.4.11 Enum and Constant Declarations
 
 AIDL supports enums and constants:
+
 ```aidl
 @Backing(type="int")
 enum Status {
@@ -1548,6 +1612,7 @@ the default backing type is `byte` for AIDL enums.
 ### 9.4.12 Union Types
 
 AIDL supports tagged unions:
+
 ```aidl
 union MediaContent {
     String url;
@@ -1568,6 +1633,7 @@ variant's payload offset directly from `core::ptr::from_ref(payload)` and
 ### 9.4.13 Nullable Types
 
 AIDL supports nullable reference types with the `@nullable` annotation:
+
 ```aidl
 interface IFoo {
     @nullable IBinder getOptionalService();
@@ -1601,6 +1667,7 @@ AIDL supports several annotations that affect code generation:
 
 AIDL supports stable interfaces that maintain backward compatibility across
 Android releases. The build system tracks API surfaces:
+
 ```
 aidl_api/
 └── android.os.IServiceManager/
@@ -1634,6 +1701,7 @@ string initialization.
 
 Each method in an AIDL interface gets a transaction code starting from
 `FIRST_CALL_TRANSACTION`:
+
 ```cpp
 // system/tools/aidl/aidl_to_cpp.h
 std::string GetTransactionIdFor(const std::string& clazz,
@@ -1652,6 +1720,7 @@ Methods are numbered sequentially in declaration order:
 This sequential numbering is why AIDL stable interfaces cannot reorder methods.
 
 ### 9.4.17 The AIDL Compilation Pipeline
+
 ```mermaid
 flowchart TD
     A["IFoo.aidl"] --> B["AIDL Compiler"]
@@ -1685,6 +1754,7 @@ name-server for all Binder services: processes register services by name, and
 clients look them up by name.
 
 ### 9.5.1 Architecture Overview
+
 ```mermaid
 graph TD
     subgraph "servicemanager process"
@@ -1724,6 +1794,7 @@ graph TD
 ### 9.5.2 Startup Sequence
 
 The `servicemanager` is started by init very early in boot. Its init.rc:
+
 ```rc
 # frameworks/native/cmds/servicemanager/servicemanager.rc
 service servicemanager /system/bin/servicemanager
@@ -1747,6 +1818,7 @@ The `critical` flag means the system will reboot if `servicemanager` crashes
 too many times. The `onrestart` triggers restart all dependent services.
 
 The `main()` function in `main.cpp`:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/main.cpp (line ~146)
 int main(int argc, char** argv) {
@@ -1801,6 +1873,7 @@ Key initialization steps:
 
 The `BinderCallback` uses `IPCThreadState::setupPolling()` to get a file
 descriptor for the binder driver, then adds it to the `Looper`:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/main.cpp (line ~59)
 class BinderCallback : public LooperCallback {
@@ -1831,6 +1904,7 @@ public:
 
 The `ServiceManager` class extends `BnServiceManager` (generated from AIDL)
 and implements the `DeathRecipient` interface:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/ServiceManager.h (line ~41)
 class ServiceManager : public os::BnServiceManager,
@@ -1880,6 +1954,7 @@ private:
 ### 9.5.4 Service Registration (addService)
 
 When a server process calls `addService()`:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/ServiceManager.cpp (line ~512)
 Status ServiceManager::addService(const std::string& name,
@@ -1945,6 +2020,7 @@ matters. The framework and vendor service managers are the *same* binary built
 twice, and only the framework build enforces VINTF declaration.
 
 Service name validation is strict:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/ServiceManager.cpp (line ~494)
 bool isValidServiceName(const std::string& name) {
@@ -1963,6 +2039,7 @@ bool isValidServiceName(const std::string& name) {
 ```
 
 ### 9.5.5 Service Lookup (getService / checkService)
+
 ```cpp
 // frameworks/native/cmds/servicemanager/ServiceManager.cpp (line ~395)
 Status ServiceManager::getService(const std::string& name,
@@ -1985,6 +2062,7 @@ immediately (null if not found).
 The plain `getService` / `checkService` return only a raw `IBinder`. Modern
 clients call the richer `getService2` / `checkService2` variants. These return
 an `os::Service` union (`frameworks/native/cmds/servicemanager/ServiceManager.cpp`):
+
 ```cpp
 os::Service ServiceManager::tryGetService(const std::string& name,
                                           bool startIfNotFound) {
@@ -2022,6 +2100,7 @@ accessor lookups to avoid repeated XML scans.
 ### 9.5.6 SELinux Access Control
 
 Every service manager operation is gated by SELinux:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/Access.cpp (line ~130)
 bool Access::canFind(const CallingContext& ctx, const std::string& name) {
@@ -2038,6 +2117,7 @@ bool Access::canList(const CallingContext& ctx) {
 ```
 
 The actual check uses `selinux_check_access()`:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/Access.cpp (line ~142)
 bool Access::actionAllowed(const CallingContext& sctx, const char* tctx,
@@ -2055,6 +2135,7 @@ bool Access::actionAllowed(const CallingContext& sctx, const char* tctx,
 ```
 
 The calling context is obtained from `IPCThreadState`:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/Access.cpp (line ~113)
 Access::CallingContext Access::getCallingContext() {
@@ -2075,6 +2156,7 @@ Access::CallingContext Access::getCallingContext() {
 
 For HAL services, `servicemanager` verifies that the service is declared in the
 VINTF manifest:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/ServiceManager.cpp (line ~342)
 static bool meetsDeclarationRequirements(const Access::CallingContext& ctx,
@@ -2087,13 +2169,14 @@ static bool meetsDeclarationRequirements(const Access::CallingContext& ctx,
 }
 ```
 
-This ensures that HAL services are properly declared in device manifest files,
-preventing ad-hoc service registration.
+HAL services must therefore be declared in device manifest files, blocking
+ad-hoc registration.
 
 ### 9.5.8 Client Callback Support
 
 Servicemanager includes a timer-based system to track whether services have
 active clients (used for lazy services):
+
 ```cpp
 // frameworks/native/cmds/servicemanager/main.cpp (line ~92)
 class ClientCallbackCallback : public LooperCallback {
@@ -2112,6 +2195,7 @@ class ClientCallbackCallback : public LooperCallback {
 
 The `dumpsys` command-line tool communicates with servicemanager to list
 services and dump their state. When you run:
+
 ```bash
 adb shell dumpsys activity
 ```
@@ -2124,6 +2208,7 @@ This:
 
 The `listServices()` call in servicemanager returns services filtered by
 dump priority:
+
 ```cpp
 // From ServiceManager.h
 binder::Status listServices(int32_t dumpPriority,
@@ -2131,6 +2216,7 @@ binder::Status listServices(int32_t dumpPriority,
 ```
 
 Dump priorities allow `dumpsys` to dump critical services first:
+
 ```cpp
 static const int DUMP_FLAG_PRIORITY_CRITICAL = 1 << 0;
 static const int DUMP_FLAG_PRIORITY_HIGH     = 1 << 1;
@@ -2139,6 +2225,7 @@ static const int DUMP_FLAG_PRIORITY_DEFAULT  = 1 << 3;
 ```
 
 ### 9.5.10 Service Registration Flow (Complete)
+
 ```mermaid
 sequenceDiagram
     participant SP as Server Process
@@ -2172,6 +2259,7 @@ sequenceDiagram
 ```
 
 ### 9.5.11 Service Lookup Flow (Complete)
+
 ```mermaid
 sequenceDiagram
     participant CP as Client Process
@@ -2210,6 +2298,7 @@ sequenceDiagram
 ### 9.5.12 vndservicemanager
 
 The vendor service manager is the same binary compiled with different flags:
+
 ```rc
 # frameworks/native/cmds/servicemanager/vndservicemanager.rc
 service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
@@ -2233,6 +2322,7 @@ see the `kDefaultDriver` selection in §9.1.7.
 
 For services that should only run when they have clients, Android provides
 `LazyServiceRegistrar`:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/LazyServiceRegistrar.h
 class LazyServiceRegistrar {
@@ -2263,6 +2353,7 @@ to keep running when idle.
 
 The recommended way to obtain a service is `waitForService`, which uses
 `registerForNotifications` to block efficiently rather than polling:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IServiceManager.h
 template<typename INTERFACE>
@@ -2273,6 +2364,7 @@ sp<INTERFACE> waitForService(const String16& name) {
 ```
 
 For VINTF-declared services:
+
 ```cpp
 template<typename INTERFACE>
 sp<INTERFACE> waitForVintfService(
@@ -2296,6 +2388,7 @@ vendor-domain pieces (`vndservicemanager`, passthrough HALs).
 ### 9.6.1 hwservicemanager
 
 The `hwservicemanager` manages HIDL services on `/dev/hwbinder`:
+
 ```rc
 # system/hwservicemanager/hwservicemanager.rc
 service hwservicemanager /system/system_ext/bin/hwservicemanager
@@ -2323,6 +2416,7 @@ transport is `EMPTY`, logs that HIDL is not supported, sets the
 stops the process.
 
 The `hwservicemanager` uses the HIDL `IServiceManager` interface:
+
 ```cpp
 // system/hwservicemanager/ServiceManager.h
 struct ServiceManager : public V1_2::IServiceManager,
@@ -2356,11 +2450,13 @@ struct ServiceManager : public V1_2::IServiceManager,
 | Passthrough mode | Supported | Not applicable |
 
 HIDL used Fully Qualified Names (FQN) like:
+
 ```
 android.hardware.camera.provider@2.4::ICameraProvider/internal/0
 ```
 
 AIDL uses dot-separated names:
+
 ```
 android.hardware.camera.provider.ICameraProvider/internal/0
 ```
@@ -2388,6 +2484,7 @@ client process as a shared library (no IPC). This was used for performance-
 critical HALs like the graphics HAL. AIDL does not support passthrough mode --
 all communication is via Binder IPC. The passthrough functionality is replaced
 by a direct dlopen mechanism:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IServiceManager.h
 void* openDeclaredPassthroughHal(const String16& interface,
@@ -2398,13 +2495,13 @@ void* openDeclaredPassthroughHal(const String16& interface,
 
 ## 9.7 Binder Internals: Deep Dive
 
-This section is a detailed walkthrough of the internal data flows and
-state machines within `libbinder`. It is for kernel and framework developers
-who need to understand the exact code paths in a Binder transaction.
+This section traces the internal data flows and state machines in `libbinder`
+along the Binder transaction path.
 
 ### 9.7.1 The writeTransactionData Function
 
-This is where outgoing transaction data is formatted:
+writeTransactionData formats outgoing transaction data:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~1387)
 status_t IPCThreadState::writeTransactionData(int32_t cmd,
@@ -2452,6 +2549,7 @@ fills these in with the actual values.
 
 When a transaction arrives at the server, `executeCommand()` processes the
 `BR_TRANSACTION` command. This is the most complex case:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~1510)
 case BR_TRANSACTION_SEC_CTX:
@@ -2520,16 +2618,16 @@ Key observations:
    attempts to promote a weak reference to a strong reference. This handles the
    race where the BBinder might be in the process of being destroyed.
 
-3. **Buffer management:** The incoming transaction's buffer is released
-   (`buffer.setDataSize(0)`) before the reply is sent. This avoids a race.
-   In the race, the client receives the reply and sends another transaction
-   before the space used by the original transaction is freed for it.
+3. **Buffer management:** The incoming transaction's buffer is freed
+   (`buffer.setDataSize(0)`) before sending the reply. Otherwise, the client
+   could send another request before the original buffer space is reclaimed.
 
 4. **Context manager dispatch:** When `tr.target.ptr` is null, the transaction
    is directed to the context manager (`the_context_object`), which is the
    `servicemanager`.
 
 The reference counting commands are also handled in `executeCommand()`:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~1444)
 case BR_ACQUIRE:
@@ -2573,6 +2671,7 @@ the thread is in the middle of processing driver commands.
 
 When a transaction reaches a BBinder, the `transact()` method (which is `final`)
 handles meta-transactions and delegates to `onTransact()`:
+
 ```cpp
 // frameworks/native/libs/binder/Binder.cpp (simplified)
 status_t BBinder::transact(uint32_t code, const Parcel& data,
@@ -2632,6 +2731,7 @@ interface methods.
 
 BBinder uses lazy initialization for its "extras" -- optional metadata that
 most binder objects never need:
+
 ```cpp
 // frameworks/native/libs/binder/Binder.cpp (line ~294)
 class BBinder::Extras {
@@ -2659,6 +2759,7 @@ custom scheduling, or recording.
 ### 9.7.5 The waitForResponse Loop (Continued)
 
 After sending a transaction, the thread enters a loop waiting for the reply:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp (line ~1121)
 status_t IPCThreadState::waitForResponse(Parcel *reply,
@@ -2737,9 +2838,9 @@ from a real failure. Android 17 separates the two.
 `FROZEN_OBJECT` is defined as `UNKNOWN_ERROR + 9` in
 `system/core/libutils/include/utils/Errors.h`. Android 17 r1 initially gated
 this mapping behind `android.os.binder.flags.enable_frozen_object_error`, and
-Android 17 QPR2 retired that flag so `libbinder` always reports
-`FROZEN_OBJECT`. This lets a caller retry once the target unfreezes rather than
-treating a transient freeze as a hard error.
+Android 17 QPR2 retired that flag, so `libbinder` always reports
+`FROZEN_OBJECT`. Callers can then retry once the target unfreezes instead of
+treating a freeze as a hard error.
 
 ### 9.7.6 Nested Transactions
 
@@ -2748,6 +2849,7 @@ back into A while it handles A's request, the driver delivers the
 callback to the same thread in A. That thread is waiting for B's reply. This is
 detected in `waitForResponse()` by the `default` case calling
 `executeCommand()`.
+
 ```mermaid
 sequenceDiagram
     participant A_T1 as Process A (Thread 1)
@@ -2774,6 +2876,7 @@ sequenceDiagram
 Handle 0 is special -- it always refers to the context manager
 (`servicemanager`). When a process first needs to talk to servicemanager, it
 calls:
+
 ```cpp
 // frameworks/native/libs/binder/ProcessState.cpp (line ~183)
 sp<IBinder> ProcessState::getContextObject(const sp<IBinder>& /*caller*/)
@@ -2789,6 +2892,7 @@ sp<IBinder> ProcessState::getContextObject(const sp<IBinder>& /*caller*/)
 The `getStrongProxyForHandle(0)` path has special handling -- it sends a
 `PING_TRANSACTION` to ensure the context manager is alive before creating the
 proxy:
+
 ```cpp
 // frameworks/native/libs/binder/ProcessState.cpp (line ~361)
 if (handle == 0) {
@@ -2806,6 +2910,7 @@ if (handle == 0) {
 
 The `Stability` class ensures that binder objects are not used across
 incompatible domains:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/Stability.h
 class Stability {
@@ -2826,6 +2931,7 @@ prevents accidental use of unstable interfaces across partitions.
 
 The `Parcel` class manages a flat byte buffer with an "objects" array that
 tracks embedded binder references and file descriptors:
+
 ```
 ┌──────────────────────────────────────────┐
 │                 Parcel                   │
@@ -2849,6 +2955,7 @@ When the kernel driver copies a Parcel, it processes the objects array to:
 ### 9.7.10 The ProcessState Constructor
 
 The full initialization of `ProcessState` opens the driver and mmaps:
+
 ```cpp
 // frameworks/native/libs/binder/ProcessState.cpp
 ProcessState::ProcessState(const char* driver)
@@ -2889,6 +2996,7 @@ The buffer is mapped `PROT_READ` only -- only the kernel can write to it.
 
 Recent versions of AOSP include a `BinderCacheWithInvalidation` that caches
 service lookups to avoid repeated roundtrips to servicemanager:
+
 ```cpp
 // frameworks/native/libs/binder/BackendUnifiedServiceManager.h
 class BinderCacheWithInvalidation
@@ -2929,6 +3037,7 @@ The cache automatically invalidates entries when the target service dies
 
 The `defaultServiceManager()` function returns a cached reference to the
 service manager:
+
 ```cpp
 // frameworks/native/libs/binder/IServiceManager.cpp:333
 sp<IServiceManager> defaultServiceManager()
@@ -2954,6 +3063,7 @@ servicemanager to start.
 
 When a binder reference is serialized into a Parcel, it is written as a
 `flat_binder_object`:
+
 ```c
 struct flat_binder_object {
     struct binder_object_header hdr;
@@ -2989,6 +3099,7 @@ copies a Parcel from one process to another, it:
 5. Duplicates file descriptors into the target process
 
 This is why `Parcel::ipcObjectsCount()` and `Parcel::ipcObjects()` exist:
+
 ```cpp
 // From writeTransactionData():
 tr.offsets_size = data.ipcObjectsCount() * sizeof(binder_size_t);
@@ -3009,6 +3120,7 @@ Several flags control transaction behavior:
 | `TF_UPDATE_TXN` | 0x40 | Update an existing pending async transaction |
 
 The `TF_ACCEPT_FDS` flag is always set by `IPCThreadState::transact()`:
+
 ```cpp
 flags |= TF_ACCEPT_FDS;
 ```
@@ -3027,6 +3139,7 @@ The `BinderObserver` infrastructure (enabled via `BINDER_WITH_OBSERVERS`)
 provides telemetry for binder transactions. In Android 17 QPR2, `libbinder`
 retired the `RELEASE_LIBBINDER_BINDER_OBSERVER` build flag so observers are
 compiled in for all non-vendor kernel-binder builds:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/ProcessState.h:34-36
 #if defined(BINDER_WITH_KERNEL_IPC) &&  !defined(__ANDROID_VENDOR__)
@@ -3039,6 +3152,7 @@ The v2 aggregation path remains selectable via
 `frameworks/native/libs/binder/Android.bp`).
 
 When enabled, each `IPCThreadState` has a stats queue:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IPCThreadState.h
 #ifdef BINDER_WITH_OBSERVERS
@@ -3049,6 +3163,7 @@ When enabled, each `IPCThreadState` has a stats queue:
 ### 9.8.2 Call Restrictions
 
 `ProcessState` supports call restrictions to catch incorrect usage:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/ProcessState.h
 enum class CallRestriction {
@@ -3058,17 +3173,16 @@ enum class CallRestriction {
 };
 ```
 
-`servicemanager` uses `FATAL_IF_NOT_ONEWAY` because it must never make
-blocking binder calls. This avoids deadlocks. All processes need
-servicemanager, so a blocking call from servicemanager could deadlock the
-system.
+`servicemanager` uses `FATAL_IF_NOT_ONEWAY` to forbid blocking binder calls.
+Every process depends on servicemanager, so a blocking call from it could
+deadlock the system.
 
 ### 9.8.3 Background Scheduling
 
-When a call arrives from a process in the background scheduling group, the
-receiving thread is switched into that group too. As a result, the work runs at the
-caller's priority. A server that holds locks in its services does not want this
-demotion while other threads wait on those locks. For that reason, it can disable the behavior:
+When a call arrives from a background scheduling group, the receiving thread
+switches into that group and runs at the caller's priority. Servers that hold
+locks across threads can disable this demotion:
+
 ```cpp
 // frameworks/native/libs/binder/IPCThreadState.cpp
 void IPCThreadState::disableBackgroundScheduling(bool disable)
@@ -3083,6 +3197,7 @@ at high priority.
 ### 9.8.4 Scheduler Policy Inheritance
 
 BBinder supports inheriting the caller's scheduler policy:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/Binder.h
 void setMinSchedulerPolicy(int policy, int priority);
@@ -3098,12 +3213,14 @@ transaction. This is critical for audio and display pipelines.
 
 The extension mechanism allows attaching additional interfaces to a binder
 object without modifying its original interface:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/IBinder.h (line ~157)
 status_t getExtension(sp<IBinder>* out);
 ```
 
 Usage pattern (from the IBinder.h documentation):
+
 ```cpp
 // Server side:
 sp<MyFoo> foo = new MyFoo; // AOSP class
@@ -3124,6 +3241,7 @@ without modifying them.
 
 BBinder supports recording all transactions to a file descriptor for debugging
 and replay:
+
 ```cpp
 // frameworks/native/libs/binder/include/binder/BpBinder.h
 status_t startRecordingBinder(const binder::unique_fd& fd);
@@ -3138,6 +3256,7 @@ the `RecordedTransaction` class for testing and debugging.
 
 The stability system prevents accidental cross-boundary usage of unstable
 interfaces:
+
 ```mermaid
 graph TD
     V["VINTF Stability<br/>Cross-partition safe"] --> S["System Stability<br/>Within system partition"]
@@ -3169,6 +3288,7 @@ Different services use different thread pool configurations:
 | Media services | Variable | Depends on concurrent stream count |
 
 The thread count is the kernel-managed maximum. The total thread count is:
+
 ```
 total = startThreadPool(1) + setThreadPoolMaxThreadCount(N) + joinThreadPool(M)
       = 1 + N + M
@@ -3187,9 +3307,8 @@ Where:
 Traditional Binder relies on the `/dev/binder` kernel driver, which requires
 both communicating processes to share the same Linux kernel. RPC Binder
 (introduced in Android 12) replaces the kernel driver with **socket-based
-transport**. This allows Binder communication across kernel boundaries: between
-virtual machines, over network connections, or into trusted execution
-environments.
+transport**. It supports Binder calls across kernel boundaries: between virtual
+machines, over networks, or into trusted execution environments.
 
 ### 9.9.1 Why RPC Binder?
 
@@ -3209,6 +3328,7 @@ breaks down in several scenarios:
 
 RPC Binder mirrors the kernel binder's BBinder/BpBinder model but replaces the
 driver with a userspace wire protocol over sockets:
+
 ```mermaid
 graph TB
     subgraph Server["Server Process"]
@@ -3239,7 +3359,7 @@ graph TB
     TIPC --> CTF
 ```
 
-The key insight is that **AIDL interfaces work unchanged** over RPC Binder.
+By design, **AIDL interfaces work unchanged** over RPC Binder.
 A service implemented with `BnFoo` (extending `BBinder`) can be exposed via
 `RpcServer` without any code changes to the service itself. Clients obtain a
 `BpBinder` proxy through `RpcSession` and call it exactly as they would a
@@ -3251,6 +3371,7 @@ kernel binder proxy.
 
 `RpcServer` listens for incoming connections and dispatches them to handler
 threads. It supports multiple transport setup methods:
+
 ```cpp
 // Source: frameworks/native/libs/binder/include/binder/RpcServer.h
 sp<RpcServer> server = RpcServer::make();
@@ -3278,6 +3399,7 @@ or isolation.
 
 `RpcSession` establishes outgoing connections to an `RpcServer` and provides
 the client-side binder proxy:
+
 ```cpp
 // Source: frameworks/native/libs/binder/include/binder/RpcSession.h
 sp<RpcSession> session = RpcSession::make();
@@ -3302,6 +3424,7 @@ The RPC wire protocol is defined in `RpcWireFormat.h` and consists of
 length-prefixed messages:
 
 #### Connection Handshake
+
 ```mermaid
 sequenceDiagram
     participant C as Client
@@ -3313,6 +3436,7 @@ sequenceDiagram
     C->>S: RpcOutgoingConnectionInit (8 bytes)<br/>"cci" + reserved
     Note over C,S: Session established, ready for transactions
 ```
+
 ```cpp
 // Source: frameworks/native/libs/binder/RpcWireFormat.h
 struct RpcConnectionHeader {
@@ -3331,6 +3455,7 @@ when a new session is created.
 #### Transaction Format
 
 Every message over the wire starts with an `RpcWireHeader`:
+
 ```cpp
 // Source: frameworks/native/libs/binder/RpcWireFormat.h
 struct RpcWireHeader {
@@ -3379,6 +3504,7 @@ connections below version 2.
 The most common transport for on-device RPC Binder. Used for communication
 between processes on the same machine when kernel binder is unavailable or
 undesirable:
+
 ```cpp
 // Server side
 server->setupUnixDomainServer("/dev/socket/my_rpc_service");
@@ -3389,6 +3515,7 @@ session->setupUnixDomainClient("/dev/socket/my_rpc_service");
 
 The bootstrap variant passes an existing connected socket pair, useful for
 parent-child process communication:
+
 ```cpp
 // Source: frameworks/native/libs/binder/RpcServer.cpp
 status_t RpcServer::setupUnixDomainSocketBootstrapServer(unique_fd bootstrapFd);
@@ -3399,11 +3526,13 @@ status_t RpcServer::setupUnixDomainSocketBootstrapServer(unique_fd bootstrapFd);
 Vsock provides direct communication between a VM guest and its host without
 network configuration. This is the primary transport for **pKVM protected VMs**
 and **Microdroid**:
+
 ```cpp
 // Source: frameworks/native/libs/binder/RpcServer.cpp
 status_t RpcServer::setupVsockServer(unsigned bindCid, unsigned port,
                                       unsigned* assignedPort);
 ```
+
 ```rust
 // Source: packages/modules/Virtualization/android/virtmgr/src/virtualmachine.rs
 let (vm_server, _) = RpcServer::new_vsock(service, cid, port)
@@ -3414,6 +3543,7 @@ let (vm_server, _) = RpcServer::new_vsock(service, cid, port)
 
 For network-accessible RPC services, primarily used in testing and remote
 debugging scenarios:
+
 ```cpp
 // Source: frameworks/native/libs/binder/RpcServer.cpp
 status_t RpcServer::setupInetServer(const char* address, unsigned int port,
@@ -3424,6 +3554,7 @@ status_t RpcServer::setupInetServer(const char* address, unsigned int port,
 
 A specialized transport for communication with the Trusty TEE (Trusted
 Execution Environment). Uses Trusty's IPC mechanism instead of sockets:
+
 ```cpp
 // Source: frameworks/native/libs/binder/trusty/RpcServerTrusty.cpp
 // Separate RpcServerTrusty class with TIPC-specific transport
@@ -3438,6 +3569,7 @@ that they use for regular binder calls.
 ### 9.9.6 Security: TLS and Authentication
 
 RPC Binder supports TLS encryption for transports that cross trust boundaries:
+
 ```cpp
 // Create server with TLS (verifier: RpcCertificateVerifier, auth: RpcAuth)
 auto tlsFactory = RpcTransportCtxFactoryTls::make(verifier, std::move(auth));
@@ -3453,6 +3585,7 @@ The TLS implementation uses OpenSSL and supports:
 
 For transports within a single device (Unix domain sockets), TLS is typically
 unnecessary — the raw (unencrypted) transport is used instead:
+
 ```cpp
 // Source: frameworks/native/libs/binder/RpcServer.cpp
 sp<RpcServer> RpcServer::make(
@@ -3468,6 +3601,7 @@ sp<RpcServer> RpcServer::make(
 
 RPC Binder can pass file descriptors across process boundaries using socket
 ancillary data (SCM_RIGHTS), similar to kernel binder's flat_binder_object:
+
 ```cpp
 // Source: frameworks/native/libs/binder/include/binder/RpcSession.h
 enum class FileDescriptorTransportMode : uint8_t {
@@ -3483,6 +3617,7 @@ or other kernel resources across RPC boundaries.
 ### 9.9.8 Threading Model
 
 RPC Binder manages two pools of connections per session:
+
 ```mermaid
 graph TB
     subgraph Session["RpcSession"]
@@ -3510,6 +3645,7 @@ and threads with no-op implementations.
 #### Rust API
 
 The `rpcbinder` crate provides Rust bindings for RPC Binder:
+
 ```rust
 // Source: packages/modules/Virtualization/android/virtmgr/src/main.rs
 use rpcbinder::{FileDescriptorTransportMode, RpcServer};
@@ -3529,6 +3665,7 @@ The Rust API supports:
 
 The NDK provides a C API for RPC Binder, currently marked as unstable
 (platform-only):
+
 ```cpp
 // Source: frameworks/native/libs/binder/include_rpc_unstable/binder_rpc_unstable.hpp
 ARpcSession* ARpcSession_new();
@@ -3548,6 +3685,7 @@ void ARpcSession_setFileDescriptorTransportMode(
 The primary production use case for RPC Binder is **Microdroid** — a
 lightweight Android VM used for isolated computation. The Virtual Machine
 Manager (`virtmgr`) uses RPC Binder over vsock to expose services to guest VMs:
+
 ```mermaid
 graph LR
     subgraph Host["Android Host"]
@@ -3567,6 +3705,7 @@ The guest VM has no `/dev/binder` device. All binder communication with the
 host goes through RPC Binder over vsock. The `virtmgr` daemon creates an
 `RpcServer` that accepts vsock connections from the guest, providing access to
 a curated set of host services.
+
 ```rust
 // Source: packages/modules/Virtualization/android/virtmgr/src/virtualmachine.rs
 let (vm_server, _) = RpcServer::new_vsock(service, cid, port)
@@ -3576,6 +3715,7 @@ let (vm_server, _) = RpcServer::new_vsock(service, cid, port)
 The NDK demo (`vm_demo_native`) runs on the Android host: it uses a
 Unix-domain-socket bootstrap `RpcSession` to reach `virtmgr`'s
 `IVirtualizationService`, then starts and drives the VM:
+
 ```cpp
 // Source: packages/modules/Virtualization/android/vm_demo_native/main.cpp
 // (declarations in frameworks/native/libs/binder/include_rpc_unstable/binder_rpc_unstable.hpp)
@@ -3599,6 +3739,7 @@ from the host and return compiled artifacts.
 RPC Binder over TIPC provides a standard AIDL interface to Trusty secure-world
 services. Instead of custom IPC protocols, services like Keymaster and
 Gatekeeper can use the same AIDL definitions on both Android and Trusty sides:
+
 ```mermaid
 graph LR
     subgraph Android["Android (Normal World)"]
@@ -3620,10 +3761,11 @@ service up by name and get a binder back. But a guest VM has no kernel
 `servicemanager` and no `/dev/binder`. Android 16 closed this gap with the RPC
 **Accessor** API. It lets a process register a callback that produces a
 connection to the real service on demand. Existing `IServiceManager`-style
-lookups then transparently route through RPC Binder.
+lookups then route through RPC Binder without caller changes.
 
 There are two layers. The C++ layer in `libbinder` registers a provider that
 maps instance names to `Accessor` binders:
+
 ```cpp
 // Source: frameworks/native/libs/binder/include/binder/IServiceManager.h
 typedef std::function<sp<IBinder>(const String16& instance)> RpcAccessorProvider;
@@ -3635,6 +3777,7 @@ typedef std::function<sp<IBinder>(const String16& instance)> RpcAccessorProvider
 The NDK layer (`libbinder_ndk`) exposes the same mechanism as a stable C API.
 A process injects a provider callback once; the service manager shim invokes it
 the first time a registered instance is requested:
+
 ```cpp
 // Source: frameworks/native/libs/binder/ndk/include_platform/android/binder_rpc.h
 typedef ABinderRpc_Accessor* _Nullable
@@ -3654,6 +3797,7 @@ void ABinderRpc_unregisterAccessorProvider(
 An `ABinderRpc_Accessor` itself is built from a connection-info callback that
 returns the socket coordinates (vsock CID/port, Unix path, etc.) for an
 instance:
+
 ```cpp
 // Source: frameworks/native/libs/binder/ndk/include_platform/android/binder_rpc.h
 ABinderRpc_Accessor* _Nullable ABinderRpc_Accessor_new(
@@ -3669,8 +3813,8 @@ binder_status_t ABinderRpc_Accessor_delegateAccessor(const char* _Nonnull instan
 The matching C++ free function `delegateAccessor()`
 (`frameworks/native/libs/binder/include/binder/IServiceManager.h`) wraps an
 Accessor obtained from another process so it can be re-served locally. These
-APIs were promoted to the LLNDK in the Android 17 cycle. This lets platform components
-outside the core platform (such as `virtmgr`) use them.
+APIs moved into the LLNDK in Android 17 so components outside the core platform
+(such as `virtmgr`) can call them.
 
 The service manager cooperates from the other side. Section 9.5.5 shows this. When a
 requested instance has an Accessor declared in VINTF, `tryGetService()` returns
@@ -3678,9 +3822,9 @@ an `os::Service::Tag::accessor` binder instead of the service itself. The new
 `IServiceManager::checkServiceAccess` AIDL method
 (`frameworks/native/cmds/servicemanager/ServiceManager.cpp`) lets a trusted
 proxy such as `virtmgr` delegate the SELinux `find`/`add`/`list` check for a
-name to `servicemanager`. The proxy does this on behalf of a VM client. As a result, the
-policy decision still happens with the real caller context, even though the
-transport is a socket.
+name to `servicemanager`. The proxy checks permissions on behalf of a VM client,
+keeping the SELinux policy decision tied to the real caller context over the
+socket transport.
 
 ### 9.9.11 Kernel Binder vs. RPC Binder
 
@@ -3704,6 +3848,7 @@ transport is a socket.
 ### 9.10.1 debugfs Interface
 
 The binder driver exposes debug information via debugfs:
+
 ```
 /sys/kernel/debug/binder/
 ├── failed_transaction_log  # Log of failed transactions
@@ -3716,11 +3861,13 @@ The binder driver exposes debug information via debugfs:
 ```
 
 **Example: view all binder processes:**
+
 ```bash
 adb shell cat /sys/kernel/debug/binder/state
 ```
 
 **Example: view transactions for a specific process:**
+
 ```bash
 adb shell cat /sys/kernel/debug/binder/proc/<pid>
 ```
@@ -3728,6 +3875,7 @@ adb shell cat /sys/kernel/debug/binder/proc/<pid>
 ### 9.10.2 Perfetto Tracing
 
 `servicemanager` integrates with Perfetto for tracing:
+
 ```cpp
 // frameworks/native/cmds/servicemanager/ServiceManager.cpp
 #define SM_PERFETTO_TRACE_FUNC(...) \
@@ -3740,6 +3888,7 @@ Every `addService`, `getService`, and `checkService` call is traced.
 ### 9.10.3 service command
 
 The `service` shell command directly interacts with services:
+
 ```bash
 # List all services
 adb shell service list
@@ -3767,11 +3916,13 @@ adb shell service call SurfaceFlinger 1
 ### 9.10.5 Diagnosing Binder Buffer Exhaustion
 
 When a process's binder buffer fills up, you see errors like:
+
 ```
 binder: 1234:5678 transaction failed 29201, size 100-0 line 3170
 ```
 
 To diagnose:
+
 ```bash
 # Check buffer allocation for a specific process
 adb shell cat /sys/kernel/debug/binder/proc/<pid>
@@ -3789,6 +3940,7 @@ Common causes:
    of using shared memory
 
 ### 9.10.6 Tracing Binder Transactions with atrace
+
 ```bash
 # Enable binder tracing
 adb shell atrace --async_start -c binder_driver binder_lock
@@ -3800,6 +3952,7 @@ adb shell atrace --async_stop > trace.txt
 ```
 
 ### 9.10.7 Monitoring Binder Proxy Counts
+
 ```bash
 # Check per-UID and per-process BinderProxy counts
 adb shell dumpsys activity binder-proxies
@@ -3863,16 +4016,13 @@ the transaction's context:
 | `BINDER_A_REPORT_IS_REPLY` | Whether the failing transaction was a reply |
 | `BINDER_A_REPORT_FLAGS` / `..._CODE` / `..._DATA_SIZE` | Transaction flags, code, and size |
 
-Each report names both endpoints and the binder context. A daemon can therefore
-build a system-wide picture of *who* is hitting `FAILED_TRANSACTION`,
-buffer-full, or frozen-target errors, without scraping per-process debugfs.
-`getStatistics()` exposes error counters for netlink messages that could not be
-decoded -- `mUnknownCommand` (unexpected command type) and `mUnknownAttribute`
-(unexpected netlink attribute type). The feature
-depends on a matching kernel uapi header
-(`<linux/android/binder_netlink.h>`). When that header is absent, the file
-compiles a vendored copy of the attribute definitions. This lets the build still
-work against older kernels.
+Each report names both endpoints and the binder context. A daemon can therefore build a system-wide picture of
+*who* is hitting `FAILED_TRANSACTION`, buffer-full, or frozen-target errors, without scraping per-process
+debugfs. `getStatistics()` exposes error counters for netlink messages that could not be decoded --
+`mUnknownCommand` (unexpected command type) and `mUnknownAttribute` (unexpected netlink attribute type). The
+feature depends on a matching kernel uapi header (`<linux/android/binder_netlink.h>`). When that header is
+absent, the file compiles a vendored copy of the attribute definitions so the build works against older
+kernels.
 
 In Android 17 QPR2, `android.os.binder_netlink_enabled`
 (`frameworks/base/core/java/android/os/flags.aconfig`) is `ENABLED` and
@@ -4005,8 +4155,8 @@ in 9.9.10 and 9.5.5. A process registers an `RpcAccessorProvider`
 the NDK, an `ABinderRpc_AccessorProvider`
 (`frameworks/native/libs/binder/ndk/include_platform/android/binder_rpc.h`) —
 that maps service instance names to Accessor binders. Ordinary `IServiceManager`
-lookups then transparently route through RPC Binder when an instance is declared
-as accessor-backed. The service manager returns an `os::Service::Tag::accessor`
+lookups then route through RPC Binder without caller changes when an instance
+is declared as accessor-backed. The service manager returns an `os::Service::Tag::accessor`
 binder (9.5.5). The `IServiceManager::checkServiceAccess` AIDL method
 (`frameworks/native/cmds/servicemanager/ServiceManager.cpp`) lets a trusted
 proxy like `virtmgr` delegate the SELinux check with the real caller's context.
@@ -4081,6 +4231,7 @@ the version differs, `PermissionCache` purges its local `mCache` and updates
 `mLocalCacheVersion`.
 
 #### Shared-Memory PermissionCache Invalidation Flow
+
 ```mermaid
 flowchart LR
     PMS["PackageManagerService<br/>(system_server)"] -->|"increments 32-bit version word"| SHM["4-byte SharedMemory<br/>(PROT_READ for clients)"]
@@ -4120,12 +4271,13 @@ Android 17 QPR2 delivers three targeted updates in `system/tools/aidl/`:
 
 ## 9.12 Try It: Write a Binder Service
 
-This section walks through creating a complete Binder service and client. We
-will create a simple "echo" service that demonstrates the full lifecycle.
+This example builds a Binder "echo" service and client to demonstrate
+registration, calls, and death notifications.
 
 ### 9.12.1 Step 1: Define the AIDL Interface
 
 Create the AIDL file:
+
 ```aidl
 // hardware/interfaces/example/echo/aidl/android/hardware/echo/IEchoService.aidl
 package android.hardware.echo;
@@ -4145,6 +4297,7 @@ interface IEchoService {
 ### 9.12.2 Step 2: Build Configuration
 
 Create the `Android.bp` for the AIDL interface:
+
 ```
 // hardware/interfaces/example/echo/aidl/Android.bp
 aidl_interface {
@@ -4167,6 +4320,7 @@ aidl_interface {
 ```
 
 ### 9.12.3 Step 3: Implement the Service (C++)
+
 ```cpp
 // hardware/interfaces/example/echo/aidl/default/EchoService.h
 #pragma once
@@ -4206,6 +4360,7 @@ private:
 ```
 
 ### 9.12.4 Step 4: Service Main Entry Point
+
 ```cpp
 // hardware/interfaces/example/echo/aidl/default/main.cpp
 #include "EchoService.h"
@@ -4245,6 +4400,7 @@ int main() {
 ```
 
 ### 9.12.5 Step 5: Build Configuration for the Service
+
 ```
 // hardware/interfaces/example/echo/aidl/default/Android.bp
 cc_binary {
@@ -4261,6 +4417,7 @@ cc_binary {
 ```
 
 ### 9.12.6 Step 6: Init Configuration
+
 ```rc
 // hardware/interfaces/example/echo/aidl/default/echo-service.rc
 service vendor.echo /vendor/bin/hw/android.hardware.echo-service
@@ -4272,6 +4429,7 @@ service vendor.echo /vendor/bin/hw/android.hardware.echo-service
 ### 9.12.7 Step 7: VINTF Manifest Entry
 
 Add to the device manifest:
+
 ```xml
 <hal format="aidl">
     <name>android.hardware.echo</name>
@@ -4281,6 +4439,7 @@ Add to the device manifest:
 ```
 
 ### 9.12.8 Step 8: Write the Client
+
 ```cpp
 // A simple client that calls the echo service
 #include <aidl/android/hardware/echo/IEchoService.h>
@@ -4324,6 +4483,7 @@ int main() {
 ### 9.12.9 Step 9: Implement in Rust
 
 The same service in Rust:
+
 ```rust
 // Rust service implementation
 use binder::BinderFeatures;
@@ -4376,6 +4536,7 @@ fn main() {
 ```
 
 ### 9.12.10 Step 10: Implement the Client in Java
+
 ```java
 // Java client for the echo service
 import android.hardware.echo.IEchoService;
@@ -4423,8 +4584,8 @@ public class EchoClient {
 }
 ```
 
-Under the hood, `IEchoService.Stub.asInterface(binder)` checks if the binder
-is a local object (same process) or a remote proxy:
+Inside `IEchoService.Stub.asInterface(binder)`, the generated method checks
+whether the binder is a local object (same process) or a remote proxy:
 
 - If local, it returns the actual `IEchoService` implementation directly
   (zero-copy, no IPC)
@@ -4435,6 +4596,7 @@ This is the `queryLocalInterface()` optimization that avoids unnecessary
 serialization for in-process calls.
 
 ### 9.12.11 Step 11: Handle Death Notifications
+
 ```cpp
 // C++ example: Register for death notifications
 class MyDeathRecipient : public android::IBinder::DeathRecipient {
@@ -4453,13 +4615,13 @@ if (status != OK) {
 }
 ```
 
-Death notifications are essential for robust client implementations. When the
-server process crashes, the client receives the notification and can attempt to
-reconnect or clean up resources.
+Death notifications let clients recover from server crashes by reconnecting or
+releasing resources.
 
 ### 9.12.12 Step 12: Debugging Your Service
 
 **List all registered services:**
+
 ```bash
 adb shell service list
 # or
@@ -4467,11 +4629,13 @@ adb shell dumpsys -l
 ```
 
 **Check if your service is registered:**
+
 ```bash
 adb shell service check android.hardware.echo.IEchoService/default
 ```
 
 **Call a service method from the command line:**
+
 ```bash
 adb shell service call android.hardware.echo.IEchoService/default \
     1 s16 "Hello"
@@ -4480,11 +4644,13 @@ adb shell service call android.hardware.echo.IEchoService/default \
 ```
 
 **Dump service state:**
+
 ```bash
 adb shell dumpsys android.hardware.echo.IEchoService/default
 ```
 
 **View binder debug info:**
+
 ```bash
 adb shell cat /sys/kernel/debug/binder/stats
 adb shell cat /sys/kernel/debug/binder/transactions
@@ -4492,6 +4658,7 @@ adb shell cat /sys/kernel/debug/binder/state
 ```
 
 **View binder calls with systrace/perfetto:**
+
 ```bash
 adb shell perfetto -o /data/misc/perfetto-traces/trace \
     -c - <<EOF
@@ -4538,6 +4705,7 @@ EOF
 7. **Fork after binder use.** `ProcessState` installs fork handlers that
    invalidate the binder FD in the child. Using Binder after `fork()` will
    crash:
+
    ```cpp
    static void verifyNotForked(bool forked) {
        LOG_ALWAYS_FATAL_IF(forked,
@@ -4546,6 +4714,7 @@ EOF
    ```
 
 ### 9.12.14 Architecture of a Complete Binder Service
+
 ```mermaid
 graph TD
     subgraph "Service Process"
@@ -4629,6 +4798,7 @@ graph TD
 | Error codes | `system/core/libutils/include/utils/Errors.h` |
 
 ### Architecture Summary
+
 ```mermaid
 graph TB
     subgraph "Application Layer"
@@ -4695,7 +4865,7 @@ graph TB
    context), making it the foundation of Android's security model.
 
 3. **Object reference semantics** with reference counting and death
-   notifications enable robust distributed object lifecycle management.
+   notifications track distributed object lifecycles across process crashes.
 
 4. **The architecture is layered:** kernel driver -> libbinder (C++/Rust) ->
    AIDL-generated stubs -> service implementations.

@@ -1,17 +1,13 @@
 # Chapter 26: PackageManagerService
 
-PackageManagerService (PMS) is the single most important system service for application
-lifecycle management in Android. It is responsible for discovering, parsing, verifying,
-installing, updating, and removing every APK on the device. It maintains the authoritative
-database of installed packages. It enforces permission policy, resolves intents to the
-correct component, and orchestrates the overlay system. It also provides the backbone of
-the entire app ecosystem. At roughly 280 source files in its
-module tree, PMS is arguably the most complex subsystem in the entire Android framework.
+PackageManagerService (PMS) manages application lifecycles in Android. It
+discovers, parses, verifies, installs, updates, and removes every APK on the
+device. It also maintains the installed-package database, enforces permission
+policy, resolves intents, and manages overlays.
 
-This chapter dissects PMS from the ground up. It starts with the structure of an APK
-itself. Then it covers the service architecture, boot-time scanning, the installation
-pipeline, the permission model, intent resolution, split APKs, and the runtime resource
-overlay system.
+This chapter starts with APK structure. It then covers the service
+architecture, boot-time scanning, the installation pipeline, permissions,
+intent resolution, split APKs, and runtime resource overlays.
 
 ---
 
@@ -26,6 +22,7 @@ understanding everything PMS does.
 
 An APK file is fundamentally a ZIP file with the `.apk` extension. When you unzip a
 typical APK, you find the following top-level entries:
+
 ```
 my-app.apk
   +-- AndroidManifest.xml          (binary XML, required)
@@ -46,8 +43,6 @@ my-app.apk
   +-- kotlin/                       (Kotlin metadata, optional)
   +-- stamp-cert-sha256             (source stamp certificate, optional)
 ```
-
-Each of these components plays a critical role.
 
 ### 26.1.2 AndroidManifest.xml
 
@@ -84,6 +79,7 @@ Key manifest attributes relevant to PMS:
 The `MIN_INSTALLABLE_TARGET_SDK` constant in PMS controls the minimum target SDK
 a package must declare to be installable. As defined in
 `frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java`:
+
 ```java
 public static final int MIN_INSTALLABLE_TARGET_SDK = Build.VERSION_CODES.N;
 ```
@@ -123,6 +119,7 @@ compile DEX files. This process, called **dexopt**, transforms DEX bytecode into
 optimized native code. The `DexOptHelper` class in PMS manages this interaction.
 
 From `frameworks/base/services/core/java/com/android/server/pm/DexOptHelper.java`:
+
 ```java
 /** Helper class for dex optimization operations in PackageManagerService. */
 public final class DexOptHelper {
@@ -207,8 +204,8 @@ signature.
 #### APK Signature Scheme v3 (Android 9.0+)
 
 Extends v2 with **key rotation** support. v3 introduces a "proof of rotation" structure
-that chains old and new signing certificates together. This allows developers to
-rotate their signing key without losing the ability to update existing installations.
+that chains old and new signing certificates. Developers can rotate their
+signing key and still update existing installations.
 
 The proof of rotation is a linked list of certificates. Each certificate in the
 chain signs the next one. This establishes a trust chain from the original signing
@@ -222,12 +219,14 @@ allows the system to verify blocks of the APK as they are streamed to the device
 Installation can then start before the entire APK has been downloaded.
 
 From `VerifyingSession.java`:
+
 ```java
 private static final boolean DEFAULT_VERIFY_ENABLE = true;
 private static final long DEFAULT_INTEGRITY_VERIFICATION_TIMEOUT = 30 * 1000;
 ```
 
 The following diagram shows the relationship between APK signing schemes:
+
 ```mermaid
 graph TD
     subgraph "APK Signing Schemes"
@@ -279,6 +278,7 @@ directly from the APK without extracting them. Starting from Android 15, 16KB pa
 size alignment is enforced for native libraries:
 
 From `ScanPackageUtils.java`:
+
 ```java
 public static final int PAGE_SIZE_16KB = 16384;
 ```
@@ -298,6 +298,7 @@ extract them to a separate file rather than mapping them directly from the APK.
 ### 26.1.8 The APK Build Pipeline
 
 Understanding how APKs are built helps explain their structure:
+
 ```mermaid
 flowchart LR
     SRC["Java/Kotlin<br/>Source"] --> COMPILE["javac / kotlinc"]
@@ -343,18 +344,19 @@ Each tool contributes to specific parts of the APK:
 
 System partitions have limited space, so some system APKs are compressed. PMS
 supports compressed packages with the `.gz` extension:
+
 ```java
 public final static String COMPRESSED_EXTENSION = ".gz";
 /** Suffix of stub packages on the system partition */
 public final static String STUB_SUFFIX = "-Stub";
 ```
 
-A stub package is a minimal APK that serves as a placeholder on the system partition.
-When the device first boots (or after an OTA), PMS decompresses the full package
-to `/data`. This allows the system partition to stay small while still providing full
-apps.
+A stub package is a minimal placeholder APK on the system partition. When the
+device first boots (or after an OTA), PMS decompresses the full package to
+`/data`. The system partition stays small while full apps remain available.
 
 The `InitAppsHelper` tracks stub packages:
+
 ```java
 // Tracks of stub packages that must either be replaced with full
 // versions in the /data partition or be disabled.
@@ -362,6 +364,7 @@ private final List<String> mStubSystemApps = new ArrayList<>();
 ```
 
 And during system scanning:
+
 ```java
 private void updateStubSystemAppsList(List<String> stubSystemApps) {
     final int numPackages = mPm.mPackages.size();
@@ -378,6 +381,7 @@ private void updateStubSystemAppsList(List<String> stubSystemApps) {
 
 PMS supports computing and verifying checksums for APK files, which is used by
 app stores and enterprise management systems:
+
 ```java
 public void requestFileChecksums(@NonNull File file,
         @NonNull String installerPackageName,
@@ -407,6 +411,7 @@ PMS is started during the boot sequence by `SystemServer`. It is registered as t
 wrapping the `IPackageManager` binder proxy.
 
 The class hierarchy looks like this:
+
 ```mermaid
 classDiagram
     class IPackageManager {
@@ -461,6 +466,7 @@ classDiagram
 
 PMS uses three primary locks, and their ordering is critical to avoid deadlocks. The
 class Javadoc in `PackageManagerService.java` documents this:
+
 ```java
 /**
  * Internally there are three important locks:
@@ -495,8 +501,8 @@ The most significant architectural feature of modern PMS is the **Computer snaps
 pattern**. This was introduced to solve the severe lock contention problem. PMS's
 `mLock` was one of the most contended locks in the system. It caused jank and ANRs.
 
-The key insight is that most PMS operations are **read-only** -- they query package
-information but do not modify it. The snapshot pattern separates reads from writes:
+Most PMS operations are **read-only**: they query package information without
+modifying it. The snapshot pattern separates reads from writes:
 
 1. **`Computer` interface** -- Defines all read-only query methods
    (`frameworks/base/services/core/java/com/android/server/pm/Computer.java`)
@@ -511,6 +517,7 @@ information but do not modify it. The snapshot pattern separates reads from writ
    references or deep copies
 
 The `Computer` interface is extensive, defining dozens of query methods:
+
 ```java
 public interface Computer extends PackageDataSnapshot {
     int getVersion();
@@ -529,6 +536,7 @@ public interface Computer extends PackageDataSnapshot {
 ```
 
 The snapshot creation is managed by `snapshotComputer()`:
+
 ```java
 public Computer snapshotComputer() {
     return snapshotComputer(true /*allowLiveComputer*/);
@@ -556,6 +564,7 @@ public Computer snapshotComputer(boolean allowLiveComputer) {
 ```
 
 The `Snapshot` inner class captures all the mutable state:
+
 ```java
 class Snapshot {
     public static final int LIVE = 1;
@@ -589,7 +598,8 @@ and `sSnapshotPendingVersion` (bumped on every mutation). When a query arrives:
 2. If the snapshot version matches the pending version, return the cached snapshot
 3. Otherwise, take `mSnapshotLock`, rebuild the snapshot, and return it
 
-This ensures lock-free reads for the vast majority of callers.
+Most callers therefore read lock-free.
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -632,6 +642,7 @@ the `mLock` block only looks up `mSettings.getPackageLPr()`.
 
 PMS maintains several core data structures, all annotated with `@Watched` to trigger
 snapshot invalidation on modification:
+
 ```java
 // Keys are String (package name), values are Package.
 @Watched
@@ -670,6 +681,7 @@ increments `sSnapshotPendingVersion`, invalidating the cached snapshot.
 `PackageStateInternal` interface. It stores data that must survive reboots:
 
 From `frameworks/base/services/core/java/com/android/server/pm/PackageSetting.java`:
+
 ```java
 @DataClass(genGetters = true, genConstructor = false,
            genSetters = false, genBuilder = false)
@@ -698,6 +710,7 @@ package metadata.
 
 Modern PMS has been decomposed into many helper classes, each handling a distinct
 responsibility. The main service creates and holds references to all of them:
+
 ```java
 private final BroadcastHelper mBroadcastHelper;
 private final RemovePackageHelper mRemovePackageHelper;
@@ -716,7 +729,8 @@ private final FreeStorageHelper mFreeStorageHelper;
 
 This decomposition serves multiple purposes:
 
-1. **Readability** -- Helper sizes vary considerably, with `InstallPackageHelper` the largest, though `PackageManagerService.java` itself remains substantial
+1. **Readability** -- Helper sizes vary considerably, with `InstallPackageHelper` the largest, though
+   `PackageManagerService.java` itself remains substantial
 2. **Testability** -- Helpers can be unit-tested in isolation
 3. **Lock discipline** -- Each helper clearly documents which locks it requires
 4. **Ownership** -- OWNERS files can assign different teams to different helpers
@@ -725,6 +739,7 @@ This decomposition serves multiple purposes:
 
 PMS uses a `Handler` on a dedicated `ServiceThread` for asynchronous operations.
 The message constants are defined in the main class:
+
 ```java
 static final int SEND_PENDING_BROADCAST = 1;
 static final int POST_INSTALL = 9;
@@ -746,6 +761,7 @@ static final int WRITE_USER_PACKAGE_RESTRICTIONS = 30;
 
 The watchdog timeout for the handler thread is set to 10 minutes, reflecting the
 potentially long-running operations (like installing multi-gigabyte apps):
+
 ```java
 static final long WATCHDOG_TIMEOUT = 1000*60*10;     // ten minutes
 ```
@@ -754,6 +770,7 @@ static final long WATCHDOG_TIMEOUT = 1000*60*10;     // ten minutes
 
 The `@Watched` annotation is central to the snapshot invalidation mechanism. It is
 part of a custom observer pattern defined in `com.android.server.utils`:
+
 ```mermaid
 classDiagram
     class Watchable {
@@ -800,6 +817,7 @@ the Watchable pattern triggers:
 4. It calls `PackageManagerService.onChange(what)`
 5. Which increments `sSnapshotPendingVersion`
 6. The next `snapshotComputer()` call detects the stale version and rebuilds
+
 ```java
 private final Watcher mWatcher = new Watcher() {
         @Override
@@ -819,6 +837,7 @@ This pattern has several advantages:
 ### 26.2.9 Snapshot Rebuild Performance
 
 The snapshot rebuild process involves deep-copying all watched fields:
+
 ```java
 @GuardedBy("mLock")
 private Computer rebuildSnapshot(@Nullable Computer oldSnapshot,
@@ -842,6 +861,7 @@ identify performance regressions. On a typical device with 300+ packages, a
 snapshot rebuild takes approximately 1-5 milliseconds.
 
 The version check in `snapshotComputer()` uses a three-tier strategy:
+
 ```java
 public Computer snapshotComputer(boolean allowLiveComputer) {
     var isHoldingPackageLock = Thread.holdsLock(mLock);
@@ -903,6 +923,7 @@ toggles compiled from `tools/platform-compat/` (see Chapter 2, Section 2.10.12).
 ### 26.2.11 System Partitions
 
 PMS maintains an ordered list of system partitions where packages can reside:
+
 ```java
 public static final List<ScanPartition> SYSTEM_PARTITIONS =
         Collections.unmodifiableList(
@@ -910,6 +931,7 @@ public static final List<ScanPartition> SYSTEM_PARTITIONS =
 ```
 
 The partitions are ordered by specificity:
+
 ```mermaid
 graph LR
     subgraph "System Partitions (ascending specificity)"
@@ -972,7 +994,7 @@ Each line also records the GID list, shell profileable flag, version code, and
 profileable flag.
 `writePackageListToFile()` (`Settings.java`) writes the buffer through
 `JournaledFile` with mode `0640` and `PACKAGE_INFO_GID` group ownership.
-This lets privileged native readers inspect package metadata without Binder
+Privileged native readers can then inspect package metadata without Binder
 calls to PMS.
 
 Native tools and daemons parse `/data/system/packages.list` with
@@ -1000,6 +1022,7 @@ can take tens of seconds. This directly affects the time from power-on to usable
 
 The scanning process is orchestrated by `InitAppsHelper`
 (`frameworks/base/services/core/java/com/android/server/pm/InitAppsHelper.java`):
+
 ```java
 final class InitAppsHelper {
     private final PackageManagerService mPm;
@@ -1020,6 +1043,7 @@ final class InitAppsHelper {
 The scanning proceeds in a specific order:
 
 #### Boot-Time Scan Sequence
+
 ```mermaid
 flowchart TD
     Start["Boot: PMS Constructor"] --> ScanAPEX["1. Scan APEX Packages"]
@@ -1052,8 +1076,9 @@ flowchart TD
 
 ### 26.3.2 Scan Flags
 
-PMS defines a comprehensive set of scan flags that control scanning behavior. These
-are bit flags defined as constants in `PackageManagerService.java`:
+PMS defines bit-flag constants in `PackageManagerService.java` to control
+scanning behavior:
+
 ```java
 static final int SCAN_NO_DEX = 1 << 0;
 static final int SCAN_UPDATE_SIGNATURE = 1 << 1;
@@ -1084,6 +1109,7 @@ static final int SCAN_AS_STOPPED_SYSTEM_APP = 1 << 27;
 ```
 
 During boot, the initial flags are computed by `InitAppsHelper`:
+
 ```java
 int scanFlags = SCAN_BOOTING | SCAN_INITIAL;
 if (mIsDeviceUpgrading || mPm.isFirstBoot()) {
@@ -1100,6 +1126,7 @@ mSystemScanFlags = mScanFlags | SCAN_AS_SYSTEM;
 Modern Android uses APEX (Android Pony EXpress) for updatable system components.
 APEXes can contain APK packages, and PMS must scan these. The scanning order is:
 APEX packages first, then system partitions, then data:
+
 ```java
 public OverlayConfig initSystemApps(PackageParser2 packageParser,
         WatchedArrayMap<String, PackageSetting> packageSettings,
@@ -1114,6 +1141,7 @@ public OverlayConfig initSystemApps(PackageParser2 packageParser,
 ```
 
 APEX scan partitions are derived from active APEX modules:
+
 ```java
 private List<ScanPartition> getApexScanPartitions() {
     final List<ScanPartition> scanPartitions = new ArrayList<>();
@@ -1145,6 +1173,7 @@ It reads the binary `AndroidManifest.xml`, extracting:
 
 Parsing is parallelized using `ParallelPackageParser`, which distributes parsing
 work across a thread pool:
+
 ```java
 mExecutorService = ParallelPackageParser.makeExecutorService();
 ```
@@ -1154,6 +1183,7 @@ mExecutorService = ParallelPackageParser.makeExecutorService();
 The `ScanPackageUtils` class
 (`frameworks/base/services/core/java/com/android/server/pm/ScanPackageUtils.java`)
 performs the actual scanning logic without side effects:
+
 ```java
 /**
  * Just scans the package without any side effects.
@@ -1196,6 +1226,7 @@ The `ScanResult` contains all output data:
 
 After system partitions are scanned, PMS scans `/data/app` for user-installed
 applications. These are stored in randomized directories:
+
 ```
 /data/app/
   +-- ~~random1/
@@ -1211,6 +1242,7 @@ applications. These are stored in randomized directories:
 ```
 
 The double-tilde prefix (`~~`) and random suffixes prevent path prediction attacks:
+
 ```java
 static final String RANDOM_DIR_PREFIX = "~~";
 static final char RANDOM_CODEPATH_PREFIX = '-';
@@ -1223,6 +1255,7 @@ data. On first boot or after an OTA, the entire cache is invalidated and rebuilt
 The cache is stored in `/data/system/package_cache/`.
 
 The caching statistics are tracked:
+
 ```java
 /* Track of the number of cached system apps */
 private int mCachedSystemApps;
@@ -1233,6 +1266,7 @@ private int mSystemPackagesCount;
 ### 26.3.8 System Directory Scanning in Detail
 
 The `scanSystemDirs()` method in `InitAppsHelper` reveals the precise scanning order:
+
 ```java
 private void scanSystemDirs(PackageParser2 packageParser,
         ExecutorService executorService) {
@@ -1291,6 +1325,7 @@ The scanning order is critical:
 ### 26.3.9 Non-System App Scanning
 
 After system apps are scanned, `initNonSystemApps()` handles user-installed apps:
+
 ```java
 public void initNonSystemApps(PackageParser2 packageParser,
         @NonNull int[] userIds, long startTime) {
@@ -1328,6 +1363,7 @@ are still picked up normally -- they are not rejected or removed.
 ### 26.3.10 Boot Performance Metrics
 
 PMS logs detailed scanning metrics to identify performance bottlenecks:
+
 ```java
 Slog.i(TAG, "Finished scanning system apps. Time: " + mSystemScanTime
         + " ms, packageCount: " + mSystemPackagesCount
@@ -1338,6 +1374,7 @@ Slog.i(TAG, "Finished scanning system apps. Time: " + mSystemScanTime
 ```
 
 And for data apps:
+
 ```java
 Slog.i(TAG, "Finished scanning non-system apps. Time: " + dataScanTime
         + " ms, packageCount: " + dataPackagesCount
@@ -1348,6 +1385,7 @@ Slog.i(TAG, "Finished scanning non-system apps. Time: " + dataScanTime
 ```
 
 These metrics are also reported via `FrameworkStatsLog` for OTA analysis:
+
 ```java
 FrameworkStatsLog.write(
     FrameworkStatsLog.BOOT_TIME_EVENT_DURATION_REPORTED,
@@ -1359,6 +1397,7 @@ FrameworkStatsLog.write(
 
 When a system app has been updated by the user (e.g., via Play Store), both the
 system version and the updated version exist on disk. PMS must reconcile this:
+
 ```java
 private final ArrayMap<String, File> mExpectingBetter = new ArrayMap<>();
 private final List<String> mPossiblyDeletedUpdatedSystemApps
@@ -1375,6 +1414,7 @@ The logic works as follows:
    the system version
 
 This is handled by `fixSystemPackages()`:
+
 ```java
 private void fixSystemPackages(@NonNull int[] userIds) {
     mInstallPackageHelper.cleanupDisabledPackageSettings(
@@ -1391,6 +1431,7 @@ private void fixSystemPackages(@NonNull int[] userIds) {
 
 On first boot or upgrade, PMS fixes the mode of installed app directories to prevent
 package name enumeration:
+
 ```java
 void fixInstalledAppDirMode() {
     try (var files = Files.newDirectoryStream(
@@ -1408,10 +1449,11 @@ void fixInstalledAppDirMode() {
 }
 ```
 
-The `0771` mode makes sure that non-system users cannot list the directory
-contents. This prevents them from discovering installed package names by directory enumeration.
+The `0771` mode stops non-system users from listing the directory and
+discovering installed package names by enumeration.
 
 ### 26.3.13 Scan Flow Diagram
+
 ```mermaid
 flowchart TD
     APK["APK File on Disk"] --> Parse["PackageParser2.parsePackage()"]
@@ -1462,6 +1504,7 @@ There are several entry points for package installation:
 All modern installation flows go through `PackageInstallerService`
 (`frameworks/base/services/core/java/com/android/server/pm/PackageInstallerService.java`),
 which is the binder endpoint for the `PackageInstaller` API:
+
 ```java
 public class PackageInstallerService extends IPackageInstaller.Stub implements
         PackageSessionProvider {
@@ -1471,6 +1514,7 @@ public class PackageInstallerService extends IPackageInstaller.Stub implements
 
 The `PackageInstallerSession` is the central object for an active installation.
 Sessions go through a well-defined lifecycle:
+
 ```mermaid
 stateDiagram-v2
     [*] --> Created: createSession
@@ -1505,6 +1549,7 @@ Key session parameters (from `PackageInstaller.SessionParams`):
 - `installFlags` -- Various installation control flags
 
 ### 26.4.3 The Complete Installation Pipeline
+
 ```mermaid
 sequenceDiagram
     participant App as Installer App
@@ -1561,6 +1606,7 @@ sequenceDiagram
 
 When an installer creates a session and writes APK data, the data is staged to a
 temporary directory under `/data/app/`:
+
 ```
 /data/app/vmdl<sessionId>.tmp/
   +-- base.apk
@@ -1570,6 +1616,7 @@ temporary directory under `/data/app/`:
 
 The staging directory is managed by `StagingManager` for staged installs (those
 requiring a reboot):
+
 ```java
 public class StagingManager {
     private static final String TAG = "StagingManager";
@@ -1585,6 +1632,7 @@ public class StagingManager {
 Before installation proceeds, the package goes through verification. This is handled
 by `VerifyingSession`
 (`frameworks/base/services/core/java/com/android/server/pm/VerifyingSession.java`):
+
 ```java
 final class VerifyingSession {
     private static final boolean DEFAULT_VERIFY_ENABLE = true;
@@ -1603,19 +1651,18 @@ The verification process involves:
 
 3. **Integrity Verification** -- Checks against integrity rules (blocklists, allowlists).
 
-4. **Rollback Enablement** -- If rollback is configured, `VerifyingSession` prepares rollback data.
-   In Android 17 QPR2, `PackageInstallerService.createSessionInternal()`
-   (`frameworks/base/services/core/java/com/android/server/pm/PackageInstallerService.java`)
-   requires `MANAGE_ROLLBACKS` or `TEST_MANAGE_ROLLBACKS` when `INSTALL_ENABLE_ROLLBACK` is set.
-   This closes a confused-deputy vulnerability where an `INSTALL_PACKAGES` caller could
-   spoof `installerPackageName` to trigger Mainline rollbacks.
-   In `packages/modules/CrashRecovery`, `FLAG_ENABLE_CRASHRECOVERY` guards are removed, and
-   `RollbackPackageHealthObserver.shouldInvokeFallbackRollback()`
+4. **Rollback Enablement** -- If rollback is configured, `VerifyingSession` prepares rollback data. In Android
+   17 QPR2, `PackageInstallerService.createSessionInternal()`
+   (`frameworks/base/services/core/java/com/android/server/pm/PackageInstallerService.java`) requires
+   `MANAGE_ROLLBACKS` or `TEST_MANAGE_ROLLBACKS` when `INSTALL_ENABLE_ROLLBACK` is set. This closes a
+   confused-deputy vulnerability where an `INSTALL_PACKAGES` caller could spoof `installerPackageName` to
+   trigger Mainline rollbacks. In `packages/modules/CrashRecovery`, `FLAG_ENABLE_CRASHRECOVERY` guards are
+   removed, and `RollbackPackageHealthObserver.shouldInvokeFallbackRollback()`
    (`packages/modules/CrashRecovery/service/java/com/android/server/rollback/RollbackPackageHealthObserver.java`)
-   restricts `rollbackAllLowImpact()` fallbacks to native crashes, persistent system apps,
-   or modules.
+   restricts `rollbackAllLowImpact()` fallbacks to native crashes, persistent system apps, or modules.
 
 The default response when verification times out is configurable:
+
 ```java
 static final int DEFAULT_VERIFICATION_RESPONSE = PackageManager.VERIFICATION_ALLOW;
 ```
@@ -1634,6 +1681,7 @@ performs the actual installation work:
 6. **ABI Selection** -- Determine the correct native ABI
 
 Key error codes from `InstallPackageHelper`:
+
 ```java
 INSTALL_FAILED_ALREADY_EXISTS
 INSTALL_FAILED_INVALID_APK
@@ -1649,6 +1697,7 @@ INSTALL_FAILED_DUPLICATE_PERMISSION
 ### 26.4.7 Stage 4: DEX Optimization
 
 After the APK is in its final location, PMS triggers dex optimization:
+
 ```java
 public final class DexOptHelper {
     @NonNull
@@ -1684,6 +1733,7 @@ The final stage commits the installation to PMS's data structures:
 ### 26.4.9 Package Freezing
 
 During installation, PMS "freezes" the package to prevent it from being launched:
+
 ```java
 @GuardedBy("mLock")
 final WatchedArrayMap<String, Integer> mFrozenPackages = new WatchedArrayMap<>();
@@ -1692,6 +1742,7 @@ final WatchedArrayMap<String, Integer> mFrozenPackages = new WatchedArrayMap<>()
 The `PackageFreezer` class manages the freeze/thaw lifecycle. A frozen package
 cannot be started by the Activity Manager, preventing race conditions during
 code/data surgery:
+
 ```java
 public static final int PACKAGE_STARTABILITY_FROZEN = 3;
 ```
@@ -1700,6 +1751,7 @@ public static final int PACKAGE_STARTABILITY_FROZEN = 3;
 
 The commit step in `InstallPackageHelper` is where the package becomes part of the
 system state. The `commitReconciledScanResultLocked()` method performs this:
+
 ```java
 @GuardedBy("mPm.mLock")
 private AndroidPackage commitReconciledScanResultLocked(
@@ -1764,6 +1816,7 @@ This method modifies multiple data structures atomically while holding `mLock`:
 
 Android 14+ introduced **update ownership**, which allows an app store to claim
 exclusive update rights for a package. The `UpdateOwnershipHelper` manages this:
+
 ```java
 private final UpdateOwnershipHelper mUpdateOwnershipHelper;
 ```
@@ -1775,6 +1828,7 @@ Rules for update ownership:
 3. If the user agrees to switch installers, the ownership is cleared
 4. Ownership is also controlled via system configuration (sysconfig)
 5. A deny list allows preventing ownership claims for certain packages
+
 ```java
 final boolean isRequestUpdateOwnership = (request.getInstallFlags()
         & PackageManager.INSTALL_REQUEST_UPDATE_OWNERSHIP) != 0;
@@ -1787,6 +1841,7 @@ final boolean isSameUpdateOwner =
 
 After a successful installation, PMS sends system-wide broadcasts to notify
 interested parties. The `BroadcastHelper` class manages this:
+
 ```java
 private final BroadcastHelper mBroadcastHelper;
 ```
@@ -1794,12 +1849,14 @@ private final BroadcastHelper mBroadcastHelper;
 The broadcast sequence depends on the installation type:
 
 **New installation:**
+
 ```
 ACTION_PACKAGE_ADDED
   extras: EXTRA_UID (int), EXTRA_REPLACING (false)
 ```
 
 **Update:**
+
 ```
 ACTION_PACKAGE_REMOVED (with EXTRA_REPLACING = true)
 ACTION_PACKAGE_ADDED (with EXTRA_REPLACING = true)
@@ -1808,6 +1865,7 @@ ACTION_MY_PACKAGE_REPLACED (sent to the updated app itself)
 ```
 
 Broadcasts are delayed during startup to avoid overwhelming the system:
+
 ```java
 private static final long BROADCAST_DELAY_DURING_STARTUP =
         10 * 1000L; // 10 seconds (in millis)
@@ -1818,6 +1876,7 @@ private static final long BROADCAST_DELAY =
 ### 26.4.13 Install Observer Notification
 
 The installer receives completion notification via `IPackageInstallObserver2`:
+
 ```java
 void notifyInstallObserver(InstallRequest request) {
     if (request.getObserver() != null) {
@@ -1837,6 +1896,7 @@ void notifyInstallObserver(InstallRequest request) {
 
 For no-kill installs (updates that don't require process restart), the observer
 notification is deferred:
+
 ```java
 void scheduleDeferredNoKillInstallObserver(InstallRequest request) {
     String packageName = request.getPkg().getPackageName();
@@ -1852,6 +1912,7 @@ void scheduleDeferredNoKillInstallObserver(InstallRequest request) {
 
 Android 15+ introduces package archival, which allows uninstalling the APK while
 preserving the user's data and a minimal launcher entry:
+
 ```java
 ArchivedPackageParcel getArchivedPackageInternal(
         @NonNull String packageName, int userId) {
@@ -1871,6 +1932,7 @@ on demand, downloading the APK again from the original installer.
 
 When a package is updated, the old APK files are not deleted immediately. Instead,
 they are scheduled for deferred deletion:
+
 ```java
 void scheduleDeferredNoKillPostDelete(CleanUpArgs args) {
     Message message = mHandler.obtainMessage(
@@ -1970,6 +2032,7 @@ permissions.
 The `PermissionManagerService`
 (`frameworks/base/services/core/java/com/android/server/pm/permission/PermissionManagerService.java`)
 is the central authority for permission management:
+
 ```java
 /**
  * Manages all permissions and handles permissions related tasks.
@@ -1987,6 +2050,7 @@ public class PermissionManagerService extends IPermissionManager.Stub {
 ```
 
 It is created as a separate service:
+
 ```java
 public static PermissionManagerServiceInternal create(@NonNull Context context,
         ArrayMap<String, FeatureInfo> availableFeatures) {
@@ -2004,6 +2068,7 @@ public static PermissionManagerServiceInternal create(@NonNull Context context,
 The `Permission` class
 (`frameworks/base/services/core/java/com/android/server/pm/permission/Permission.java`)
 defines the internal representation of a permission:
+
 ```java
 public final class Permission {
     public static final int TYPE_MANIFEST = LegacyPermission.TYPE_MANIFEST;
@@ -2012,6 +2077,7 @@ public final class Permission {
 ```
 
 Permissions are categorized by **protection level**:
+
 ```java
 @IntDef({
         PermissionInfo.PROTECTION_DANGEROUS,
@@ -2024,6 +2090,7 @@ public @interface ProtectionLevel {}
 ```
 
 Each protection level has distinct grant semantics:
+
 ```mermaid
 graph TD
     subgraph "Permission Protection Levels"
@@ -2086,6 +2153,7 @@ Runtime permissions are organized into **permission groups**:
 | `NEARBY_DEVICES` | `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `NEARBY_WIFI_DEVICES` |
 
 The permission check flow:
+
 ```java
 @Override
 public int checkPermission(String packageName, String permissionName,
@@ -2117,6 +2185,7 @@ The system platform package (`android`) defines many signature permissions. Any
 app signed with the platform certificate automatically receives these.
 
 The signature check uses `compareSignatures()`:
+
 ```java
 import static com.android.server.pm.PackageManagerServiceUtils.compareSignatures;
 ```
@@ -2128,6 +2197,7 @@ apps in `/system/priv-app` even if they are not signed with the platform certifi
 This mechanism allows OEMs to grant elevated permissions to pre-installed apps.
 
 The allowlist is maintained in XML files:
+
 ```
 /system/etc/permissions/privapp-permissions-*.xml
 /vendor/etc/permissions/privapp-permissions-*.xml
@@ -2139,8 +2209,9 @@ The `PermissionAllowlist` class manages these files.
 ### 26.5.7 AppOp Permissions
 
 Some permissions are backed by the AppOps system. The `appop` protection flag
-indicates that even after a permission is granted, the AppOps framework can further
-restrict access. This enables per-use permission dialogs and background access controls.
+indicates that AppOps can still restrict access after a permission grant,
+supporting per-use permission dialogs and background access controls.
+
 ```java
 private final AppOpsManager mAppOpsManager;
 ```
@@ -2149,6 +2220,7 @@ private final AppOpsManager mAppOpsManager;
 
 Introduced in Android 11, one-time permissions allow granting access only for the
 current session. They are managed by `OneTimePermissionUserManager`:
+
 ```java
 @GuardedBy("mLock")
 @NonNull
@@ -2163,6 +2235,7 @@ a timeout.
 
 Permissions for apps that haven't been used for an extended period are automatically
 revoked. The `setAutoRevokeExempted()` method allows apps to opt out:
+
 ```java
 public boolean setAutoRevokeExempted(
         @NonNull String packageName, boolean exempted, int userId) {
@@ -2176,17 +2249,16 @@ public boolean setAutoRevokeExempted(
 }
 ```
 
-In `PermissionController`, auto-revoke execution splits behind the
-`PermissionAutoRevokeController` interface
+In `PermissionController`, auto-revoke execution splits behind the `PermissionAutoRevokeController` interface
 (`packages/modules/Permission/PermissionController/src/com/android/permissioncontroller/permission/service/PermissionAutoRevokeController.kt`).
-`LegacyPermissionAutoRevokeController` (`LegacyPermissionAutoRevokeController.kt`)
-delegates to the older `LiveData`-based `revokeAppPermissions` helper.
-`PermissionAutoRevokeControllerImpl` (`PermissionAutoRevokeControllerImpl.kt`)
-provides a synchronous coroutine path that avoids Binder transaction
-fragmentation. `HibernationPolicy` (`HibernationPolicy.kt`) selects
-between the two controllers via `Flags.autoRevokeAndHibernationLiveDataRefactor()`.
+`LegacyPermissionAutoRevokeController` (`LegacyPermissionAutoRevokeController.kt`) delegates to the older
+`LiveData`-based `revokeAppPermissions` helper. `PermissionAutoRevokeControllerImpl`
+(`PermissionAutoRevokeControllerImpl.kt`) provides a synchronous coroutine path that avoids Binder transaction
+fragmentation. `HibernationPolicy` (`HibernationPolicy.kt`) selects between the two controllers via
+`Flags.autoRevokeAndHibernationLiveDataRefactor()`.
 
 ### 26.5.10 Permission Grant Flow
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2223,6 +2295,7 @@ As Android evolves, some permissions are split into more granular ones. For exam
 `READ_EXTERNAL_STORAGE` was split into `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`,
 and `READ_MEDIA_AUDIO` in Android 13. The `SplitPermissionInfoParcelable` class
 tracks these splits:
+
 ```java
 import android.content.pm.permission.SplitPermissionInfoParcelable;
 ```
@@ -2239,6 +2312,7 @@ Permissions are organized into groups for the user-facing permission dialog. The
 (com.android.permissioncontroller) handles the UI.
 
 The permission dialog flow:
+
 ```mermaid
 sequenceDiagram
     participant App as Application
@@ -2280,6 +2354,7 @@ dedicated dialog.
 
 The `CheckPermissionDelegate` interface allows components to intercept permission
 checks:
+
 ```java
 @GuardedBy("mLock")
 private CheckPermissionDelegate mCheckPermissionDelegate;
@@ -2293,6 +2368,7 @@ override the standard permission check result.
 
 Android 14+ supports per-device permission state, where permissions can have
 different grant states on the default device vs. virtual devices:
+
 ```java
 @Override
 public int checkPermission(String packageName, String permissionName,
@@ -2301,6 +2377,7 @@ public int checkPermission(String packageName, String permissionName,
 
 The `persistentDeviceId` parameter identifies which device the permission check
 is for:
+
 ```java
 private String getPersistentDeviceId(int deviceId) {
     if (deviceId == Context.DEVICE_ID_DEFAULT) {
@@ -2318,9 +2395,10 @@ private String getPersistentDeviceId(int deviceId) {
 
 ### 26.5.16 Attribution Sources
 
-Android 12+ introduced the `AttributionSource` system for tracking the chain of
-apps that contributed to an API call. This enables more precise permission enforcement
-for proxy APIs where app A calls app B which calls a system API on A's behalf:
+Android 12+ introduced `AttributionSource` to track the chain of apps
+contributing to an API call. That chain enforces permissions across proxy APIs
+when app A calls app B and app B calls a system API on A's behalf:
+
 ```java
 @NonNull
 private final AttributionSourceRegistry mAttributionSourceRegistry;
@@ -2340,6 +2418,7 @@ Permission data is persisted in two places:
    `/data/misc_de/<userId>/apexdata/com.android.permission/runtime-permissions.xml`
 
 The `RuntimePermissionsPersistence` class handles serialization:
+
 ```java
 import com.android.permission.persistence.RuntimePermissionsPersistence;
 import com.android.permission.persistence.RuntimePermissionsState;
@@ -2350,26 +2429,24 @@ import com.android.permission.persistence.RuntimePermissionsState;
 `packages/modules/Permission` adds and updates three platform roles in Android 17 QPR2:
 
 - **Search Engine Role (`ROLE_SEARCH_ENGINE`):** Defined at
-  `packages/modules/Permission/framework-s/java/android/app/role/RoleManager.java` and
-  backed by `SearchEngineRoleBehavior`
+  `packages/modules/Permission/framework-s/java/android/app/role/RoleManager.java` and backed by
+  `SearchEngineRoleBehavior`
   (`packages/modules/Permission/PermissionController/role-controller/java/com/android/role/controller/behavior/v37r2/SearchEngineRoleBehavior.java`)
-  behind `android.permission.flags.search_engine_role_enabled` (enabled in `cp4a`).
-  `SearchManager` (`frameworks/base/core/java/android/app/SearchManager.java`,
-  with `removeOnSearchEngineRoleAvailabilityChangedListenerAsUser()` )
-  exposes `@SystemApi` regional controls (`setSearchEngineRoleAvailable()`,
-  `isSearchEngineRoleAvailable()`, `getUserSetupSearchEngineRoleHolder()`,
-  `setUserSetupSearchEngineRoleHolder()`, and
-  `addOnSearchEngineRoleAvailabilityChangedListenerAsUser()`). `SearchManagerService`
-  (`frameworks/base/services/core/java/com/android/server/search/SearchManagerService.java`)
-  backs these controls by reading and writing `Settings.Secure.SEARCH_ENGINE_ROLE_AVAILABLE`,
-  `Settings.Secure.USER_SETUP_SEARCH_ENGINE`, and `Settings.Secure.SEARCH_ENGINE_ROLE_MIGRATED`.
-  Separately, `SearchEngineRoleUiBehavior`
+  behind `android.permission.flags.search_engine_role_enabled` (enabled in `cp4a`). `SearchManager`
+  (`frameworks/base/core/java/android/app/SearchManager.java`, with
+  `removeOnSearchEngineRoleAvailabilityChangedListenerAsUser()` ) exposes `@SystemApi` regional controls
+  (`setSearchEngineRoleAvailable()`, `isSearchEngineRoleAvailable()`, `getUserSetupSearchEngineRoleHolder()`,
+  `setUserSetupSearchEngineRoleHolder()`, and `addOnSearchEngineRoleAvailabilityChangedListenerAsUser()`).
+  `SearchManagerService`
+  (`frameworks/base/services/core/java/com/android/server/search/SearchManagerService.java`) backs these
+  controls by reading and writing `Settings.Secure.SEARCH_ENGINE_ROLE_AVAILABLE`,
+  `Settings.Secure.USER_SETUP_SEARCH_ENGINE`, and `Settings.Secure.SEARCH_ENGINE_ROLE_MIGRATED`. Separately,
+  `SearchEngineRoleUiBehavior`
   (`packages/modules/Permission/PermissionController/src/com/android/permissioncontroller/role/ui/behavior/v37r2/SearchEngineRoleUiBehavior.java`)
-  in PermissionController reads `Settings.Secure.SEARCH_ENGINE_CHOICE_SCREEN_BLOCK_ENABLED`
-  (`Settings.java`) to gate the choice-screen UI redirect.
-  In `SearchManagerService`, `isSearchEngineRoleAvailable()` and the listener APIs accept
-  `OBSERVE_ROLE_HOLDERS` or `MANAGE_ROLE_HOLDERS`, whereas `SearchManager` client annotations
-  and `getUserSetupSearchEngineRoleHolder()` require `MANAGE_ROLE_HOLDERS`. Updates require
+  in PermissionController reads `Settings.Secure.SEARCH_ENGINE_CHOICE_SCREEN_BLOCK_ENABLED` (`Settings.java`)
+  to gate the choice-screen UI redirect. In `SearchManagerService`, `isSearchEngineRoleAvailable()` and the
+  listener APIs accept `OBSERVE_ROLE_HOLDERS` or `MANAGE_ROLE_HOLDERS`, whereas `SearchManager` client
+  annotations and `getUserSetupSearchEngineRoleHolder()` require `MANAGE_ROLE_HOLDERS`. Updates require
   `MANAGE_DEFAULT_SEARCH_ENGINE`.
 - **Content Safety Role Rename (`ROLE_CONTENT_SAFETY`):** Renames the content-restriction
   role to `RoleManager.ROLE_CONTENT_SAFETY` (`RoleManager.java`,
@@ -2388,15 +2465,12 @@ import com.android.permission.persistence.RuntimePermissionsState;
 
 `PermissionService.checkUidPermission()`
 (`frameworks/base/services/permission/java/com/android/server/permission/access/permission/PermissionService.kt`)
-adds support for non-installed-app UIDs under
-`check_uid_permission_non_installed_apps_enabled`
-(`frameworks/base/core/java/android/permission/flags.aconfig`, enabled
-read-only in `cp4a`). It resolves `PrivateComputeCore` and isolated compute
-UIDs to their owner UIDs and handles SDK sandbox UIDs.
-Instead of `packageManagerInternal.getPackage(uid)`, it reads `packageStates`
-via `service.getState` for platform/same-app callers or
-`packageManagerLocal.withFilteredSnapshot(callingUid, userId)`,
-keeping uninstalled package checks consistent with the BPF map.
+adds support for non-installed-app UIDs under `check_uid_permission_non_installed_apps_enabled`
+(`frameworks/base/core/java/android/permission/flags.aconfig`, enabled read-only in `cp4a`). It resolves
+`PrivateComputeCore` and isolated compute UIDs to their owner UIDs and handles SDK sandbox UIDs. Instead of
+`packageManagerInternal.getPackage(uid)`, it reads `packageStates` via `service.getState` for
+platform/same-app callers or `packageManagerLocal.withFilteredSnapshot(callingUid, userId)`, keeping
+uninstalled package checks consistent with the BPF map.
 
 `PermissionPolicyService`
 (`frameworks/base/services/core/java/com/android/server/policy/PermissionPolicyService.java`)
@@ -2420,6 +2494,7 @@ performs the matching algorithm.
 Every component declared in an APK's manifest with `<intent-filter>` elements is
 registered in PMS's `ComponentResolver`
 (`frameworks/base/services/core/java/com/android/server/pm/resolution/ComponentResolver.java`):
+
 ```java
 /** Resolves all Android component types
     [activities, services, providers and receivers]. */
@@ -2431,6 +2506,7 @@ public class ComponentResolver extends ComponentResolverLocked
 
 The `ComponentResolver` maintains four `IntentResolver` instances, one for each
 component type:
+
 ```mermaid
 classDiagram
     class ComponentResolver {
@@ -2490,6 +2566,7 @@ The Android intent matching algorithm considers these attributes in order:
    package are considered (explicit intent behavior).
 
 #### Intent Matching Flow
+
 ```mermaid
 flowchart TD
     Intent["Intent"] --> CheckExplicit{"Explicit?<br/>(has ComponentName)"}
@@ -2509,9 +2586,10 @@ flowchart TD
 
 ### 26.6.3 ResolveIntentHelper
 
-The `ResolveIntentHelper` class
+`ResolveIntentHelper`
 (`frameworks/base/services/core/java/com/android/server/pm/ResolveIntentHelper.java`)
-orchestrates the intent resolution process:
+drives intent resolution:
+
 ```java
 final class ResolveIntentHelper {
     @NonNull private final Context mContext;
@@ -2525,6 +2603,7 @@ final class ResolveIntentHelper {
 ```
 
 The main resolution method:
+
 ```java
 public ResolveInfo resolveIntentInternal(Computer computer, Intent intent,
         String resolvedType, long flags, long privateResolveFlags,
@@ -2562,6 +2641,7 @@ public ResolveInfo resolveIntentInternal(Computer computer, Intent intent,
 
 When multiple activities match an intent, `chooseBestActivity()` determines which
 one to use:
+
 ```java
 private ResolveInfo chooseBestActivity(Computer computer, Intent intent,
         String resolvedType, long flags, long privateResolveFlags,
@@ -2606,6 +2686,7 @@ The priority ordering is:
 
 When a user selects "Always" in the chooser dialog, PMS saves a `PreferredActivity`
 record. The `PreferredActivityHelper` manages these records:
+
 ```java
 private final PreferredActivityHelper mPreferredActivityHelper;
 ```
@@ -2623,6 +2704,7 @@ between apps and web domains. The `DomainVerificationManagerInternal` handles:
    `/.well-known/assetlinks.json` on their website
 2. **Automatic Verification** -- The system verifies these claims at install time
 3. **Verified Status** -- Verified apps are automatically chosen for matching web URLs
+
 ```java
 @NonNull
 final DomainVerificationManagerInternal mDomainVerificationManager;
@@ -2639,6 +2721,7 @@ Section 21.5).
 PMS supports cross-profile intent resolution for managed profiles (work profiles).
 The `CrossProfileIntentFilter` and `CrossProfileResolver` classes handle forwarding
 intents between the personal and work profiles:
+
 ```java
 List<CrossProfileIntentFilter> getMatchingCrossProfileIntentFilters(
         Intent intent, String resolvedType, int userId);
@@ -2646,11 +2729,12 @@ List<CrossProfileIntentFilter> getMatchingCrossProfileIntentFilters(
 
 ### 26.6.8 Protected Actions
 
-Certain intent actions are "protected" -- only system apps can register high-priority
-intent filters for them. This prevents third-party apps from intercepting critical
-system intents:
+Certain intent actions are "protected": only system apps can register
+high-priority intent filters for them, stopping third-party apps from
+intercepting system intents:
 
 From `ComponentResolver.java`:
+
 ```java
 /**
  * The set of all protected actions [i.e. those actions for which a high
@@ -2674,6 +2758,7 @@ priority on these actions.
 
 Instant apps (apps that run without full installation) have special resolution rules.
 They are only visible to the caller in specific circumstances:
+
 ```java
 /**
  * Normally instant apps can only be resolved when they're visible to
@@ -2687,6 +2772,7 @@ The two-phase instant app resolution works as:
 
 1. **Phase 1** -- Check locally installed instant apps
 2. **Phase 2** -- Query the instant app resolver (cloud-based) for matching apps
+
 ```java
 static final int INSTANT_APP_RESOLUTION_PHASE_TWO = 20;
 ```
@@ -2695,6 +2781,7 @@ static final int INSTANT_APP_RESOLUTION_PHASE_TWO = 20;
 
 Android 14+ introduced `SaferIntentUtils` to prevent non-exported components from
 being resolved through implicit intents:
+
 ```java
 if (resolveForStart) {
     var args = new SaferIntentUtils.IntentArgs(intent, resolvedType,
@@ -2711,17 +2798,19 @@ starting an activity, preventing unintended exposure of internal components.
 
 Starting from Android 11, camera intents must match system apps unless a Device
 Policy Controller (DPC) has explicitly set a different default:
+
 ```java
 boolean isImplicitImageCaptureIntentAndNotSetByDpc(
         Intent intent, int userId, String resolvedType, long flags);
 ```
 
-This prevents malware from intercepting camera intents.
+That restriction keeps malware from intercepting camera intents.
 
 ### 26.6.12 Query Intent Activities Internal
 
 The core query method `queryIntentActivitiesInternal` on the `Computer` interface
 supports multiple overloads with different levels of control:
+
 ```java
 // Full control version
 @NonNull List<ResolveInfo> queryIntentActivitiesInternal(
@@ -2741,13 +2830,14 @@ supports multiple overloads with different levels of control:
         Intent intent, String resolvedType, long flags, int userId);
 ```
 
-The `filterCallingUid` parameter is crucial -- it determines which packages are
-visible to the caller. The `allowDynamicSplits` flag controls whether uninstalled
-dynamic feature modules should be considered.
+`filterCallingUid` determines which packages are visible to the caller, and
+`allowDynamicSplits` controls whether uninstalled dynamic feature modules are
+included.
 
 ### 26.6.13 Post-Resolution Filtering
 
 After initial matching, results go through post-resolution filtering:
+
 ```java
 List<ResolveInfo> applyPostResolutionFilter(
         @NonNull List<ResolveInfo> resolveInfos,
@@ -2770,6 +2860,7 @@ This filter:
 
 Starting from Android 11, apps cannot see other installed packages by default.
 The `AppsFilter` mechanism implements this:
+
 ```java
 @Watched
 final AppsFilterImpl mAppsFilter;
@@ -2778,6 +2869,7 @@ final AppsFilterImpl mAppsFilter;
 Apps must declare `<queries>` elements in their manifest or hold
 `QUERY_ALL_PACKAGES` permission to see other packages. The `Computer` interface
 exposes this filtering:
+
 ```java
 boolean shouldFilterApplication(@Nullable PackageStateInternal ps,
         int callingUid, @Nullable ComponentName component,
@@ -2804,6 +2896,7 @@ A split APK installation consists of:
 3. **Feature Splits** -- Optional feature modules:
    - `split_feature1.apk` -- Dynamic feature module
    - `split_feature2.apk` -- Another feature module
+
 ```mermaid
 graph TD
     subgraph "Split APK Structure"
@@ -2841,6 +2934,7 @@ Feature splits can declare dependencies on other splits using the `<uses-split>`
 manifest element. The `SplitDependencyLoader`
 (`frameworks/base/core/java/android/content/pm/split/SplitDependencyLoader.java`)
 manages the dependency tree:
+
 ```java
 /**
  * A helper class that implements the dependency tree traversal for splits.
@@ -2859,6 +2953,7 @@ public abstract class SplitDependencyLoader<E extends Exception> {
 ```
 
 The dependency traversal algorithm is a bottom-up walk:
+
 ```java
 protected void loadDependenciesForSplit(int splitIdx) throws E {
     if (isSplitCached(splitIdx)) {
@@ -2907,6 +3002,7 @@ protected void loadDependenciesForSplit(int splitIdx) throws E {
 At runtime, splits are loaded by `LoadedApk` which extends `SplitDependencyLoader`:
 
 From `frameworks/base/core/java/android/app/LoadedApk.java`:
+
 ```java
 private class SplitDependencyLoaderImpl
         extends SplitDependencyLoader<NameNotFoundException> {
@@ -2923,6 +3019,7 @@ This implementation:
 
 Split APKs are installed using `MODE_INHERIT_EXISTING` sessions. The constant is
 declared in `android.content.pm.PackageInstaller.SessionParams`:
+
 ```java
 // frameworks/base/core/java/android/content/pm/PackageInstaller.java
 public static final int MODE_INHERIT_EXISTING = 2;
@@ -2941,6 +3038,7 @@ When inheriting, the new session:
 ### 26.7.5 On-Disk Layout
 
 Installed split APKs are stored alongside the base APK:
+
 ```
 /data/app/~~random/com.example.app-random/
   +-- base.apk
@@ -2962,6 +3060,7 @@ Installed split APKs are stored alongside the base APK:
 Each split APK has its own `AndroidManifest.xml` that declares its role:
 
 **Base APK manifest:**
+
 ```xml
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.example.app"
@@ -2980,6 +3079,7 @@ Each split APK has its own `AndroidManifest.xml` that declares its role:
 ```
 
 **Feature split manifest:**
+
 ```xml
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.example.app"
@@ -2994,6 +3094,7 @@ Each split APK has its own `AndroidManifest.xml` that declares its role:
 ```
 
 **Configuration split manifest:**
+
 ```xml
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.example.app"
@@ -3016,6 +3117,7 @@ Key manifest attributes for splits:
 ### 26.7.7 Split ClassLoader Architecture
 
 Each split gets its own ClassLoader entry, but they share a parent chain:
+
 ```mermaid
 graph TD
     Boot["Boot ClassLoader<br/>(java.lang, android.*)"]
@@ -3050,6 +3152,7 @@ earlier ones for conflicting resources.
 
 The `collectConfigSplitIndices()` method identifies which config splits belong to
 a given feature split:
+
 ```java
 private @NonNull int[] collectConfigSplitIndices(int splitIdx) {
     // The config splits appear after the first element.
@@ -3072,6 +3175,7 @@ installation. When a feature module is requested:
 4. The app is notified and can load the new code
 
 PMS supports this through the `allowDynamicSplits` parameter in intent resolution:
+
 ```java
 @NonNull List<ResolveInfo> queryIntentActivitiesInternal(
         Intent intent, String resolvedType, long flags,
@@ -3092,6 +3196,7 @@ for theming, carrier customization, and OEM branding.
 
 The overlay system is managed by `OverlayManagerService` (OMS)
 (`frameworks/base/services/core/java/com/android/server/om/OverlayManagerService.java`):
+
 ```java
 /**
  * Service to manage asset overlays.
@@ -3106,6 +3211,7 @@ The overlay system is managed by `OverlayManagerService` (OMS)
 ```
 
 The OMS architecture follows a layered design:
+
 ```mermaid
 graph TB
     subgraph "Layer 1: Service Interface"
@@ -3144,6 +3250,7 @@ The Javadoc describes OMS's three input sources:
 ### 26.8.2 How RRO Works
 
 An overlay APK declares a target package and provides alternative resources:
+
 ```xml
 <!-- Overlay AndroidManifest.xml -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -3158,6 +3265,7 @@ An overlay APK declares a target package and provides alternative resources:
 ```
 
 When an overlay is enabled, the resource lookup chain is modified:
+
 ```mermaid
 flowchart LR
     Lookup["Resource Lookup<br/>R.string.app_name"] --> Overlay["Check Overlay<br/>(overlay/res/)"]
@@ -3181,6 +3289,7 @@ The idmap daemon (`idmap2d`) runs as a native service and handles:
 3. Removing stale idmap files
 
 Idmap states:
+
 ```java
 static final int IDMAP_NOT_EXIST = 0;
 static final int IDMAP_IS_VERIFIED = 1;
@@ -3190,6 +3299,7 @@ static final int IDMAP_IS_MODIFIED = 2;
 ### 26.8.4 Overlay States
 
 Each overlay transitions through well-defined states:
+
 ```java
 static final int STATE_DISABLED = OverlayInfo.STATE_DISABLED;
 static final int STATE_ENABLED = OverlayInfo.STATE_ENABLED;
@@ -3204,6 +3314,7 @@ static final int STATE_TARGET_IS_BEING_REPLACED =
 ```
 
 State transition diagram:
+
 ```mermaid
 stateDiagram-v2
     [*] --> DISABLED: Overlay installed
@@ -3229,6 +3340,7 @@ stateDiagram-v2
 The `OverlayManagerServiceImpl`
 (`frameworks/base/services/core/java/com/android/server/om/OverlayManagerServiceImpl.java`)
 implements the core business logic:
+
 ```java
 /**
  * Internal implementation of OverlayManagerService.
@@ -3247,6 +3359,7 @@ final class OverlayManagerServiceImpl {
 
 It reconciles the overlay manager's state (from `overlays.xml`) with the package
 manager's state (from AndroidManifest.xml parsing):
+
 ```java
 /**
  * Helper method to merge the overlay manager's (as read from overlays.xml)
@@ -3267,6 +3380,7 @@ Overlay state is persisted in `/data/system/overlays.xml`. The
 ### 26.8.7 Overlay Configuration
 
 System overlays are configured via `OverlayConfig`, which reads configuration from:
+
 ```
 /product/overlay/config/config.xml
 /vendor/overlay/config/config.xml
@@ -3280,6 +3394,7 @@ Configuration parameters include:
 - **Priority** -- Ordering when multiple overlays target the same resource
 
 The overlay config is initialized during system scan:
+
 ```java
 final OverlayConfig overlayConfig = OverlayConfig.initializeSystemInstance(
         consumer -> mPm.forEachPackageState(mPm.snapshotComputer(),
@@ -3297,6 +3412,7 @@ final OverlayConfig overlayConfig = OverlayConfig.initializeSystemInstance(
 
 Android 12+ supports **fabricated overlays** -- overlays created at runtime without
 a physical APK. These are used for dynamic theming (Material You):
+
 ```java
 TYPE_REGISTER_FABRICATED
 TYPE_UNREGISTER_FABRICATED
@@ -3333,6 +3449,7 @@ Overlay security is enforced at multiple levels:
 
 2. **Overlayable declarations** -- Target packages can declare which of their
    resources are overlayable with `<overlayable>` tags:
+
 ```xml
 <!-- In the target package's res/values/overlayable.xml -->
 <resources>
@@ -3360,6 +3477,7 @@ Overlay security is enforced at multiple levels:
 
 OMS relies heavily on PMS for package information. When PMS broadcasts package
 events, OMS updates its state:
+
 ```mermaid
 sequenceDiagram
     participant PMS as PackageManagerService
@@ -3389,6 +3507,7 @@ sequenceDiagram
 
 When overlays are enabled, PMS updates the package's overlay paths, which the
 resource system uses during resource lookup:
+
 ```java
 // Recorded overlay paths configuration for the Android app info.
 private String[] mPlatformPackageOverlayPaths = null;
@@ -3396,6 +3515,7 @@ private String[] mPlatformPackageOverlayResourceDirs = null;
 ```
 
 The `OverlayPaths` class encapsulates the path information:
+
 ```java
 import android.content.pm.overlay.OverlayPaths;
 ```
@@ -3405,6 +3525,7 @@ import android.content.pm.overlay.OverlayPaths;
 The actual idmap file creation is delegated to `idmap2d`, a native daemon
 managed by the `IdmapDaemon` class. The daemon uses a lazy lifecycle -- it
 starts on demand and shuts down after 10 seconds of inactivity:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/om/IdmapDaemon.java
 /**
@@ -3419,6 +3540,7 @@ class IdmapDaemon {
 The daemon communicates via the `IIdmap2` AIDL interface. Each connection is
 tracked with reference counting -- the daemon only shuts down when all
 connections are closed:
+
 ```mermaid
 sequenceDiagram
     participant IM as IdmapManager
@@ -3448,6 +3570,7 @@ During boot, many overlays can need idmap creation at the same time. For these
 batch operations, `IdmapManager` batches the requests through `createIdmaps()`.
 It splits them by IPC size limits, so that they do not exceed the Binder
 transaction buffer:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/om/IdmapManager.java
 private static final int MAX_IPC_SIZE = IBinder.getSuggestedMaxIpcSizeBytes();
@@ -3459,6 +3582,7 @@ private static List<List<IdmapParams>> splitIdmapParams(
 
 During batch idmap creation, the Watchdog is paused for the current thread
 because the operation may be slow:
+
 ```java
 Watchdog.getInstance().pauseWatchingCurrentThread("idmap creation may be slow");
 ```
@@ -3469,6 +3593,7 @@ The `IdmapManager.calculateFulfilledPolicies()` method computes a bitmask
 representing which overlay policies are satisfied by a given overlay package.
 These policies correspond directly to the `<policy>` elements in
 `overlayable.xml`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/om/IdmapManager.java
 int calculateFulfilledPolicies(@NonNull final AndroidPackage targetPackage,
@@ -3504,6 +3629,7 @@ The full policy bitmask includes partition-based policies:
 | `OEM_PARTITION` | Overlay is on `/oem` |
 
 Pre-Android Q overlays receive special backward-compatibility treatment:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/om/IdmapManager.java
 boolean enforceOverlayable(@NonNull PackageState overlayPackageState,
@@ -3526,6 +3652,7 @@ boolean enforceOverlayable(@NonNull PackageState overlayPackageState,
 The `OverlayActorEnforcer` validates that a calling UID has authority to
 modify overlays for a given overlayable. Actors are identified by URIs
 in the format `overlay://<namespace>/<name>`:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/om/OverlayActorEnforcer.java
 /**
@@ -3551,8 +3678,9 @@ designated actor for the target overlayable.
 
 ### 26.8.16 Fabricated Overlay Internals
 
-Fabricated overlays -- created at runtime without physical APK files -- are
-the mechanism behind Material You dynamic theming. The registration flow:
+Fabricated overlays are created at runtime without physical APK files and
+back Material You dynamic theming. The registration flow:
+
 ```mermaid
 sequenceDiagram
     participant Client as SystemUI / ThemeManager
@@ -3582,6 +3710,7 @@ sequenceDiagram
 name, and value entries -- which idmap2d serializes to disk. Fabricated
 overlays created by the shell package are wiped on every boot as a safety
 measure:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/om/OverlayManagerService.java
 // Wipe all shell overlays on boot, to recover from a potentially broken device
@@ -3597,6 +3726,7 @@ Android introduces RRO constraints (gated by the `Flags.rroConstraints()`
 feature flag) that allow overlays to be enabled conditionally, based on runtime
 conditions. Constraints are passed through the `OverlayConstraint` class
 and are evaluated by idmap2d during idmap creation:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/om/OverlayManagerServiceImpl.java
 if (!Flags.rroConstraints() && hasConstraints) {
@@ -3616,6 +3746,7 @@ disables an overlay always removes all constraints.
 `OverlayManagerSettings` stores overlay state as an ordered list of
 `SettingsItem` objects. The order is significant -- items with a lower
 index have lower priority:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/om/OverlayManagerSettings.java
 /**
@@ -3639,6 +3770,7 @@ When the `Flags.mergeIdmapBinderTransactions()` flag is enabled,
 `OverlayManagerServiceImpl` collects all packages that need idmap operations.
 It then processes them in a single batched call, not in individual IPC
 transactions:
+
 ```java
 // frameworks/base/services/core/java/com/android/server/om/OverlayManagerServiceImpl.java
 if (Flags.mergeIdmapBinderTransactions()) {
@@ -3661,6 +3793,7 @@ overlays. It minimizes the number of Binder transactions to idmap2d.
 
 The `OverlayManagerShellCommand` class provides `cmd overlay` commands for
 debugging and testing overlays from the command line:
+
 ```bash
 # List all overlays
 $ adb shell cmd overlay list
@@ -3694,6 +3827,7 @@ reclaim the resources they hold.
 > `frameworks/base/services/core/java/com/android/server/apphibernation/`
 
 ### 26.9.1 Architecture Overview
+
 ```mermaid
 graph TD
     PC["PermissionController<br/>(policy engine)"] -->|"setHibernatingForUser()"| AHS["AppHibernationService"]
@@ -3723,6 +3857,7 @@ Hibernation operates at two levels, tracked by separate data classes:
 |-------|-------|-------|---------------|
 | **User-level** | `UserLevelState` | Per (package, user) | Force-stop, cache deletion |
 | **Global-level** | `GlobalLevelState` | Per package (all users) | OAT artifact deletion, APK-level optimization |
+
 ```java
 // AppHibernationService.java, line 119-125
 @GuardedBy("mLock")
@@ -3736,6 +3871,7 @@ Global hibernation enables more aggressive optimizations like deleting
 ahead-of-time compilation artifacts.
 
 Each state object tracks:
+
 ```java
 // UserLevelState.java / GlobalLevelState.java
 public String packageName;
@@ -3755,6 +3891,7 @@ When `PermissionController` determines an app should hibernate, it calls
 3. **Records bytes saved** from `StorageStatsManager.queryStatsForPackage()`
 4. **Persists state** to disk via `HibernationStateDiskStore`
 5. **Logs metrics** via `FrameworkStatsLog.USER_LEVEL_HIBERNATION_STATE_CHANGED`
+
 ```java
 // AppHibernationService.java, line 455-484
 private void hibernatePackageForUser(String packageName, int userId, UserLevelState state) {
@@ -3778,6 +3915,7 @@ private void hibernatePackageForUser(String packageName, int userId, UserLevelSt
 
 When a hibernated app is used again (detected via `UsageEventsListener`),
 the service restores it:
+
 ```java
 // AppHibernationService.java, line 490-546
 private void unhibernatePackageForUser(String packageName, int userId) {
@@ -3797,6 +3935,7 @@ The boot-completed broadcasts are critical. They let the app re-register
 its `AlarmManager` alarms, `JobScheduler` jobs, `WorkManager` tasks, and
 Firebase Cloud Messaging tokens. The app lost these items when it was
 force-stopped.
+
 ```mermaid
 sequenceDiagram
     participant User
@@ -3824,19 +3963,18 @@ important. `PermissionController` handles both:
 2. **App hibernation**: Puts unused apps in hibernation state and reclaims
    storage (introduced Android 12)
 
-These are separate features that share the same policy signal: "this app
-has not been used recently." The `PermissionController` uses
-`UsageStatsManager` to determine app usage and then invokes both permission
-revocation and hibernation APIs.
-In Android 17 QPR2 (`android.permission.flags.registered_app_store`),
+These are separate features that share the same policy signal: "this app has not been used recently." The
+`PermissionController` uses `UsageStatsManager` to determine app usage and then invokes both permission
+revocation and hibernation APIs. In Android 17 QPR2 (`android.permission.flags.registered_app_store`),
 `GetHibernationExemptionsUseCaseImpl`
 (`packages/modules/Permission/PermissionController/src/com/android/permissioncontroller/hibernation/GetHibernationExemptionsUseCaseImpl.kt`)
-and `HibernationPolicy.kt` exempt apps holding
-`Manifest.permission.INSTALL_PACKAGES_AS_REGISTERED_APP_STORE` from hibernation.
+and `HibernationPolicy.kt` exempt apps holding `Manifest.permission.INSTALL_PACKAGES_AS_REGISTERED_APP_STORE`
+from hibernation.
 
 ### 26.9.6 Device Config and Feature Gating
 
 The service is gated by a `DeviceConfig` flag:
+
 ```java
 // AppHibernationConstants.java
 static final String KEY_APP_HIBERNATION_ENABLED = "app_hibernation_enabled";
@@ -3846,8 +3984,8 @@ sIsServiceEnabled = isDeviceConfigAppHibernationEnabled();
 ```
 
 Every public API method checks `sIsServiceEnabled` first.
-It returns empty or false values when the service is disabled. This allows the feature to be
-remotely toggled without a system update.
+It returns empty or false values when the service is disabled, so the feature
+can be toggled remotely without a system update.
 
 ### 26.9.7 Persistence and Boot Sequence
 
@@ -3855,6 +3993,7 @@ Hibernation state is persisted to disk via `HibernationStateDiskStore`,
 which uses protocol buffer serialization (`GlobalLevelHibernationProto`,
 `UserLevelHibernationProto`). State is loaded during
 `PHASE_BOOT_COMPLETED` on a background executor:
+
 ```java
 // AppHibernationService.java, line 177-186
 @Override
@@ -3887,6 +4026,7 @@ The service registers a broadcast receiver for `ACTION_PACKAGE_ADDED` and
   from fresh installs; updates preserve the existing hibernation state
 
 ### 26.9.9 Debugging App Hibernation
+
 ```bash
 # Check if a package is hibernated (add --global for global state)
 adb shell cmd app_hibernation get-state --user 0 <package>
@@ -3940,6 +4080,7 @@ The Web App module is a self-contained mainline module with four parts. The part
 are a framework library, an AIDL contract, a privileged system app, and the APEX.
 The library exposes the SDK API. The app does the work. The APEX packages everything
 together.
+
 ```mermaid
 graph TB
     subgraph "Caller (e.g. a browser app)"
@@ -3992,6 +4133,7 @@ by `WebAppFrameworkInitializer.registerServiceWrappers()`
 (`packages/modules/WebApp/framework/java/android/content/pm/webapp/WebAppFrameworkInitializer.java`),
 which `frameworks/base` invokes from its static initializer
 (`frameworks/base/core/java/android/app/SystemServiceRegistry.java`):
+
 ```java
 // In SystemServiceRegistry's static block:
 WebAppFrameworkInitializer.registerServiceWrappers();
@@ -4000,12 +4142,14 @@ WebAppFrameworkInitializer.registerServiceWrappers();
 The service name is the new constant `Context.WEB_APP_SERVICE`
 (`frameworks/base/core/java/android/content/Context.java`), whose value is the string
 `"web_app"`:
+
 ```java
 @FlaggedApi(com.android.webapp.flags.Flags.FLAG_ENABLE_WEB_APP_SERVICE_V2)
 public static final String WEB_APP_SERVICE = "web_app";
 ```
 
 A caller therefore obtains the manager exactly like any other system service:
+
 ```java
 WebAppManager webAppManager = context.getSystemService(WebAppManager.class);
 ```
@@ -4021,6 +4165,7 @@ The interesting design choice is how `WebAppManager` finds the service. Rather t
 hardcoded component, it resolves an `Intent` whose action is the AIDL interface name
 and keeps only the single matching **system** app
 (`packages/modules/WebApp/framework/java/android/content/pm/webapp/WebAppManager.java`):
+
 ```java
 Intent intent = new Intent(IWebAppService.class.getName());
 List<ResolveInfo> services =
@@ -4039,6 +4184,7 @@ torn down promptly after the last install or query completes.
 
 The following diagram shows the full asynchronous install round trip across the
 process boundary.
+
 ```mermaid
 sequenceDiagram
     participant App as Browser App
@@ -4106,6 +4252,7 @@ Web app installation is not a public capability for arbitrary apps. The
 enforces that the caller is a legitimate browser before it does any work. It clears
 the calling identity and maps the calling UID to a single package. Then it checks
 that the package can handle a browsable `http:` view intent:
+
 ```kotlin
 val intent = Intent(Intent.ACTION_VIEW).apply {
     addCategory(Intent.CATEGORY_BROWSABLE)
@@ -4118,8 +4265,8 @@ if (resolveInfo.none { it.activityInfo.packageName == callingPackage }) {
 }
 ```
 
-In other words, eligibility is tied to the `RoleManager.ROLE_BROWSER` concept: only an
-app that registers as a browser can mint web apps. The service wraps these
+Eligibility is tied to `RoleManager.ROLE_BROWSER`: only an app registered as
+a browser can mint web apps. The service wraps these
 `PackageManager` and role queries in `clearCallingIdentity()` /
 `restoreCallingIdentity()`. The queries then run with its own (privileged) identity.
 So a malicious caller cannot piggyback on the system app's visibility.
@@ -4156,6 +4303,7 @@ metadata, binding the minted TWA APK to the installing browser.
 
 Then it shells out to the `aapt2` binary that the APEX bundles, to compile and link
 resources. Both paths are fixed inside the APEX image:
+
 ```kotlin
 private const val TEMPLATE_FILE = "/apex/com.android.webapp/res/webapp-template.zip"
 private const val AAPT2_EXEC = "/apex/com.android.webapp/bin/aapt2"
@@ -4208,10 +4356,9 @@ on top of the existing, stable `PackageInstaller` API:
 - Its public API lives under `android.content.pm.webapp`. This signals that the
   platform now treats "installed web app" as a first-class kind of package.
 
-From the point of view of PMS, the result is an ordinary third-party APK. It happens
-to be generated on the device and signed by a system component. Everything PMS
-does with it -- scanning, permission grants, intent resolution, visibility filtering --
-is identical to any other installed app.
+From the point of view of PMS, the result is an ordinary third-party APK. It happens to be generated on the
+device and signed by a system component. PMS handles it through the same scanning, permission grant, intent
+resolution, and visibility filtering paths as any other installed app.
 
 ---
 
@@ -4264,9 +4411,8 @@ Key lifecycle behaviors in `RegisteredAppStoreController` and its connector incl
 - **Certificate lineage matching:** `RegisteredAppStoreAllowlistConnector.matchesSignature()`
    checks the allowlist entry's SHA-256 certificate digests against both active
   `mSignatures` and rotated `mPastSigningCertificates` lineage history.
-- **Role synchronization:** `syncAllowlistWithRolesForUser()`
-  (`RegisteredAppStoreController.java`) and `maybeUpdateRegisteredAppStoreRole`
-   grant or revoke `RoleManager.ROLE_REGISTERED_APP_STORE`
+- **Role synchronization:** `syncAllowlistWithRolesForUser()` (`RegisteredAppStoreController.java`) and
+  `maybeUpdateRegisteredAppStoreRole` grant or revoke `RoleManager.ROLE_REGISTERED_APP_STORE`
   (`packages/modules/Permission/framework-s/java/android/app/role/RoleManager.java`).
   `RegisteredAppStoreRoleBehavior`
   (`packages/modules/Permission/PermissionController/role-controller/java/com/android/role/controller/behavior/v37r2/RegisteredAppStoreRoleBehavior.java`)
@@ -4288,6 +4434,7 @@ Key lifecycle behaviors in `RegisteredAppStoreController` and its connector incl
   store already has active installed apps on that user.
 
 #### Registered App Store Qualification and Role Sync Flow
+
 ```mermaid
 flowchart TD
     BOOT["System Ready + 60s Delay<br/>or onUserUnlocked()"] -->|"initialize() /<br/>onUserUnlocked()"| CTRL["RegisteredAppStoreController"]
@@ -4368,6 +4515,7 @@ common Android development tools.
 **Exercise 1: Examine APK structure**
 
 Use `aapt2` to dump information from an installed system APK:
+
 ```bash
 # List files in an APK
 $ unzip -l /system/app/Calculator/Calculator.apk
@@ -4383,6 +4531,7 @@ $ aapt2 dump resources /system/app/Calculator/Calculator.apk | head -50
 ```
 
 **Exercise 2: Inspect APK signatures**
+
 ```bash
 # Check which signature schemes are present
 $ apksigner verify --verbose --print-certs /data/app/~~*/com.example.app*/base.apk
@@ -4396,6 +4545,7 @@ $ apksigner verify --verbose --min-sdk-version 23 --max-sdk-version 23 \
 ### 26.12.2 Querying Package Information
 
 **Exercise 3: Use pm shell commands**
+
 ```bash
 # List all installed packages
 $ adb shell pm list packages
@@ -4420,6 +4570,7 @@ $ adb shell pm list permissions -g -d
 ```
 
 **Exercise 4: Inspect package settings**
+
 ```bash
 # View the packages.xml database (requires root)
 $ adb shell cat /data/system/packages.xml | head -200
@@ -4434,6 +4585,7 @@ $ adb shell cat /data/misc_de/0/apexdata/com.android.permission/runtime-permissi
 ### 26.12.3 Installing and Managing Packages
 
 **Exercise 5: Install workflows**
+
 ```bash
 # Standard install
 $ adb install app.apk
@@ -4461,6 +4613,7 @@ $ adb shell pm install-commit 1234
 ```
 
 **Exercise 6: Uninstall workflows**
+
 ```bash
 # Uninstall for current user (keeps data for other users)
 $ adb shell pm uninstall com.example.app
@@ -4478,6 +4631,7 @@ $ adb shell pm clear com.example.app
 ### 26.12.4 Working with Permissions
 
 **Exercise 7: Permission operations**
+
 ```bash
 # List permissions requested by an app
 $ adb shell pm dump com.example.app | grep "permission"
@@ -4501,6 +4655,7 @@ $ adb shell pm reset-permissions
 ### 26.12.5 Intent Resolution Inspection
 
 **Exercise 8: Query intent resolution**
+
 ```bash
 # Resolve an implicit intent
 $ adb shell pm resolve-activity --brief "android.intent.action.VIEW" \
@@ -4523,6 +4678,7 @@ $ adb shell pm clear-package-preferred-activities com.example.app
 ### 26.12.6 Working with Overlays
 
 **Exercise 9: Overlay management**
+
 ```bash
 # List all registered overlays
 $ adb shell cmd overlay list
@@ -4544,6 +4700,7 @@ $ adb shell cmd overlay dump
 **Exercise 10: Create a simple overlay**
 
 Create a minimal overlay APK that changes the system UI accent color:
+
 ```xml
 <!-- AndroidManifest.xml -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4554,6 +4711,7 @@ Create a minimal overlay APK that changes the system UI accent color:
         android:isStatic="false" />
 </manifest>
 ```
+
 ```xml
 <!-- res/values/colors.xml -->
 <resources>
@@ -4563,6 +4721,7 @@ Create a minimal overlay APK that changes the system UI accent color:
 ```
 
 Build and install:
+
 ```bash
 # Build the overlay APK
 $ aapt2 compile -o compiled/ res/values/colors.xml
@@ -4579,7 +4738,8 @@ $ adb shell cmd overlay enable com.example.theme.overlay
 
 ### 26.12.7 Dumpsys Exploration
 
-**Exercise 11: Comprehensive PMS dump**
+**Exercise 11: Full PMS dump**
+
 ```bash
 # Full PMS dump (very large)
 $ adb shell dumpsys package > pms-dump.txt
@@ -4606,6 +4766,7 @@ $ adb shell dumpsys overlay
 ### 26.12.8 Split APK Exercises
 
 **Exercise 13: Create and install split APKs**
+
 ```bash
 # Step 1: Create a base APK and a feature split using bundletool
 $ bundletool build-apks --bundle=my-app.aab --output=my-app.apks \
@@ -4632,6 +4793,7 @@ $ adb shell dumpsys package com.example.app | grep -A 20 "splits="
 ```
 
 **Exercise 14: Install a feature split dynamically**
+
 ```bash
 # Create a session in inherit mode (-p INHERIT_PACKAGE selects
 # MODE_INHERIT_EXISTING)
@@ -4652,7 +4814,8 @@ $ adb shell pm path com.example.app
 
 ### 26.12.9 Package Database Exploration
 
-**Exercise 15: Deep dive into packages.xml**
+**Exercise 15: Inspect packages.xml**
+
 ```bash
 # Pull the packages database (requires root)
 $ adb root
@@ -4680,6 +4843,7 @@ $ adb pull /data/system/packages.xml
 ```
 
 **Exercise 16: Monitor package operations in real time**
+
 ```bash
 # Watch for package events using logcat
 $ adb logcat -s PackageManager:I PackageInstaller:I
@@ -4700,6 +4864,7 @@ $ adb logcat -s PackageManager:V -e "resolve|intent"
 ### 26.12.10 Performance Analysis
 
 **Exercise 17: Measure boot scanning time**
+
 ```bash
 # After a reboot, check the boot log for scanning times
 $ adb logcat -d | grep -E "Finished scanning|BOOT_PROGRESS"
@@ -4716,6 +4881,7 @@ $ adb shell dumpsys package --checkin
 ```
 
 **Exercise 18: Profile intent resolution**
+
 ```bash
 # Enable verbose intent matching logging
 $ adb shell setprop log.tag.PackageManager VERBOSE
@@ -4734,6 +4900,7 @@ $ adb shell setprop log.tag.PackageManager INFO
 ### 26.12.11 Advanced: Tracing PMS Behavior
 
 **Exercise 12: System trace analysis**
+
 ```bash
 # Capture a system trace during installation
 $ adb shell atrace --async_start -c -b 16384 pm
@@ -4745,6 +4912,7 @@ $ adb shell atrace --async_stop -z -c -b 16384 pm > trace.ctrace
 ```
 
 PMS traces use the `TRACE_TAG_PACKAGE_MANAGER` tag:
+
 ```java
 import static android.os.Trace.TRACE_TAG_PACKAGE_MANAGER;
 ```
@@ -4760,6 +4928,7 @@ Key trace sections to look for:
 ### 26.12.12 Advanced: Building and Testing PMS Changes
 
 **Exercise 19: Build the PMS module**
+
 ```bash
 # Navigate to the AOSP source tree
 $ cd $AOSP_ROOT
@@ -4782,6 +4951,7 @@ $ atest CtsAppSecurityHostTestCases
 ```
 
 **Exercise 20: Debug PMS with breakpoints**
+
 ```bash
 # Attach a debugger to system_server
 $ adb forward tcp:8700 jdwp:$(adb shell pidof system_server)
@@ -4801,6 +4971,7 @@ $ adb forward tcp:8700 jdwp:$(adb shell pidof system_server)
 ### 26.12.13 Advanced: Overlay Development Workflow
 
 **Exercise 21: Full overlay development cycle**
+
 ```bash
 # Step 1: Identify target resources
 $ adb shell cmd overlay dump com.android.systemui
@@ -4845,6 +5016,7 @@ $ adb uninstall com.example.my.overlay
 ### 26.12.14 Troubleshooting Common PMS Issues
 
 **Exercise 22: Diagnose installation failures**
+
 ```bash
 # Get detailed error information
 $ adb install -r problematic.apk 2>&1
@@ -4875,6 +5047,7 @@ $ adb logcat -s PackageManager:E InstallPackageHelper:E
 ```
 
 **Exercise 23: Debug permission issues**
+
 ```bash
 # Check why a permission is denied
 $ adb shell dumpsys package com.example.app | grep -A 5 "requested permissions"
@@ -4902,6 +5075,7 @@ $ adb shell am start -a android.intent.action.MANAGE_APP_PERMISSIONS \
 PackageManagerService is the backbone of Android's application ecosystem. The
 following master architecture diagram shows how all the subsystems relate to each
 other:
+
 ```mermaid
 graph TB
     subgraph "External Clients"
@@ -5018,8 +5192,8 @@ This chapter covered its critical subsystems:
 PMS has evolved significantly across Android versions. Understanding this evolution
 helps explain why the codebase looks the way it does:
 
-**Android 1.0-4.x (Pre-Lollipop):** PMS was a single monolithic Java file. All scanning, installation, permission, and resolution logic
-was in one class.
+**Android 1.0-4.x (Pre-Lollipop):** PMS was a single monolithic Java file. All scanning, installation,
+permission, and resolution logic was in one class.
 
 **Android 5.0 (Lollipop):** Introduction of ART replaced Dalvik, changing the
 dexopt pipeline. PMS began the long process of decomposition.
