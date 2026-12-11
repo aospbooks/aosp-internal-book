@@ -450,6 +450,31 @@ Source: SensorService.h, lines ~67-74
 #define SENSOR_SERVICE_CAPPED_SAMPLING_RATE_LEVEL SENSOR_DIRECT_RATE_NORMAL
 ```
 
+### 17.2.9 Vendor Access Across the VINTF Boundary (`ISensorManager` and `libsensorndkbridge`)
+
+Under Android's Treble and VINTF rules (see Chapter 10, Sections 10.5 and 10.7), vendor binaries cannot link framework libraries such as `libsensor`.
+They also cannot bind directly to the non-VINTF `"sensorservice"` (`ISensorServer`) interface inside `system_server`.
+Instead, `frameworks/hardware/interfaces/sensorservice/aidl/Android.bp` (`lines 5-33`) defines `android.frameworks.sensorservice`, a frozen v1 `@VintfStability` AIDL package (`vendor_available: true`).
+It supersedes the deprecated HIDL `1.0` interface under `frameworks/hardware/interfaces/sensorservice/1.0/`.
+
+Four AIDL interfaces under `frameworks/hardware/interfaces/sensorservice/aidl/android/frameworks/sensorservice/` expose framework sensors across the VINTF boundary:
+
+- **`ISensorManager`** (`ISensorManager.aidl:17-111`): Queries sensors via `getSensorList()` and `getDefaultSensor()`, creates push queues via `createEventQueue()`, and allocates direct channels via `createAshmemDirectChannel()` or `createGrallocDirectChannel()`.
+- **`IEventQueue`** (`IEventQueue.aidl:8-40`): Enables or disables sensor handles with `enableSensor()` and `disableSensor()`.
+- **`IEventQueueCallback`** (`IEventQueueCallback.aidl:10-22`): Delivers sensor samples over a `oneway` `onEvent(in Event event)` callback so the server never blocks on vendor clients.
+- **`IDirectReportChannel`** (`IDirectReportChannel.aidl:11-41`): Configures direct-report rate levels (`configure(sensorHandle, RateLevel)`) into ashmem or gralloc shared memory.
+
+In `system_server`, `SystemServer.java:1803` calls `startISensorManagerService()`, whose JNI entry point (`frameworks/base/services/core/jni/com_android_server_SystemServer.cpp:59-72, 103-107`) registers `SensorManagerAidl` (`frameworks/native/services/sensorservice/aidl/SensorManager.cpp:49-261`) as `android.frameworks.sensorservice.ISensorManager/default`.
+`SensorManagerAidl` (`libsensorserviceaidl`) connects back to `SensorService` via `::android::SensorManager::getInstanceForPackage()` (`SensorManager.cpp:190-201`) using the package string `android.frameworks.sensorservice.ISensorManager@<version>`.
+`SensorService::getTargetSdkVersion()` (`frameworks/native/services/sensorservice/SensorService.cpp:2545-2553`) detects that prefix, skips `IPackageManagerNative` lookup, and returns `-1`.
+For event queues, `SensorManagerAidl::getLooper()` (`SensorManager.cpp:204-261`) starts a `SCHED_FIFO` (priority 10) `"aidl_ssvc_poll"` thread.
+`EventQueueLooperCallback::handleEvent()` (`frameworks/native/services/sensorservice/aidl/EventQueue.cpp:40-58`) reads `ASensorEvent` records from the `BitTube` socket, sends acknowledgements, converts each sample, and invokes `IEventQueueCallback.onEvent()`.
+
+On the vendor partition, `libsensorndkbridge` (`frameworks/hardware/interfaces/sensorservice/libsensorndkbridge/Android.bp:19-56`, marked `proprietary: true`) implements the `<android/sensor.h>` C NDK API (`ASensorManager_*` and `ASensorEventQueue_*`) over `ISensorManager`.
+`ASensorManager` (`ASensorManager.cpp:68-92`) starts a binder threadpool if needed, waits for `android.frameworks.sensorservice.ISensorManager/default`, and links a death recipient.
+`ASensorEventQueue` (`ASensorEventQueue.cpp:30-161`) implements `BnEventQueueCallback::onEvent()`, buffers converted `sensors_event_t` samples, and signals the vendor caller's `ALooper`.
+For direct channels, `DirectChannelBufferReader` (`frameworks/hardware/interfaces/sensorservice/utils/direct_channel_buffer_reader.h`) helps native clients read atomic-counter-synchronized samples from shared memory.
+
 ---
 
 ## 17.3 Sensor HAL -- The Vendor Interface
@@ -2735,6 +2760,9 @@ Here is a roadmap for further reading in the AOSP source tree:
 | Area | Path |
 |------|------|
 | SensorService main | `frameworks/native/services/sensorservice/SensorService.cpp` |
+| Framework SensorService AIDL | `frameworks/hardware/interfaces/sensorservice/aidl/android/frameworks/sensorservice/` |
+| SensorManagerAidl | `frameworks/native/services/sensorservice/aidl/SensorManager.cpp` |
+| Vendor NDK bridge | `frameworks/hardware/interfaces/sensorservice/libsensorndkbridge/ASensorManager.cpp` |
 | Sensor fusion core | `frameworks/native/services/sensorservice/Fusion.cpp` |
 | Virtual sensors | `frameworks/native/services/sensorservice/RotationVectorSensor.cpp`, `GravitySensor.cpp`, etc. |
 | Sensor HAL AIDL | `hardware/interfaces/sensors/aidl/android/hardware/sensors/` |

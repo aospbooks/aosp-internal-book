@@ -627,6 +627,13 @@ area:
 | DeviceStorageMonitorService | `DeviceStorageMonitorService` | `storage/` | Low storage warnings |
 | BackupManagerService | `BackupManagerService.Lifecycle` | `backup/` | App backup and restore |
 | BlobStoreManagerService | `BlobStoreManagerService` | `blob/` | Shared binary large objects |
+| FileService | `FileService` | `files/` | Asynchronous privileged file operations |
+
+`FileService` (`frameworks/base/services/files/java/com/android/server/files/FileService.java:54-119`)
+starts in `startOtherServices()` (`SystemServer.java:1992-1998`) and publishes
+`Context.FILE_SERVICE` (`"file"`). It routes `IFileService` requests through
+`FileOperationDispatcher` to workers such as `InstalldProcessor`; see Chapter 34
+for storage and filesystem internals.
 
 #### Power and Thermal
 
@@ -868,6 +875,7 @@ packages that live outside `core/` are noted where they appear):
 #### Storage
 - `storage/` -- DeviceStorageMonitorService
 - `blob/` -- BlobStoreManagerService (lives under `apex/blobstore`, not in core)
+- `files/` -- FileService (lives under `services/files`, not in core)
 - `pdb/` -- PersistentDataBlockService
 
 #### Time and Location
@@ -4098,6 +4106,25 @@ BMS handles edge cases around multi-user devices:
 - Each user gets an independent `UserBackupManagerService` with its own
   transports, schedules, and state
 
+### 20.25.10 Companion Backup Packages
+
+Several system packages under `frameworks/base/packages/` implement confirmation
+UI, local test transports, and specialized full-backup agents for BMS:
+
+| Package | Key Class | Role |
+|---------|-----------|------|
+| `frameworks/base/packages/BackupRestoreConfirmation/` | `BackupRestoreConfirmation` (`BackupRestoreConfirmation.java:56`) | Prompts users to confirm `adb` full backup or restore |
+| `frameworks/base/packages/EncryptedLocalTransport/` | `EncryptedLocalTransport` (`EncryptedLocalTransport.java:41`) | Local key-value `BackupTransport` extending `LocalTransport` |
+| `frameworks/base/packages/SharedStorageBackup/` | `SharedStorageAgent`, `ObbBackupService` (`ObbBackupService.java:44`) | Backs up shared volumes and per-app OBB trees via `IObbBackupService` |
+| `frameworks/base/packages/WallpaperBackup/` | `WallpaperBackupAgent` (`WallpaperBackupAgent.java:115`) | Stages and restores system and lock wallpapers via `WallpaperManager` |
+| `frameworks/base/packages/CustomizationBackup/` | `CustomizationBackupAgent` (`CustomizationBackupAgent.java:55`) | Stages and restores `ClockManager` clock metadata and bitmap assets (2026) |
+
+`SharedStorageBackup` runs outside `AID_SYSTEM` so `ObbBackupService` can read
+external storage OBB directories on behalf of `UserBackupManagerService`.
+`CustomizationBackupAgent` (`CustomizationBackupAgent.java:81-203`) serializes
+`ClockDescription` XML and validated bitmap assets during `onFullBackup()`, then
+calls `ClockManager.setClock()` inside `onRestoreFinished()`.
+
 ---
 
 ## 20.26 CrashRecoveryModule and RescueParty
@@ -5163,7 +5190,11 @@ Android 17 QPR2 (`cp4a`) graduates several subsystem flags to `ENABLED`
   (`READ_ONLY`) in `cp4a`. They enable timeline-anchored composition and shell
   subcommands in `VibratorManagerService.java:3316-3355`, timeline-anchored
   fallback segment adapters in `DeviceAdapter.java:197-208`, and XML vibration
-  parsing APIs.
+  parsing APIs. For haptic PCM generation, `VibratorManagerService.startHapticGeneratorSession()`
+  (`VibratorManagerService.java:1009-1060`) calls native JNI bridges in
+  `frameworks/base/services/core/jni/com_android_server_vibrator_VibratorManagerService.cpp:31-32,511-688`,
+  which link `libvibrationflinger` (`frameworks/base/services/core/jni/Android.bp:172`).
+  See Chapter 12 (Section 12.12.6) for FMQ streaming internals.
 
 ---
 

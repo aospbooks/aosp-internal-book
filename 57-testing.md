@@ -2737,6 +2737,39 @@ Ravenwood is NOT suitable for:
   in-process system server fakes a curated set, not the whole platform)
 - Tests that need a full, real Activity lifecycle with windowing
 
+### 57.8.15  Host View and Skia Rendering (`frameworks/layoutlib/`)
+
+Ravenwood pairs `libandroid_runtime_ravenwood` with the `libhostgraphics` stub
+(57.8.12) and skips full UI rendering (57.8.14). By contrast,
+`frameworks/layoutlib/` brings real Android `View` inflation and Skia-backed
+`libhwui` drawing onto a host JVM. Android Studio layout previews and host
+screenshot or validation tests rely on it:
+
+- **`create/` (`layoutlib_create`)**: Transforms `framework-all` bytecode into
+    `temp_layoutlib.jar` (`frameworks/layoutlib/Android.bp:28-51`) using ASM
+    (`frameworks/layoutlib/create/README.txt:57-80`,
+    `frameworks/layoutlib/create/src/com/android/tools/layoutlib/create/CreateInfo.java:39-100`).
+    It strips or renames final modifiers, redirects Java-VM-incompatible calls,
+    and injects `@LayoutlibDelegate` hooks.
+- **`bridge/`**: Implements `com.android.layoutlib.bridge.Bridge`
+    (`frameworks/layoutlib/bridge/src/com/android/layoutlib/bridge/Bridge.java:90-178`,
+    `bridge/Android.bp:21-44`), `RenderSessionImpl`
+    (`RenderSessionImpl.java:120`), and `LayoutlibRenderer`
+    (`frameworks/layoutlib/bridge/src/android/view/LayoutlibRenderer.java:30-161`).
+    `LayoutlibRenderer` drives `ThreadedRenderer` into a host `ImageReader` to
+    produce `RGBA_8888` pixel buffers while framework delegates like
+    `Canvas_Delegate` (`Canvas_Delegate.java:21-35`) guard native calls.
+- **`jni/` (`layoutlib_jni`)**: `LayoutlibLoader.cpp`
+    (`frameworks/layoutlib/jni/LayoutlibLoader.cpp:107-158`,
+    `frameworks/layoutlib/Android.bp:68-110`) starts `LayoutlibRuntime`, an
+    `AndroidRuntime` subclass that turns logs and aborts into Java exceptions
+    rather than crashing the host IDE. It links `libandroid_runtime`, which
+    pulls in Skia-backed `libhwui` (`frameworks/base/core/jni/Android.bp:515-583`).
+- **`validator/`**: `LayoutValidator`
+    (`frameworks/layoutlib/validator/src/com/android/tools/idea/validator/LayoutValidator.java:34-99`)
+    evaluates rendered view hierarchies on the host for accessibility and
+    rendering issues (`ValidatorData.Type.ACCESSIBILITY` and `Type.RENDER`).
+
 ---
 
 ## 57.9  Robolectric
@@ -4325,6 +4358,35 @@ Android 17 QPR2 adds Gemini-assisted static and dynamic repair tools under `deve
 
 - **ASan audit and autofix (`development/tools/al-toolchain/autofix-asan/`)**: `asan_audit_runner.py` (`development/tools/al-toolchain/autofix-asan/scripts/asan_audit_runner.py:17-41`) discovers C++ test targets via a Go AST Blueprint parser (`bp_parser`).  It executes them with `atest -c` under `SANITIZE_TARGET=address`, symbolizes crashes, queries Gemini Auto-Fixer and Reviewer prompts, compiles patches with `m`, and reverts rejected edits to `HEAD`.
 - **Clippy lint autofix (`development/tools/fix-clippy-lints/`)**: `gemini_fix_clippy.py` (`development/tools/fix-clippy-lints/gemini-fixes/gemini_fix_clippy.py:17-42`) builds Rust targets with Clippy enabled and runs a three-track repair pipeline.  It applies safe Rust fixes first, then uses Gemini to review compiler suggestions or generate custom patches, reverting any patch that breaks incremental compilation.
+
+### 57.13.15  Security Fuzzing Harnesses and Sanitizer Verification (`tools/security/`)
+
+Beyond the Soong fuzz module rules (`57.13.2`--`57.13.7`), `tools/security/`
+hosts reference fuzzer harnesses and device-side sanitizer self-tests:
+
+- **Reference fuzzers (`tools/security/fuzzing/`)**: Provides template
+    `cc_fuzz` libFuzzer (`example_fuzzer/Android.bp:5-29`), AFL
+    (`example_afl_fuzzer/`), and `java_fuzz` Jazzer targets for pure Java and
+    JNI (`example_java_fuzzer/Android.bp:19-42`,
+    `example_java_jni_fuzzer/Android.bp:5-36`). It also maintains
+    `fuzzer_parser/fuzzparser.go` (`fuzzparser.go:52-100`) for parsing
+    Blueprint fuzzer definitions alongside `system_fuzzers/`, `orphans/`, and
+    `llm/` harness collections.
+- **MTE fuzzing and crash chaining**: `example_mte_fuzzer`
+    (`tools/security/fuzzing/example_mte_fuzzer/Android.bp:22-58`,
+    `example_mte_fuzzer.cpp:28-100`) exercises stack/heap overflows and UAF
+    under ARM Memory Tagging Extension (MTE). Its companion static library
+    `libFuzzer_mte_crash_handler`
+    (`tools/security/fuzzing/libFuzzer_mte_crash_handler/crash_handler.cpp:33-99`,
+    `Android.bp:17-24`) hooks `__sanitizer_set_death_callback()` so crashing
+    runs flush libFuzzer reproducer files before chaining back to `debuggerd`.
+- **Sanitizer verification (`tools/security/sanitizer-status/`)**: The
+    `sanitizer-status` binary (`Android.bp:18-35`, compiled with
+    `memtag_heap: true`) forks child probes in `main()`
+    (`sanitizer-status.cpp:181-349`). Its probes cover `asan`, `hwasan`,
+    `msan`, `kasan`, `kcov`, `ubsan`, `gwp_asan`, `mte`, `stack_mte`, and
+    `globals_mte`. Each probe confirms that deliberate memory, integer, or tag
+    violations crash as expected and verifies kernel debugfs/config support.
 
 ---
 
@@ -5969,6 +6031,9 @@ graph TB
 | `cts/tests/tests/content/pm/zip64/src/android/content/pm/cts/zip64/PackageManagerZip64InstallTest.java` | 57.6.11 |
 | `development/tools/al-toolchain/autofix-asan/scripts/asan_audit_runner.py` | 57.13.14 |
 | `development/tools/fix-clippy-lints/gemini-fixes/gemini_fix_clippy.py` | 57.13.14 |
+| `frameworks/layoutlib/` (`bridge/`, `create/`, `jni/`, `validator/`) | 57.8.15 |
+| `tools/security/fuzzing/` | 57.13.15 |
+| `tools/security/sanitizer-status/sanitizer-status.cpp` | 57.13.15 |
 | `platform_testing/libraries/motion/experimental/` | 57.15.10 |
 | `platform_testing/libraries/sdv/sdv_test_fw/` | 57.15.10 |
 | `tools/libpts/` | 57.17.1 |

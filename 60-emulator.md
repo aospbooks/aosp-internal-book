@@ -3541,6 +3541,11 @@ Cuttlefish adds two media and camera HALs in QPR2:
     `software-codec`. It supports `dynamic-color-aspects` and up to 32
     concurrent instances, with performance entries in
     `media_codecs_performance.xml:154`.
+    `StoreInterface::setDmaBufUsage()` (`CuttlefishComponentStore.cpp:43-54`) picks
+    `"system-uncached"` unless the caller sets `CPU_READ` or `CPU_WRITE`, falling
+    back to `"system"`. `setIonUsage()` sets `heapMask = ~0` (`lines 36-41`),
+    and `media_codecs.xml:91-97` limits resolution to `4096x4096` and
+    `concurrent-instances` to `32`.
 
 - **`virtio-media` V4L2 camera provider**: `device/google/cuttlefish/guest/hals/virtio_media/`
   adds `android.hardware.camera.provider-virtio-media-service-impl`

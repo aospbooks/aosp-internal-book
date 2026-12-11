@@ -1350,6 +1350,17 @@ in the service itself:
 | `PROPERTY_POWER_CONFIGURATION_TRIGGER_SLEEP` | This state triggers sleep |
 | `PROPERTY_POWER_CONFIGURATION_TRIGGER_WAKE` | This state triggers wake |
 
+When VINTF declares `IDeviceStateService.DESCRIPTOR + "/default"`,
+`DeviceStateManagerService.onStart()` (`DeviceStateManagerService.java:286-289`)
+also publishes `HalService` (`IDeviceStateService.Stub`, `:1330-1446`). This
+vendor-facing AIDL HAL (`frameworks/hardware/interfaces/devicestate/aidl/android/frameworks/devicestate/IDeviceStateService.aidl:21-45`)
+lets native vendor clients call `registerListener()` with an
+`IDeviceStateListener` (`IDeviceStateListener.aidl:22-30`). `HalService` maps
+active foldable properties into `DeviceStateConfiguration.deviceProperties`
+bitflags (`DeviceStateConfiguration.aidl:28-80`) and pushes updates over
+`oneway` Binder callbacks. See Chapter 10 (Section 10.7) for the framework HAL
+surface.
+
 ### 24.5.2 Device State Providers
 
 The `DeviceStateProvider` interface supplies the physical device state.
@@ -3824,6 +3835,7 @@ under 16 milliseconds at 60 Hz, or under 8 milliseconds at 120 Hz.
 | DisplayTransformManager | `frameworks/base/services/core/java/com/android/server/display/color/DisplayTransformManager.java` |
 | VirtualDisplayAdapter | `frameworks/base/services/core/java/com/android/server/display/VirtualDisplayAdapter.java` |
 | DeviceStateManagerService | `frameworks/base/services/core/java/com/android/server/devicestate/DeviceStateManagerService.java` |
+| IDeviceStateService | `frameworks/hardware/interfaces/devicestate/aidl/android/frameworks/devicestate/IDeviceStateService.aidl` |
 | DisplayArea | `frameworks/base/services/core/java/com/android/server/wm/DisplayArea.java` |
 | DisplayAreaPolicyBuilder | `frameworks/base/services/core/java/com/android/server/wm/DisplayAreaPolicyBuilder.java` |
 | DisplayAreaPolicy | `frameworks/base/services/core/java/com/android/server/wm/DisplayAreaPolicy.java` |

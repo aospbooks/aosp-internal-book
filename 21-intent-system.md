@@ -1879,6 +1879,19 @@ located in:
 frameworks/base/services/core/java/com/android/server/pm/verify/domain/
 ```
 
+For network verification, `DomainVerificationProxyV2`
+(`frameworks/base/services/core/java/com/android/server/pm/verify/domain/proxy/DomainVerificationProxyV2.java:84-93`)
+broadcasts `Intent.ACTION_DOMAINS_NEED_VERIFICATION` to the configured
+verification agent holding `BIND_DOMAIN_VERIFICATION_AGENT`. In AOSP,
+`frameworks/base/packages/StatementService/` provides the reference Digital Asset
+Links verifier (`DomainVerificationReceiverV2.kt:42-100`). Its v2 receiver ships
+disabled by default (`AndroidManifest.xml:58-72`) so devices can substitute an
+OEM verifier. When active, `SingleV2RequestWorker` (`SingleV2RequestWorker.kt:54-72`)
+calls `DomainVerifier.verifyHost()` (`DomainVerifier.kt:87-96`) and
+`StatementRetriever` to fetch `/.well-known/assetlinks.json`. It then records
+status and dynamic `UriRelativeFilterGroup` rules through
+`DomainVerificationManager.setDomainVerificationStatus()`.
+
 #### Digital Asset Links Verification Flow
 
 ```mermaid
@@ -3330,7 +3343,7 @@ back to `SelfBroadcastQueue`. When all receivers complete, `checkAndDeliverResul
 receiver emits nested Atrace async slices on the `"self_broadcast_execution"` track keyed by
 `traceCookie`.
 
-## 21.13 IntentResolver Slimming and Tap-to-Share (Android 17 QPR2)
+## 21.13 IntentResolver Sharesheet Architecture and Tap-to-Share (Android 17 QPR2)
 
 Android 17 QPR2 narrows the scope of the `packages/modules/IntentResolver` module to
 Sharesheet alone while adding proximity-based Tap-to-Share integration.
@@ -3352,7 +3365,46 @@ Ordinary multi-match disambiguation and cross-profile intent forwarding stay in
 `frameworks/base/core/res/AndroidManifest.xml:11056-11078` hosts
 `com.android.internal.app.IntentForwarderActivity` and its profile forwarding aliases.
 
-### 21.13.2 Tap-to-Share Architecture
+### 21.13.2 Core Sharesheet Architecture
+
+With disambiguation removed, `packages/modules/IntentResolver` focuses on a Hilt MVVM
+Sharesheet centered on `ChooserActivity`:
+
+- **Hilt MVVM shell (`ui/`, `domain/`, `data/`)**: `ChooserActivity`
+    (`ChooserActivity.java:195-197`, `@AndroidEntryPoint`) delegates lifecycle setup and
+    request observation to `@ActivityScoped` `ChooserHelper` (`ChooserHelper.kt:90-120`)
+    and `ChooserViewModel` (`ui/viewmodel/ChooserViewModel.kt:53-75`). The module splits
+    state into `data/repository/` (`ChooserRequestRepository`, `UserRepository`),
+    `domain/` (`UserInteractor`, `UriCallerReadAccessValidator`), and `ui/`
+    (`ChooserRequestReader`, `ShareResultSender`).
+- **Content previews**: `ChooserContentPreviewUi`
+    (`contentpreview/ChooserContentPreviewUi.java:52-221`) serves as the preview façade
+    backed by `PreviewDataProvider` (`contentpreview/PreviewDataProvider.kt`). Based on
+    `PreviewDataProvider.getPreviewType()`, it selects `TextContentPreviewUi`,
+    `FileContentPreviewUi`, `FilesPlusTextContentPreviewUi`, `UnifiedContentPreviewUi`,
+    or `ShareouselContentPreviewUi`.
+- **App targets and Direct Share ranking**: `AppTargetLoader`
+    (`AppTargetLoader.java:54-120`) resolves candidate activities off the main thread. For
+    Direct Share shortcuts, `AppPredictorFactory` (`shortcuts/AppPredictorFactory.kt:42-68`)
+    creates an `AppPredictionManager` session (`"share"` UI surface), and `ShortcutLoader`
+    (`shortcuts/ShortcutLoader.kt:69-90`) streams results. `ShortcutSelectionLogic`
+    (`ShortcutSelectionLogic.java:44-113`) then enforces per-app limits while boosting
+    pinned shortcuts.
+- **Target refinement and action chips**: `ChooserRefinementManager`
+    (`ChooserRefinementManager.java:53-75`) is a `@HiltViewModel` for target refinement.
+    It launches the caller's `IntentSender` for `TARGET_INFO`, `COPY_ACTION`, or
+    `EDIT_ACTION` and emits a single-use `RefinementCompletion`. `ChooserActionFactory`
+    (`ChooserActionFactory.java:62-120`) constructs preview copy, image-edit, modify-share,
+    text-toggle, and custom `ChooserAction` chips.
+- **Cross-profile tabs**: `ChooserMultiProfilePagerAdapter`
+    (`profiles/ChooserMultiProfilePagerAdapter.java:45-99`) renders personal, work, and
+    private profile pages from `TabConfig` entries. `ProfileHelper`
+    (`ProfileHelper.kt:32-80`) and `ProfileAvailability`
+    (`ProfileAvailability.kt:34-80`) consume `UserInteractor`
+    (`domain/interactor/UserInteractor.kt:32-92`) profile flows, alongside the standalone
+    `WorkProfileAvailabilityManager` helper (`WorkProfileAvailabilityManager.java:31-96`).
+
+### 21.13.3 Tap-to-Share Architecture
 
 The platform adds a flagged `@SystemApi` / `@TestApi` service bridge for proximity sharing
 (such as NFC tap) under `frameworks/base/core/java/android/service/chooser/`:
@@ -3392,7 +3444,7 @@ an `ACTION_SYSTEM_TUTORIAL` intent for the education activity. Although `tap_to_
 automatic. An OEM must still configure the three Tap-to-Share component settings and a
 privileged `TapToShareService` provider.
 
-### 21.13.3 Tap-to-Share Session and Fulfillment Flow
+### 21.13.4 Tap-to-Share Session and Fulfillment Flow
 
 ```mermaid
 sequenceDiagram
@@ -3979,6 +4031,17 @@ Key source files examined:
 | `frameworks/base/core/java/android/service/chooser/TapToShareClient.java` | Sharesheet client wrapper for TapToShareService (Android 17 QPR2) |
 | `packages/modules/IntentResolver/java/src/com/android/intentresolver/tapsharing/TapShareController.kt` | Sharesheet Tap-to-Share coordinator (Android 17 QPR2) |
 | `packages/modules/IntentResolver/java/src/com/android/intentresolver/tapsharing/TapShareNotificationInteractor.kt` | Tap-to-Share onboarding prompt logic (Android 17 QPR2) |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/ChooserActivity.java` | Hilt Sharesheet entry activity |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/ChooserHelper.kt` | Activity-scoped MVVM lifecycle coordinator |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/ui/viewmodel/ChooserViewModel.kt` | Sharesheet state holder (`ChooserRequest`, previews, sessions) |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/contentpreview/ChooserContentPreviewUi.java` | Image, file, and text content preview façade |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/AppTargetLoader.java` | Asynchronous activity target resolver |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/ShortcutSelectionLogic.java` | Direct Share ranking and per-app shortcut limits |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/ChooserRefinementManager.java` | Caller target refinement `IntentSender` coordinator |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/ChooserActionFactory.java` | Preview copy, edit, and custom `ChooserAction` builder |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/profiles/ChooserMultiProfilePagerAdapter.java` | Cross-profile Sharesheet tab pager adapter |
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/WorkProfileAvailabilityManager.java` | Work profile availability broadcast helper |
+| `frameworks/base/packages/StatementService/src/com/android/statementservice/domain/DomainVerificationReceiverV2.kt` | Digital Asset Links `assetlinks.json` App Links verifier |
 
 The resolution algorithm applies three sequential tests -- action, data, and category --
 each of which must pass. The match quality hierarchy (EMPTY < SCHEME < HOST < PORT <

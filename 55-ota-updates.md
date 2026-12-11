@@ -981,11 +981,14 @@ class BootControlInterface {
 };
 ```
 
-On Android, `BootControlAndroid` implements this via the Boot Control HAL
-(`IBootControl`):
+On Android, `BootControlAndroid` implements this via the AIDL Boot Control HAL
+(`IBootControl` under `hardware/interfaces/boot/aidl/`):
 
 ```
 Source: system/update_engine/aosp/boot_control_android.h
+        system/update_engine/aosp/boot_control_android.cc
+        hardware/interfaces/boot/aidl/android/hardware/boot/IBootControl.aidl
+        hardware/interfaces/boot/aidl/client/include/BootControlClient.h
 ```
 
 ```cpp
@@ -994,6 +997,11 @@ class BootControlAndroid final : public BootControlInterface {
   std::unique_ptr<DynamicPartitionControlAndroid> dynamic_control_;
 };
 ```
+
+`BootControlAndroid::Init()` (`boot_control_android.cc:57-70`) connects via
+`BootControlClient::WaitForService()`, which abstracts AIDL
+`IBootControl` (`hardware/interfaces/boot/aidl/android/hardware/boot/IBootControl.aidl:22-127`)
+and legacy HIDL backends behind one slot-control and snapshot-merge API.
 
 ### 55.5.2 Slot Naming Convention
 
@@ -1975,6 +1983,40 @@ std::vector<std::string> headers{
 };
 ```
 
+### 55.9.8 Userspace Fastboot (`fastbootd`) and the `IFastboot` HAL
+
+When recovery enters userspace `fastbootd` via `StartFastboot()`
+(`bootable/recovery/fastboot/fastboot.cpp:66-80`), `FastbootDevice`
+(`system/core/fastboot/device/fastboot_device.cpp:68-115`) binds the
+`IFastboot` AIDL HAL under `hardware/interfaces/fastboot/`. When no AIDL
+service exists, it falls back to `FastbootShim` over HIDL 1.1
+(`hardware/interfaces/fastboot/aidl/fastbootshim/fastbootshim.cpp:48-100`):
+
+```
+Source: hardware/interfaces/fastboot/aidl/android/hardware/fastboot/IFastboot.aidl
+        hardware/interfaces/fastboot/aidl/android/hardware/fastboot/FileSystemType.aidl
+        system/core/fastboot/device/commands.cpp
+        system/core/fastboot/device/variables.cpp
+```
+
+`fastbootd` relies on `IFastboot` (`IFastboot.aidl:25-94`) for OEM-specific
+partition, wipe, and device-state commands while enforcing bootloader lock
+checks via `GetDeviceLockStatus()` (`system/core/fastboot/device/commands.cpp:230,289`):
+
+- **OEM commands (`doOemCommand`)**: `OemCmdHandler()`
+    (`commands.cpp:262-282`) forwards `fastboot oem ...` requests (including
+    OEM-defined unlock or diagnostic commands) to `fastboot_hal->doOemCommand()`.
+- **OEM wipe (`doOemSpecificErase`)**: After `EraseHandler()` wipes `userdata`,
+    `OemPostWipeData()` (`commands.cpp:202-223,247-250`) invokes
+    `fastboot_hal->doOemSpecificErase()` for vendor cleanup.
+- **Partition formatting and flashing checks**: `GetPartitionType()`
+    (`variables.cpp:336-375`) queries `fastboot_hal->getPartitionType()`
+    (`EXT4`, `F2FS`, or `RAW` in `FileSystemType.aidl:21-34`) to guide wipe
+    and reformat steps. `GetVariant()` (`variables.cpp:98-116`) and
+    `GetBatterySoCOk()` / `GetOffModeChargeState()`
+    (`variables.cpp:148-189`) read `getVariant()`,
+    `getBatteryVoltageFlashingThreshold()`, and `getOffModeChargeState()`.
+
 ---
 
 ## 55.10 Framework Integration: UpdateEngine API
@@ -2149,6 +2191,29 @@ sequenceDiagram
     SU->>SU: Merge COW into base [Virtual A/B]
     SM-->>UE: Merge complete
 ```
+
+### 55.10.7 Unattended Reboots and Resume-on-Reboot
+
+After `update_engine` reports `SUCCESS`, unattended OTA clients schedule an
+automatic reboot without leaving Credential-Encrypted (CE) storage locked after
+restart. `RecoverySystem`
+(`frameworks/base/core/java/android/os/RecoverySystem.java:693-796`) exposes
+`prepareForUnattendedUpdate()` and `rebootAndApply()` for Resume-on-Reboot
+(RoR):
+
+- **Escrow key capture (`IRebootEscrow`)**: `prepareForUnattendedUpdate()`
+    arms `RebootEscrowManager`, which stores the escrow key in the
+    `IRebootEscrow` AIDL HAL (covered in Chapter 40,
+    `hardware/interfaces/rebootescrow/aidl/android/hardware/rebootescrow/IRebootEscrow.aidl`).
+    When `rebootAndApply()` reboots into the updated slot, `RebootEscrowManager`
+    recovers that key from `IRebootEscrow` to unlock users automatically.
+- **Readiness gating (`RebootReadinessManagerService`)**: Before calling
+    `rebootAndApply()`, OTA clients check reboot readiness through
+    `RebootReadinessManagerService` in `packages/modules/Scheduling` (covered
+    in Chapter 30, `§30.8.4`). That service combines inactivity thresholds,
+    app-listener checks, and active subsystems before broadcasting
+    `ACTION_REBOOT_READY` (and coordinates alongside `RebootScheduler` in
+    `§30.8.3` and Chapter 54, `§54.11.6`).
 
 ---
 
@@ -4072,3 +4137,6 @@ The key source paths for further exploration:
 | zstd REPLACE writer | `system/update_engine/payload_consumer/zstd_extent_writer.cc` |
 | Generator thread pool | `system/update_engine/payload_generator/priority_thread_pool.h` |
 | Framework API | `frameworks/base/core/java/android/os/UpdateEngine.java` |
+| Boot Control AIDL HAL | `hardware/interfaces/boot/aidl/android/hardware/boot/IBootControl.aidl`, `hardware/interfaces/boot/aidl/client/include/BootControlClient.h` |
+| Fastboot AIDL HAL | `hardware/interfaces/fastboot/aidl/android/hardware/fastboot/IFastboot.aidl`, `system/core/fastboot/device/commands.cpp` |
+| Resume-on-Reboot API | `frameworks/base/core/java/android/os/RecoverySystem.java` |

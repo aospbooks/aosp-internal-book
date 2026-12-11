@@ -35,6 +35,9 @@ chapter where the files are discussed. Paths are relative to the AOSP root (`$AO
 | `device/generic/goldfish/board/BoardConfigCommon.mk` | Emulator board configuration (common) |
 | `device/google/cuttlefish/vsoc_x86_64/BoardConfig.mk` | Cuttlefish virtual device board config (x86_64) |
 | `build/make/tools/sbom/gen_notice_xml.py` | SBOM and notice XML generation tool |
+| `tools/platform-compat/java/android/processor/compat/changeid/ChangeIdProcessor.java` | Annotation processor generating `compat_config` XML from `@ChangeId` |
+| `tools/strictdeps/java/src/com/android/strictdeps/JavaStrictDepsPlugin.java` | Javac plugin enforcing strict Java transitive dependency rules |
+| `system/core/libsparse/img2simg.cpp` | Raw-to-sparse image converter (`img2simg`) |
 
 ## Feature Flags and aconfig (Chapter 3)
 
@@ -70,6 +73,8 @@ chapter where the files are discussed. Paths are relative to the AOSP root (`$AO
 | `system/core/rootdir/init.zapts.rc` | ZAPTS `ro.zapts.ptshare` property snapshot before Zygote starts |
 | `system/core/init/ota_utils.cpp` | Init OTA state and metadata utilities |
 | `system/bpf/loader/bpfloader.rs` | Rust eBPF program loader run at boot |
+| `system/core/bootstat/bootstat.cpp` | Boot stage timestamp and metric collector (`bootstat`) |
+| `system/core/overlay_remounter/overlay_remounter.cpp` | SELinux-isolated overlayfs remount helper |
 
 ## Kernel (Chapter 5)
 
@@ -168,6 +173,10 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `hardware/interfaces/npu/aidl/android/hardware/npu/IScheduling.aidl` | NPU scheduling HAL AIDL interface |
 | `frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl` | VINTF AIDL interface for uploading debug and profile files |
 | `hardware/interfaces/nfc/aidl/default/src/main.rs` | Rust NFC AIDL default HAL service (`CfNfc` virtio-console backend) |
+| `hardware/interfaces/soundtrigger/aidl/android/hardware/soundtrigger3/ISoundTriggerHw.aidl` | SoundTrigger v3 AIDL HAL interface |
+| `hardware/interfaces/rebootescrow/aidl/android/hardware/rebootescrow/IRebootEscrow.aidl` | Reboot escrow AIDL HAL interface |
+| `hardware/interfaces/authsecret/aidl/android/hardware/authsecret/IAuthSecret.aidl` | AuthSecret AIDL HAL interface |
+| `hardware/interfaces/oemlock/aidl/android/hardware/oemlock/IOemLock.aidl` | OEM lock AIDL HAL interface |
 
 ## NDK -- Native Development Kit (Chapter 11)
 
@@ -203,6 +212,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/native/services/cpustats/Android.bp` | Rust `cpustatsd` CPU telemetry service |
 | `frameworks/native/services/cpustats/cpustats.rc` | `cpustats` native service init configuration |
 | `frameworks/base/services/imagedecoder/ImageDecoderService.cpp` | Isolated `ANativeService` process for out-of-process image decoding |
+| `frameworks/native/services/vibrationflinger/HapticGeneratorStream.cpp` | VibrationFlinger audio-coupled haptic generator stream |
+| `system/core/llkd/libllkd.cpp` | Live-lock daemon (`llkd`) watchdog polling and mitigation library |
 
 ## Graphics and Render Pipeline (Chapter 13)
 
@@ -282,6 +293,9 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/av/media/libaudiohal/impl/DeviceHalAidl.cpp` | Audio device HAL AIDL adapter |
 | `frameworks/base/media/java/android/media/AudioTrack.java` | Java audio playback API |
 | `frameworks/base/services/core/java/com/android/server/audio/AudioService.java` | Audio service (volume, routing) |
+| `frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger/SoundTriggerService.java` | System server SoundTrigger service |
+| `frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger_middleware/SoundTriggerMiddlewareService.java` | SoundTrigger middleware service bridging to HAL |
+| `frameworks/base/services/midi/java/com/android/server/midi/MidiService.java` | System MIDI device routing service |
 
 ## Media and Video Pipeline (Chapter 16)
 
@@ -302,6 +316,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/av/media/module/libapexcodecs/ApexCodecsStoreImpl.cpp` | APEX-packaged Codec2 media codec store |
 | `frameworks/av/media/codec2/components/xhe_aac/C2SoftXheAacEnc.cpp` | Software xHE-AAC Codec2 encoder |
 | `frameworks/av/camera/cameraserver/cameraserver_lazy.rc` | Lazy-start camera server init configuration |
+| `packages/modules/Media/apex/framework/java/android/media/MediaTranscodingManager.java` | Media Mainline transcoding client manager API |
+| `packages/modules/Media/apex/service/java/com/android/server/media/MediaCommunicationService.java` | Media Mainline communication and `MediaSession2` service |
 
 ## ART Runtime (Chapter 18)
 
@@ -369,6 +385,13 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java` | Cgroup v2 process and UID memory budget limiter |
 | `frameworks/base/services/core/java/com/android/server/dataleakprevention/DataLeakPreventionService.java` | Data leak prevention system service |
 | `frameworks/base/services/appinteraction/java/com/android/server/appinteraction/AppInteractionManagerService.java` | App interaction session access control service |
+
+## Intent System (Chapter 21)
+
+| File Path | Purpose |
+|-----------|---------|
+| `packages/modules/IntentResolver/java/src/com/android/intentresolver/ChooserActivity.java` | Sharesheet chooser activity (`IntentResolver` module) |
+| `frameworks/base/packages/StatementService/src/com/android/statementservice/domain/DomainVerificationReceiverV2.kt` | App Links domain verification receiver (`StatementService`) |
 
 ## Activity and Window Management (Chapter 22)
 
@@ -438,12 +461,14 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/services/core/java/com/android/server/pm/resolution/ComponentResolver.java` | Intent filter resolution |
 | `frameworks/base/services/core/java/com/android/server/pm/dex/ArtManagerService.java` | ART profile and DEX optimization service |
 | `frameworks/base/core/java/android/content/pm/PackageManager.java` | Public PackageManager API |
+| `frameworks/base/services/incremental/IncrementalService.cpp` | Native Incremental FS service backing ADB incremental installs |
 
 ## Content Providers (Chapter 27)
 
 | File Path | Purpose |
 |-----------|---------|
 | `frameworks/base/services/people/java/com/android/server/people/prediction/linkage/EntityLinkageManager.java` | SQLite-backed entity linkage graph manager in People service |
+| `packages/providers/DownloadProvider/src/com/android/providers/downloads/DownloadProvider.java` | ContentProvider managing the system downloads database |
 
 ## Notifications (Chapter 28)
 
@@ -456,18 +481,43 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | File Path | Purpose |
 |-----------|---------|
 | `frameworks/base/core/java/android/os/IBatteryStateListener.aidl` | Binder listener for `BatteryService` battery state changes |
+| `frameworks/native/services/powermanager/PowerHalController.cpp` | Native Power HAL connection and hint controller |
+
+## Background Task Scheduling (Chapter 30)
+
+| File Path | Purpose |
+|-----------|---------|
+| `packages/modules/Scheduling/service/java/com/android/server/scheduling/RebootReadinessManagerService.java` | Scheduling Mainline service tracking unattended reboot readiness |
 
 ## Multi-User (Chapter 31)
 
 | File Path | Purpose |
 |-----------|---------|
 | `packages/apps/Login/app/src/main/java/com/android/login/LoginLauncherActivity.kt` | Jetpack Compose persona selection launcher for multi-user login |
+| `packages/apps/PrivateSpace/src/com/android/privatespace/filetransfer/FileTransferService.kt` | Private Space file-transfer foreground service |
+
+## Storage and Filesystem (Chapter 34)
+
+| File Path | Purpose |
+|-----------|---------|
+| `frameworks/base/services/files/java/com/android/server/files/FileService.java` | Files Mainline system service |
+| `system/core/libappfuse/FuseBridgeLoop.cc` | AppFuse epoll bridge loop for user-space FUSE mounts |
 
 ## Networking (Chapter 35)
 
 | File Path | Purpose |
 |-----------|---------|
 | `external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java` | Conscrypt-hosted Network Security Config policy enforcement |
+| `packages/modules/IPsec/src/java/android/net/ipsec/ike/IkeSession.java` | IKEv2 session public client API (`IPsec` Mainline module) |
+| `packages/modules/IPsec/src/java/com/android/internal/net/ipsec/ike/IkeSessionStateMachine.java` | IKEv2 protocol state machine |
+
+## Telephony and RIL (Chapter 36)
+
+| File Path | Purpose |
+|-----------|---------|
+| `packages/services/Iwlan/src/com/google/android/iwlan/IwlanDataService.java` | IWLAN data service for Wi-Fi calling and EPDG tunnels |
+| `packages/modules/CellBroadcastService/src/com/android/cellbroadcastservice/DefaultCellBroadcastService.java` | Cell Broadcast Mainline emergency alert decoding service |
+| `packages/services/Mms/src/com/android/mms/service/MmsService.java` | Platform MMS transport and carrier-config service |
 
 ## Bluetooth (Chapter 37)
 
@@ -506,6 +556,17 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/base/services/core/java/com/android/server/security/keychain/KeyChainSystemService.java` | System service managing device-scoped and per-user KeyChain certificates |
 | `frameworks/base/services/core/java/com/android/server/security/authenticationpolicy/agent/AgentAuthService.java` | Internal cross-device authentication policy service for connected agents |
 | `frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java` | System service managing Advanced Protection mode features and locks |
+| `system/core/gatekeeperd/gatekeeperd.cpp` | Gatekeeper daemon mediating lockscreen credential verification |
+| `system/security/prng_seeder/src/main.rs` | FIPS CTR DRBG hardware entropy conditioning daemon (`prng_seeder`) |
+| `packages/apps/KeyChain/src/com/android/keychain/KeyChainService.java` | KeyChain service managing user-selected certificates and keys |
+| `packages/apps/CertInstaller/src/com/android/certinstaller/CertInstallerMain.java` | Interactive X.509/PKCS#12 certificate installer activity |
+
+## Credential Manager and Passkeys (Chapter 41)
+
+| File Path | Purpose |
+|-----------|---------|
+| `frameworks/base/services/autofill/java/com/android/server/autofill/AutofillManagerService.java` | System autofill service integrated with Credential Manager |
+| `system/security/identity/main.cpp` | `credstore` daemon entry point registering `android.security.identity` |
 
 ## SystemUI (Chapter 48)
 
@@ -525,6 +586,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `frameworks/libs/systemui/tunable/Android.bp` | Runtime parameter-tuning (`tunable`) library build rules |
 | `frameworks/libs/systemui/cuebarlib/src/com/android/cuebar/domain/interactor/AmbientCueInteractor.kt` | Proactive Assistance cue bar interactor (`cuebarlib`) |
 | `frameworks/libs/systemui/ondeviceintelligencelib/` | Shared SystemUI on-device intelligence library |
+| `packages/apps/WallpaperPicker2/Android.bp` | WallpaperPicker2 build configuration (`WallpaperPicker2Lib`) |
+| `packages/apps/ThemePicker/Android.bp` | ThemePicker build configuration extending `WallpaperPicker2Lib` |
 
 ## Launcher3 (Chapter 49)
 
@@ -551,6 +614,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/apps/Settings/settings-api-registry/README.md` | Settings API migration registry and golden validation lists |
 | `packages/apps/Settings/generate_settings_api_json.sh` | Settings API registry JSON generator |
 | `packages/apps/Settings/src/com/android/settings/network/telephony/cellularsecurity/CellularSecurityManager.kt` | Per-subscription cellular security state and timeline cache |
+| `packages/apps/EmergencyInfo/EmergencyGestureAction/src/com/android/emergency/action/EmergencyActionActivity.java` | Emergency gesture countdown host activity |
 
 ## AI, AppFunctions, and Computer Control (Chapter 51)
 
@@ -562,6 +626,9 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/modules/AppSearch/service/java/com/android/server/appsearch/isolated_storage_service/VmBackend.java` | AppSearch isolated storage pVM backend |
 | `frameworks/base/services/core/java/com/android/server/privatecompute/PccSandboxManagerService.java` | Private Compute Core sandbox lifecycle and egress validation service |
 | `frameworks/base/services/core/java/com/android/server/personalcontext/PersonalContextManagerService.java` | System service orchestrating personal context refiners, understanders, and renderers |
+| `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerService.java` | Voice interaction and hotword session manager service |
+| `frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerService.java` | System contextual search orchestrator service |
+| `frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerService.java` | System UI and text translation service |
 
 ## CompanionDeviceManager and Virtual Devices (Chapter 52)
 
@@ -601,6 +668,13 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `system/apex/apexd/` | APEX daemon (module installer) |
 | `system/apex/apexd/apexd.cpp` | APEX installation and activation |
 | `system/apex/libs/libapexutil/` | APEX utility library |
+| `packages/modules/ExtServices/java/src/android/ext/services/displayhash/DisplayHashingServiceImpl.java` | ExtServices display-hashing implementation (`DisplayHashManager`) |
+
+## OTA Updates (Chapter 55)
+
+| File Path | Purpose |
+|-----------|---------|
+| `hardware/interfaces/fastboot/aidl/android/hardware/fastboot/IFastboot.aidl` | Fastbootd OEM partition and lock-state AIDL HAL interface |
 
 ## Virtualization Framework (Chapter 56)
 
@@ -643,6 +717,7 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `packages/modules/StatsD/statsd/src/metrics/JourneyMetricProducer.cpp` | StatsD CUJ journey metric producer |
 | `packages/apps/Traceur/src_common/com/android/traceur/PerfettoUtils.java` | System trace capture configuration builder |
 | `development/tools/winscope/src/trace_collection/controller/perfetto_session_moderator.ts` | Winscope Perfetto trace collection moderator |
+| `system/unwinding/libunwindstack/AndroidUnwinder.cpp` | `AndroidUnwinder` and `AndroidRemoteUnwinder` out-of-process stack unwinder |
 
 ## Architecture Support (Chapter 59)
 
@@ -682,6 +757,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | File Path | Purpose |
 |-----------|---------|
 | `frameworks/base/packages/DataLeakPrevention/src/com/android/dataleakprevention/DataLeakPreventionHelperService.kt` | Companion Data Leak Prevention helper service implementation |
+| `packages/modules/DeviceLock/service/java/com/android/server/devicelock/DeviceLockServiceImpl.java` | DeviceLock Mainline service managing financed-device kiosk roles |
+| `packages/apps/ManagedProvisioning/src/com/android/managedprovisioning/provisioning/AbstractProvisioningController.java` | Managed provisioning flow state machine controller |
 
 ## Device Form Factors (Chapter 62)
 
@@ -700,6 +777,8 @@ checkout's `kernel/` directory holds only configs, prebuilts, and tests.
 | `device/google/atv/` | Android TV device configuration |
 | `packages/apps/TvSettings/` | TV settings application |
 | `prebuilts/sdk/opt/wear/` | Wear OS SDK prebuilts |
+| `packages/providers/TvProvider/src/com/android/providers/tv/TvProvider.java` | Android TV TIF channels and programs ContentProvider |
+| `hardware/interfaces/broadcastradio/aidl/android/hardware/broadcastradio/IBroadcastRadio.aidl` | Automotive broadcast radio AIDL HAL interface |
 
 ---
 

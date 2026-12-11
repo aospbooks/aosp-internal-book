@@ -782,6 +782,18 @@ Functions are combined as a bitmask:
 Multiple functions are composited. For example, `MTP | ADB` = `5` (binary
 `0b00000101`) configures both MTP and ADB simultaneously.
 
+During early boot, before `UsbDeviceManager` starts in `system_server`,
+`system/core/usbd/` sets the initial gadget configuration (`usbd.rc` runs
+`/system/bin/usbd` as a `late_start` oneshot service). Unless `ro.bootmode` is
+`"charger"`, `usbd` (`system/core/usbd/usbd.cpp:42-95`) inspects
+`persist.sys.usb.config`. When the property is `"adb"`, `usbd` starts `adbd` and
+selects `GadgetFunction::ADB`; otherwise, it selects `GadgetFunction::MTP`. If
+`enable_aoa_userspace_implementation()` and `ro.usb.userspace.aoa.enabled` are
+both enabled, it also ORs in `GadgetFunction::CTRL`. It then calls
+`setCurrentUsbFunctions()` on `IUsbGadget/default` (falling back to HIDL
+`1.0::IUsbGadget`) and exits, leaving runtime `sys.usb.config` transitions to
+`UsbDeviceManager`.
+
 ### 39.3.6 HAL Version Evolution
 
 The USB HAL has evolved through multiple HIDL and AIDL versions:
@@ -2649,6 +2661,12 @@ private String generateNewUsbDeviceIdentifier() {
 }
 ```
 
+Once created, `UsbDirectMidiDevice` registers its `MidiDeviceServer` endpoints
+with the system MIDI service (`MidiService`,
+`frameworks/base/services/midi/java/com/android/server/midi/MidiService.java`).
+See Chapter 15 (Section 15.17) for how `MidiService` tracks USB and Bluetooth
+MIDI devices and enforces exclusive USB access in `openDevice()`.
+
 ### 39.8.10 Connection Tracking
 
 `UsbHostManager` maintains a rolling log of connection/disconnection events
@@ -3827,6 +3845,7 @@ over `libaoad_core`, sandboxed as `AID_AOAD` (`1103`). It exposes
 | AAPM & DPM ADB Controls | `frameworks/base/services/core/java/com/android/server/security/advancedprotection/AdvancedProtectionService.java`, `frameworks/base/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java` |
 | USB HAL (AIDL) | `hardware/interfaces/usb/aidl/` |
 | USB Gadget HAL | `hardware/interfaces/usb/gadget/aidl/` |
+| Early-boot USB gadget daemon (`usbd`) | `system/core/usbd/` |
 | ADB module | `packages/modules/adb/` |
 | ADB host mDNS (`libadbmdns`) | `packages/modules/adb/client/adbmdns/` |
 | ADB daemon | `packages/modules/adb/daemon/` |

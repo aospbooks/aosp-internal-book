@@ -1471,6 +1471,9 @@ import com.android.vcard.VCardComposer;
 import com.android.vcard.VCardConfig;
 ```
 
+Section 27.15.3 examines the shared `frameworks/opt/vcard/` library behind this
+export path and Bluetooth PBAP sync.
+
 ### 27.4.15 The Contacts Picker (Android 17)
 
 Reading contacts has historically meant holding `READ_CONTACTS`, which grants an
@@ -3599,12 +3602,106 @@ Two additional framework updates target document subtree queries and SQLite cach
   `SQLiteDatabase.releaseMemory()` after component trim callbacks run. This reclaims
   SQLite page-cache memory across backgrounded app and provider processes.
 
-## 27.15 Try It Yourself
+## 27.15 DownloadProvider, UserDictionaryProvider, and vCard
+
+Beyond MediaStore, Contacts, Calendar, and Settings, AOSP ships specialized
+providers and shared serialization libraries with distinct scheduling, backup,
+and IPC patterns.
+
+### 27.15.1 DownloadProvider Architecture and SAF Integration
+
+`packages/providers/DownloadProvider/` implements the system `DownloadManager`
+backend under process `android.process.media`
+(`packages/providers/DownloadProvider/AndroidManifest.xml:70`).
+`DownloadProvider` exposes the `downloads` authority with path permissions for
+`/my_downloads`, `/all_downloads`, and legacy `/download`
+(`AndroidManifest.xml:79-97`, `DownloadProvider.java:130-141`).
+When an app enqueues a download, `DownloadProvider.insert()` validates columns,
+grants URI permissions to the caller, inserts a `downloads` SQLite row, and
+calls `Helpers.scheduleJob()` (`DownloadProvider.java:790-961`).
+
+Modern AOSP replaced the legacy `DownloadService` with `JobScheduler` dispatch
+through `DownloadJobService` (`DownloadJobService.java:41-138`):
+
+- **Job constraint mapping:** `Helpers.scheduleJob()` (`Helpers.java:152-246`)
+  cancels any prior job for that download ID and builds a `JobInfo` targeting
+  `DownloadJobService`.
+  It promotes visible downloads to user-initiated data-transfer jobs when
+  eligible, attaches backoff latency, and sets network constraints.
+  It then calls `scheduler.scheduleAsPackage()` to attribute work to the caller.
+- **Worker thread execution:** `DownloadJobService.onStartJob()`
+  (`DownloadJobService.java:61-95`) loads `DownloadInfo`, satisfies the
+  user-initiated notification handshake when `Flags.ensureUijNotification()` is
+  active, and starts a `DownloadThread`.
+- **Network transfer and retry:** `DownloadThread.run()` and
+  `executeDownload()` (`DownloadThread.java:273-470`) bind to the caller's
+  `Network` and tag sockets with the caller's UID via `TrafficStats`.
+  They open HTTP connections (using `HttpEngine` when enabled without
+  per-domain trust config) and enforce cleartext and per-package `SSLContext`
+  policy.
+  Retryable failures reschedule through `jobFinishedInternal()`.
+
+`DownloadStorageProvider` (`DownloadStorageProvider.java:86-378`) exposes the
+`com.android.providers.downloads.documents` Storage Access Framework root.
+As noted in Section 27.14.3, `DownloadStorageProvider` extends
+`FileSystemProvider` and merges rows from `DownloadManager`, MediaStore
+downloads, and raw files under `Environment.DIRECTORY_DOWNLOADS`.
+Section 27.14.3 covers its QPR2 `ACCESS_LOCAL_NETWORK`,
+`USE_LOOPBACK_INTERFACE`, and `network_security_config.xml` updates.
+
+### 27.15.2 UserDictionaryProvider and Backup
+
+`packages/providers/UserDictionaryProvider/` stores custom keyboard words and
+shortcuts in `user_dict.db` (`words` table) under the `user_dictionary`
+authority (`packages/providers/UserDictionaryProvider/AndroidManifest.xml:31-33`,
+`UserDictionaryProvider.java:50-139`).
+It runs in `android.process.acore` and matches `/words` and `/words/#` URIs
+with columns `word`, `frequency`, `locale`, `appid`, and `shortcut`.
+
+Although its `<provider>` entry sets `android:exported="true"`,
+`canCallerAccessUserDictionary()` (`UserDictionaryProvider.java:316-351`) gates
+every `query()`, `insert()`, `update()`, and `delete()`.
+Only `SYSTEM_UID`, `ROOT_UID`, the provider's own UID, or packages matching an
+enabled IME (`InputMethodManager.getEnabledInputMethodList()`) or spell checker
+(`TextServicesManager.getEnabledSpellCheckers()`) gain access.
+Unauthorized queries receive an empty `MatrixCursor`.
+Mutations notify content observers and trigger `BackupManager.dataChanged()`
+(`UserDictionaryProvider.java:250-251, 282-283, 311-312`).
+`DictionaryBackupAgent` (`DictionaryBackupAgent.java:50-106`) extends
+`BackupAgentHelper` to GZIP-compress the word table under key `"userdictionary"`
+and restore rows on device setup.
+
+### 27.15.3 vCard Serialization Library (`frameworks/opt/vcard/`)
+
+`frameworks/opt/vcard/` builds the `com.android.vcard` Java library
+(`frameworks/opt/vcard/Android.bp:19-29`), available both to the platform and
+to the `com.android.bt` Bluetooth APEX.
+`ContactsProvider2` uses `VCardComposer` (`VCardComposer.java:94-159`) for
+`text/x-vcard` exports (Section 27.4.14).
+Meanwhile, the Bluetooth Phone Book Access Profile (PBAP) and MAP clients parse
+and build contact payloads with `VCardParser` and `VCardEntry`
+(`PbapPhonebook.java:21-29`, `PbapClientContactsStorage.java:37-38`).
+
+Three core types anchor the library:
+
+- **`VCardParser`:** (`VCardParser.java:23-92`) Defines streaming `parse()` and
+  `parseOne()` methods backed by version-specific implementations
+  (`VCardParser_V21`, `VCardParser_V30`, `VCardParser_V40`) that emit callbacks
+  to a `VCardInterpreter`.
+- **`VCardEntry`:** (`VCardEntry.java:68-159`) Collects parsed `VCardProperty`
+  objects (`NAME`, `PHONE`, `EMAIL`, `PHOTO`, `ORGANIZATION`, and related
+  `EntryElement` subtypes), consolidates display names, and generates
+  `ContentProviderOperation` batches for `ContactsContract`.
+- **`VCardComposer`:** (`VCardComposer.java:94-159`) Queries
+  `ContactsContract` via `EntityIterator` and delegates formatting to
+  `VCardBuilder` across vCard 2.1, 3.0, 4.0, and carrier variants.
+
+## 27.16 Try It Yourself
 
 This section provides hands-on exercises for exploring content providers
 on an AOSP build or emulator.
 
-### 27.15.1 Querying MediaStore from the Shell
+### 27.16.1 Querying MediaStore from the Shell
 
 Use `content` shell command to query MediaProvider:
 
@@ -3627,7 +3724,7 @@ adb shell content query --uri content://media/
 adb shell content query --uri content://media/external/fs_id
 ```
 
-### 27.15.2 Reading and Writing Settings
+### 27.16.2 Reading and Writing Settings
 
 ```bash
 # Read a system setting
@@ -3648,7 +3745,7 @@ adb shell settings list secure
 adb shell settings list global
 ```
 
-### 27.15.3 Querying Contacts
+### 27.16.3 Querying Contacts
 
 ```bash
 # List all contacts
@@ -3664,7 +3761,7 @@ adb shell content query --uri content://com.android.contacts/data \
     --where "mimetype='vnd.android.cursor.item/phone_v2'"
 ```
 
-### 27.15.4 Querying Calendar Events
+### 27.16.4 Querying Calendar Events
 
 ```bash
 # List all calendars
@@ -3676,7 +3773,7 @@ adb shell content query --uri content://com.android.calendar/events \
     --projection _id:title:dtstart:dtend:calendar_id
 ```
 
-### 27.15.5 Inserting and Deleting Content
+### 27.16.5 Inserting and Deleting Content
 
 ```bash
 # Insert a new contact (raw contact + data)
@@ -3694,7 +3791,7 @@ adb shell content insert --uri content://com.android.contacts/data \
 adb shell content delete --uri content://com.android.contacts/raw_contacts/1
 ```
 
-### 27.15.6 Observing Content Changes
+### 27.16.6 Observing Content Changes
 
 The `content` shell tool has no `observe` subcommand (its subcommands are
 `insert`, `update`, `delete`, `query`, `call`, `read`, `write`, and
@@ -3725,7 +3822,7 @@ adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
 adb logcat -s ObserverDemo
 ```
 
-### 27.15.7 Dumping Provider State
+### 27.16.7 Dumping Provider State
 
 ```bash
 # Dump MediaProvider state
@@ -3738,7 +3835,7 @@ adb shell dumpsys activity provider com.android.providers.settings/.SettingsProv
 adb shell dumpsys activity provider com.android.providers.contacts/.ContactsProvider2
 ```
 
-### 27.15.8 Examining the SAF
+### 27.16.8 Examining the SAF
 
 ```bash
 # List DocumentsProvider roots
@@ -3750,7 +3847,7 @@ adb shell content query \
     --uri content://com.android.externalstorage.documents/document/primary%3A/children
 ```
 
-### 27.15.9 Writing a Minimal ContentProvider
+### 27.16.9 Writing a Minimal ContentProvider
 
 Create a simple provider to understand the lifecycle:
 
@@ -3858,7 +3955,7 @@ Register in AndroidManifest.xml:
     android:grantUriPermissions="true" />
 ```
 
-### 27.15.10 Tracing Provider IPC
+### 27.16.10 Tracing Provider IPC
 
 Use system tracing to observe content provider Binder calls:
 
@@ -3882,7 +3979,7 @@ In the trace, you will see:
 3. The actual SQLite query (if the provider uses SQLite)
 4. The cursor serialization back across Binder
 
-### 27.15.11 Inspecting Provider Databases
+### 27.16.11 Inspecting Provider Databases
 
 On a userdebug/eng build, you can directly examine provider databases:
 
@@ -3900,7 +3997,7 @@ adb shell sqlite3 /data/data/com.android.providers.calendar/databases/calendar.d
     "SELECT name FROM sqlite_master WHERE type='table'"
 ```
 
-### 27.15.12 Performance Testing
+### 27.16.12 Performance Testing
 
 Measure content provider query latency:
 
@@ -4007,6 +4104,15 @@ foundations to its concrete implementations.  The key takeaways:
 | `packages/providers/ContactsProvider/src/.../aggregation/AbstractContactAggregator.java` | Contact aggregation base |
 | `packages/providers/ContactsProvider/src/.../aggregation/ContactAggregator2.java` | Modern aggregation algorithm |
 | `packages/providers/DownloadProvider/src/.../DownloadStorageProvider.java` | Downloads SAF provider |
+| `packages/providers/DownloadProvider/src/.../DownloadProvider.java` | Core downloads content provider and JobScheduler trigger |
+| `packages/providers/DownloadProvider/src/.../DownloadJobService.java` | `JobService` hosting active `DownloadThread` workers |
+| `packages/providers/DownloadProvider/src/.../DownloadThread.java` | Per-download HTTP transfer and retry worker |
+| `packages/providers/DownloadProvider/src/.../Helpers.java` | `JobScheduler` job builder and constraint helper |
+| `packages/providers/UserDictionaryProvider/src/.../UserDictionaryProvider.java` | `user_dictionary` provider gated to enabled IMEs and spell checkers |
+| `packages/providers/UserDictionaryProvider/src/.../DictionaryBackupAgent.java` | GZIP backup agent for user dictionary words |
+| `frameworks/opt/vcard/java/com/android/vcard/VCardParser.java` | Streaming vCard parser abstraction (`com.android.vcard`) |
+| `frameworks/opt/vcard/java/com/android/vcard/VCardComposer.java` | `ContactsContract` to vCard serializer |
+| `frameworks/opt/vcard/java/com/android/vcard/VCardEntry.java` | In-memory vCard record and `ContentProviderOperation` builder |
 | `packages/apps/DocumentsUI/src/.../provider/HomeScreenFileOperationProvider.kt` | Launcher3 home-screen file-op bridge |
 | `packages/providers/CalendarProvider/src/.../CalendarProvider2.java` | Calendar implementation |
 | `frameworks/base/packages/SettingsProvider/src/.../SettingsProvider.java` | Settings implementation |

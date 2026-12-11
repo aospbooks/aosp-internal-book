@@ -1995,6 +1995,20 @@ updates:
 import android.service.restrictions.RestrictionsReceiver;
 ```
 
+In `system_server`, `RestrictionsManagerService`
+(`frameworks/base/services/restrictions/java/com/android/server/restrictions/RestrictionsManagerService.java:47-62`)
+publishes `Context.RESTRICTIONS_SERVICE` via `RestrictionsManagerImpl`.
+It brokers per-admin managed configuration queries alongside `DevicePolicyManager.getApplicationRestrictions()`:
+
+- **Per-admin restriction queries**: `getApplicationRestrictionsPerAdminForUser()`
+  (`RestrictionsManagerService.java:84-90`) delegates to
+  `DevicePolicyManagerInternal.getApplicationRestrictionsPerAdminForUser()`.
+- **Approval brokering**: `hasRestrictionsProvider()`, `requestPermission()`,
+  `createLocalApprovalIntent()`, and `notifyPermissionResponse()`
+  (`RestrictionsManagerService.java:93-202`) query `IDevicePolicyManager.getRestrictionsProvider()`.
+  They route `ACTION_REQUEST_PERMISSION`, `ACTION_REQUEST_LOCAL_APPROVAL`, and
+  `ACTION_PERMISSION_RESPONSE_RECEIVED` between managed apps and the registered provider.
+
 ### 61.5.5  Policy Engine Treatment
 
 App restrictions use the `NON_COEXISTABLE_POLICY` flag, meaning each admin's
@@ -2142,6 +2156,74 @@ public static final String ACTION_PROVISION_MANAGED_USER
     = "android.app.action.PROVISION_MANAGED_USER";
 ```
 
+#### ManagedProvisioning Intent Parsing and Pre-Provisioning Setup
+
+`packages/apps/ManagedProvisioning` orchestrates device and profile setup before calling `DevicePolicyManagerService`.
+First, `MessageParser.parse()`
+(`packages/apps/ManagedProvisioning/src/com/android/managedprovisioning/parser/MessageParser.java:58-66`)
+delegates to `ExtrasProvisioningDataParser` (`parser/ExtrasProvisioningDataParser.java:114-118`).
+This parser validates the provisioning action and intent extras into a `ProvisioningParams` model.
+
+Next, `PreProvisioningActivityController`
+(`preprovisioning/PreProvisioningActivityController.java:134,232-250`) checks whether provisioning should
+hand off to the device management role holder (`DeviceManagementRoleHolderHelper`) or run on-platform
+when `allowOffline` is set.
+`PreProvisioningActivityBridgeImpl` (`preprovisioning/PreProvisioningActivityBridgeImpl.java:43-54`)
+initializes `ConsentUiHelper` to display terms and disclaimers.
+Before downloading a DPC, `EstablishNetworkConnectionController`
+(`networkconnection/EstablishNetworkConnectionController.java:36,75-82`) queues `AddWifiNetworkTask` or
+`ConnectMobileNetworkTask` to establish connectivity.
+
+#### Ordered Task Pipeline and DPC Verification
+
+`AbstractProvisioningController` (`provisioning/AbstractProvisioningController.java:50,96-168,221-237`)
+executes subclasses of `AbstractProvisioningTask` (`task/AbstractProvisioningTask.java:37,116`) one by
+one on a background `ProvisioningTaskHandler` thread.
+Each task reports completion via `Callback.onSuccess()` or `Callback.onError()`.
+
+Depending on the provisioning mode, controllers assemble distinct task sequences:
+
+- **DPC download and verification**: `addDownloadAndInstallDeviceOwnerPackageTasks()`
+  (`AbstractProvisioningController.java:193-213`), used by `AdminIntegratedFlowPrepareController`
+  (`provisioning/AdminIntegratedFlowPrepareController.java:76-84`) and
+  `DeviceOwnerProvisioningController` (`provisioning/DeviceOwnerProvisioningController.java:70-78`),
+  chains `DownloadPackageTask` (`task/DownloadPackageTask.java:55,100-120`) with
+  `VerifyAdminPackageTask` (`task/VerifyAdminPackageTask.java:50,93-135`) and `InstallPackageTask`.
+  `VerifyAdminPackageTask` checks for the declared `DeviceAdminReceiver` and verifies either
+  `packageChecksum` or `signatureChecksum`.
+  In headless system user mode, the controller appends `InstallExistingPackageTask` for `USER_SYSTEM`.
+- **Managed profile creation**: `ProfileOwnerProvisioningController` runs
+  `CreateAndProvisionManagedProfileTask` (`task/CreateAndProvisionManagedProfileTask.java:44,76-132`).
+  This task builds `ManagedProfileProvisioningParams` and calls
+  `DevicePolicyManager.createAndProvisionManagedProfile()`.
+- **Device owner and financed setup**: `DeviceOwnerProvisioningController` runs
+  `ProvisionFullyManagedDeviceTask` (`task/ProvisionFullyManagedDeviceTask.java:45,79-133`) to invoke
+  `DevicePolicyManager.provisionFullyManagedDevice()`.
+  For financed devices, `FinancedDeviceProvisioningController`
+  (`provisioning/FinancedDeviceProvisioningController.java:62`) schedules
+  `DeviceOwnerInitializeProvisioningTask` (`task/DeviceOwnerInitializeProvisioningTask.java:31,39-73`)
+  to configure timezone, time, and locale.
+- **System app pruning**: `DeleteNonRequiredAppsTask`
+  (`task/DeleteNonRequiredAppsTask.java:48,96-115`) uses `NonRequiredAppsLogic` to snapshot system apps
+  and remove disallowed launcher packages via `PackageManager.deletePackageAsUser()`.
+
+#### Finalization, OTA Migration, and DPMS Handoff
+
+Once `DevicePolicyManagerService` establishes the admin, `PreFinalizationController.deviceManagementEstablished()`
+(`finalization/PreFinalizationController.java:101-120`) updates the user provisioning state via
+`UserProvisioningStateHelper`.
+Outside Setup Wizard, it starts `SendDpcBroadcastService`
+(`finalization/SendDpcBroadcastService.java:43,52-103`) immediately.
+Inside Setup Wizard, `FinalizationController` (`finalization/FinalizationController.java:50,154-238`)
+defers DPC notification until setup finishes, then broadcasts `ACTION_PROFILE_PROVISIONING_COMPLETE`
+and commits finalized state.
+
+After an OTA update, `PreBootListener` (`ota/PreBootListener.java:27,30-41`) handles
+`Intent.ACTION_PRE_BOOT_COMPLETED` and invokes `OtaController.run()` (`ota/OtaController.java:58,94-205`).
+`OtaController` migrates app snapshots (`MigrateSystemAppsSnapshotTask`), re-runs
+`DeleteNonRequiredAppsTask` and `DisallowAddUserTask`, resets default cross-profile intent filters,
+copies missing system IMEs into managed profiles, and runs `UpdateInteractAcrossProfilesAppOpTask`.
+
 ### 61.6.3  Device Owner Capabilities
 
 A Device Owner has the broadest set of capabilities:
@@ -2233,7 +2315,77 @@ new TopPriority<>(List.of(
     EnforcingAdmin.DPC_AUTHORITY))
 ```
 
-### 61.6.7  System Update Policy
+### 61.6.7  DeviceLock Module (`com.android.devicelock`)
+
+Beyond Device Owner financing, AOSP provides a dedicated Mainline module under
+`packages/modules/DeviceLock/` (APEX `com.android.devicelock`).
+It coordinates device check-in, kiosk app provisioning, lock-state enforcement, and program
+completion without making the kiosk app a full Device Owner.
+
+#### DeviceLock Binder, Controller, and Policy Architecture
+
+```mermaid
+graph LR
+    KIOSK["Creditor Kiosk App"] -->|"DeviceLockManager"| DLS["DeviceLockServiceImpl<br/>(system_server)"]
+    DLS -->|"DeviceLockControllerConnectorImpl"| DLCS["DeviceLockControllerService<br/>(Controller APK)"]
+    DLCS --> DSC["DeviceStateControllerImpl"]
+    DLCS --> DPC["DevicePolicyControllerImpl"]
+    DLCS --> FIN["FinalizationControllerImpl"]
+    DSC --> PSC["ProvisionStateControllerImpl"]
+    PSC --> DPC
+    DPC --> LTM["LockTaskModePolicyHandler"]
+    DPC --> URH["UserRestrictionsPolicyHandler"]
+    DPC --> RPH["RolePolicyHandler"]
+    FIN -->|"gRPC"| DF["DeviceFinalizeClientImpl"]
+    DCW["DeviceCheckInWorker"] -->|"gRPC"| DC["DeviceCheckInClientImpl"]
+```
+
+The module spans three layers:
+
+- **Framework client and system service**: `DeviceLockManager`
+  (`packages/modules/DeviceLock/framework/java/android/devicelock/DeviceLockManager.java:59-61`,
+  annotated `@SystemService(Context.DEVICE_LOCK_SERVICE)`) exposes `lockDevice()`, `unlockDevice()`,
+  `isDeviceLocked()`, `clearDeviceRestrictions()`, `getDeviceId()`, `getKioskApps()`,
+  `getEnrollmentType()`, and `notifyKioskSetupFinished()`.
+  In `system_server`, `DeviceLockService`
+  (`service/java/com/android/server/devicelock/DeviceLockService.java:37,55-58`) publishes
+  `DeviceLockServiceImpl` (`service/java/com/android/server/devicelock/DeviceLockServiceImpl.java:91,196-214`).
+  `DeviceLockServiceImpl` binds lazily per user through `DeviceLockControllerConnectorImpl`
+  (`service/java/com/android/server/devicelock/DeviceLockControllerConnectorImpl.java:50,85-139,230-241`)
+  to `DeviceLockControllerService` (`IDeviceLockControllerService`).
+- **Controller state machines and policy handlers**: `DeviceLockControllerService`
+  (`DeviceLockController/src/com/android/devicelockcontroller/DeviceLockControllerService.java:56,73-247`)
+  delegates to three core controllers:
+  - `ProvisionStateControllerImpl` (`policy/ProvisionStateControllerImpl.java:75,144-210,282-329`)
+    drives the state machine across `UNPROVISIONED`, `PROVISION_IN_PROGRESS`, `PROVISION_PAUSED`,
+    `PROVISION_FAILED`, `KIOSK_PROVISIONED`, and `PROVISION_SUCCEEDED`.
+  - `DeviceStateControllerImpl` (`policy/DeviceStateControllerImpl.java:43,69-162`) tracks
+    `LOCKED`, `UNLOCKED`, and terminal `CLEARED` device states.
+  - `DevicePolicyControllerImpl` (`policy/DevicePolicyControllerImpl.java:83,112-165,292-366`)
+    evaluates eight `PolicyHandler` implementations in response to state transitions.
+    Among them, `LockTaskModePolicyHandler` (`policy/LockTaskModePolicyHandler.java:51,72-193`)
+    configures lock-task allowlists and features for controller setup or kiosk lock screens.
+    `UserRestrictionsPolicyHandler` (`policy/UserRestrictionsPolicyHandler.java:48,81-144`) enforces
+    `DISALLOW_SAFE_BOOT`, optional `DISALLOW_INSTALL_UNKNOWN_SOURCES` and `DISALLOW_DEBUGGING_FEATURES`,
+    and lock-time `DISALLOW_OUTGOING_CALLS`.
+    `RolePolicyHandler` (`policy/RolePolicyHandler.java:35,48-119`) calls back into
+    `DeviceLockServiceImpl.addFinancedDeviceKioskRole()` and `removeFinancedDeviceKioskRole()`
+    (`DeviceLockServiceImpl.java:886-923`) to assign `ROLE_FINANCED_DEVICE_KIOSK`.
+- **gRPC provisioning and finalization**: `DeviceCheckInWorker`
+  (`provision/worker/DeviceCheckInWorker.java:55,98-148`) invokes `DeviceCheckInClientImpl`
+  (`provision/grpc/impl/DeviceCheckInClientImpl.java:90,191-253`), a blocking gRPC client for
+  `DeviceLockCheckinService` (`proto/checkin_service.proto:32-53`) with non-VPN network fallback.
+  When the program completes, `FinalizationControllerImpl`
+  (`policy/FinalizationControllerImpl.java:75,156-225`) transitions from `UNFINALIZED` to
+  `FINALIZED_UNREPORTED`.
+  It schedules `DeviceFinalizeClientImpl`
+  (`provision/grpc/impl/DeviceFinalizeClientImpl.java:45,64-99`) to call
+  `reportDeviceProgramComplete()`, then enters `FINALIZED` to clear state or disable the
+  controller.
+  See `§61.9.5` for Android 17 QPR2 offline secondary-user kiosk provisioning via
+  `ProvisionHelperImpl`.
+
+### 61.6.8  System Update Policy
 
 Device Owners can control how system updates are applied:
 
@@ -2257,7 +2409,7 @@ Four update strategies:
 // SystemUpdatePolicy.setFreezePeriods(List<FreezePeriod>)
 ```
 
-### 61.6.8  Always-On VPN
+### 61.6.9  Always-On VPN
 
 Device and profile owners can enforce always-on VPN:
 
@@ -3648,8 +3800,9 @@ Two adjacent modules tighten enterprise boundaries and provisioning in Android 1
   `MANAGED_PROFILE_CONTACTS_ACCESS`).  In that case, the caller must hold
   `INTERACT_ACROSS_USERS_FULL`.
 
-- **DeviceLock offline secondary-user kiosk provisioning**: in
-  `packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/ProvisionHelperImpl.java:164-218,375-376,515-546`,
+- **DeviceLock offline secondary-user kiosk provisioning**: building on the `DeviceLock`
+  controller architecture in `§61.6.7`, `ProvisionHelperImpl`
+  (`packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/ProvisionHelperImpl.java:164-218,375-376,515-546`) handles offline kiosk setup.
   `GlobalParametersService.setTrustedKioskInstalled()` (`GlobalParametersService.java:126-129`,
   called at `ProvisionHelperImpl.java:215,375-376`) records whether a trusted kiosk app was
   provisioned over the network.  `GlobalParametersService.isTrustedKioskInstalled()`
@@ -4385,6 +4538,19 @@ For further exploration, here are the critical source files:
 | `system/security/security_telemetry/flatbuffer/security_telemetry.fbs` | XDR security telemetry FlatBuffers schema |
 | `packages/modules/Wifi/service/java/com/android/server/wifi/WifiDevicePolicyChangeManager.java` | Managed Wi-Fi policy listener |
 | `packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/ProvisionHelperImpl.java` | DeviceLock kiosk provisioning helper |
+| `packages/modules/DeviceLock/framework/java/android/devicelock/DeviceLockManager.java` | `@SystemService` client API for DeviceLock |
+| `packages/modules/DeviceLock/service/java/com/android/server/devicelock/DeviceLockServiceImpl.java` | `system_server` Binder service and kiosk role broker |
+| `packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/DeviceLockControllerService.java` | Bound DeviceLock controller service |
+| `packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/ProvisionStateControllerImpl.java` | DeviceLock provisioning state machine |
+| `packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/DevicePolicyControllerImpl.java` | DeviceLock policy handler orchestrator |
+| `packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/policy/FinalizationControllerImpl.java` | DeviceLock program completion and cleanup controller |
+| `packages/modules/DeviceLock/DeviceLockController/src/com/android/devicelockcontroller/provision/grpc/impl/DeviceCheckInClientImpl.java` | DeviceLock gRPC check-in client |
+| `packages/apps/ManagedProvisioning/src/com/android/managedprovisioning/parser/MessageParser.java` | Provisioning intent and extras parser entry point |
+| `packages/apps/ManagedProvisioning/src/com/android/managedprovisioning/preprovisioning/PreProvisioningActivityController.java` | Pre-provisioning role-holder and consent controller |
+| `packages/apps/ManagedProvisioning/src/com/android/managedprovisioning/provisioning/AbstractProvisioningController.java` | Sequential `AbstractProvisioningTask` pipeline runner |
+| `packages/apps/ManagedProvisioning/src/com/android/managedprovisioning/finalization/FinalizationController.java` | Post-provisioning DPC notification and state finalizer |
+| `packages/apps/ManagedProvisioning/src/com/android/managedprovisioning/ota/OtaController.java` | Post-OTA managed device and profile migration runner |
+| `frameworks/base/services/restrictions/java/com/android/server/restrictions/RestrictionsManagerService.java` | `RESTRICTIONS_SERVICE` broker for managed app configurations |
 
 ---
 

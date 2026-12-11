@@ -1348,6 +1348,33 @@ handles the connection to recommendation services:
 Recommendations are displayed in the print UI when no installed print service
 can communicate with a discovered printer.
 
+The default recommendation host lives in
+`frameworks/base/packages/PrintRecommendationService/`.
+`RemotePrintServiceRecommendationService` binds `RecommendationServiceImpl`
+(`src/com/android/printservice/recommendation/RecommendationServiceImpl.java:43-165`)
+via the `android.printservice.recommendation.RecommendationService` action and
+`BIND_PRINT_RECOMMENDATION_SERVICE` (`AndroidManifest.xml:33-41`). On
+`onConnected()`, `RecommendationServiceImpl` acquires a `WifiManager.MulticastLock`
+and starts `RemotePrintServicePlugin` wrappers (`RemotePrintServicePlugin.java:33-119`).
+These wrappers run XML-driven `MDNSFilterPlugin` rules
+(`res/xml/vendorconfigs.xml:19-69`) alongside vendor plugins for HP, Mopria,
+Samsung, and Xerox.
+
+Each plugin runs `MDNSFilteredDiscovery`
+(`util/MDNSFilteredDiscovery.java:38-120`) over `NsdManager` (`Context.NSD_SERVICE`)
+and `NsdResolveQueue` (`util/NsdResolveQueue.java:31-89`) to match `_ipp._tcp` and
+vendor mDNS advertisements. When discovered printers change,
+`RecommendationServiceImpl.onChanged()` (`RecommendationServiceImpl.java:144-164`)
+pushes `RecommendationInfo` lists through `IRecommendationServiceCallbacks` to
+`UserState.onPrintServiceRecommendationsUpdated()`
+(`frameworks/base/services/print/java/com/android/server/print/UserState.java:824-828`).
+`PrintSpooler`'s `AddPrinterActivity` loads these via
+`PrintServiceRecommendationsLoader`
+(`frameworks/base/packages/PrintSpooler/src/com/android/printspooler/ui/AddPrinterActivity.java:240-262,761-830`),
+filtering out already-installed packages. It surfaces vendor plugins alongside
+Print Settings' service management
+(`packages/apps/Settings/src/com/android/settings/print/PrintSettingsFragment.java:284-317`).
+
 ---
 
 ## 63.17 AIDL Interfaces

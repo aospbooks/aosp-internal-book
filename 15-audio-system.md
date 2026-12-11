@@ -3071,6 +3071,10 @@ hardware/interfaces/audio/aidl/default/hapticGenerator/
   - HapticGeneratorContext.cpp
 ```
 
+For native service architecture and `vibrationflinger` FMQ haptic generation
+(`frameworks/native/services/vibrationflinger/HapticGeneratorStream.cpp`), see
+Chapter 12.
+
 The AudioFlinger integrates haptic generation at the thread level:
 
 ```cpp
@@ -5326,7 +5330,233 @@ flowchart LR
 
 ---
 
-## 15.16 Try It
+## 15.16 SoundTrigger, Middleware, and SoundTrigger3 AIDL HAL
+
+Low-power acoustic detection lets the DSP listen for keyphrases and sound events while
+the application processor sleeps. Two `system_server` services coordinate this pipeline:
+`SoundTriggerMiddlewareService` (`SystemServer.java:2524-2525`) and `SoundTriggerService`
+(`SystemServer.java:2622-2623`). Together they isolate untrusted clients, enforce device
+state policies, and adapt both HIDL and AIDL hardware drivers.
+
+### 15.16.1 SoundTrigger Service, Helper, and Device State
+
+`SoundTriggerService`
+(`frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger/SoundTriggerService.java:140,255-303`)
+exposes two entry points. External privileged clients bind through
+`Context.SOUND_TRIGGER_SERVICE` (`SoundTriggerServiceStub`, line 405). System
+interactors call in-process through `SoundTriggerInternal` (`LocalSoundTriggerService`,
+line 1698).
+
+During `PHASE_THIRD_PARTY_APPS_CAN_START` (`SoundTriggerService.java:267-303`), the
+service opens `SoundTriggerDbHelper` (`st_sound_model.db`) and binds to
+`Context.SOUND_TRIGGER_MIDDLEWARE_SERVICE`. It also subscribes to
+`PowerManager.ACTION_POWER_SAVE_MODE_CHANGED` and creates `PhoneCallStateHandler`
+when `PackageManager.FEATURE_TELEPHONY_CALLING` is present (lines 261-264, 292-298).
+
+Three helper classes govern recognition lifecycles and system state:
+
+- **`SoundTriggerHelper` (`SoundTriggerHelper.java:71-133,1204-1219`)**: Tracks generic
+    models (`mModelDataMap`) and keyphrase models (`mKeyphraseUuidMap`) per session. Its
+    `isRecognitionAllowed()` gate checks `mIsAppOpPermitted` and `mDeviceState`, pausing
+    or restarting DSP models as device policy changes.
+- **`DeviceStateHandler` (`DeviceStateHandler.java:42-195`)**: Combines
+    `mIsPhoneCallOngoing` and `mSoundTriggerPowerSaveMode` into `SoundTriggerDeviceState`
+    (`ENABLE`, `CRITICAL`, or `DISABLE`). Active calls force `DISABLE`; `CRITICAL`
+    permits only models marked `shouldRunInBatterySaverMode()`.
+- **`PhoneCallStateHandler` (`PhoneCallStateHandler.java:40-150`)**: Monitors active
+    subscriptions through `SubscriptionManager` and registers per-subscription
+    `TelephonyCallback.CallStateListener` callbacks. When a call ends,
+    `DeviceStateHandler` waits `CALL_INACTIVE_MSG_DELAY_MS` (`1000` ms, lines 44,
+    108-126) before notifying listeners.
+
+For always-on assistant integration, `VoiceInteractionManagerService`
+(`VoiceInteractionManagerServiceImpl.java:909-965`, `DspTrustedHotwordDetectorSession.java:68-105`,
+and `HotwordDetectionConnection.java:97-171`) consumes `SoundTriggerInternal`. It
+forwards DSP keyphrase events into isolated `HotwordDetectionService` and
+`VisualQueryDetectionService` sandboxes. See **Chapter 51 (Section 51.16.4)** for
+Private Compute Core crash-backoff handling of `HotwordDetectionConnection`.
+
+### 15.16.2 SoundTriggerMiddlewareService Decorator Stack
+
+`SoundTriggerMiddlewareService.Lifecycle.onStart()`
+(`frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger_middleware/SoundTriggerMiddlewareService.java:240-255`)
+publishes `Context.SOUND_TRIGGER_MIDDLEWARE_SERVICE` and wraps
+`ISoundTriggerMiddlewareInternal` in an outer-to-inner decorator chain:
+
+1. **`SoundTriggerMiddlewareService` (`SoundTriggerMiddlewareService.java:69-130`)**:
+    Acts as the Binder stub, establishes caller or middleman identity (`attachAsOriginator()`,
+    `attachAsMiddleman()`), and exposes `attachFakeHalInjection()` for test injection.
+2. **`SoundTriggerMiddlewareLogging` (`SoundTriggerMiddlewareLogging.java:98-140`)**:
+    Records API calls and recognition callbacks in `EventLogger` rings and reports
+    latency and battery attribution.
+3. **`SoundTriggerMiddlewarePermission` (`SoundTriggerMiddlewarePermission.java:65-129`)**:
+    Enforces `RECORD_AUDIO`, `CAPTURE_AUDIO_HOTWORD`, and `SOUNDTRIGGER_DELEGATE_IDENTITY`
+    at both preflight attach and data delivery.
+4. **`SoundTriggerMiddlewareValidation` (`SoundTriggerMiddlewareValidation.java:106-120`)**:
+    Validates arguments and per-module state, separating client faults from server
+    `RecoverableException` failures mapped to `ServiceSpecificException`.
+5. **`SoundTriggerMiddlewareImpl` and `SoundTriggerModule` (`SoundTriggerMiddlewareImpl.java:50-122`,
+    `SoundTriggerModule.java:85-186`)**: Manage `DefaultHalFactory` and `FakeHalFactory`
+    modules, multiplex client sessions, and acquire audio capture tokens via
+    `AudioSessionProviderImpl` (`AudioSessionProviderImpl.java:23-29`).
+
+Inside `SoundTriggerModule.attachToHal()` (`SoundTriggerModule.java:170-186`), each HAL
+instance enters a second decorator stack implementing `ISoundTriggerHal`:
+
+- **`SoundTriggerHalEnforcer` (`SoundTriggerHalEnforcer.java:42-328`)**: Tracks
+    per-model states (`INACTIVE`, `ACTIVE`, `PENDING_STOP`) and reboots the HAL on
+    protocol violations.
+- **`SoundTriggerHalWatchdog` (`SoundTriggerHalWatchdog.java:34-44`)**: Wraps every
+    HAL call in a `TIMEOUT_MS = 3000` ms timer and reboots the HAL if a call stalls.
+- **`SoundTriggerDuplicateModelHandler` (`SoundTriggerDuplicateModelHandler.java:36-100`)**:
+    Rejects concurrent loads of the same model UUID with `Status.RESOURCE_CONTENTION`.
+- **`SoundTriggerHw3Compat` / `SoundTriggerHw2Compat` (`DefaultHalFactory.java:53-81`,
+    `SoundTriggerHw3Compat.java:41-282`, `SoundTriggerHw2Compat.java:86-105`)**:
+    `DefaultHalFactory` prefers `soundtrigger3.ISoundTriggerHw/default` via
+    `SoundTriggerHw3Compat`. When absent, `SoundTriggerHw2Compat.create()` adapts HIDL
+    v2.0–v2.3 HALs and inserts `SoundTriggerHalMaxModelLimiter` plus
+    `SoundTriggerHalConcurrentCaptureHandler` (`SoundTriggerHalConcurrentCaptureHandler.java:65-150`,
+    fed by `ExternalCaptureStateTracker`).
+
+#### SoundTrigger Decorator Stack and SoundTrigger3 HAL
+
+```mermaid
+flowchart TB
+    subgraph "VoiceInteraction & App Clients"
+        VIMS["VoiceInteractionManagerService<br/>(SoundTriggerInternal)"]
+        APP["Privileged Clients<br/>(ISoundTriggerService)"]
+    end
+
+    subgraph "SoundTriggerService (system_server)"
+        STS["SoundTriggerService<br/>& SoundTriggerHelper"]
+        DSH["DeviceStateHandler<br/>(Power + PhoneCallStateHandler)"]
+        DSH --> STS
+    end
+
+    subgraph "SoundTriggerMiddlewareService Stack"
+        STMS["SoundTriggerMiddlewareService<br/>(Binder Stub + Identity)"]
+        LOG["SoundTriggerMiddlewareLogging"]
+        PERM["SoundTriggerMiddlewarePermission"]
+        VAL["SoundTriggerMiddlewareValidation"]
+        IMPL["SoundTriggerMiddlewareImpl<br/>& SoundTriggerModule"]
+        STMS --> LOG --> PERM --> VAL --> IMPL
+    end
+
+    subgraph "ISoundTriggerHal Stack"
+        ENF["SoundTriggerHalEnforcer"]
+        WD["SoundTriggerHalWatchdog<br/>(3000 ms timeout)"]
+        DUP["SoundTriggerDuplicateModelHandler"]
+        HW3["SoundTriggerHw3Compat<br/>(AIDL V1-V5)"]
+        HW2["SoundTriggerHw2Compat<br/>(MaxModelLimiter + ConcurrentCapture)"]
+        ENF --> WD --> DUP
+        DUP --> HW3
+        DUP --> HW2
+    end
+
+    VIMS --> STS
+    APP --> STS
+    STS -->|"ISoundTriggerMiddlewareService"| STMS
+    IMPL --> ENF
+    HW3 -->|"soundtrigger3.ISoundTriggerHw"| HAL3["SoundTrigger3 AIDL HAL<br/>(DSP / Low-Power Engine)"]
+    HW2 -->|"V2.0-V2.3 HIDL"| HAL2["Legacy SoundTrigger HIDL HAL"]
+```
+
+### 15.16.3 SoundTrigger3 AIDL HAL and Compatibility
+
+The stable AIDL HAL in `hardware/interfaces/soundtrigger/aidl/android/hardware/soundtrigger3/ISoundTriggerHw.aidl`
+(lines 127-267) replaces HIDL v2.0–v2.3 (`hardware/interfaces/soundtrigger/2.0`–`2.3`).
+`ISoundTriggerHw` is `@VintfStability` and provides `getProperties()`,
+`registerGlobalCallback()`, `loadSoundModel()`, `loadPhraseSoundModel()`,
+`unloadSoundModel()`, `startRecognition()`, `stopRecognition()`,
+`forceRecognitionEvent()`, `queryParameter()`, `getParameter()`, and `setParameter()`.
+
+Asynchronous events flow back through two callback interfaces:
+
+- **`ISoundTriggerHwCallback` (`ISoundTriggerHwCallback.aidl:25-59`)**: Delivers
+    `recognitionCallback()`, `phraseRecognitionCallback()`, and `modelUnloaded()` when
+    the HAL preemptively evicts a loaded model.
+- **`ISoundTriggerHwGlobalCallback` (`ISoundTriggerHwGlobalCallback.aidl:22-34`)**:
+    Signals `onResourcesAvailable()` after resource contention or `ABORTED` preemption,
+    hinting that the framework may retry loading or starting models.
+
+In `hardware/interfaces/soundtrigger/aidl/Android.bp` (lines 47-77),
+`android.hardware.soundtrigger3` freezes versions `1` through `4` while system modules
+target `android.hardware.soundtrigger3-V5`. Correspondingly,
+`hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml`
+(lines 599-605) declares `<name>android.hardware.soundtrigger3</name>` across versions
+`1-5` on instance `default`.
+
+---
+
+## 15.17 MIDI Framework Service (MIDI 1.0 and MIDI 2.0 UMP)
+
+Android routes both byte-stream MIDI 1.0 and Universal MIDI Packets (UMP / MIDI 2.0)
+through a central broker in `system_server`. `SystemServer` starts
+`MidiService.Lifecycle` only when the device declares
+`PackageManager.FEATURE_MIDI` (`SystemServer.java:2558-2561`).
+
+### 15.17.1 MidiService Lifecycle and Device Discovery
+
+`MidiService.Lifecycle.onStart()`
+(`frameworks/base/services/midi/java/com/android/server/midi/MidiService.java:101-112`)
+publishes `Context.MIDI_SERVICE` (`IMidiManager`). `MidiService` tracks devices in
+`mDevicesByInfo` and `mDevicesByServer` across three transports:
+
+- **USB MIDI (`MidiDeviceInfo.TYPE_USB`)**: `UsbHostManager` and `UsbDirectMidiDevice`
+    register endpoints via `registerDeviceServer()` (`MidiService.java:1217-1233`),
+    which requires `Process.SYSTEM_UID`. See **Chapter 39 (Section 39.8.9)** for USB
+    endpoint parsing and ALSA/direct MIDI device creation.
+- **Bluetooth LE MIDI (`MidiDeviceInfo.TYPE_BLUETOOTH`)**: `openBluetoothDevice()`
+    (`MidiService.java:1181-1207`) creates ephemeral `Device` records on demand and
+    binds `BluetoothMidiService` (`IBluetoothMidiService`, `mBluetoothServiceUid`).
+- **Virtual MIDI (`MidiDeviceInfo.TYPE_VIRTUAL`)**: `onStartOrUnlockUser()`
+    (`MidiService.java:982-1018`) and `mPackageMonitor` (`MidiService.java:190-208`)
+    scan packages for `BIND_MIDI_DEVICE_SERVICE` services. `addLegacyPackageDeviceServer()`
+    (lines 1403-1541) registers `MidiDeviceService` implementations with
+    `MidiDeviceInfo.PROTOCOL_UNKNOWN`. Under `Flags.virtualUmp()`
+    (`android.media.midi.virtual_ump`), `addUmpPackageDeviceServer()` (lines 1544-1686)
+    registers `MidiUmpDeviceService`
+    (`frameworks/base/media/java/android/media/midi/MidiUmpDeviceService.java:58-170`)
+    with `MidiDeviceInfo.PROTOCOL_UMP_MIDI_2_0` and matched input/output port counts.
+
+Clients query available endpoints through `MidiManager.getDevicesForTransport()`
+(`frameworks/base/media/java/android/media/midi/MidiManager.java:332-335`). Inside
+`MidiService.getDevicesForTransport()` (`MidiService.java:1081-1104`), `MidiService`
+separates `TRANSPORT_MIDI_BYTE_STREAM` (`1`) from `TRANSPORT_UNIVERSAL_MIDI_PACKETS`
+(`2`) and filters private or cross-user virtual devices.
+
+### 15.17.2 Port Opening, Socket Routing, and Client Death Tracking
+
+When an app calls `MidiManager.openDevice()`, `MidiService.openDevice()`
+(`MidiService.java:1107-1145`) validates UID/user access and enforces USB exclusive-use
+locks (`mUsbMidiLock`). For virtual or Bluetooth devices, `Device.addDeviceConnection()`
+(`MidiService.java:531-611`) binds the target `IMidiDeviceServer` on demand and unbinds
+when the final connection closes (`MidiService.java:639-648`). Per-UID caps prevent
+exhaustion: `MAX_DEVICE_SERVERS_PER_UID` (`16`), `MAX_LISTENERS_PER_CLIENT` (`16`), and
+`MAX_CONNECTIONS_PER_CLIENT` (`64`) (`MidiService.java:136-138,240,262,1318`).
+
+Actual MIDI bytes and 32-bit-aligned UMP words bypass `system_server` over Unix
+sequential-packet sockets. `MidiDeviceServer`
+(`frameworks/base/media/java/android/media/midi/MidiDeviceServer.java:196-377`) calls
+`createSeqPacketSocketPair()` (`Os.socketpair(AF_UNIX, SOCK_SEQPACKET, 0, ...)`) in
+`openInputPort()` and `openOutputPort()`, and wires device-to-device transfers in
+`connectPorts()` through `MidiDispatcher`. For UMP devices, `MidiDeviceServer`
+records `mUmpInputPortUids` and `mUmpOutputPortUids` to enforce single-UID ownership
+per port pair (lines 229-246, 280-297).
+
+To prevent leaked sockets or stuck USB devices after process crashes, three
+`IBinder.DeathRecipient` registrations monitor both sides:
+
+- `MidiService.Client` (`MidiService.java:210-385`) links the client Binder token so
+    `binderDied()` closes all `DeviceConnection` objects for that process.
+- `MidiService.Device` (`MidiService.java:387-452,721-727`) links `IMidiDeviceServer`
+    so server death clears `mDevicesByServer`, releases USB locks, and logs `MediaMetrics`.
+- `MidiDeviceServer.PortClient` (`MidiDeviceServer.java:110-133`) links each port
+    token to close its socket and update `MidiDeviceStatus` if a client dies mid-stream.
+
+---
+
+## 15.18 Try It
 
 ### Exercise 1: Dump the Audio System State
 
@@ -5820,6 +6050,17 @@ with their locations and sizes:
 | AudioTrackMmap.cpp | `frameworks/av/media/libaudioclient/AudioTrackMmap.cpp` |
 | DownmixContext.cpp | `hardware/interfaces/audio/aidl/default/downmix/DownmixContext.cpp` |
 | audio_rts_api.proto | `cts/apps/AudioRTS/proto/audio_rts_api.proto` |
+| SoundTriggerService.java | `frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger/SoundTriggerService.java` |
+| SoundTriggerHelper.java | `frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger/SoundTriggerHelper.java` |
+| DeviceStateHandler.java | `frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger/DeviceStateHandler.java` |
+| PhoneCallStateHandler.java | `frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger/PhoneCallStateHandler.java` |
+| SoundTriggerMiddlewareService.java | `frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger_middleware/SoundTriggerMiddlewareService.java` |
+| SoundTriggerHw3Compat.java | `frameworks/base/services/voiceinteraction/java/com/android/server/soundtrigger_middleware/SoundTriggerHw3Compat.java` |
+| ISoundTriggerHw.aidl | `hardware/interfaces/soundtrigger/aidl/android/hardware/soundtrigger3/ISoundTriggerHw.aidl` |
+| MidiService.java | `frameworks/base/services/midi/java/com/android/server/midi/MidiService.java` |
+| MidiUmpDeviceService.java | `frameworks/base/media/java/android/media/midi/MidiUmpDeviceService.java` |
+| MidiDeviceServer.java | `frameworks/base/media/java/android/media/midi/MidiDeviceServer.java` |
+| HapticGeneratorStream.cpp | `frameworks/native/services/vibrationflinger/HapticGeneratorStream.cpp` |
 
 ### Key Concepts Glossary
 
@@ -5909,6 +6150,11 @@ offload `flushFromFrame` (Section 15.14). It also introduces CTS Audio RTS rig
 testing (Section 15.15). Other additions are improved spatial audio with
 multiple head tracker support, sound dose monitoring, and the Eraser effect
 under `hardware/interfaces/audio/aidl/default/eraser/`.
+
+Beyond `audioserver`, Android builds low-power DSP trigger brokerage onto
+`SoundTriggerMiddlewareService` and `soundtrigger3.ISoundTriggerHw` (Section 15.16).
+`MidiService` complements this stack by routing MIDI 1.0 and MIDI 2.0 UMP traffic
+(Section 15.17).
 
 The core architecture, however, remains remarkably stable. The AudioFlinger mixing
 loop, the shared memory data path, and the policy/mechanism separation have

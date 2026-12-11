@@ -548,6 +548,13 @@ and checking the Advanced Protection Mode user restriction (section 46.12).
 Note that the `FullScreenMagnificationController` is no longer created here --
 it is owned and lazily constructed by `MagnificationController`.
 
+For system-wide live captioning, `SystemCaptionsManagerService`
+(`frameworks/base/services/systemcaptions/java/com/android/server/systemcaptions/SystemCaptionsManagerService.java:27-61`)
+runs outside AMS and delegates per-user captioning through
+`SystemCaptionsManagerPerUserService` (`SystemCaptionsManagerPerUserService.java:33-53`).
+Chapter 51 (`51-ai-appfunctions.md`) catalogs this service in its per-user
+intelligence delegation overview.
+
 During `init()`, AMS registers broadcast receivers, sets up content observers
 for accessibility-related settings changes, and registers the set of keyboard
 key gestures it can handle:
@@ -1149,7 +1156,13 @@ stateDiagram-v2
    - State descriptions (`stateDescription`)
 
 4. **Speech Synthesis**: Content is synthesized through Android's
-   `TextToSpeech` API and spoken through the audio system.
+   `TextToSpeech` API and spoken through the audio system. In `system_server`,
+   `TextToSpeechManagerService`
+   (`frameworks/base/services/texttospeech/java/com/android/server/texttospeech/TextToSpeechManagerService.java:38-82`)
+   creates per-user synthesis sessions via `TextToSpeechManagerPerUserService`
+   (`TextToSpeechManagerPerUserService.java:55-69`). Chapter 51
+   (`51-ai-appfunctions.md`) catalogs this service under per-user intelligence
+   delegation.
 
 5. **Haptic and Audio Feedback**: Navigation events produce earcons (short
    audio cues) and haptic feedback to provide non-visual context.
@@ -4516,6 +4529,8 @@ the accessibility subsystem.
 | `frameworks/base/core/.../companion/virtual/computercontrol/IStabilityListener.aidl` | Computer Control session stability callback AIDL |
 | `frameworks/base/services/core/.../display/color/ColorFilterTintController.java` | Accessibility color filter display matrix controller |
 | `packages/apps/Settings/.../accessibility/colorfilter/data/ColorFilterDataStore.kt` | Color filter Settings store and bit-packing |
+| `frameworks/base/services/systemcaptions/java/com/android/server/systemcaptions/SystemCaptionsManagerService.java` | Per-user live-caption delegation service (Chapter 51) |
+| `frameworks/base/services/texttospeech/java/com/android/server/texttospeech/TextToSpeechManagerService.java` | Per-user text-to-speech session delegation service (Chapter 51) |
 
 ---
 

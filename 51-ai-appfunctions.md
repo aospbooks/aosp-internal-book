@@ -6667,6 +6667,17 @@ outside the sandbox through a multi-stage validation pipeline:
   non-PCC components migrate state into PCC storage. `PccSandboxManagerServiceImpl`
   verifies that the bound service is not marked as a PCC component and sanitizes
   returned extras through `PccBundleSanitizationUtil`.
+- **Privileged file migration (`FileService` and `InstalldProcessor`).**
+    Under `frameworks/base/services/files/`, `FileService`
+    (`frameworks/base/services/files/java/com/android/server/files/FileService.java:54,108-119`)
+    publishes `Context.FILE_SERVICE` and registers `InstalldProcessor`
+    (`frameworks/base/services/files/java/com/android/server/files/InstalldProcessor.java:53-68,125-232`).
+    `InstalldProcessor` handles `(AppDataFileSource, PccTarget)` pairs for
+    `OPERATION_MOVE` and `OPERATION_COPY`. It verifies
+    `Process.isPrivateComputeCoreUid(aInfo.pccUid)`, dispatches
+    `Installer.moveAppDataPath()` or `Installer.copyAppDataPath()` to `installd`,
+    and emits `PrivateComputeStatsLogUtil.logPccDataMigrationStateChanged()`
+    telemetry alongside `DataMigrationToPccService` (see Chapter 34, Section 34.27.6).
 
 ### 51.16.4 PCC Framework v2 Flags (`cp4a`)
 
@@ -6683,7 +6694,283 @@ enabled (`READ_ONLY`) in `cp4a`:
 | `pcc_caller_checks_changes` | Exposes `Process.areUidsForSameApplication()`, `getAppUidForPrivateComputeCoreUid()`, `getPrivateComputeCoreUidForAppUid()`, and `ApplicationInfo.pccUid` |
 | `pcc_permission_changes_v2` | Enables `usesPermissionFlags="privateComputeCoreOnly"` enforcement in `PermissionPolicy`, `PermissionService`, `AppOpsService`, and `PackageInfoUtils` |
 
-## 51.17 Try It
+---
+
+## 51.17 Voice Interaction and Hotword / VisualQuery Sandboxes
+
+Always-on assistant triggers sit at the boundary between low-power audio DSPs
+and untrusted assistant logic. Under `frameworks/base/services/voiceinteraction/`,
+`VoiceInteractionManagerService` mediates assistant sessions, DSP SoundTrigger
+bindings, and isolated hotword or visual-query sandboxes.
+
+### 51.17.1 VoiceInteractionManagerService and SoundTrigger Integration
+
+`SystemServer` starts `VoiceInteractionManagerService` during
+`startOtherServices()`
+(`frameworks/base/services/java/com/android/server/SystemServer.java:2116`).
+`VoiceInteractionManagerService`
+(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerService.java:146,245-266`)
+publishes `Context.VOICE_INTERACTION_MANAGER_SERVICE` via
+`VoiceInteractionManagerServiceStub` and `VoiceInteractionManagerInternal` via
+`LocalService`.
+
+At `PHASE_SYSTEM_SERVICES_READY`, `VoiceInteractionManagerService` retrieves
+`SoundTriggerInternal` (`VoiceInteractionManagerService.java:265`). When the
+active assistant creates a hardware detector,
+`createSoundTriggerSessionAsOriginator()` (`:705-730`) calls
+`mSoundTriggerInternal.attach()`. It sets `forHotwordDetectionService` when an
+active `HotwordDetectionConnection` exists (see Chapter 15, Section 15.16 for
+`SoundTriggerService` and `SoundTriggerMiddlewareService`).
+
+In Android 17 (`CINNAMON_BUN`), `ENABLE_RESTRICT_ASSIST_STRUCTURE`
+(`VoiceInteractionManagerService.java:165-167`) stops sending view hierarchies
+by default. Assistants targeting that SDK level must declare
+`usesAssistStructureScreenContent`, hold `READ_ASSIST_STRUCTURE_SCREEN_CONTENT`,
+and pass `SHOW_WITH_ASSIST_STRUCTURE_SCREEN_CONTENT`.
+
+### 51.17.2 HotwordDetectionConnection and Isolated Process Sandboxing
+
+`VoiceInteractionManagerServiceImpl`
+(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerServiceImpl.java:909-981`)
+validates every detector request in `initAndVerifyDetectorLocked()`. It checks
+that the target requires `BIND_HOTWORD_DETECTION_SERVICE` or
+`BIND_VISUAL_QUERY_DETECTION_SERVICE`. It also rejects `SERVICE_TYPE_UNRESTRICTED`
+and ensures the voice interaction service does not hold those binding
+permissions. Finally, it marks any `SharedMemory` read-only with
+`OsConstants.PROT_READ` (`:865,903`) and verifies shared isolated process
+manifest attributes (`:939-946`).
+
+#### Voice Interaction and Sandboxed Detection Architecture
+
+```mermaid
+flowchart LR
+    ST["SoundTriggerService<br/>(Ch 15 Sec 15.16)"] -- "KeyphraseRecognitionEvent" --> VIMS["VoiceInteractionManagerService<br/>(system_server)"]
+    VIMS --> IMPL["VoiceInteractionManagerServiceImpl"]
+    IMPL --> HDC["HotwordDetectionConnection"]
+    HDC --> DSP["DspTrustedHotwordDetectorSession"]
+    HDC --> SW["SoftwareTrustedHotwordDetectorSession"]
+    HDC --> VQ["VisualQueryDetectorSession"]
+    DSP -- "bindIsolatedService / PCC" --> HDS["HotwordDetectionService<br/>(isolated / PCC process)"]
+    SW -- "bindIsolatedService / PCC" --> HDS
+    VQ -- "bindIsolatedService / PCC" --> VQS["VisualQueryDetectionService<br/>(isolated / PCC process)"]
+    HDS -- "HotwordAudioStreamCopier<br/>(reliable pipe)" --> VIMS
+```
+
+`HotwordDetectionConnection`
+(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordDetectionConnection.java:100,120,869-909,1050-1083`)
+manages the sandboxed `ServiceConnection` (`ServiceConnector.Impl<ISandboxedDetectionService>`).
+For `SERVICE_TYPE_ISOLATED`, it calls `bindIsolatedService()` with instance name
+`"hotword_detector_" + mInstanceNumber`, rotating across
+`MAX_ISOLATED_PROCESS_NUMBER` (`10`) slots. For `SERVICE_TYPE_PCC`, it calls
+`bindService()` and applies the 60-second `BACKOFF_WINDOW_MS` crash backoff
+when `implement_backoff_on_pcc_service_crash_v2` is active (`:131,994-1027`;
+see Section 51.16.4).
+
+### 51.17.3 Detector Sessions and Audio Stream Egress Limits
+
+`HotwordDetectionConnection.createDetectorLocked()`
+(`HotwordDetectionConnection.java:1166-1238`) creates one `DetectorSession`
+(`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/DetectorSession.java:129`)
+per detector type in `mDetectorSessions`:
+
+1. **`DspTrustedHotwordDetectorSession`**
+    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/DspTrustedHotwordDetectorSession.java:68,72-74,97-189`)
+    validates hardware SoundTrigger events in `detectFromDspSourceLocked()`. It
+    enforces `VALIDATION_TIMEOUT_MILLIS` (`3000` ms) and
+    `MAX_VALIDATION_TIMEOUT_MILLIS` (`4000` ms). Under `ENFORCE_HOTWORD_PHRASE_ID`,
+    the sandbox cannot return phrase IDs that hardware did not detect.
+
+2. **`SoftwareTrustedHotwordDetectorSession`**
+    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/SoftwareTrustedHotwordDetectorSession.java:64,84-211`)
+    runs microphone detection (`detectFromMicrophoneSource()`) and wearable or
+    external audio streams when DSP triggering is absent.
+
+3. **`VisualQueryDetectorSession`**
+    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VisualQueryDetectorSession.java:63,118-250`)
+    gates `onQueryDetected()` and `onResultDetected()` behind attention state
+    (`mEgressingData` from `onAttentionGained()` and `onAttentionLost()`). It
+    also enforces `RECORD_AUDIO` and `CAMERA` AppOps and checks
+    `Settings.Secure.VISUAL_QUERY_ACCESSIBILITY_DETECTION_ENABLED`.
+
+Before any detected audio or metadata leaves the sandbox, `DetectorSession`
+enforces strict egress limits:
+
+- **Permission and AppOps gating.** `DetectorSession.enforcePermissionsForDataDelivery()`
+    (`DetectorSession.java:884-900`) checks `RECORD_AUDIO` and the active
+    voice-activation AppOp before delivering results.
+- **Bundle and field bounds.** `HotwordDetectedResult`
+    (`frameworks/base/core/java/android/service/voice/HotwordDetectedResult.java:286-292,393-433`)
+    caps `PersistableBundle` extras at `config_hotwordDetectedResultMaxBundleSize`
+    (`getMaxBundleSize()`) and clamps offsets, channels, scores, and durations.
+- **System-managed pipe copying.** `HotwordAudioStreamCopier`
+    (`frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordAudioStreamCopier.java:59,66-70,113-178,226-294`)
+    replaces sandbox `ParcelFileDescriptor` handles with system-created
+    `ParcelFileDescriptor.createReliablePipe()` pairs. It charges
+    `OPSTR_RECORD_AUDIO_HOTWORD`, caps copy buffers at
+    `MAX_COPY_BUFFER_LENGTH_BYTES` (`65_536`, default `32_768`), and logs egressed
+    bytes via `HotwordMetricsLogger`.
+
+---
+
+## 51.18 Contextual Search (Circle to Search)
+
+Under `frameworks/base/services/contextualsearch/`, **Contextual Search** powers
+Circle to Search. It lets a configured system assistant receive a screen
+snapshot and view hierarchy after explicit invocation and token validation.
+
+### 51.18.1 Service Registration and Entrypoints
+
+`SystemServer` starts `ContextualSearchManagerService`
+(`frameworks/base/services/java/com/android/server/SystemServer.java:2207-2214`)
+when `R.string.config_defaultContextualSearchPackageName` is non-empty.
+`ContextualSearchManagerService`
+(`frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerService.java:104,207-209`)
+publishes `Context.CONTEXTUAL_SEARCH_SERVICE` implementing
+`IContextualSearchManager.aidl`
+(`frameworks/base/core/java/android/app/contextualsearch/IContextualSearchManager.aidl:10-15`).
+
+On the client side, `ContextualSearchManager`
+(`frameworks/base/core/java/android/app/contextualsearch/ContextualSearchManager.java:53,162-212`)
+defines `@SystemApi` entrypoints for SystemUI triggers (see Chapter 48). These
+entrypoints cover navigation handle, home, overview, keyboard shortcut, and
+Quick Settings tile invocations. Privileged callers invoke `startContextualSearch()` with
+`ACCESS_CONTEXTUAL_SEARCH` and `START_TASKS_FROM_RECENTS`. Foreground apps may
+call `startContextualSearchForApp()`
+(`ContextualSearchManagerService.java:565-576`), which enforces
+`enforceForegroundApp()` (`:476-488`).
+
+### 51.18.2 Ephemeral Token Issuance and Gated Handoff
+
+In `startContextualSearchInternal()` (`ContextualSearchManagerService.java:595-618`),
+the service executes three gated steps:
+
+1. **Issue a single-use `CallbackToken`.** `issueToken()` (`:533-554`) allocates
+    a `CallbackToken`
+    (`frameworks/base/core/java/android/app/contextualsearch/CallbackToken.java:46,75-107`)
+    valid for `MAX_TOKEN_VALID_DURATION_MS` (10 minutes, `:109`).
+
+2. **Capture screenshot and request `AssistStructure`.** Under
+    `Binder.withCleanCallingIdentity()`, `getContextualSearchIntent()` (`:336-426`)
+    checks `mAtmInternal.isAssistDataAllowed()`. When allowed, it triggers
+    `AssistDataRequester` (`OP_ASSIST_STRUCTURE` and `OP_ASSIST_SCREENSHOT`) and
+    attaches `WindowManagerInternal.takeContextualSearchScreenshot()` (`:399-410`)
+    plus `EXTRA_VISIBLE_PACKAGE_NAMES`. When disallowed, it omits the screenshot
+    and package list, keeping only `EXTRA_FLAG_SECURE_FOUND` and
+    `EXTRA_IS_MANAGED_PROFILE_VISIBLE`.
+
+3. **Launch and redeem state.** `invokeContextualSearchIntent()` (`:443-458`)
+    launches the non-exported `ACTION_LAUNCH_CONTEXTUAL_SEARCH` activity without
+    animations. The activity redeems `CallbackToken.getContextualSearchState()`
+    once (`:621-682`, optionally refreshing under `Flags.enableTokenRefresh()`) to
+    receive `ContextualSearchState`
+    (`frameworks/base/core/java/android/app/contextualsearch/ContextualSearchState.java:40-56`).
+
+### 51.18.3 Shell Overrides and Flags
+
+`ContextualSearchManagerShellCommand`
+(`frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerShellCommand.java:24-75`)
+exposes `cmd contextual_search set temporary-package [PACKAGE_NAME DURATION]`
+(capped at 2 minutes) and `set token-duration [DURATION]` (capped at 10
+minutes). `enforceOverridingPermission()`
+(`ContextualSearchManagerService.java:490-500`) restricts overrides to shell,
+root, and system UIDs.
+
+Feature flags live in
+`frameworks/base/core/java/android/app/contextualsearch/flags.aconfig`
+(`enable_service`, `enable_token_refresh`, `multi_window_screen_context`,
+`contextual_search_prevent_self_capture`, `enable_qs_contextual_search_tile`,
+`grant_system_alert_window_permission`) and
+`frameworks/base/services/contextualsearch/flags/flags.aconfig`
+(`enable_exclude_persistent_ui`).
+
+---
+
+## 51.19 UI and View Translation
+
+Under `frameworks/base/services/translation/`, Android provides system-managed
+inline UI translation for `View` hierarchies without exposing view trees to
+unprivileged callers.
+
+### 51.19.1 `TranslationManagerService` and `RemoteTranslationService`
+
+`SystemServer` starts `TranslationManagerService` unconditionally during
+`startOtherServices()`
+(`frameworks/base/services/java/com/android/server/SystemServer.java:3161-3162`).
+`TranslationManagerService`
+(`frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerService.java:67-80,150-328`)
+extends `AbstractMasterSystemService` and resolves
+`R.string.config_defaultTranslationService` with
+`PACKAGE_UPDATE_POLICY_REFRESH_EAGER`. It publishes
+`Context.TRANSLATION_MANAGER_SERVICE` (`ITranslationManager.aidl`) and requires
+`MANAGE_UI_TRANSLATION` for management and UI state updates.
+
+Per user, `TranslationManagerServiceImpl`
+(`frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerServiceImpl.java:78-80,154-227`)
+extends `AbstractPerUserSystemService`. It binds lazily to the configured
+`TranslationService` via `RemoteTranslationService`
+(`frameworks/base/services/translation/java/com/android/server/translation/RemoteTranslationService.java:35-96`),
+which extends `ServiceConnector.Impl<ITranslationService>` and forwards
+`onTranslationCapabilitiesRequest()` and `onCreateTranslationSession()` calls.
+
+### 51.19.2 View Translation Session Binding (`UiTranslationManager`)
+
+Privileged controllers drive inline view translation through
+`UiTranslationManager`
+(`frameworks/base/core/java/android/view/translation/UiTranslationManager.java:93,194-200`,
+`Context.UI_TRANSLATION_SERVICE`), passing `TranslationSpec`s, `AutofillId`s,
+and an `ActivityId`. In `system_server`,
+`TranslationManagerServiceImpl.updateUiTranslationStateLocked()`
+(`TranslationManagerServiceImpl.java:261-357`) resolves the activity via
+`ActivityTaskManagerInternal.getAttachedNonFinishingActivityForTask()` and calls
+`candidateActivityTokens.getApplicationThread().updateUiTranslationState()`. It
+also tracks active sessions in `mActiveTranslations` with `linkToDeath()` and
+notifies registered `UiTranslationStateCallback` listeners. Inside the app
+process, `UiTranslationController` invokes `View.onCreateViewTranslationRequest()`
+and `View.onViewTranslationResponse()` (see Chapter 25, Section 25.14).
+
+---
+
+## 51.20 Intelligence Delegation Services (`AbstractMasterSystemService` Catalog)
+
+Several AOSP intelligence subsystems share the same thin `system_server`
+delegation pattern built on `AbstractMasterSystemService` and
+`AbstractPerUserSystemService`.
+
+### 51.20.1 The `AbstractMasterSystemService` / `AbstractPerUserSystemService` Pattern
+
+`AbstractMasterSystemService`
+(`frameworks/base/services/core/java/com/android/server/infra/AbstractMasterSystemService.java:83-128`)
+implements a `SystemService` facade in `system_server`. It resolves an
+OEM-configured service name with `FrameworkResourcesServiceNameResolver` and
+caches one `AbstractPerUserSystemService`
+(`frameworks/base/services/core/java/com/android/server/infra/AbstractPerUserSystemService.java:49-50`)
+per user. It also watches `UserManager` restrictions, package update/restart
+policies (`PACKAGE_UPDATE_POLICY_*` and `PACKAGE_RESTART_POLICY_*`), and
+temporary shell overrides.
+
+Each per-user instance verifies the remote service's `BIND_*` permission and
+binds asynchronously outside `system_server` through `AbstractRemoteService` or
+`ServiceConnector.Impl`. `ContentCaptureManagerService` (Section 51.7) and
+`TranslationManagerService` (Section 51.19) follow this same base pattern.
+
+### 51.20.2 Catalog of the Seven Dedicated Delegation Directories
+
+Seven directories under `frameworks/base/services/` use this pattern to delegate
+specialized UI, audio, captioning, speech, and visual-effect intelligence:
+
+| Directory (`frameworks/base/services/...`) | Master / Per-User / Remote Classes | `Context` Service and Config Resource | Permission / Binding Boundary | Book Cross-Reference |
+|---|---|---|---|---|
+| `smartspace/` | `SmartspaceManagerService`, `SmartspacePerUserService`, `RemoteSmartspaceService` | `SMARTSPACE_SERVICE`, `config_defaultSmartspaceService` | `MANAGE_SMARTSPACE`; `SmartspaceService.SERVICE_INTERFACE` | Chapter 48 (`KeyguardSmartspaceRepository`), Chapter 49 |
+| `contentsuggestions/` | `ContentSuggestionsManagerService`, `ContentSuggestionsPerUserService`, `RemoteContentSuggestionsService` | `CONTENT_SUGGESTIONS_SERVICE`, `config_defaultContentSuggestionsService` | `MANAGE_CONTENT_SUGGESTIONS` or recents caller; `BIND_CONTENT_SUGGESTIONS_SERVICE` | Chapter 49 (Recents/Overview) |
+| `searchui/` | `SearchUiManagerService`, `SearchUiPerUserService`, `RemoteSearchUiService` | `SEARCH_UI_SERVICE`, `config_defaultSearchUiService` | `MANAGE_SEARCH_UI`; `SearchUiService.SERVICE_INTERFACE` | Chapter 49 (`SearchUiManager`, `AllAppsSearchUiDelegate`) |
+| `musicrecognition/` | `MusicRecognitionManagerService`, `MusicRecognitionManagerPerUserService`, `RemoteMusicRecognitionService` | `MUSIC_RECOGNITION_SERVICE`, `config_defaultMusicRecognitionService` | `MANAGE_MUSIC_RECOGNITION`; `BIND_MUSIC_RECOGNITION_SERVICE`; 40 s idle unbind | Section 51.10 (audio streaming) |
+| `systemcaptions/` | `SystemCaptionsManagerService`, `SystemCaptionsManagerPerUserService`, `RemoteSystemCaptionsManagerService` | No public `Context` binder; `config_defaultSystemCaptionsManagerService` | Eager package refresh; binds `android.service.systemcaptions.SystemCaptionsManagerService` | Chapter 46 (Live Caption accessibility) |
+| `texttospeech/` | `TextToSpeechManagerService`, `TextToSpeechManagerPerUserService` | `TEXT_TO_SPEECH_MANAGER_SERVICE`, no default overlay | `TextToSpeechSessionConnection` (`ServiceConnector.Impl<ITextToSpeechService>`) | Chapter 46 (`TextToSpeech`) |
+| `wallpapereffectsgeneration/` | `WallpaperEffectsGenerationManagerService`, `WallpaperEffectsGenerationPerUserService`, `RemoteWallpaperEffectsGenerationService` | `WALLPAPER_EFFECTS_GENERATION_SERVICE`, `config_defaultWallpaperEffectsGenerationService` | `MANAGE_WALLPAPER_EFFECTS_GENERATION`; `BIND_WALLPAPER_EFFECTS_GENERATION_SERVICE`; 120 s idle unbind | Chapter 48 (SystemUI wallpaper) |
+
+---
+
+## 51.21 Try It
 
 ### Exercise 51-1: Inspect AppFunction Metadata in AppSearch
 
@@ -7524,12 +7811,25 @@ In Android 17 QPR2, `PersonalContextManagerService` remains active in
 (`PccSandboxManagerService` and `PccSandboxManagerServiceImpl`) adds SQLite-backed
 `AuditLogDatabaseManager` logging, screened `EgressReceiverService` assistant
 egress (`ContentProtectionHandler`, `AssistantQueryEgressRateLimiter`, and
-`EgressReminderHandler`), and `DataMigrationToPccService`.
+`EgressReminderHandler`), and `DataMigrationToPccService`. `FileService` and
+`InstalldProcessor` complement this migration flow with `AppDataFileSource` to
+`PccTarget` moves and copies.
 
 **ContentSafety** pairs a privileged broker (`ContentSafetyService`) with an
 isolated inference sandbox (`ContentSafetySandboxedService`), adding
 `ClassifiableContent`-based v2 classification and `ContentSafetyAppService`
 under Android 17 QPR2.
+
+**Voice Interaction, Contextual Search, Translation, and Intelligence Delegation**
+round out the platform's assistant and per-user surface stack.
+`VoiceInteractionManagerService` and `HotwordDetectionConnection` isolate hotword
+and visual-query detection behind `DetectorSession` and `HotwordAudioStreamCopier`
+pipes. `ContextualSearchManagerService` gates screenshot and `AssistStructure`
+handoff behind ephemeral `CallbackToken`s. `TranslationManagerService` coordinates
+`UiTranslationManager` view translation sessions. Seven
+`AbstractMasterSystemService` subsystems delegate Smartspace, Content
+Suggestions, Search UI, Music Recognition, System Captions, Text-to-Speech, and
+Wallpaper Effects out of `system_server`.
 
 The common thread across all these subsystems is Android's commitment to
 **on-device intelligence with process isolation**. Every subsystem that touches
@@ -7621,6 +7921,31 @@ gates, and with the system server mediating all cross-boundary communication.
 | `ContentCaptureProcessingService` | `frameworks/base/services/contentcapture/java/com/android/server/contentcapture/processing/ContentCaptureProcessingService.java` |
 | `ContentSafetyManager` | `frameworks/base/core/java/android/app/contentsafety/ContentSafetyManager.java` |
 | `ContentSafetyManagerService` | `frameworks/base/services/core/java/com/android/server/contentsafety/ContentSafetyManagerService.java` |
+| `VoiceInteractionManagerService` | `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerService.java` |
+| `VoiceInteractionManagerServiceImpl` | `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerServiceImpl.java` |
+| `HotwordDetectionConnection` | `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordDetectionConnection.java` |
+| `DetectorSession` | `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/DetectorSession.java` |
+| `DspTrustedHotwordDetectorSession` | `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/DspTrustedHotwordDetectorSession.java` |
+| `SoftwareTrustedHotwordDetectorSession` | `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/SoftwareTrustedHotwordDetectorSession.java` |
+| `VisualQueryDetectorSession` | `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/VisualQueryDetectorSession.java` |
+| `HotwordAudioStreamCopier` | `frameworks/base/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordAudioStreamCopier.java` |
+| `ContextualSearchManager` | `frameworks/base/core/java/android/app/contextualsearch/ContextualSearchManager.java` |
+| `ContextualSearchManagerService` | `frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerService.java` |
+| `CallbackToken` | `frameworks/base/core/java/android/app/contextualsearch/CallbackToken.java` |
+| `TranslationManagerService` | `frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerService.java` |
+| `TranslationManagerServiceImpl` | `frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerServiceImpl.java` |
+| `RemoteTranslationService` | `frameworks/base/services/translation/java/com/android/server/translation/RemoteTranslationService.java` |
+| `UiTranslationManager` | `frameworks/base/core/java/android/view/translation/UiTranslationManager.java` |
+| `AbstractMasterSystemService` | `frameworks/base/services/core/java/com/android/server/infra/AbstractMasterSystemService.java` |
+| `SmartspaceManagerService` | `frameworks/base/services/smartspace/java/com/android/server/smartspace/SmartspaceManagerService.java` |
+| `ContentSuggestionsManagerService` | `frameworks/base/services/contentsuggestions/java/com/android/server/contentsuggestions/ContentSuggestionsManagerService.java` |
+| `SearchUiManagerService` | `frameworks/base/services/searchui/java/com/android/server/searchui/SearchUiManagerService.java` |
+| `MusicRecognitionManagerService` | `frameworks/base/services/musicrecognition/java/com/android/server/musicrecognition/MusicRecognitionManagerService.java` |
+| `SystemCaptionsManagerService` | `frameworks/base/services/systemcaptions/java/com/android/server/systemcaptions/SystemCaptionsManagerService.java` |
+| `TextToSpeechManagerService` | `frameworks/base/services/texttospeech/java/com/android/server/texttospeech/TextToSpeechManagerService.java` |
+| `WallpaperEffectsGenerationManagerService` | `frameworks/base/services/wallpapereffectsgeneration/java/com/android/server/wallpapereffectsgeneration/WallpaperEffectsGenerationManagerService.java` |
+| `FileService` | `frameworks/base/services/files/java/com/android/server/files/FileService.java` |
+| `InstalldProcessor` | `frameworks/base/services/files/java/com/android/server/files/InstalldProcessor.java` |
 
 ### Glossary of Key Terms
 

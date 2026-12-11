@@ -4690,6 +4690,7 @@ Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2`) introduces the updatable `File
 module as an off-by-default successor to `DocumentsUI`. It also expands `DocumentsUI` for
 desktop workflows, and adds F2FS device aliasing and encrypted zRAM writeback in `vold`.
 In addition, `DataLeakPreventionService` gains content URI and storage checks.
+It also introduces `FileService` to offload privileged app-data migration onto `installd`.
 
 ### 34.27.1 The Files Mainline Module (packages/modules/Files)
 
@@ -4957,9 +4958,184 @@ updates and a fast path in `ExternalStorageProvider`:
   (`ExternalStorageProvider.java:516-539`) for `Android/data`, `Android/obb`,
   `Android/sandbox`, and `.trash-storage`.
 
+### 34.27.6 FileService and Privileged App-Data Migration (frameworks/base/services/files)
+
+`SystemServer` unconditionally starts `FileService` during `startOtherServices()` right after
+`StorageManagerService` and `StorageStatsService`
+(`frameworks/base/services/java/com/android/server/SystemServer.java:1992-1998`). `FileService`
+(`frameworks/base/services/files/java/com/android/server/files/FileService.java:54-333`) publishes
+`Context.FILE_SERVICE` (`"file"`, `frameworks/base/core/java/android/content/Context.java:5090`) in
+`onStart()` (`FileService.java:116-119`). `SystemServiceRegistry` wraps the `IFileService` binder
+(`frameworks/base/core/java/android/os/storage/IFileService.aidl:8-13`) in `FileManager`
+(`frameworks/base/core/java/android/app/SystemServiceRegistry.java:892-899`). `FileManager`
+(`frameworks/base/core/java/android/os/storage/FileManager.java:72-224`) lets apps submit
+asynchronous file requests without holding broad storage permissions.
+
+`FileService` bounds queue depth with `MAX_PENDING_REQUESTS = 50` in `mPendingRequests`
+(`FileService.java:56, 62-64`). When `mPendingRequests` reaches that cap, `enqueueOperation()`
+rejects new work with `FileOperationResult.ERROR_BUSY` (`FileService.java:190-194`). A synchronized
+access-ordered `LinkedHashMap` (`mResults`) retains at most `MAX_HISTORY_SIZE` (`60`) entries
+(`FileService.java:57, 70-83`).
+
+Its `removeEldestEntry()` guard evicts only `STATUS_FINISHED` or `STATUS_FAILED` records, protecting
+active requests from premature eviction. Clients poll status through `FileManager.fetchResult()`, or
+subscribe via `registerCompletionListener()` (`FileManager.java:181-209`). `FileService` validates
+package ownership through `PackageManagerInternal.isSameApp()` and sends an explicit
+`FileManager.ACTION_FILE_OPERATION_COMPLETED` broadcast (`FileService.java:256-285, 324-332`).
+
+`FileOperationDispatcher`
+(`frameworks/base/services/files/java/com/android/server/files/FileOperationDispatcher.java:32-99`)
+routes each `FileOperationRequest` to a matching `FileOperationProcessor`
+(`FileOperationProcessor.java:25-55`). A single-threaded `ExecutorService` (`mQueueExecutor`,
+`FileOperationDispatcher.java:39`) runs queued operations sequentially off the `system_server` main
+thread. To respect Binder limits, `FileOperationResult.Builder.setFailedPaths()` caps reported
+failure paths at `200` (`FileManager.getMaxReportedFailures()`,
+`FileOperationResult.java:314-320`).
+
+`FileService` registers `InstalldProcessor` at construction time (`FileService.java:112`,
+`InstalldProcessor.java:53-239`). `InstalldProcessor` handles `(AppDataFileSource, PccTarget)` pairs
+for `OPERATION_MOVE` and `OPERATION_COPY` (`InstalldProcessor.java:62, 208-224`).
+`AppDataFileSource`
+(`frameworks/base/core/java/android/os/storage/operations/sources/AppDataFileSource.java:101-186`)
+restricts sources to `/data/user/<id>/<pkg>/...` or `/data/user_de/<id>/<pkg>/...` without path
+traversal. `PccTarget`
+(`frameworks/base/core/java/android/os/storage/operations/targets/PccTarget.java:123-186`) resolves a
+relative prefix inside the package's Private Compute Core (PCC) directory.
+`InstalldProcessor.process()` verifies `Process.isPrivateComputeCoreUid(aInfo.pccUid)` and invokes
+`Installer.moveAppDataPath()` or `Installer.copyAppDataPath()` (`InstalldProcessor.java:160-224`).
+
+On the native side, `InstalldNativeService` executes `copy_app_data()` and `move_app_data()`
+asynchronously on detached threads
+(`frameworks/native/cmds/installd/binder/android/os/IInstalld.aidl:137-156`,
+`InstalldNativeService.cpp:4705-4862`). Both paths pin directory file descriptors to block symlink
+TOCTOU attacks, recursively fix ownership, and run `selinux_android_restorecon_pkgdir()`.
+`InstalldNativeService` reports progress and failures through
+`IInstalld.IAppDataOperationCallback` (`InstalldProcessor.java:76-115`). `InstalldProcessor` logs
+`PrivateComputeStatsLogUtil.logPccDataMigrationStateChanged()` telemetry alongside the PCC Framework
+v2 migration flow in Chapter 51 (Section 51.16).
+
 ---
 
-## 34.28 Try It
+## 34.28 AppFuse and Storage Platform Integration
+
+### 34.28.1 AppFuse Native Bridge (system/core/libappfuse)
+
+`system/core/libappfuse` (`Android.bp:17-27`) provides the native FUSE bridge behind
+`StorageManager.openProxyFileDescriptor()`
+(`frameworks/base/core/java/android/os/storage/StorageManager.java:1926-2012`). Apps use this API to
+expose seekable virtual files backed by a `ProxyFileDescriptorCallback` instead of disk storage.
+Two JNI libraries link `libappfuse`: `frameworks/base/services/core/jni/Android.bp:124` for
+`system_server` and `frameworks/base/core/jni/Android.bp:358` for app processes.
+
+When an app calls `openProxyFileDescriptor()`, `StorageManager` requests a bridge via
+`IStorageManager.mountProxyFileDescriptorBridge()` (`StorageManager.java:1939`).
+`StorageManagerService` creates an `AppFuseBridge` and `AppFuseMountScope`
+(`frameworks/base/services/core/java/com/android/server/StorageManagerService.java:3722-3812`,
+`AppFuseBridge.java:36-88`). It asks `vold` via `mVold.mountAppFuse()` to mount
+`/mnt/appfuse/<uid>_<mountId>` and return a `/dev/fuse` descriptor.
+`com_android_server_storage_AppFuseBridge.cpp:108-124` creates a `socketpair` and registers both
+descriptors with `FuseBridgeLoop::AddBridge()`
+(`system/core/libappfuse/FuseBridgeLoop.cc:328-348`). `FuseBridgeLoop`
+(`FuseBridgeLoop.cc:350-388`) uses `BridgeEpollController` (a subclass of `EpollController`,
+`EpollController.cc:24-65`) to shuttle FUSE frames to the app socket.
+
+In the app process, `com.android.internal.os.FuseAppLoop`
+(`frameworks/base/core/java/com/android/internal/os/FuseAppLoop.java:41-94`) wraps native
+`fuse::FuseAppLoop` via `com_android_internal_os_FuseAppLoop.cpp:30-228`. `FuseAppLoop::Start()`
+(`system/core/libappfuse/FuseAppLoop.cc:199-245`) uses `EpollController` on the proxy socket and an
+`eventfd` break descriptor. It dispatches `FUSE_LOOKUP`, `FUSE_GETATTR`, `FUSE_OPEN`, `FUSE_READ`,
+`FUSE_WRITE`, `FUSE_RELEASE`, and `FUSE_FSYNC` to `ProxyFileDescriptorCallback`
+(`FuseAppLoop.cc:88-141`). `StorageManagerService.openProxyFileDescriptor()` then calls
+`mVold.openAppFuseFile()` (`StorageManagerService.java:3831`) and returns a seekable
+`ParcelFileDescriptor` to the caller.
+
+### 34.28.2 App Size and Quota Accounting (StorageStatsService)
+
+`SystemServer` starts `StorageStatsService.Lifecycle` right after `StorageManagerService`
+(`SystemServer.java:1984-1990`) to publish `Context.STORAGE_STATS_SERVICE` (`StorageStatsManager`).
+`StorageStatsService`
+(`frameworks/base/services/usage/java/com/android/server/usage/StorageStatsService.java:100-1116`)
+implements `IStorageStatsManager.Stub` and delegates disk measurement to `installd` via `Installer`.
+`queryStatsForPackage()`, `queryStatsForUid()`, `queryStatsForUser()`, and
+`queryExternalStatsForUser()` invoke `mInstaller.getAppSize()`, `getUserSize()`, and
+`getExternalSize()` (`StorageStatsService.java:468, 546, 590, 623`).
+
+`StorageStatsService` passes `Installer.FLAG_USE_QUOTA` by default unless `fw.disable_quota` disables
+quotas (`StorageStatsService.java:669-675`), letting `installd` use filesystem project quotas. Both
+`getAppSize()` and `getUserSize()` accept separate `appId` and `pccId`
+(`UserHandle.getAppId(app.pccUid)`) arguments (`StorageStatsService.java:460-469, 542-547,
+580-590`). For `UUID_PRIVATE_INTERNAL`, `StorageStatsService` invokes registered
+`StorageStatsManagerLocal.StorageStatsAugmenter` hooks (`StorageStatsService.java:473-479,
+1009-1016`) and crate queries (`queryCratesFor*()`, lines 890-991). Background handler `H` polls
+`StatFs` every 30 seconds (`DELAY_CHECK_STORAGE_DELTA`) and runs `CacheQuotaStrategy`
+(`frameworks/base/services/core/java/com/android/server/storage/CacheQuotaStrategy.java:74-119`).
+`CacheQuotaStrategy` updates `/data/system/cachequota.xml` and pushes per-UID cache quotas to
+`installd` every 10 hours or after significant space deltas (`StorageStatsService.java:753-805`).
+
+### 34.28.3 Smart Storage Management (packages/apps/StorageManager)
+
+`packages/apps/StorageManager` builds the privileged `system_ext` `StorageManager` app
+(`packages/apps/StorageManager/Android.bp:19-41`, `AndroidManifest.xml:18-90`). On
+`ACTION_BOOT_COMPLETED`, `AutomaticStorageBroadcastReceiver` schedules a daily idle-and-charging job
+for `AutomaticStorageManagementJobService` (`AutomaticStorageBroadcastReceiver.java:32-51`).
+`debug.asm.period` can override the 24-hour `DateUtils.DAY_IN_MILLIS` interval for testing
+(`AutomaticStorageBroadcastReceiver.java:34-35, 44`).
+
+`AutomaticStorageManagementJobService`
+(`packages/apps/StorageManager/src/com/android/storagemanager/automatic/AutomaticStorageManagementJobService.java:40-184`)
+checks `JobPreconditions.isCharging()`, policy disable timestamps, and free internal storage
+(`volumeNeedsManagement()`, lines 113-123). When free space drops below `DEFAULT_LOW_FREE_PERCENT`
+(`15%`), it either delegates cleanup to `StorageManagementJobProvider` or broadcasts to
+`NotificationController` (`AutomaticStorageManagementJobService.java:66-88`). For interactive cleanup,
+`DeletionHelperActivity`
+(`packages/apps/StorageManager/src/com/android/storagemanager/deletionhelper/DeletionHelperActivity.java:44-209`)
+handles `android.os.storage.action.MANAGE_STORAGE` (`AndroidManifest.xml:48-51`). It hosts
+`DeletionHelperSettings` (`DeletionHelperSettings.java:53-120`) so users can manually clear stale
+apps, downloads, and backed-up photos.
+
+### 34.28.4 Vendor-Facing Checkpoint HAL (system/hardware/interfaces/vold)
+
+`system/hardware/interfaces/vold/Android.bp:5-37` defines the frozen V1 `@VintfStability` AIDL
+interface `android.system.vold` (`vendor_available: true`) with C++, NDK, and Rust backends.
+`android.system.vold.IVold` (`IVold.aidl:25-42`) exposes
+`registerCheckpointListener(IVoldCheckpointListener)` to vendor services across the Treble boundary,
+returning `CheckpointingState` (`POSSIBLE_CHECKPOINTING` or `CHECKPOINTING_COMPLETE`,
+`CheckpointingState.aidl:22-34`). `IVoldCheckpointListener` (`IVoldCheckpointListener.aidl:22-29`)
+provides a `oneway void onCheckpointingComplete()` callback when checkpointing finishes or is
+unnecessary.
+
+Inside `system/vold`, `VendorVoldNativeService` (`system/vold/VendorVoldNativeService.h:26-34`,
+`VendorVoldNativeService.cpp:36-56`) implements `android.system.vold.BnVold`, separate from
+framework-only `VoldNativeService` (`android.os.IVold`). `main()` calls
+`VendorVoldNativeService::try_start()` (`system/vold/main.cpp:133-139`), which registers
+`android.system.vold.IVold/default` only when the VINTF manifest declares it
+(`system/vold/android.system.vold-service.xml:1-10`).
+`VendorVoldNativeService::registerCheckpointListener()` enforces `AID_SYSTEM` or `AID_ROOT`
+(`ENFORCE_SYSTEM_OR_ROOT`) and delegates to `cp_registerCheckpointListener()`
+(`system/vold/Checkpoint.cpp:946-958`). Chapter 10 (Section 10.4.13) explains how reverse-direction
+`@VintfStability` system HALs expose system daemons to vendor processes.
+
+### 34.28.5 Package List Parsing (system/core/libpackagelistparser)
+
+`PackageManagerService`'s `Settings` class writes `/data/system/packages.list` whenever package
+state changes (`frameworks/base/services/core/java/com/android/server/pm/Settings.java:791,
+3205-3525`). Each line records a package's name, UID, debuggable flag, data directory, SELinux
+`seinfo`, supplementary GIDs, profileable status, and version code. `system/core/libpackagelistparser`
+(`Android.bp:5-18`, available to ramdisk, vendor-ramdisk, and recovery images) parses that file for
+native callers outside `system_server`.
+
+`packagelist_parse()` and `packagelist_parse_file()`
+(`system/core/libpackagelistparser/packagelistparser.cpp:101-130`) invoke a caller callback with
+`pkg_info` structs (`include/packagelistparser/packagelistparser.h:38-92`) freed via
+`packagelist_free()`. Native tools without Java `PackageManager` access—such as `run-as`
+(`system/core/run-as/run-as.cpp:35`), `logd` (`system/logging/logd/PkgIds.cpp:33`), and `simpleperf`
+(`system/extras/simpleperf/profcollect.cpp:38`)—link `libpackagelistparser`. By contrast, `installd`
+and `vold` do not link `libpackagelistparser`; `system_server` passes package UIDs, app IDs, and
+paths over `IInstalld` and `IVold`.
+
+---
+
+## 34.29 Try It
 
 This section provides practical exercises for exploring the Android storage
 subsystem hands-on.
@@ -5256,3 +5432,15 @@ The key source files for this chapter are:
 | XmpDataParser | `packages/providers/MediaProvider/src/com/android/providers/media/util/XmpDataParser.java` |
 | Photo Picker LocationSharingManager | `packages/providers/MediaProvider/photopicker/src/com/android/photopicker/features/locationmetadata/LocationSharingManager.kt` |
 | ExternalStorageProvider | `frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java` |
+| FileService | `frameworks/base/services/files/java/com/android/server/files/FileService.java` |
+| FileOperationDispatcher | `frameworks/base/services/files/java/com/android/server/files/FileOperationDispatcher.java` |
+| InstalldProcessor | `frameworks/base/services/files/java/com/android/server/files/InstalldProcessor.java` |
+| FileManager | `frameworks/base/core/java/android/os/storage/FileManager.java` |
+| AppFuse native bridge | `system/core/libappfuse/FuseBridgeLoop.cc` |
+| AppFuseBridge (`system_server`) | `frameworks/base/services/core/java/com/android/server/storage/AppFuseBridge.java` |
+| FuseAppLoop (app process) | `frameworks/base/core/java/com/android/internal/os/FuseAppLoop.java` |
+| StorageStatsService | `frameworks/base/services/usage/java/com/android/server/usage/StorageStatsService.java` |
+| Smart Storage (`StorageManager` app) | `packages/apps/StorageManager/src/com/android/storagemanager/automatic/AutomaticStorageManagementJobService.java` |
+| Vendor checkpoint AIDL | `system/hardware/interfaces/vold/android/system/vold/IVold.aidl` |
+| VendorVoldNativeService | `system/vold/VendorVoldNativeService.cpp` |
+| Package list parser | `system/core/libpackagelistparser/packagelistparser.cpp` |

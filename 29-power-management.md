@@ -2955,6 +2955,9 @@ hardware/interfaces/power/
     aidl/    (Current)
 ```
 
+Section 29.21 details the native `libpowermanager` client library that abstracts
+these AIDL and HIDL generations for `system_server` JNI and SurfaceFlinger.
+
 ---
 
 ## 29.9 CPU Frequency and Scheduling
@@ -4733,7 +4736,87 @@ without rebooting.
 
 ---
 
-## 29.21 Try It
+## 29.21 Native Power HAL Client (`libpowermanager`)
+
+While `PowerManagerService` and `HintManagerService` expose Java APIs, native
+HAL dispatch and ADPF session wrapping live in `libpowermanager`
+(`frameworks/native/services/powermanager/Android.bp:10-70`).
+Both `system_server` JNI (`com_android_server_power_PowerManagerService.cpp:67`,
+`com_android_server_hint_HintManagerService.cpp:52`) and SurfaceFlinger
+`PowerAdvisor` (`frameworks/native/services/surfaceflinger/Android.bp:195`,
+`PowerAdvisor.cpp:81`) link this shared library.
+
+### 29.21.1 `PowerHalLoader`, `PowerHalWrapper`, and `PowerHalController`
+
+`PowerHalLoader` (`PowerHalLoader.cpp:57-136`) discovers the highest available
+Power HAL backend and caches its handle under `gHalMutex`.
+`loadAidl()` checks `AServiceManager_isDeclared()` for `IPower/default`, binds
+it via `AServiceManager_waitForService()`, and records `getInterfaceVersion()`.
+If no AIDL service exists, `loadHidlV1_0()` through `loadHidlV1_3()` bind
+`V1_0::IPower::getService()` and downcast with `castFrom()`.
+
+`PowerHalWrapper.cpp` adapts every HAL generation behind `HalWrapper`
+(`frameworks/native/include/powermanager/PowerHalWrapper.h:52-180`):
+
+- **`EmptyHalWrapper`:** Default fallback that returns
+  `HalResult<T>::unsupported()` for every method when no HAL is available.
+- **`HidlHalWrapperV1_0` through `HidlHalWrapperV1_3`:** Translate AIDL `Mode`
+  and `Boost` calls into HIDL `setInteractive()`, `setFeature()`, and
+  `powerHint()` / `powerHintAsync()` / `powerHintAsync_1_2()` /
+  `powerHintAsync_1_3()` calls.
+- **`AidlHalWrapper`:** Caches per-boost and per-mode `isBoostSupported()` /
+  `isModeSupported()` results (`mBoostSupportedArray`, `mModeSupportedArray`)
+  and wraps `createHintSession()`, `createHintSessionWithConfig()`, FMQ session
+  channels, `getSupportInfo()`, and composition data RPCs.
+
+`PowerHalController` (`PowerHalController.cpp:35-190`) serializes connection
+management through `HalConnector::connect()` and `initHal()`.
+`CACHE_SUPPORT(version, method)` gates AIDL-only calls against the cached
+interface version and latches `support = false` when a HAL returns
+`HalResult::isUnsupported()` (`HalResult.h:28-36`).
+When `processHalResult()` sees a transport failure (`result.isFailed()`), it
+clears `mConnectedHal` and calls `HalConnector::reset()` so the next call
+reconnects cleanly.
+
+### 29.21.2 `PowerHintSessionWrapper`, Native Parcelables, and NDK Bindings
+
+`PowerHintSessionWrapper` (`PowerHintSessionWrapper.cpp:51-79`) wraps
+`IPowerHintSession` with `mInterfaceVersion` gating via `CACHE_SUPPORT` and
+`FWD_CALL` macros.
+It forwards v2 lifecycle calls (`updateTargetWorkDuration()`,
+`reportActualWorkDuration()`, `pause()`, `resume()`, `close()`), v4 calls
+(`sendHint()`, `setThreads()`), and v5 calls (`setMode()`,
+`getSessionConfig()`).
+
+`libpowermanager` also ships C++ `Parcelable` mirrors kept in sync with
+framework Java classes for native Binder callers:
+
+- **`BatterySaverPolicyConfig`:** (`include/android/BatterySaverPolicyConfig.h:33-98`,
+  `BatterySaverPolicyConfig.cpp:25-110`) Marshals brightness factor, device-specific
+  key-value pairs, `LocationMode`, `SoundTriggerMode`, and policy booleans in the
+  same parcel layout as `BatterySaverPolicyConfig.java`.
+- **`WorkSource`:** (`include/android/WorkSource.h:30-50`,
+  `WorkSource.cpp:25-56`) Marshals UID vectors and package name vectors matching
+  `WorkSource.java`.
+  It returns `BAD_VALUE` if `workChainCount > 0` because native `WorkSource`
+  does not yet deserialize `WorkChain` lists (see Section 29.3.10).
+
+In `frameworks/native/services/powermanager/Android.bp:54-57`, `libpowermanager`
+bundles `android.adpf.sessionmanager_aidl-ndk` and
+`android.os.hintmanager_aidl-ndk` via `whole_static_libs` so native clients
+receive the unstable ADPF NDK AIDL stubs without separate symbol linkage.
+SurfaceFlinger `PowerAdvisor` (`PowerAdvisor/Android.bp:41-47`,
+`PowerAdvisor.cpp:138-195`) pairs those NDK bindings with `PowerHalController`
+and `PowerHintSessionWrapper`.
+In `initSessionManager()`, `PowerAdvisor` checks `getPowerHal().getSupportInfo()`,
+instantiates an NDK `SessionManager` (`android.adpf.sessionmanager_aidl-ndk`),
+looks up `"performance_hint"` as `aidl::android::os::IHintManager`
+(`android.os.hintmanager_aidl-ndk`), and pushes the session-manager binder to
+`HintManagerService`.
+
+---
+
+## 29.22 Try It
 
 ### Experiment 1: Observe Wake Locks
 
@@ -5334,6 +5417,20 @@ chapter:
   -- ADPF hint session interface
 - `hardware/interfaces/power/aidl/android/hardware/power/SessionHint.aidl`
   -- Hint session hint types
+- `frameworks/native/services/powermanager/PowerHalController.cpp`
+  -- Thread-safe Power HAL controller with reconnect and version caching
+- `frameworks/native/services/powermanager/PowerHalLoader.cpp`
+  -- AIDL and HIDL 1.0--1.3 Power HAL loader
+- `frameworks/native/services/powermanager/PowerHalWrapper.cpp`
+  -- `EmptyHalWrapper`, `HidlHalWrapperV1_0`--`V1_3`, and `AidlHalWrapper`
+- `frameworks/native/services/powermanager/PowerHintSessionWrapper.cpp`
+  -- Version-gated `IPowerHintSession` native wrapper
+- `frameworks/native/services/powermanager/BatterySaverPolicyConfig.cpp`
+  -- Native `Parcelable` mirror of `BatterySaverPolicyConfig.java`
+- `frameworks/native/services/powermanager/WorkSource.cpp`
+  -- Native `Parcelable` mirror of `WorkSource.java`
+- `frameworks/native/services/surfaceflinger/PowerAdvisor/PowerAdvisor.cpp`
+  -- SurfaceFlinger consumer of `libpowermanager` and ADPF NDK AIDL bindings
 
 **Thermal HAL:**
 

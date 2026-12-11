@@ -4966,6 +4966,149 @@ Finally, `createTraceDriver`
 embeds Perfetto tracing via `androidx.tracing` so long Metalava invocations can
 emit structured build traces.
 
+### 2.10.12 App Compatibility Config Generation (`tools/platform-compat/`)
+
+Platform compatibility changes let Android gate behavior changes behind app
+target SDK levels or per-app overrides. AOSP drives this pipeline from source
+annotations in `tools/platform-compat/` to XML config files processed by Soong.
+
+Java libraries declare changes on `static final long` fields using `@ChangeId`
+(`tools/platform-compat/java/android/compat/annotation/ChangeId.java:43-46`).
+Companion annotations such as `@Disabled`, `@EnabledAfter`, `@EnabledSince`,
+`@LoggingOnly`, `@NoLogging`, and `@Overridable` control the default state.
+The `app-compat-annotations` library exports `compat-changeid-annotation-processor`
+automatically to dependents (`tools/platform-compat/java/android/compat/annotation/Android.bp:21-42`).
+
+During `javac`, `ChangeIdProcessor`
+(`tools/platform-compat/java/android/processor/compat/changeid/ChangeIdProcessor.java:58-241`)
+validates each annotated constant and builds `Change` records. Its `XmlWriter`
+(`XmlWriter.java:59-117`) writes `<enclosingClass>_compat_config.xml` into
+`CLASS_OUTPUT` inside the compiled JAR. Each `<compat-change>` element also
+carries a build-time `<meta-data>` tag with the defining class name.
+
+Soong turns those JAR entries into device and merged configs through three
+module types registered in `build/soong/java/platform_compat_config.go:41-46`:
+
+- **`platform_compat_config`** (`platform_compat_config.go:127-156`): Runs the
+    `process-compat-config` Python host tool
+    (`tools/platform-compat/build/process_compat_config.py:30-159`) on an input
+    JAR. It writes a stripped device XML (`--device-config`) to
+    `etc/compatconfig/<name>.xml` and a metadata XML (`--merged-config`) for
+    build-time merging.
+- **`prebuilt_platform_compat_config`** (`platform_compat_config.go:257-274`):
+    Wraps a prebuilt metadata XML from an SDK snapshot so mainline prebuilts
+    participate in global validation.
+- **`platformCompatConfigSingleton` and `global_compat_config`**
+    (`platform_compat_config.go:281-359`): Collects enabled, preferred config
+    metadata across the build graph and invokes `process-compat-config` to detect
+    duplicate IDs or names. It emits
+    `out/soong/compat_config/merged_compat_config.xml`, exposed to modules as
+    `global-compat-config` (`tools/platform-compat/build/Android.bp:40-43`).
+
+### 2.10.13 Strict Dependency Enforcement (`tools/strictdeps/`) and Global Lint Checks (`tools/lint_checks/`)
+
+Two build-time static analysis frameworks in `tools/` enforce module
+dependencies and AOSP-wide API rules during compilation and lint runs.
+
+#### Strict Dependencies (`tools/strictdeps/`)
+
+By default, `javac` and `kotlinc` can resolve symbols from transitive JARs on
+the classpath. Setting `strict_deps: "error"` or `strict_deps: "warn"` on a
+Java or Kotlin module enables Bazel-style direct-dependency checking. Soong
+adds `soong_java_strict_deps_plugin` (`tools/strictdeps/java/Android.bp:32-35`)
+and `soong_kotlin_strict_deps_plugin` in `build/soong/java/base.go:1023-1026`.
+
+For Java modules, `injectStrictDepsFlags()`
+(`build/soong/java/builder.go:733-754`) writes `strict_deps.rsp` and
+`strict_deps.exemptions.rsp`, then attaches
+`-Xplugin:"JavaStrictDeps ..."`. The `.rsp` file includes direct `static_libs` and `libs`, `exported_static_libs`,
+and bootclasspath or system modules. It also includes the module's `R.jar` and
+local Turbine header JARs used in incremental builds (`builder.go:875-896`).
+
+`JavaStrictDepsPlugin`
+(`tools/strictdeps/java/src/com/android/strictdeps/JavaStrictDepsPlugin.java:66-443`)
+hooks into `TaskEvent.Kind.ANALYZE` and scans each compilation unit's AST type
+references. When a resolved `ClassSymbol` comes from a non-platform JAR absent
+from `strict_deps.rsp`, it emits an error or warning. Single-class files marked
+`@Generated` by an exempt annotation processor are skipped (`lines 385-402`).
+`KotlinStrictDepsRegistrar`
+(`tools/strictdeps/kotlin/src/com/android/strictdeps/KotlinStrictDepsPlugin.kt:96-120`)
+performs parallel K2 FIR checks, and
+`tools/strictdeps/python/strict_deps_checker.py` checks Python imports.
+
+#### Global Lint Checks (`tools/lint_checks/`)
+
+When Soong sets up Android Lint for a module, `linter.deps()`
+(`build/soong/java/lint.go:217-234`) unconditionally appends
+`AndroidGlobalLintChecker` (`tools/lint_checks/global/Android.bp:20-30`).
+`AndroidGlobalIssueRegistry`
+(`tools/lint_checks/global/checks/src/main/java/com/google/android/lint/AndroidGlobalIssueRegistry.kt:32-58`)
+registers Java and Kotlin detectors that inspect Java, Kotlin, and AIDL
+constructs across the tree:
+
+- **AIDL permission checks** (`EnforcePermissionDetector`,
+    `PermissionAnnotationDetector`,
+    `SimpleManualPermissionEnforcementDetector` in
+    `global/checks/src/main/java/com/google/android/lint/aidl/`): Verify that
+    `@EnforcePermission` annotations and helper calls stay aligned between AIDL
+    interfaces and Java service implementations.
+- **Parcel and lifecycle checks**: `SaferParcelChecker`
+    (`parcel/SaferParcelChecker.kt:39-60`) flags unsafe `Parcel` and `Bundle`
+    deserialization APIs. `ObjectRecyclerDetector` checks `recycle()` hygiene,
+    and `CheckFlagsRuleDetector` (`flags/CheckFlagsRuleDetector.kt:46-50`)
+    validates `@RequiresFlagsEnabled` test setups.
+
+Alongside the JVM detectors, `tools/lint_checks/utils/` ships three Rust host
+CLI tools. `lint_report_analyzer`
+(`utils/lint_report_analyzer/src/lint_report_analyzer.rs:10-58`) summarizes
+`lint-report-xml.zip`. `lint_baseline_generator`
+(`utils/lint_baseline_generator/src/main.rs:10-19`) updates `lint-baseline.xml`
+files, and `repo_lsc` automates large-scale change commits.
+`tools/lint_checks/fix/soong_lint_fix.py` applies exported lint fix suggestions
+back to the source tree.
+
+### 2.10.14 Treble Split-Build, GKI Repacking, and Vendor-Freeze Tooling (`tools/treble/`)
+
+Multi-target builds, split manifests, and vendor-frozen releases rely on the
+host tools under `tools/treble/`:
+
+| Subdirectory | Key Tools / Scripts | Role in Build Pipeline |
+|---|---|---|
+| `build/` | `treble_build` (`treble_build/cmd/main.go`), `build_android_sandboxed.py`, `nsjail.py` | Queries Ninja targets per repo commit (`host`, `paths`, `query`) and runs isolated builds using NsJail and filesystem overlays (`tools/treble/build/README.md:15-71`) |
+| `gki/` | `repack_gki` (`gki/repack_gki.py:12-100`, `gki/Android.bp:16-29`) | Fetches GKI kernel and boot artifacts via `fetcher_lib` and repacks boot images using `mkbootimg` and `unpack_bootimg` |
+| `split/` | `treble_manifest_split` (`split/manifest_split.py`), `treble_manifest_diff` | Reads Ninja graph and deps logs plus a target config XML (`sample_config.xml`) to generate a minimal target repo manifest (`split/README.md:5-52`) |
+| `vf/` | `vf/merge.sh` (`vf/merge.sh:1-100`) | Wraps `merge_target_files` for vendor-frozen targets, merging framework outputs with frozen vendor zips (`-v`), merge configs (`-m`), and optional `super.img` (`-p`) |
+
+### 2.10.15 Android Sparse Image Format and Tooling (`system/core/libsparse/`)
+
+Raw filesystem images often contain large runs of zero blocks or unallocated
+space. Android converts partition images to a compact **sparse image** format
+defined in `system/core/libsparse/sparse_format.h:25-58`.
+
+Each sparse image begins with a `sparse_header_t` header carrying magic
+`0xed26ff3a` (`SPARSE_HEADER_MAGIC`), `blk_sz` (default 4096 bytes),
+`total_blks`, `total_chunks`, and an optional CRC32 checksum. Following the
+header, `chunk_header_t` records describe four chunk types:
+
+- `CHUNK_TYPE_RAW` (`0xCAC1`): Literal uncompressed block data (`chunk_sz * blk_sz` bytes).
+- `CHUNK_TYPE_FILL` (`0xCAC2`): A 4-byte pattern repeated across `chunk_sz` blocks.
+- `CHUNK_TYPE_DONT_CARE` (`0xCAC3`): Skipped unallocated blocks that expand to zeros or leave flash untouched.
+- `CHUNK_TYPE_CRC32` (`0xCAC4`): A 4-byte CRC32 verification chunk.
+
+`system/core/libsparse/Android.bp:7-92` builds `libsparse` (`include/sparse/sparse.h:48-120`
+with `sparse_file_new`, `sparse_file_add_data`, `sparse_file_add_fill`,
+`sparse_file_add_file`, and `sparse_file_destroy`) alongside four host tools:
+`img2simg` (`img2simg.cpp:44-120`), `simg2img` (`simg2img.cpp:36-86`),
+`append2simg`, and `simg_dump`.
+
+Both Soong and Make invoke these tools during image assembly. Soong's
+`logical_partition` module (`build/soong/filesystem/logical_partition.go:86-90, 210-225`)
+runs `img2simg` on each partition image before calling `lpmake` to assemble
+`super.img`. Similarly, Soong's `android_device` OTA rules
+(`build/soong/filesystem/android_device.go:1338-1386`) and Make's
+`INTERNAL_OTATOOLS_MODULES` (`build/make/core/Makefile:6305, 6337`) include
+`img2simg` and `simg2img` for target-files and OTA package creation.
+
 ---
 
 ## 2.11 Build System Reference Tables
@@ -5148,9 +5291,14 @@ platform `cc_library`.
 | `packages/services/` | System services |
 | `prebuilts/` | Prebuilt tools (Clang, JDK, SDK, etc.) |
 | `system/core/` | Core system utilities (init, debuggerd, fastboot, libcutils, healthd); adb now lives in `packages/modules/adb`, logcat in `system/logging/logcat` |
+| `system/core/libsparse/` | Android sparse image library and host converters (`img2simg`, `simg2img`) |
 | `system/extras/` | Additional system utilities |
 | `system/sepolicy/` | SELinux policy |
 | `tools/` | Development tools |
+| `tools/lint_checks/` | `AndroidGlobalLintChecker` detectors and Rust lint report/baseline utilities |
+| `tools/platform-compat/` | `@ChangeId` annotation processor and `process-compat-config` XML tooling |
+| `tools/strictdeps/` | `JavaStrictDepsPlugin`, `KotlinStrictDepsPlugin`, and Python strict-deps checker |
+| `tools/treble/` | Multi-target split-build, `repack_gki`, `treble_manifest_split`, and `vf/merge.sh` |
 | `vendor/` | Vendor-specific code |
 
 ---
@@ -5933,7 +6081,12 @@ graph LR
 | `build/release/` | Release configs (`cp3a`, `cp4a`, `trunk_staging`) and build flags |
 | `build/soong/apex/apex.go` | APEX build logic |
 | `build/soong/cmd/dexopt_tools/` | Bucketed image-level build-time dexopt host tools (`dexopt_compile_bucket`, `dexopt_tools_lib`) |
+| `system/core/libsparse/` | Sparse image format (`sparse_format.h`), `libsparse`, `img2simg`, and `simg2img` |
+| `tools/lint_checks/` | `AndroidGlobalLintChecker` detectors and Rust lint report/baseline tools |
 | `tools/metalava/` | API surface extraction, stub generation, and API lint |
+| `tools/platform-compat/` | `@ChangeId` annotation processor and `process-compat-config` |
+| `tools/strictdeps/` | `JavaStrictDepsPlugin` and `KotlinStrictDepsPlugin` direct-dependency checkers |
+| `tools/treble/` | Treble sandboxed build, `repack_gki`, `treble_manifest_split`, and vendor-freeze merge |
 | `prebuilts/clang/host/linux-x86/kleaf/` | Kernel build toolchain rules |
 
 **Three things the build system does:**

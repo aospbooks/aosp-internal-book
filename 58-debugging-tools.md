@@ -2784,9 +2784,27 @@ graph TB
     QN --> ZIP_O
 ```
 
-**HAL integration**: dumpstate calls into the vendor HAL (the AIDL
-`android.hardware.dumpstate.IDumpstateDevice`) to include
-hardware-specific diagnostic data:
+**HAL integration**: `dumpstate` calls into the vendor AIDL HAL defined at
+`hardware/interfaces/dumpstate/aidl/android/hardware/dumpstate/IDumpstateDevice.aidl:21-138`
+to include hardware-specific diagnostic data. `GetDumpstateBoardAidlService()`
+(`frameworks/native/cmds/dumpstate/dumpstate.cpp:2581-2592`) looks up
+`android.hardware.dumpstate.IDumpstateDevice/default`, and `DoDumpstateBoardAidl()`
+(`lines 2537-2579`) invokes `dumpstateBoard()` with a 45-second timeout and
+restarts the HAL via `ctl.interface_restart` if it hangs.
+
+`dumpstateBoard()` (`IDumpstateDevice.aidl:28-71,110`) accepts a text FD
+(`dumpstate_board.txt`) and an optional binary FD (`dumpstate_board.bin`). Its
+`DumpstateMode` parameter scopes output to `FULL`, `INTERACTIVE`, `REMOTE`,
+`WEAR`, `CONNECTIVITY`, `WIFI`, `DEFAULT`, or `PROTO` (`0` through `7`).
+`CONNECTIVITY` (`4`) omits app package names and user traffic, while `PROTO` (`7`)
+writes a vendor-defined protobuf to the first FD. It throws
+`ERROR_UNSUPPORTED_MODE` (`1`) or `ERROR_DEVICE_LOGGING_NOT_ENABLED` (`2`) when
+a mode or logging policy rejects the dump. The HAL also exposes
+`getVerboseLoggingEnabled()` and `setVerboseLoggingEnabled()`
+(`IDumpstateDevice.aidl:121-137`), backed in the default implementation by
+`persist.dumpstate.verbose_logging.enabled`
+(`hardware/interfaces/dumpstate/aidl/default/Dumpstate.cpp:30,72-84`). Disabling
+verbose logging restricts dumps to non-identifying essentials.
 
 ```cpp
 // Simplified from dumpstate.cpp
@@ -3186,6 +3204,13 @@ adb shell debuggerd -b <pid>
 adb shell debuggerd -j <pid>
 ```
 
+When a process hangs in uninterruptible sleep (`D` state) or zombie (`Z` state)
+instead of crashing, `debuggerd <pid>` can stall on kernel state. In those
+kernel live-lock cases, `llkd` (`system/core/llkd/`, Chapter 12, Section 12.13)
+polls `/proc` via `llkCheck()` (`system/core/llkd/libllkd.cpp:955-1270`). It
+kills the stalled process (`llkKillOneProcess()`, `lines 460-493`) or panics
+the kernel with a SysRq dump if it stays unkillable.
+
 ### 58.9.10 ActivityManager Notification
 
 When a fatal crash occurs, `crash_dump` notifies ActivityManager through a
@@ -3315,6 +3340,67 @@ crash_dump will send SIGSTOP to the crashing process and print a message:
 *
 ***********************************************************
 ```
+
+### 58.9.16 libunwindstack: Shared Native, JIT, and DEX Unwinding
+
+`libunwindstack` (`system/unwinding/libunwindstack/`) is Android's shared stack
+unwinding library across crash, profiling, and runtime tools. It supports
+ARM, ARM64, RISC-V 64, x86, and x86_64 (`README.md:23-32`). Callers enter
+through two main API layers (`include/unwindstack/AndroidUnwinder.h:58-178`,
+`include/unwindstack/Unwinder.h:56-167`):
+
+- **`AndroidLocalUnwinder`** (`AndroidUnwinder.h:133-159`,
+  `AndroidUnwinder.cpp:107-235`): Unwinds the current process using
+  `LocalUpdatableMaps` (`Maps.h:112-131`, `Maps.cpp:141-267`) and
+  `Memory::CreateProcessMemoryThreadCached(getpid())`. For the calling thread,
+  it reads registers via `RegsGetLocal()`; for sibling threads, `ThreadUnwinder`
+  signals the thread with `BIONIC_SIGNAL_BACKTRACE` (`SIGRTMIN` on host).
+
+- **`AndroidRemoteUnwinder`** (`AndroidUnwinder.h:161-178`,
+  `AndroidUnwinder.cpp:237-271`): Unwinds another process by PID using
+  `RemoteMaps` (`Maps.h:95-104`) and `Regs::RemoteGetArch()`.
+
+- **ELF, DWARF, DEX, and JIT frames** (`Unwinder.cpp:53-303`,
+  `JitDebug.cpp:38-41`, `DexFiles.cpp:38-41`): `Unwinder::Unwind()` resolves
+  each PC to a `MapInfo` and `Elf` object. It steps DWARF
+  `.eh_frame`/`.debug_frame` (up to DWARF 4 and minimal DWARF 5) or ARM `.exidx`
+  tables. `AndroidUnwinder::Initialize()` (`AndroidUnwinder.cpp:77-98`) locates
+  `__jit_debug_descriptor` and `__dex_debug_descriptor` inside `libart.so` or
+  `libartd.so`. This lets `JitDebug` unwind JIT code and
+  `Unwinder::FillInDexFrame()` inject virtual ART interpreter frames from
+  `regs_->dex_pc()`.
+
+- **Map and ELF caching** (`Elf.h:119-151`, `Elf.cpp:355-397`,
+  `MapInfo.cpp:330-485`, `MemoryCache.h:33-91`): Enabling
+  `Elf::SetCachingEnabled(true)` caches parsed `Elf` instances by map name and
+  `elf_start_offset`. `MapInfo::InheritElfObject()` shares one `Elf` across
+  split read-only and executable `lld` segments. `MemoryCache` and
+  `MemoryThreadCache` cache reads up to 64 bytes, and
+  `LocalUpdatableMaps::ReparseLocked()` refreshes mappings incrementally under a
+  `std::shared_mutex`.
+
+Five major platform subsystems build on `libunwindstack`:
+
+- **`debuggerd` and `tombstoned`**: `crash_dump`
+  (`system/core/debuggerd/crash_dump.cpp:828-866`) runs `AndroidRemoteUnwinder`
+  against the forked `vm_pid` memory snapshot, including translated NativeBridge
+  guest architectures.
+- **`simpleperf`**: `OfflineUnwinderImpl::UnwindCallChain()`
+  (`system/extras/simpleperf/OfflineUnwinder.cpp:284-338`) feeds recorded
+  stack buffers (`Memory::CreateOfflineMemory()`) and `MAPS_FLAGS_JIT_SYMFILE_MAP`
+  mappings into `Unwinder`.
+- **`heapprofd`**: Perfetto's heap unwinder
+  (`external/perfetto/src/profiling/memory/unwinding.cc:121-179`) combines
+  `Unwinder`, `StackOverlayMemory`, `JitDebug`, and `DexFiles`. Chapter 8
+  (Sections 8.7.3 and 8.7.11) covers `heapprofd` and `libprocinfo`
+  `/proc/<pid>/maps` parsing in detail.
+- **ART**: The runtime uses `AndroidLocalUnwinder` for thread dumps
+  (`art/runtime/native_stack_dump.cc:323`, `art/runtime/thread_list.cc:131`),
+  `Unwinder` with `Elf::SetCachingEnabled(true)` (`art/runtime/backtrace_helper.cc:55-83`),
+  and `AndroidRemoteUnwinder` in `art/tools/signal_dumper/signal_dumper.cc:502,593`.
+- **`init`**: `InitFatalReboot()` (`system/core/init/reboot_utils.cpp:163-170`)
+  invokes `AndroidLocalUnwinder` to log a backtrace before rebooting on a fatal
+  signal (Chapter 4).
 
 ---
 
@@ -4046,6 +4132,17 @@ Android has migrated from GDB to LLDB for native debugging:
 | Script language | Python (GDB API) | Python (LLDB API) |
 | Integration | NDK r24 and earlier | NDK r25+ |
 | Platform support | Deprecated | Active development |
+
+For legacy GDB workflows, `tools/security/gdb/` retains three Python helpers:
+
+- **`heap_print/heap_print_script.py`**: Defines `watch_heap` and `print_ptr`
+  to track dynamic allocations in `HeapMapping` and dump pointed-to bytes in hex,
+  reporting unmapped addresses after `free` or `delete[]`.
+- **`gdb_json_printer/gdb_json_printer/printers.py`**: Registers GDB pretty
+  printers (loaded via `gdbinit`) that serialize structs, pointers, primitives,
+  enums, and cycle-checked visited objects to JSON.
+- **`parameters_extract.py`**: Uses `RecordPoint` breakpoints to capture
+  function arguments across calls in a recorded crash stacktrace.
 
 ### 58.15.7 Debugging SELinux Denials
 
@@ -5256,6 +5353,41 @@ flowchart TB
   (`stats_hal_flags.aconfig:4-9`, enabled in `trunk_staging`) and delegates
   pulls through `AStatsManager_setPullAtomCallback()`.
 
+### 58.25.5 Client Libraries in `system/core/libstats/`
+
+While `libstatssocket` and `libstatspull` ship inside the StatsD APEX
+(`packages/modules/StatsD/lib/libstatssocket/`, `libstatspull/`),
+`system/core/libstats/` provides platform client bridges for early boot,
+bootstrap processes, and simple counters:
+
+- **Lazy APEX loaders (`libstatssocket_lazy`, `libstatspull_lazy`)**:
+  `system/core/libstats/socket_lazy/libstatssocket_lazy.cpp:31-91` and
+  `pull_lazy/libstatspull_lazy.cpp:28-89` bind symbols from `libstatssocket.so`
+  and `libstatspull.so` via `dlopen()` and `dlsym()` on demand. Early daemons
+  such as `bootanimation`, `surfaceflinger`, and `lmkd` start before the StatsD
+  APEX mounts, and callers check `android::statssocket::lazy::IsAvailable()`
+  (`statssocket_lazy.h:23`) before logging.
+
+- **Early-boot atom proxy (`StatsBootstrap` / `libstatsbootstrap`)**: Generated
+  by `stats-log-api-gen` (`frameworks/proto_logging/stats/stats_log_api_gen/native_writer.cpp:495`)
+  for bootstrap-namespace native processes,
+  `StatsBootstrapAtomClient::reportBootstrapAtom()`
+  (`system/core/libstats/bootstrap/StatsBootstrapAtomClient.cpp:26-33`) queries
+  the `"statsbootstrap"` binder service (`IStatsBootstrapAtomService`,
+  `frameworks/base/core/java/android/os/IStatsBootstrapAtomService.aidl:27`)
+  without blocking (`BootstrapClientInternal.cpp:30-53`). Once `system_server`
+  starts, `StatsBootstrapAtomService`
+  (`frameworks/base/services/core/java/com/android/server/stats/bootstrap/StatsBootstrapAtomService.java:34-114`)
+  validates atom IDs and calling UIDs before forwarding to `StatsLog`. This lets
+  early native processes report atoms before `statsd` is directly reachable.
+
+- **`expresslog`**: `system/core/libstats/expresslog/Counter.cpp:26-34` and
+  `Histogram.cpp:29-78` expose `Counter` and `Histogram`, hashing metric names
+  with `farmhash::Fingerprint64()` into `EXPRESS_EVENT_REPORTED` and
+  `EXPRESS_HISTOGRAM_SAMPLE_REPORTED` atoms. Both headers (`Counter.h:26-32`,
+  `Histogram.h:68-84`) mark the API `[[deprecated]]` in favor of
+  `stats-log-api-gen`.
+
 ---
 
 ## 58.26 Try It: Debug a Real Performance Issue
@@ -5605,10 +5737,12 @@ integrated with the platform.  The key takeaways from this chapter:
    dump collection and progress tracking.
 
 8. **debuggerd/tombstoned** (`system/core/debuggerd/`) provides automatic
-   crash dump generation.  It captures registers via ptrace, unwinds stacks,
-   takes memory snapshots via VM process forking, and integrates with GWP-ASan
-   and Scudo for memory error diagnosis.  Tombstones now also record the
-   crashing process's parent pid (`ppid`, `system/core/debuggerd/proto/tombstone.proto`).
+   crash dump generation on top of `libunwindstack`
+   (`system/unwinding/libunwindstack/`). It captures registers via ptrace and
+   unwinds ELF, DWARF, JIT, and DEX stacks. It also takes VM process
+   snapshots and integrates with GWP-ASan and Scudo for memory error diagnosis.
+   Tombstones now also record the crashing process's parent pid (`ppid`,
+   `system/core/debuggerd/proto/tombstone.proto`).
 
 9. **The Profiling Mainline module** (`packages/modules/Profiling/`) wraps
    Perfetto, heapprofd, and simpleperf behind a safe, rate-limited app API and

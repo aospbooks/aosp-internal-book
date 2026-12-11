@@ -30,10 +30,10 @@ When using this site as background for AOSP work, prefer fetching the chapter th
 
 ## Part IV: Native Services & Media
 
-- [Chapter 12: Native Services](https://aospbooks.github.io/aosp-internal-book/12-native-services/): surfaceflinger, audioserver, mediaserver, cameraserver — process layout, init triggers, AIDL boundaries, HAL clients
+- [Chapter 12: Native Services](https://aospbooks.github.io/aosp-internal-book/12-native-services/): surfaceflinger, audioserver, mediaserver, cameraserver, `vibrationflinger` (FMQ haptic generation), `llkd` (live-lock watchdog) — process layout, init triggers, AIDL boundaries, HAL clients
 - [Chapter 13: Graphics & Render Pipeline](https://aospbooks.github.io/aosp-internal-book/13-graphics-render-pipeline/): SurfaceFlinger, BufferQueue, GraphicBuffer, Warren Buffers (`wb_*`), OpenGL ES / Vulkan (`libVkLayer_DevMemReport`) / Skia / HWUI (`ImageDecoderSandboxService`), RenderThread, OOPR (`libipcrenderbuffer`), layer composition
 - [Chapter 14: Animation System](https://aospbooks.github.io/aosp-internal-book/14-animation-system/): Choreographer, ValueAnimator/ObjectAnimator, RenderNode animations, dynamic animation (spring/fling), shared-element transitions, cross-process shared-surface transition animations (`SharedAnimationController`)
-- [Chapter 15: Audio System](https://aospbooks.github.io/aosp-internal-book/15-audio-system/): AudioFlinger, AudioPolicyManager, audio HAL, AAudio/OpenSL ES, spatial audio (Spatializer), routing rules
+- [Chapter 15: Audio System](https://aospbooks.github.io/aosp-internal-book/15-audio-system/): AudioFlinger, AudioPolicyManager, audio HAL, AAudio/OpenSL ES, spatial audio (Spatializer), routing rules, `SoundTriggerService` / `SoundTriggerMiddlewareService` / `soundtrigger3` HAL, `MidiService` (MIDI 1.0/2.0 UMP)
 - [Chapter 16: Media & Camera](https://aospbooks.github.io/aosp-internal-book/16-media-and-camera/): MediaCodec, MediaExtractor, NuPlayer, codec2 HAL, camera service, image/video pipeline overview
 - [Chapter 17: Sensors](https://aospbooks.github.io/aosp-internal-book/17-sensors/): SensorService, sensor HAL, batching, wake-up sensors, FIFO and event delivery, sensor fusion
 
@@ -53,7 +53,7 @@ When using this site as background for AOSP work, prefer fetching the chapter th
 
 ## Part VII: Framework Services
 
-- [Chapter 26: Package Manager](https://aospbooks.github.io/aosp-internal-book/26-package-manager/): PackageManagerService, install/uninstall flow, APK parsing, permissions, app components, package visibility
+- [Chapter 26: Package Manager](https://aospbooks.github.io/aosp-internal-book/26-package-manager/): PackageManagerService, install/uninstall flow, `IncrementalService` / `DataLoader` streaming APK installation, APK parsing, permissions, app components, package visibility
 - [Chapter 27: Content Providers](https://aospbooks.github.io/aosp-internal-book/27-content-providers/): ContentProvider, ContentResolver, URI permissions, observers, FileProvider, MediaStore as a worked example
 - [Chapter 28: Notifications](https://aospbooks.github.io/aosp-internal-book/28-notifications/): NotificationManagerService, channels, ranker, posting/delivery flow, listener services, conversations, bubbles
 - [Chapter 29: Power Management](https://aospbooks.github.io/aosp-internal-book/29-power-management/): PowerManagerService, wake locks, Doze, App Standby, battery saver, screen-on/off, BatteryStats
@@ -61,20 +61,20 @@ When using this site as background for AOSP work, prefer fetching the chapter th
 - [Chapter 31: Multi-User](https://aospbooks.github.io/aosp-internal-book/31-multi-user/): UserManagerService, user types (full/profile/system), creation/start/stop, restrictions, cross-user calls, HSUM `packages/apps/Login`, and multi-user profile/compliance expansion
 - [Chapter 32: Account & Sync](https://aospbooks.github.io/aosp-internal-book/32-account-sync/): AccountManagerService, authenticator/syncadapter, token caching, SyncManager, periodic sync scheduling
 - [Chapter 33: Location](https://aospbooks.github.io/aosp-internal-book/33-location/): LocationManagerService, providers (GPS/network/fused), GNSS HAL, mock providers, geofencing, foreground-service rules
-- [Chapter 34: Storage](https://aospbooks.github.io/aosp-internal-book/34-storage/): vold, StorageManagerService, scoped storage, FUSE/sdcardfs, MediaProvider, SAF, FBE, adoptable storage, SQLite/SharedPreferences
+- [Chapter 34: Storage](https://aospbooks.github.io/aosp-internal-book/34-storage/): vold, StorageManagerService, `FileService` (`IFileService` async file migration), `libappfuse`, scoped storage, FUSE/sdcardfs, MediaProvider, SAF, FBE, adoptable storage, SQLite/SharedPreferences
 
 ## Part VIII: Connectivity
 
-- [Chapter 35: Networking](https://aospbooks.github.io/aosp-internal-book/35-networking/): ConnectivityService, Wi-Fi framework, netd, DNS resolver, VPN, tethering, NetworkSecurityConfig, VCN, Thread mesh
-- [Chapter 36: Telephony](https://aospbooks.github.io/aosp-internal-book/36-telephony/): TelephonyManager, PhoneInterfaceManager, RIL/RILD, modem AIDL, IMS framework, emergency calling, call routing
+- [Chapter 35: Networking](https://aospbooks.github.io/aosp-internal-book/35-networking/): ConnectivityService, Wi-Fi framework, netd, DNS resolver, VPN (`VpnDialogs`, `com.android.ipsec` IKEv2/EAP engine), `CaptivePortalLogin`, tethering, NetworkSecurityConfig, VCN, Thread mesh
+- [Chapter 36: Telephony](https://aospbooks.github.io/aosp-internal-book/36-telephony/): TelephonyManager, PhoneInterfaceManager, RIL/RILD, modem AIDL, IMS framework, `Iwlan` ePDG offload, `CellBroadcastService`, `MmsService`, `TelephonyProvider`, emergency calling, call routing
 - [Chapter 37: Bluetooth](https://aospbooks.github.io/aosp-internal-book/37-bluetooth/): Bluetooth Mainline module, BTA layer, GATT, A2DP/HFP/AVDTP, LE Audio (including bidirectional software offload), `MediaAudioServer`, Multi-Transport Bluetooth HAL, pairing, scanning, advertising
 - [Chapter 38: NFC](https://aospbooks.github.io/aosp-internal-book/38-nfc/): NfcAdapter/NfcService, NCI, tag dispatch, HCE, secure element, reader mode, NFC-F (FeliCa) and NFC-V
 - [Chapter 39: USB & ADB](https://aospbooks.github.io/aosp-internal-book/39-usb-adb/): USB gadget framework, host-mode USB, MTP/PTP, RNDIS tethering, adb daemon, adb over Wi-Fi, transports
 
 ## Part IX: Security
 
-- [Chapter 40: Security (TEE/Trusty)](https://aospbooks.github.io/aosp-internal-book/40-security/): SELinux on Android, Keystore/Keymint, Trusty TEE, gatekeeper/weaver, AVB, dm-verity, hardware-backed attestation, Talisman (`TrustTokenManagerService`), `AgentAuthService`, `KeyChainSystemService`, AAPM, and Synthetic Password V4
-- [Chapter 41: Credential Manager](https://aospbooks.github.io/aosp-internal-book/41-credential-manager/): CredentialManagerService, credential providers, passkeys/FIDO2, password and autofill integration, digital credentials
+- [Chapter 40: Security (TEE/Trusty)](https://aospbooks.github.io/aosp-internal-book/40-security/): SELinux on Android, Keystore/Keymint, Trusty TEE, `gatekeeperd`/weaver, `prng_seeder`, AVB, dm-verity, hardware-backed attestation, Talisman (`TrustTokenManagerService`), `AgentAuthService`, `KeyChainSystemService` / `KeyChain` / `CertInstaller`, auxiliary `RebootEscrow`/`AuthSecret`/`OemLock` HALs, AAPM, and Synthetic Password V4
+- [Chapter 41: Credential Manager](https://aospbooks.github.io/aosp-internal-book/41-credential-manager/): CredentialManagerService, core `AutofillManagerService` framework, credential providers, passkeys/FIDO2, digital credentials, and `credstore` / Identity HAL
 - [Chapter 42: DRM](https://aospbooks.github.io/aosp-internal-book/42-drm/): MediaDrm framework, Widevine L1/L2/L3, OEMCrypto, license acquisition, secure decoder/display path
 - [Chapter 43: LFI In-Process Sandbox](https://aospbooks.github.io/aosp-internal-book/43-lfi-sandbox/): Lightweight Fault Isolation, memory-safe in-process sandboxing for untrusted code (software codecs) without a separate process; the external/lfi verifier and runtime, the Soong LFI toolchain, and the libapexcodecs/codec2 integration
 
@@ -87,30 +87,30 @@ When using this site as background for AOSP work, prefer fetching the chapter th
 
 ## Part XI: System Apps
 
-- [Chapter 48: SystemUI](https://aospbooks.github.io/aosp-internal-book/48-systemui/): SystemUI process, status bar, notification shade, keyguard, Quick Settings, Monet/dynamic color
+- [Chapter 48: SystemUI](https://aospbooks.github.io/aosp-internal-book/48-systemui/): SystemUI process, status bar, notification shade, keyguard, Quick Settings, Monet/dynamic color, and `WallpaperPicker2` / `ThemePicker` customization and preview IPC
 - [Chapter 49: Launcher3](https://aospbooks.github.io/aosp-internal-book/49-launcher3/): Launcher3, model loader, Recents/Overview, gesture nav, all-apps, predictions, work profile
 - [Chapter 50: Settings](https://aospbooks.github.io/aosp-internal-book/50-settings-app/): Settings app structure, SettingsProvider, SettingsLib, search index, slice surface, and the setup-wizard library stack (setupcompat/setupdesign) that Settings joins when it runs as a setup step
 
 ## Part XII: AI & Devices
 
-- [Chapter 51: AI & AppFunctions](https://aospbooks.github.io/aosp-internal-book/51-ai-appfunctions/): on-device ML in AOSP (LiteRT externalization, legacy NNAPI vendor-stack removal), OnDeviceIntelligence, AppSearch (`AiSealBackend`), AppFunctions and AppInteraction frameworks, AiSeal, PCC Framework v2 (`PccSandboxManagerService`, SQLite audit logging), `PersonalContextManagerService`, and Computer Control
+- [Chapter 51: AI & AppFunctions](https://aospbooks.github.io/aosp-internal-book/51-ai-appfunctions/): on-device ML in AOSP (LiteRT externalization, legacy NNAPI vendor-stack removal), OnDeviceIntelligence, AppSearch (`AiSealBackend`), AppFunctions and AppInteraction frameworks, AiSeal, PCC Framework v2 (`PccSandboxManagerService`, SQLite audit logging), `PersonalContextManagerService`, `VoiceInteractionManagerService` & Hotword/VisualQuery sandboxes, `ContextualSearchManagerService`, `TranslationManagerService`, `AbstractMasterSystemService` intelligence delegation catalog, and Computer Control
 - [Chapter 52: Companion & Virtual Devices](https://aospbooks.github.io/aosp-internal-book/52-companion-virtual-device/): CompanionDeviceManager, `CompanionMessageService`, Talisman SecureChannel, rebuilt `UniversalClipboardController`, virtual displays/inputs/cameras (including single-app mirroring), cross-device experiences
 - [Chapter 53: NPU Manager](https://aospbooks.github.io/aosp-internal-book/53-npu-manager/): the NpuManager mainline module for on-device neural accelerators, model-load admission control (budget/turn-taking policies, priorities), the Rust NDK ANpuBuffer/INpuAllocator, the android.hardware.npu HAL, and libwrapfd buffer protection
 
 ## Part XIII: Infrastructure
 
-- [Chapter 54: Mainline Modules (APEX)](https://aospbooks.github.io/aosp-internal-book/54-mainline-modules/): Project Mainline, APEX format/manifest/signing, apexd, module catalog, SDK Extensions, module boundaries
+- [Chapter 54: Mainline Modules (APEX)](https://aospbooks.github.io/aosp-internal-book/54-mainline-modules/): Project Mainline, APEX format/manifest/signing, apexd, `libziparchive` (`incfs_support`), `ExtServices` deep dive, module catalog, SDK Extensions, module boundaries
 - [Chapter 55: OTA Updates](https://aospbooks.github.io/aosp-internal-book/55-ota-updates/): A/B updates, update_engine, payload format, virtual A/B with snapshots, rollback protection
 - [Chapter 56: Virtualization (pKVM/crosvm)](https://aospbooks.github.io/aosp-internal-book/56-virtualization/): Android Virtualization Framework, pKVM hypervisor, crosvm, microdroid, isolated workloads
 - [Chapter 57: Testing (CTS/VTS/Ravenwood)](https://aospbooks.github.io/aosp-internal-book/57-testing/): CTS/VTS/MTS, Tradefed, Ravenwood (host-side framework testing), atest, presubmit infrastructure
-- [Chapter 58: Debugging Tools (Perfetto)](https://aospbooks.github.io/aosp-internal-book/58-debugging-tools/): Perfetto trace pipeline, atrace, simpleperf, heapprofd, `profcollectd` (`IDebugFileUploadService`), StatsD `trigger_perfetto` and `IStats` vendor pulled atoms, `IUprobeStatsService`, logcat, dumpsys conventions
+- [Chapter 58: Debugging Tools (Perfetto)](https://aospbooks.github.io/aosp-internal-book/58-debugging-tools/): Perfetto trace pipeline, atrace, simpleperf, heapprofd, `libunwindstack` unwinder, `profcollectd` (`IDebugFileUploadService`), StatsD `trigger_perfetto`, `IStats` vendor pulled atoms, `libstats` (`StatsBootstrap`, `expresslog`), `IUprobeStatsService`, logcat, dumpsys conventions
 
 ## Part XIV: Device Support
 
 - [Chapter 59: Architecture Support](https://aospbooks.github.io/aosp-internal-book/59-architecture-support/): ARM (32/64), x86_64, RISC-V port, ABI matrix, per-arch toolchain and runtime considerations
 - [Chapter 60: Emulator](https://aospbooks.github.io/aosp-internal-book/60-emulator/): QEMU-based Android emulator, AVD format, hardware acceleration (KVM/HAXM/HVF), guest kernel, Studio integration
-- [Chapter 61: Device Policy](https://aospbooks.github.io/aosp-internal-book/61-device-policy/): DevicePolicyManager, work profiles, fully-managed devices, COPE, restrictions, enrollment flows
-- [Chapter 62: Device Form Factors](https://aospbooks.github.io/aosp-internal-book/62-form-factors/): the non-phone Android targets — Android Automotive (CarService, Slim Profiles, ScalableUI, MUMD `ICarWmShellHost` WM Shell proxy, vehicle HAL) and the Software Defined Vehicle platform (headless Core VM, VSIDL service bundles, SOME/IP v2, direct `libsdvgatewayclient` IVI IPC after `sdv_gateway` daemon removal, and High Availability Renderer with Impress 3D ADAS, direct DRM/KMS, and HAR Audio/Camera vendor PAL HALs), Android TV (Leanback, TIF), Wear OS, and Android XR (`libopenxr` NDK loader, `MicroXR` / `xr_peripheral`, projected-mode surfaces)
+- [Chapter 61: Device Policy](https://aospbooks.github.io/aosp-internal-book/61-device-policy/): DevicePolicyManager, `RestrictionsManagerService`, `ManagedProvisioning` task pipeline, `DeviceLock` (`com.android.devicelock`), work profiles, fully-managed devices, COPE, restrictions, enrollment flows
+- [Chapter 62: Device Form Factors](https://aospbooks.github.io/aosp-internal-book/62-form-factors/): the non-phone Android targets — Android Automotive (CarService, Slim Profiles, ScalableUI, MUMD `ICarWmShellHost` WM Shell proxy, vehicle HAL, `IBroadcastRadio` HAL, native display proxy) and the Software Defined Vehicle platform (headless Core VM, VSIDL service bundles, SOME/IP v2, direct `libsdvgatewayclient` IVI IPC after `sdv_gateway` daemon removal, and High Availability Renderer with Impress 3D ADAS, direct DRM/KMS, and HAR Audio/Camera vendor PAL HALs), Android TV (Leanback, TIF, `TvProvider` EPG storage), Wear OS, and Android XR (`libopenxr` NDK loader, `MicroXR` / `xr_peripheral`, projected-mode surfaces)
 - [Chapter 63: Print Services](https://aospbooks.github.io/aosp-internal-book/63-print-services/): PrintManager, print services, IPP, default printer service, PDF generation
 - [Chapter 64: Camera2 Pipeline](https://aospbooks.github.io/aosp-internal-book/64-camera2-pipeline/): Camera2 API, CameraDeviceImpl, CaptureRequest/Result, capture pipeline, camera HAL3
 

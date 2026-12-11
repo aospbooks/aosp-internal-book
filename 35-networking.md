@@ -1414,6 +1414,33 @@ process's UID, the default network, and any explicit network binding.
 This mechanism ensures that every socket is automatically routed through the
 correct network without application intervention.
 
+### 35.4.10 Vendor-Facing INetd HAL (`system/hardware/interfaces/net/`)
+
+`NetdNativeService` serves platform callers through `android.net.INetd`. Across
+the Treble boundary (see Chapter 10), `netd` exposes a separate vendor-facing
+interface defined in
+`system/hardware/interfaces/net/netd/aidl/android/system/net/netd/INetd.aidl`
+(lines 8-136). This `android.system.net.netd.INetd` interface is a frozen v1
+`@VintfStability` AIDL HAL (`system/hardware/interfaces/net/netd/aidl/Android.bp:5-29`).
+
+During startup, `netd` spawns `NetdHwAidlService::run()` on a dedicated thread
+alongside the deprecated HIDL `NetdHwService` (`system/netd/server/main.cpp:216-225`).
+`NetdHwAidlService` registers `android.system.net.netd.INetd/default` with
+`AServiceManager_addService()` (`system/netd/server/NetdHwAidlService.cpp:55-67`).
+
+Vendor services can invoke only OEM-network operations through this HAL:
+
+- `createOemNetwork()` and `destroyOemNetwork()` (`INetd.aidl:71-80`)
+- `addInterfaceToOemNetwork()` and `removeInterfaceFromOemNetwork()`
+  (`INetd.aidl:27,91`)
+- `addRouteToOemNetwork()` and `removeRouteFromOemNetwork()` (`INetd.aidl:48,112`)
+- `setForwardingBetweenInterfaces()` and `setIpForwardEnable()`
+  (`INetd.aidl:125,135`)
+
+`NetdHwAidlService` enforces `RETURN_IF_NOT_OEM_NETWORK` on modification calls
+(`system/netd/server/NetdHwAidlService.cpp:90-93`). Vendor code cannot inspect
+or alter networks managed by `ConnectivityService`.
+
 ---
 
 ## 35.5 DNS Resolver
@@ -1999,6 +2026,142 @@ and 3GPP IKEv2 exchanges:
   (`packages/modules/IPsec/src/java/com/android/internal/net/ipsec/ike/ike3gpp/Ike3gppIkeAuth.java:122-174`)
   defers processing `NOTIFY_TYPE_BACKOFF_TIMER` and other 3GPP data payloads
   until `isAuthenticated` is true.
+
+### 35.6.9 The `com.android.ipsec` APEX: IKEv2 and EAP Engine
+
+Android ships its RFC 7296 IKEv2 and EAP client library inside the updatable
+`com.android.ipsec` Mainline APEX (`packages/modules/IPsec/apex/Android.bp:33-41`).
+Its `com.android.ipsec-bootclasspath-fragment` exposes `android.net.ipsec.ike`
+and `android.net.eap` to platform callers and privileged telephony services.
+
+#### IKEv2, EAP, and XFRM Wiring
+
+```mermaid
+graph TD
+    subgraph "Platform Consumers"
+        VPN["Platform IKEv2 VPN<br/>(Vpn.java)"]
+        VCN["VCN<br/>(VcnGatewayConnection)"]
+        IWLAN["IWLAN<br/>(EpdgTunnelManager)"]
+    end
+
+    subgraph "com.android.ipsec APEX"
+        IKE["IkeSession"]
+        ISM["IkeSessionStateMachine<br/>+ IkeLocalRequestScheduler"]
+        CSM["ChildSessionStateMachine"]
+        EAP["EapAuthenticator<br/>+ EapStateMachine"]
+        KEEP["IkeNattKeepalive<br/>(Hardware / Software)"]
+        G3["ike3gpp Extensions"]
+    end
+
+    subgraph "Connectivity and Kernel"
+        IPM["IpSecManager / IpSecService"]
+        XFRM_C["netd XfrmController"]
+        KERNEL["Linux Kernel XFRM"]
+    end
+
+    VPN --> IKE
+    VCN --> IKE
+    IWLAN --> IKE
+    IKE --> ISM
+    ISM --> CSM
+    ISM --> EAP
+    ISM --> KEEP
+    ISM --> G3
+    CSM --> IPM
+    IPM -->|"INetd AIDL"| XFRM_C
+    XFRM_C -->|"Netlink XFRM"| KERNEL
+```
+
+`IkeSession` (`packages/modules/IPsec/src/java/android/net/ipsec/ike/IkeSession.java:64`)
+is the public entry point. It runs `IkeSessionStateMachine` on a shared
+`HandlerThread` named `IkeWorkerThread` (`IkeSession.java:167-205`). Three
+first-party subsystems build sessions on top of it, using attribution tags
+defined on `IkeSession` (`IkeSession.java:71-84`):
+
+- **Platform IKEv2 VPNs:** `Vpn.java` (`CONTEXT_ATTRIBUTION_TAG_VPN`), using
+  MOBIKE stall recovery from Section 35.6.7.
+- **VCN:** `VcnGatewayConnection` (`VcnGatewayConnection.java:780`, Section
+  35.10, `CONTEXT_ATTRIBUTION_TAG_VCN`).
+- **IWLAN:** `EpdgTunnelManager`
+  (`packages/services/Iwlan/src/com/google/android/iwlan/epdg/EpdgTunnelManager.java:52,287`,
+  `CONTEXT_ATTRIBUTION_TAG_IWLAN`), detailed in Chapter 36.
+
+Inside the engine, `IkeSessionStateMachine`
+(`com/android/internal/net/ipsec/ike/IkeSessionStateMachine.java:232,583-622`)
+drives IKE SA setup, rekeying, dead peer detection, and MOBIKE mobility.
+`IkeLocalRequestScheduler` (`IkeLocalRequestScheduler.java:56-139`) serializes
+local operations in a priority queue (`REQUEST_PRIORITY_URGENT`,
+`REQUEST_PRIORITY_HIGH`, `REQUEST_PRIORITY_NORMAL`) backed by per-request wake
+locks. `ChildSessionStateMachine` (`ChildSessionStateMachine.java:133`) manages
+each IPsec Child SA lifecycle. Callers configure cryptographic suites using
+`IkeSaProposal` (`android/net/ipsec/ike/IkeSaProposal.java:52`) and
+`ChildSaProposal` (`ChildSaProposal.java:55`).
+
+For NAT traversal, `IkeNattKeepalive` (`keepalive/IkeNattKeepalive.java:41`)
+tries hardware offload first via `HardwareKeepaliveImpl`
+(`keepalive/HardwareKeepaliveImpl.java:46,81-95`). `HardwareKeepaliveImpl` wraps
+`ConnectivityManager.createSocketKeepalive()`. When hardware offload fails or
+reports `ERROR_INVALID_IP_ADDRESS` over 464XLAT, `IkeNattKeepalive` falls back
+to `SoftwareKeepaliveImpl` (`IkeNattKeepalive.java:250-258`,
+`HardwareKeepaliveImpl.java:143-150`).
+
+Carrier IWLAN tunnels also attach `ike3gpp/*` handlers through
+`Ike3gppExtensionExchange` (`ike3gpp/Ike3gppExtensionExchange.java:42`).
+`Ike3gppIkeAuth` (`ike3gpp/Ike3gppIkeAuth.java:46,108-174`) handles 3GPP device
+identity, N1 mode S-NSSAI payloads, and authenticated backoff timers
+(Section 35.6.8).
+
+For EAP-based authentication, `IkeSessionStateMachine` invokes
+`EapAuthenticator` (`com/android/internal/net/eap/EapAuthenticator.java:44-160`),
+which runs `EapStateMachine` (`eap/statemachine/EapStateMachine.java:75-116`)
+on a worker executor. `EapStateMachine` dispatches to four method state
+machines:
+
+- `EapAkaMethodStateMachine` (RFC 4187 EAP-AKA, `EapAkaMethodStateMachine.java:111`)
+- `EapAkaPrimeMethodStateMachine` (RFC 5448 EAP-AKA',
+  `EapAkaPrimeMethodStateMachine.java:82`)
+- `EapTtlsMethodStateMachine` (RFC 5281 EAP-TTLS,
+  `EapTtlsMethodStateMachine.java:86`, paired with `EapTtlsTypeData` from
+  Section 35.6.8)
+- `EapMsChapV2MethodStateMachine` (`EapMsChapV2MethodStateMachine.java:103`)
+
+To install negotiated keys into the kernel, `SaRecord.IpSecTransformHelper`
+(`SaRecord.java:492-507`) builds `IpSecTransform` objects through
+`IpSecManager` (`packages/modules/Connectivity/framework-t/src/android/net/IpSecManager.java:66`).
+During MOBIKE address changes, `ChildSessionStateMachine` calls
+`mIpSecManager.startTunnelModeTransformMigration()`
+(`ChildSessionStateMachine.java:479-485`). `IpSecService`
+(`packages/modules/Connectivity/service-t/src/com/android/server/IpSecService.java:101,113-114`)
+receives these requests over Binder. It forwards SPI allocation, SA/SP updates,
+and tunnel migrations over `INetd` (`IpSecService.java:1187,1753,2114`) to
+`netd`'s `XfrmController` (`system/netd/server/XfrmController.cpp:488,527,867`,
+Section 35.4.8). It also queries SA state through `IpSecXfrmController`
+(`IpSecService.java:1903`).
+
+### 35.6.10 VPN Consent and Management Dialogs (`VpnDialogs`)
+
+`frameworks/base/packages/VpnDialogs/` provides the system UI consent gate and
+status dialogs enforced by `Vpn.java`. Apps calling `VpnService.prepare()`
+receive an intent for `ConfirmDialog` (`ConfirmDialog.java:40`), while platform
+IKEv2 VPN apps calling `VpnManager.provisionVpnProfile()` receive
+`PlatformVpnConfirmDialog` (`PlatformVpnConfirmDialog.java:25-28`).
+
+`ConfirmDialog` sets `SYSTEM_FLAG_HIDE_NON_SYSTEM_OVERLAY_WINDOWS` and
+`setFilterTouchesWhenObscured(true)` to block tapjacking (`ConfirmDialog.java:136-138`).
+When the user confirms, it grants the matching app-op (`OPSTR_ACTIVATE_VPN` or
+`OPSTR_ACTIVATE_PLATFORM_VPN`) through `VpnManager.setVpnPackageAuthorization()`
+(`ConfirmDialog.java:177-180`). `Vpn.prepare()` (`Vpn.java:1253-1307,1432-1462`)
+and `Vpn.startVpnProfile()` (`Vpn.java:4427-4435`) reject activation unless this
+pre-consent app-op is present.
+
+The package also hosts two operational dialogs:
+
+- **`ManageDialog`:** Shows the active VPN session duration and reads live
+  `/proc/net/dev` byte and packet counters (`ManageDialog.java:38,136-159`),
+  offering a disconnect button.
+- **`AlwaysOnDisconnectedDialog`:** Launched from the persistent notification in
+  `Vpn.setAndShowAlwaysOnDisconnectedNotification()` (`Vpn.java:2405-2423`) when
+  an always-on or lockdown VPN drops (`AlwaysOnDisconnectedDialog.java:40,61-78`).
 
 ---
 
@@ -2832,6 +2995,39 @@ This process isolation provides:
 - **Updatability**: Module can be updated independently
 - **Stability**: Crashes in NetworkStack do not bring down system_server
 - **Testability**: Easier to test in isolation
+
+### 35.9.9 `system_server` Binding and Crash Recovery (`frameworks/base/services/net/`)
+
+The platform glue in `frameworks/base/services/net/java/android/net/` connects
+`system_server` to the NetworkStack and Tethering Mainline APEXes as well as
+`netd`:
+
+- **`ConnectivityModuleConnector`:** `SystemServer` initializes
+  `ConnectivityModuleConnector` early (`SystemServer.java:2218`) and uses
+  `startModuleService()` (`ConnectivityModuleConnector.java:226-266`) to bind
+  both NetworkStack and Tethering (`TETHERING_CONNECTOR_CLASS` at
+  `SystemServer.java:3609-3615`). It prefers an `.InProcess` system-server
+  binding if present, otherwise binding the Mainline APK/APEX service with
+  `BIND_AUTO_CREATE | BIND_IMPORTANT` and verifying
+  `Process.NETWORK_STACK_UID` plus `PERMISSION_MAINLINE_NETWORK_STACK`.
+- **Crash recovery:** When a bound Mainline service disconnects unexpectedly,
+  `ModuleServiceConnection.onServiceDisconnected()` spawns `CrashHandler`
+  (`ConnectivityModuleConnector.java:290-357`), which polls
+  `ActivityManager.getHistoricalProcessExitReasons()` up to 20 times at 100 ms
+  intervals. `maybeCrashWithTerribleFailure()`
+  (`ConnectivityModuleConnector.java:360-417`) restarts `system_server` at most
+  once per `DEFAULT_MIN_CRASH_INTERVAL_MS` (6 hours, stored in device-encrypted
+  `ConnectivityModuleConnector.xml`) to avoid bootloops, then notifies
+  `ConnectivityModuleHealthListener.onNetworkStackFailure()`.
+- **`NetworkStackClient`:** Queues `NetworkStackCallback` requests
+  (`makeDhcpServer`, `makeIpClient`, `makeNetworkMonitor`,
+  `fetchIpMemoryStore` at `NetworkStackClient.java:129-183`) until
+  `start()` (`NetworkStackClient.java:228-233`) binds `INetworkStackConnector`
+  and registers `Context.NETWORK_STACK_SERVICE`.
+- **`NetdService`:** Looks up uncached `INetd` proxies from `ServiceManager`
+  (`frameworks/base/services/net/java/android/net/util/NetdService.java:47-56`).
+  `get(maxTimeoutMs)` polls with backoff from 100 ms to 1000 ms (lines 75-100).
+  `NetdService.run()` retries `RemoteException` calls if `netd` restarts (lines 125-134).
 
 ---
 
@@ -4184,6 +4380,40 @@ sequenceDiagram
     NM->>CS: reportNetworkConnectivity(true)
     CS->>CS: Update capabilities (VALIDATED)
 ```
+
+In modern Android builds, `CaptivePortalLoginActivity`
+(`packages/modules/CaptivePortalLogin/src/com/android/captiveportallogin/CaptivePortalLoginActivity.java:161`)
+supports two sign-in paths (`CaptivePortalLoginActivity.java:1015-1100`):
+
+1. **Android Custom Tabs (preferred when enabled):** Requires
+   `CAPTIVE_PORTAL_CUSTOM_TABS` (`CaptivePortalLoginFlags.java:27`) or
+   `Flags.captivePortalCustomTabsPublic()`, plus a default browser whose
+   `CustomTabsClient.isSetNetworkSupported()` returns true
+   (`CaptivePortalLoginActivity.java:732,850`). The activity calls
+   `CaptivePortal.setDelegateUid()` (`lines 810-830`) so the browser can bypass
+   VPN and Private DNS. It also attaches `CustomTabsIntent.Builder.setNetwork(mNetwork)`
+   (`line 453`) and keeps itself unfrozen via `CustomTabsKeepAliveService`
+   (`CustomTabsKeepAliveService.java:38-43`) passed in
+   `android.support.customtabs.extra.KEEP_ALIVE` (`line 463-465`).
+2. **Isolated `WebView` fallback:** Used when Custom Tabs are unsupported,
+   disabled, or overridden by `EXTRA_USE_CLASSIC_VIEW`. `initializeWebView()`
+   (`lines 756-801`) binds the app process with `mCm.bindProcessToNetwork(mNetwork)`
+   before inflating the `WebView` so proxy properties match the portal network.
+
+Both paths route file downloads (such as `application/x-wifi-config` Passpoint
+profiles) to the foreground `DownloadService` (`DownloadService.java:66`).
+`DownloadService` clones the portal network with
+`network.getPrivateDnsBypassingCopy()` (`DownloadService.java:202`) and opens
+connections strictly through `task.mNetwork.openConnection(url)`
+(`DownloadService.java:307`), so downloads fail rather than leak onto another
+network.
+
+When sign-in finishes or the user picks a menu action, `done(Result)`
+(`CaptivePortalLoginActivity.java:1298-1336`) fires one `CaptivePortal`
+callback via an `AtomicBoolean` guard. It calls either
+`reportCaptivePortalDismissed()` (`APP_RETURN_DISMISSED`), `ignoreNetwork()`, or
+`useNetwork()`. In Custom Tabs mode on `DISMISSED`, it calls `moveTaskToBack(true)`
+so the browser tab can remain open without triggering duplicate teardowns.
 
 ---
 
@@ -5601,9 +5831,45 @@ flowchart TD
 
 ---
 
-## 35.32 Try It: Network Debugging
+## 35.32 Networking Vendor HAL Contracts
 
-### 35.32.1 dumpsys connectivity
+Android 17 QPR2 locks down three networking vendor AIDL HAL interfaces in
+`hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml`:
+
+| HAL Interface | Matrix Version | Location | Role |
+|---------------|----------------|----------|------|
+| `android.hardware.tetheroffload.IOffload` | `1` | `hardware/interfaces/tetheroffload/aidl/` | Hardware NAT tethering offload |
+| `android.hardware.macsec.IMacsecPskPlugin` | `1` | `hardware/interfaces/macsec/aidl/` | IEEE 802.1AE MACsec PSK operations |
+| `android.hardware.net.nlinterceptor.IInterceptor` | `1` (frozen) | `hardware/interfaces/wifi/netlinkinterceptor/aidl/` | Off-host or VM netlink packet interception |
+
+- **Hardware NAT tethering offload (`IOffload` v1):** Defined in
+  `hardware/interfaces/tetheroffload/aidl/android/hardware/tetheroffload/IOffload.aidl`
+  (lines 26-282) and declared in `compatibility_matrix.202704.xml:606-613`.
+  `Tethering`'s `OffloadHalAidlImpl` (Section 35.17.1) binds `IOffload/default`
+  and passes netfilter conntrack file descriptors to `initOffload()`. It
+  programs prefixes and upstream gateways via `setLocalPrefixes()`,
+  `setUpstreamParameters()`, and `addDownstream()`, then enforces quotas with
+  `setDataWarningAndLimit()` and polls `getForwardedStats()`.
+- **IEEE 802.1AE MACsec PSK plugin (`IMacsecPskPlugin` v1):** Defined in
+  `hardware/interfaces/macsec/aidl/android/hardware/macsec/IMacsecPskPlugin.aidl`
+  (lines 25-91) and declared in `compatibility_matrix.202704.xml:61-68`.
+  `wpa_supplicant` (`external/wpa_supplicant_8/src/pae/aidl/aidl_psk.cpp:31-32`)
+  binds `IMacsecPskPlugin/default` to offload CAK-backed `calcIcv()`,
+  `generateSak()`, `wrapSak()`, and `unwrapSak()` operations to vendor hardware.
+- **Netlink interceptor (`IInterceptor`):** Defined in
+  `hardware/interfaces/wifi/netlinkinterceptor/aidl/android/hardware/net/nlinterceptor/IInterceptor.aidl`
+  (lines 41-78, frozen v1 in `aidl/Android.bp:27-45`) and declared in
+  `compatibility_matrix.202704.xml:296-302`. Native services use
+  `libnlinterceptor` to route `NETLINK_GENERIC` sockets and multicast
+  subscriptions to a remote host or virtual machine. The HAL exposes
+  `createSocket()`, `subscribeGroup()`, `unsubscribeGroup()`, and
+  `closeSocket()`.
+
+---
+
+## 35.33 Try It: Network Debugging
+
+### 35.33.1 dumpsys connectivity
 
 The most powerful tool for debugging Android networking is `dumpsys connectivity`.
 It gives a comprehensive snapshot of the entire connectivity state.
@@ -5659,7 +5925,7 @@ NetworkRequest [ REQUEST id=1, [ Capabilities: INTERNET&NOT_RESTRICTED
 
 3. **Default network**: The currently selected default network
 
-### 35.32.2 dumpsys wifi
+### 35.33.2 dumpsys wifi
 
 ```bash
 # Full Wi-Fi dump
@@ -5679,7 +5945,7 @@ Key information in the Wi-Fi dump:
 - SoftAP state
 - Connection history and failure reasons
 
-### 35.32.3 dumpsys netd
+### 35.33.3 dumpsys netd
 
 ```bash
 # netd status
@@ -5694,7 +5960,7 @@ adb shell iptables -L -v -n
 adb shell ip6tables -L -v -n
 ```
 
-### 35.32.4 DNS Debugging
+### 35.33.4 DNS Debugging
 
 ```bash
 # DNS resolver state
@@ -5708,7 +5974,7 @@ adb shell settings get global private_dns_mode
 adb shell settings get global private_dns_specifier
 ```
 
-### 35.32.5 Network Diagnostics Commands
+### 35.33.5 Network Diagnostics Commands
 
 ```bash
 # Check connectivity
@@ -5734,7 +6000,7 @@ adb shell cat /proc/net/tcp6
 adb shell cat /proc/net/dev
 ```
 
-### 35.32.6 ConnectivityDiagnosticsManager
+### 35.33.6 ConnectivityDiagnosticsManager
 
 For programmatic network diagnostics, Android provides the
 `ConnectivityDiagnosticsManager` API:
@@ -5774,7 +6040,7 @@ cdm.registerConnectivityDiagnosticsCallback(
         });
 ```
 
-### 35.32.7 Simulating Network Conditions
+### 35.33.7 Simulating Network Conditions
 
 For testing, Android provides several tools that simulate network conditions:
 
@@ -5799,7 +6065,7 @@ adb shell settings put global captive_portal_mode 1  # Enable (prompt)
 adb shell dumpsys connectivity --diag
 ```
 
-### 35.32.8 Reading BPF Maps
+### 35.33.8 Reading BPF Maps
 
 For advanced debugging of BPF-based traffic control:
 
@@ -5814,7 +6080,7 @@ adb shell cat /sys/fs/bpf/
 adb shell dumpsys connectivity trafficcontroller
 ```
 
-### 35.32.9 Common Debugging Scenarios
+### 35.33.9 Common Debugging Scenarios
 
 **Scenario 1: Network connected but no Internet**
 
@@ -5892,7 +6158,7 @@ adb shell dumpsys tethering | grep "DHCP"
 adb shell cat /proc/sys/net/ipv4/ip_forward
 ```
 
-### 35.32.10 Network Logging and Tracing
+### 35.33.10 Network Logging and Tracing
 
 For deeper analysis, enable verbose logging:
 
@@ -5911,7 +6177,7 @@ adb logcat -s ConnectivityService:V NetworkAgent:V \
 adb shell setprop log.tag.Netd VERBOSE
 ```
 
-### 35.32.11 Developer Options: Network Settings
+### 35.33.11 Developer Options: Network Settings
 
 The Settings app provides several network-related developer options:
 
@@ -5922,7 +6188,7 @@ The Settings app provides several network-related developer options:
 | USB configuration | Select USB tethering mode |
 | Networking diagnostics | Run connectivity tests |
 
-### 35.32.12 Programmatic Network Testing
+### 35.33.12 Programmatic Network Testing
 
 ```java
 // Test if a specific network has connectivity
@@ -6053,21 +6319,38 @@ leaf pinning.
 | WifiPowerStatsManager | `packages/modules/Wifi/service/java/com/android/server/wifi/WifiPowerStatsManager.java` |
 | AwareScheduleManager | `packages/modules/Wifi/service/java/com/android/server/wifi/aware/AwareScheduleManager.java` |
 | NetdNativeService | `system/netd/server/NetdNativeService.h` |
+| NetdHwAidlService | `system/netd/server/NetdHwAidlService.cpp` |
+| INetd (vendor HAL) | `system/hardware/interfaces/net/netd/aidl/android/system/net/netd/INetd.aidl` |
+| XfrmController | `system/netd/server/XfrmController.cpp` |
 | Controllers | `system/netd/server/Controllers.cpp` |
 | BandwidthController | `system/netd/server/BandwidthController.cpp` |
 | FirewallController | `system/netd/server/FirewallController.cpp` |
 | NetworkController | `system/netd/server/NetworkController.cpp` |
+| ConnectivityModuleConnector | `frameworks/base/services/net/java/android/net/ConnectivityModuleConnector.java` |
+| NetworkStackClient | `frameworks/base/services/net/java/android/net/NetworkStackClient.java` |
+| NetdService | `frameworks/base/services/net/java/android/net/util/NetdService.java` |
 | DnsResolver | `packages/modules/DnsResolver/DnsResolver.cpp` |
 | IDnsResolverUnstable | `packages/modules/DnsResolver/binder/android/net/resolv/unstable/IDnsResolverUnstable.aidl` |
 | DnsResolverUnstableService | `packages/modules/DnsResolver/DnsResolverUnstableService.cpp` |
 | DnsTlsTransport | `packages/modules/DnsResolver/DnsTlsTransport.cpp` |
 | PrivateDnsConfiguration | `packages/modules/DnsResolver/PrivateDnsConfiguration.cpp` |
 | Vpn | `frameworks/base/services/core/java/com/android/server/connectivity/Vpn.java` |
+| ConfirmDialog | `frameworks/base/packages/VpnDialogs/src/com/android/vpndialogs/ConfirmDialog.java` |
+| IkeSession | `packages/modules/IPsec/src/java/android/net/ipsec/ike/IkeSession.java` |
+| IkeSessionStateMachine | `packages/modules/IPsec/src/java/com/android/internal/net/ipsec/ike/IkeSessionStateMachine.java` |
+| ChildSessionStateMachine | `packages/modules/IPsec/src/java/com/android/internal/net/ipsec/ike/ChildSessionStateMachine.java` |
+| EapStateMachine | `packages/modules/IPsec/src/java/com/android/internal/net/eap/statemachine/EapStateMachine.java` |
 | EapSessionConfig | `packages/modules/IPsec/src/java/android/net/eap/EapSessionConfig.java` |
+| IpSecService | `packages/modules/Connectivity/service-t/src/com/android/server/IpSecService.java` |
 | Tethering | `packages/modules/Connectivity/Tethering/src/com/android/networkstack/tethering/Tethering.java` |
 | BpfCoordinator | `packages/modules/Connectivity/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java` |
+| IOffload | `hardware/interfaces/tetheroffload/aidl/android/hardware/tetheroffload/IOffload.aidl` |
+| IMacsecPskPlugin | `hardware/interfaces/macsec/aidl/android/hardware/macsec/IMacsecPskPlugin.aidl` |
+| IInterceptor | `hardware/interfaces/wifi/netlinkinterceptor/aidl/android/hardware/net/nlinterceptor/IInterceptor.aidl` |
 | IpServer | `packages/modules/Connectivity/Tethering/src/android/net/ip/IpServer.java` |
 | NetworkMonitor | `packages/modules/NetworkStack/src/com/android/server/connectivity/NetworkMonitor.java` |
+| CaptivePortalLoginActivity | `packages/modules/CaptivePortalLogin/src/com/android/captiveportallogin/CaptivePortalLoginActivity.java` |
+| DownloadService | `packages/modules/CaptivePortalLogin/src/com/android/captiveportallogin/DownloadService.java` |
 | ApfController | `packages/modules/NetworkStack/src/android/net/apf/ApfController.java` |
 | NetworkSecurityPolicy | `external/conscrypt/nsc/src/android/security/NetworkSecurityPolicy.java` |
 | NetworkSecurityConfig | `external/conscrypt/nsc/src/android/security/net/config/NetworkSecurityConfig.java` |

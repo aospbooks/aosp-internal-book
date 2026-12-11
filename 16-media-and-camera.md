@@ -4421,32 +4421,56 @@ millions of frames.
 Beyond `frameworks/av`, Android 17 QPR2 updates the Mainline Media and MediaProvider modules
 across media parsing, session security, storage queries, and Photo Picker workflows.
 
-### 16.9.1 Media Module: Media3 Extractors and PCC Blocking
+### 16.9.1 Media Module: Architecture, Media3 Extractors, and PCC Blocking
 
-The `com.android.media` Mainline module (`packages/modules/Media/`) modernizes its
-extractor dependency and tightens `MediaSession2` isolation:
+The `com.android.media` Mainline module combines Java classes in `packages/modules/Media/` with native components in `frameworks/av/`.
+`frameworks/av/apex/Android.bp` (`lines 90-99, 108-120, 164-168`) assembles `com.android.media-bootclasspath-fragment` and `com.android.media-systemserverclasspath-fragment`.
+The bootclasspath fragment ships `updatable-media` (wrapping `framework-media.impl` from `packages/modules/Media/apex/framework/Android.bp:120-160`), `libmediaparser-jni`, and `libmediaformatshaper`.
+The system-server fragment ships `service-media-s` (`packages/modules/Media/apex/service/Android.bp:28-61`), while the APEX also bundles native extractor plugins, `mediatranscoding`, and conditionally `mediametrics` (behind `RELEASE_MEDIAMETRICS_MODULE`).
+At runtime, `MediaFrameworkInitializer.registerServiceWrappers()` (`packages/modules/Media/apex/framework/java/android/media/MediaFrameworkInitializer.java:77-90`) registers `MediaTranscodingManager` and `MediaCommunicationManager` with `SystemServiceRegistry`.
 
-- **Media3 extractor adoption**: `packages/modules/Media/apex/framework/Android.bp:142`
-  drops the legacy ExoPlayer V2 `MediaParser` implementation and `exoplayer-media_apex`
-  dependency, building `framework-media` against `androidx.media3.media3-extractor`.
-  `MediaParser.java` (`lines 1654, 1725, 2054`) wraps `androidx.media3.extractor.*` and
-  `androidx.media3.common.DrmInitData` behind the existing `MediaParser` public API.
+#### MediaCommunicationService and MediaSession2 IPC
 
-- **Track-aware `MediaParser.SeekMap`**: Behind
-  `com.android.media.mainline.flags.mediaparser_track_aware_seeking` (`ENABLED`,
-  `READ_ONLY` in `cp4a`; `packages/modules/Media/flags/flags.aconfig:22`),
-  `MediaParser.SeekMap.trackHasSeekPoints(int)`
-  (`packages/modules/Media/apex/framework/java/android/media/MediaParser.java:258`)
-  checks whether a wrapped `TrackAwareSeekMap` exposes per-track cue points.
-  `MediaParser.SeekMap.getSeekPoints(long, int)` (`MediaParser.java:313`)
-  looks up cue points using `mTrackIds[trackIndex]` and falls back to
-  container-level `getSeekPoints(long)` when a track lacks its own seek points.
+Unlike legacy `MediaSession` traffic that proxies commands through `MediaSessionService`, `MediaSession2` (`packages/modules/Media/apex/framework/java/android/media/MediaSession2.java`) communicates directly with `MediaController2` (`MediaController2.java`).
+A `Session2Token` (`Session2Token.java:56-136`) embeds a `Session2Link` binder stub implementing `IMediaSession2` (`packages/modules/Media/apex/aidl/private/android/media/IMediaSession2.aidl:32-38`).
+`MediaController2` connects directly to `Session2Link` (or binds to `MediaSession2Service`) and exposes a `Controller2Link` (`IMediaController2.aidl:31-38`).
+Both `IMediaSession2` and `IMediaController2` are `oneway` interfaces so a slow or malicious peer cannot block the caller.
 
-- **PCC `MediaSession2` restriction**: In
-  `packages/modules/Media/apex/service/java/com/android/server/media/MediaCommunicationService.java:325-333`,
-  `notifySession2Created()` rejects Private Compute Core (PCC) callers when
-  `Process.isPrivateComputeCoreUid(uid)` is true on `Build.VERSION_CODES.CINNAMON_BUN` or
-  higher. It logs an SNET event (`0x534e4554`, `"514738597"`) and throws a `SecurityException`.
+When an app creates a `MediaSession2`, it calls `MediaCommunicationManager.notifySession2Created()` (`MediaSession2.java:638-642`, `MediaCommunicationManager.java:113-123`).
+`MediaCommunicationService` (`packages/modules/Media/apex/service/java/com/android/server/media/MediaCommunicationService.java:73-103`) publishes `Context.MEDIA_COMMUNICATION_SERVICE` in `system_server` and tracks sessions per full user via `SessionPriorityList` (`SessionPriorityList.java:42-198`).
+`SessionPriorityList` moves a session to index `0` when playback becomes active (`onPlaybackStateChanged()`, `SessionPriorityList.java:136-166`).
+By contrast, legacy `MediaSessionService` (`frameworks/base/services/core/java/com/android/server/media/MediaSessionService.java:122, 237-263, 327-330`) stays in `frameworks/base` and owns legacy sessions and audio-focus tracking.
+`MediaCommunicationService.dispatchMediaKeyEvent()` still delegates media-key routing to `MediaSessionManager` (`MediaCommunicationService.java:423-439`), while `MediaSessionService` observes `MediaSession2` tokens via `MediaCommunicationManager.SessionCallback`.
+
+In Android 17 QPR2, `notifySession2Created()` (`MediaCommunicationService.java:325-333`) blocks Private Compute Core (PCC) callers on `Build.VERSION_CODES.CINNAMON_BUN` or higher.
+When `Process.isPrivateComputeCoreUid(uid)` is true, it logs an SNET event (`0x534e4554`, `"514738597"`) and throws a `SecurityException`.
+
+#### MediaParser, Media3 Extractors, and JNI
+
+`packages/modules/Media/apex/framework/Android.bp:142` drops the legacy ExoPlayer V2 `MediaParser` implementation and `exoplayer-media_apex` dependency, building `framework-media` against `androidx.media3.media3-extractor`.
+`MediaParser.java` (`lines 1654, 1725, 2054, 2337-2351`) maps 14 container names to `androidx.media3.extractor.*` factories and wraps `androidx.media3.common.DrmInitData` behind the public `MediaParser` API.
+Its static initializer loads `libmediaparser-jni` (`MediaParser.java:969, 2331`), and `nativeSubmitMetrics()` (`packages/modules/Media/apex/framework/jni/android_media_MediaParserJNI.cpp:69-96`) records `mediaparser` telemetry through `libmediametrics`.
+
+In QPR2, `MediaParser.SeekMap` adds track-aware seeking behind `com.android.media.mainline.flags.mediaparser_track_aware_seeking` (`ENABLED`, `READ_ONLY` in `cp4a`; `packages/modules/Media/flags/flags.aconfig:22`).
+`trackHasSeekPoints(int)` (`MediaParser.java:258`) checks whether a wrapped `TrackAwareSeekMap` exposes per-track cue points.
+`getSeekPoints(long, int)` (`MediaParser.java:313`) looks up cue points using `mTrackIds[trackIndex]` and falls back to container-level seeking when a track has none.
+
+#### Compatible Media Transcoding (MediaTranscodingManager)
+
+`ApplicationMediaCapabilities` (`packages/modules/Media/apex/framework/java/android/media/ApplicationMediaCapabilities.java:85-160`) records an app's support for modern video codecs (HEVC, VP9, AV1) and HDR formats (Dolby Vision, HDR10, HDR10+, HLG).
+Apps declare these capabilities in `media_capabilities.xml` or construct runtime instances via `ApplicationMediaCapabilities.Builder` for `ContentResolver.openTypedAssetFileDescriptor()`.
+`MediaTranscodingManager` (`packages/modules/Media/apex/framework/java/android/media/MediaTranscodingManager.java:92-226, 393-411`) discovers the native `media.transcoding` service via `MediaFrameworkInitializer.getMediaServiceManager().getMediaTranscodingServiceRegisterer()`.
+It registers an `ITranscodingClient` over `IMediaTranscodingService` and submits `VideoTranscodingRequest` jobs to `MediaTranscodingService` (`frameworks/av/media/module/service.mediatranscoding/MediaTranscodingService.cpp:48, 132-140`, `MediaTranscodingService.h:48`).
+Inside the `com.android.media` APEX, `TranscodingSessionController` schedules those jobs under UID, resource, and thermal policies (`frameworks/av/media/module/libmediatranscoding/`).
+
+#### Stable MediaMetrics AIDL Interfaces
+
+`packages/modules/Media/mediametrics/media_metrics/Android.bp:17-52` defines `media_metrics_aidl_interface`, a stable AIDL interface (`unstable: false`) with Java and NDK (`min_sdk_version: "31"`) backends.
+`IMediaMetricsManager` (`packages/modules/Media/mediametrics/media_metrics/aidl/android/media/metrics/IMediaMetricsManager.aidl:32-118`) defines session lifecycle and reporting calls, including `getPlaybackSessionId()`, `getTranscodingSessionId()`, `reportPlaybackMetrics()`, `reportBundleMetrics()`, `getFirstPackageName()`, and `checkPermission()`.
+`MediaMetricsManagerService` (`frameworks/base/services/core/java/com/android/server/media/metrics/MediaMetricsManagerService.java:62, 148, 202`) implements `IMediaMetricsManager.Stub` in `system_server` under `Context.MEDIA_METRICS_SERVICE`.
+`MediaMetricsManager` (`frameworks/base/media/java/android/media/metrics/MediaMetricsManager.java:36-48`) wraps that binder interface for Java callers.
+The native `mediametrics` daemon (`frameworks/av/services/mediametrics/MediaMetricsService.cpp:180-194`) calls `IMediaMetricsManager` over the NDK backend to resolve UID package names.
+Flag `com.android.media.metrics.flags.mediametrics_to_module` (`packages/modules/Media/flags/mediametrics.aconfig:4-10`) prepares migrating the remaining `android.media.metrics` classes into the module.
 
 ### 16.9.2 MediaProvider Storage APIs and Signature Packaging
 
@@ -4971,6 +4995,11 @@ correlate logs, metrics, and resource manager entries across the system.
 | ResourceManagerServiceNew.cpp | `frameworks/av/services/mediaresourcemanager/ResourceManagerServiceNew.cpp` |
 | ApexCodecsStoreImpl.cpp | `frameworks/av/media/module/libapexcodecs/ApexCodecsStoreImpl.cpp` |
 | MediaCommunicationService.java | `packages/modules/Media/apex/service/java/com/android/server/media/MediaCommunicationService.java` |
+| SessionPriorityList.java | `packages/modules/Media/apex/service/java/com/android/server/media/SessionPriorityList.java` |
+| MediaParser.java | `packages/modules/Media/apex/framework/java/android/media/MediaParser.java` |
+| MediaTranscodingManager.java | `packages/modules/Media/apex/framework/java/android/media/MediaTranscodingManager.java` |
+| ApplicationMediaCapabilities.java | `packages/modules/Media/apex/framework/java/android/media/ApplicationMediaCapabilities.java` |
+| IMediaMetricsManager.aidl | `packages/modules/Media/mediametrics/media_metrics/aidl/android/media/metrics/IMediaMetricsManager.aidl` |
 | MediaStore.java | `packages/providers/MediaProvider/apex/framework/java/android/provider/MediaStore.java` |
 
 ---

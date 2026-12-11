@@ -768,7 +768,7 @@ for 20 legacy HAL modules:
 | audio | `modules/audio` | Primary audio HAL |
 | audio_remote_submix | `modules/audio_remote_submix` | Remote submix audio |
 | camera | `modules/camera` | Camera HAL |
-| consumerir | `modules/consumerir` | Consumer infrared blaster |
+| consumerir | `modules/consumerir` | Consumer infrared blaster (replaced by AIDL `IConsumerIr` at `hardware/interfaces/ir/aidl/`) |
 | fingerprint | `modules/fingerprint` | Fingerprint sensor |
 | gralloc | `modules/gralloc` | Graphics memory allocator |
 | hwcomposer | `modules/hwcomposer` | Hardware composer (display) |
@@ -2636,7 +2636,7 @@ definitions, nested AIDL packages one level down, or non-HAL build artifacts:
 | **Biometrics** | biometrics (face, fingerprint) |
 | **Security** | gatekeeper, keymaster, security (including security/see), weaver, oemlock, authsecret, confirmationui, identity, secure_element, rebootescrow |
 | **Power** | power, thermal, health, memtrack |
-| **Input** | input, vibrator, ir |
+| **Input** | input, vibrator, ir (`IConsumerIr` at `hardware/interfaces/ir/aidl/`) |
 | **Boot/Diag** | boot, fastboot, dumpstate, atrace |
 | **Automotive** | automotive (vehicle, audiocontrol, evs, can, etc.) |
 | **TV** | tv, broadcastradio |
@@ -2741,6 +2741,47 @@ graph TD
 
 The NDK and Rust backends are the correct choices for vendor code because they
 link against NDK-stable libraries that will not change across platform versions.
+
+### 10.4.13 Vendor-Facing System and Framework HALs
+
+Most HALs under `hardware/interfaces/` run in `/vendor` and serve framework clients.
+Treble isolation also creates the reverse need: vendor HALs and daemons sometimes
+need services that live in `/system`. Because vendor binaries cannot link against
+framework internals, system and framework daemons expose `@VintfStability` AIDL
+interfaces back across the Treble boundary with `vendor_available: true`.
+
+Unlike vendor HALs, these reverse-direction interfaces live in the framework VINTF
+manifest or service VINTF fragments. The device compatibility matrix requires them
+(`system/libhidl/vintfdata/frozen/202604.xml`, lines 10-83). They are split across
+two source trees:
+
+- **`system/hardware/interfaces/` (system daemon HALs).** Exposes stable contracts
+  for native system daemons.
+  `system/hardware/interfaces/net/netd/aidl/android/system/net/netd/INetd.aidl`
+  (lines 7-8; `Android.bp`, lines 5-29) lets vendor networking stacks create and
+  route OEM networks.
+  `system/hardware/interfaces/vold/android/system/vold/IVold.aidl` (lines 25-41;
+  `Android.bp`, lines 5-37) lets vendor processes register storage checkpoint
+  listeners via `registerCheckpointListener()`. Each service ships a matching
+  VINTF fragment (`system/netd/server/android.system.net.netd-service.xml`,
+  `system/vold/android.system.vold-service.xml`).
+- **`frameworks/hardware/interfaces/` (framework HALs).** Exposes system-server
+  and native-framework capabilities back to vendor code.
+  `frameworks/hardware/interfaces/devicestate/aidl/android/frameworks/devicestate/IDeviceStateService.aidl`
+  (lines 21-45) notifies vendor HALs of foldable and hinge state changes.
+  `frameworks/hardware/interfaces/vibrator/aidl/android/frameworks/vibrator/IVibratorControlService.aidl`
+  (lines 27-77) lets vendor controllers push `VibrationParam` updates to the
+  framework vibrator service.
+  `frameworks/hardware/interfaces/sensorservice/aidl/android/frameworks/sensorservice/ISensorManager.aidl`
+  (lines 16-50) gives vendor clients direct access to sensors and ashmem
+  `IDirectReportChannel` streams. Under
+  `frameworks/hardware/interfaces/automotive/`, subpackages expose
+  `ICarDisplayProxy`, `ICarPowerServer`, `ICarTelemetry`, and
+  `IPackageManagerProxy` to automotive vendor services.
+
+Section 10.7.9 details two Android 17 QPR2 additions to
+`frameworks/hardware/interfaces/`: `debugfileupload` and `stats` pulled-atom
+callbacks.
 
 ---
 
@@ -4398,6 +4439,21 @@ lines 22-54) carries a 32-bit `vibratorMask`, a `VibrationUsage`, and an OEM
 (`frameworks/base/core/java/android/os/vibrator/flags.aconfig`, lines 93-98).
 That flag is enabled in `trunk_staging` but remains off by default in `cp4a`.
 
+**Vibrator V5 FMQ haptic generation (`HapticGeneratorSession`).**
+`IVibratorManager` also adds `CAP_HAPTIC_GENERATOR = 1 << 9`
+(`IVibratorManager.aidl:71`) and `startHapticGeneratorSession()` (lines
+197-198), gated by `android.os.vibrator.haptic_pcm_generation`
+(`frameworks/base/core/java/android/os/vibrator/flags.aconfig`, lines 37-46).
+The returned `HapticGeneratorSession`
+(`hardware/interfaces/vibrator/aidl/android/hardware/vibrator/HapticGeneratorSession.aidl`,
+lines 25-30) holds a `HapticGeneratorQueues` list
+(`HapticGeneratorQueues.aidl`, lines 58-87) keyed by `vibratorId`. Each entry
+bundles four `SynchronizedReadWrite` FMQs: `command`, `effect`, `reply`, and
+`pcm`. The framework streams `VibrationEffectContent` to the HAL and reads back
+raw haptic PCM bytes for audio-coupled playback. See **Chapter 12 (Native
+Services, Section 12.12.6)** for the `libvibrationflinger` host implementation
+and `VibratorManagerService` JNI wiring.
+
 **Wi-Fi Supplicant V6 (`ISupplicantNanIface`).**
 `compatibility_matrix.202704.xml` (lines 743-750) updates
 `android.hardware.wifi.supplicant` (`ISupplicant`) to `5-6`
@@ -5686,6 +5742,10 @@ The key files for further exploration:
 | `frameworks/hardware/interfaces/debugfileupload/aidl/android/frameworks/debugfileupload/IDebugFileUploadService.aidl` | `@VintfStability` debug file upload HAL with dynamic signature checks |
 | `frameworks/hardware/interfaces/stats/aidl/android/frameworks/stats/IStats.aidl` | Framework stats HAL with vendor pulled-atom callback registration |
 | `hardware/interfaces/nfc/aidl/default/src/main.rs` | Pure-Rust AIDL V2 NFC HAL (`libbinder_tokio_rs` + `libpdl_runtime`) |
+| `hardware/interfaces/ir/aidl/android/hardware/ir/IConsumerIr.aidl` | AIDL Consumer IR HAL (`getCarrierFreqs()`, `transmit()`) |
+| `hardware/interfaces/vibrator/aidl/android/hardware/vibrator/HapticGeneratorQueues.aidl` | Vibrator V5 four-queue FMQ contract for haptic PCM generation |
+| `system/hardware/interfaces/vold/android/system/vold/IVold.aidl` | Vendor-facing system HAL for storage checkpoint listeners |
+| `frameworks/hardware/interfaces/devicestate/aidl/android/frameworks/devicestate/IDeviceStateService.aidl` | Vendor-facing framework HAL for device-state notifications |
 
 ### 10.9.5 What Happens When You Press the Power Button: A HAL Trace
 

@@ -1961,8 +1961,9 @@ knobs to tune the Doze and standby battery trade-off.
 
 Android 17 QPR2 (`android-17.0.0_r2`, SDK `37.2`) introduces desktop-specific
 idle tracking and standby exemptions for registered app stores in JobScheduler.
-It also adds a centralized `RebootScheduler` in `packages/modules/Scheduling`
-and a periodic cleanup job for Private Compute Core egress reminders.
+It also adds a centralized `RebootScheduler` alongside the shipping
+`RebootReadinessManager` service in `packages/modules/Scheduling`, plus a periodic
+cleanup job for Private Compute Core egress reminders.
 
 ### 30.8.1 DesktopIdlenessTracker for Desktop Devices
 
@@ -2101,7 +2102,56 @@ can exercise it via `adb shell cmd reboot_readiness` subcommands
 (`schedule-reboot`, `cancel-reboot`, `get-scheduled-reboot`,
 `get-unified-reboot-window`, `set-unified-reboot-window`).
 
-### 30.8.4 PccEgressPeriodicService and Other QPR2 Scheduler Changes
+### 30.8.4 RebootReadinessManager and RebootReadinessManagerService
+
+While `RebootScheduler` (§30.8.3) stays flag-gated by default, `RebootReadinessManager`
+and `RebootReadinessManagerService` ship active in `packages/modules/Scheduling`
+(`SystemServer.java:3030-3033`). `SchedulingFrameworkInitializer.registerServiceWrappers()`
+registers `@SystemApi` `RebootReadinessManager` under `Context.REBOOT_READINESS_SERVICE`
+(`"reboot_readiness"`, `SchedulingFrameworkInitializer.java:38-43`).
+
+`RebootReadinessManagerService` hosts the `IRebootReadinessManager` binder
+interface (`IRebootReadinessManager.aidl:31-38`). Privileged updaters holding
+`Manifest.permission.REBOOT` call `markRebootPending()`, `cancelPendingReboot()`,
+and `isReadyToReboot()` (`RebootReadinessManager.java:255-290`). When readiness
+changes, the service sends `RebootReadinessManager.ACTION_REBOOT_READY` with
+`EXTRA_IS_READY_TO_REBOOT` (`RebootReadinessManagerService.java:561-608`).
+
+Once a client calls `markRebootPending()`, `pollRebootReadinessState()` polls
+every `mActivePollingIntervalMs` (default 5 minutes) via `AlarmManager.setExact()`
+(`RebootReadinessManagerService.java:113-114, 431-445`). `getRebootReadinessLocked()`
+requires three conditions (`RebootReadinessManagerService.java:448-466`):
+
+- **Interactivity threshold (`checkDeviceInteractivity()`)**: The service tracks
+  `ACTION_SCREEN_ON`, `ACTION_SCREEN_OFF`, and `PowerManager.isInteractive()`
+  (`RebootReadinessManagerService.java:214-232, 636-648`). Elapsed non-interactive
+  time must exceed `mInteractivityThresholdMs` (default 30 minutes, `lines 115, 527-532`).
+- **Registered subsystem callbacks (`checkSystemComponentsState()`)**: Subsystems
+  holding `Manifest.permission.SIGNAL_REBOOT_READINESS` register
+  `RequestRebootReadinessStatusListener` callbacks via
+  `addRequestRebootReadinessStatusListener()` (`RebootReadinessManager.java:298-310`).
+  During checks, `IRequestRebootReadinessStatusListener.onRequestRebootReadinessStatus()`
+  polls each callback with a 1-minute timeout for `RebootReadinessStatus`
+  (`RebootReadinessManagerService.java:484-523`). The check also blocks on active
+  tethered clients or an `AlarmManager.getNextAlarmClock()` trigger within
+  `mAlarmClockThresholdMs` (default 10 minutes, `lines 470-482`).
+- **Active app and foreground tracking (`checkBackgroundAppActivity()`)**: The
+  service queries `ActivityManager.getRunningServices(Integer.MAX_VALUE)` and blocks
+  reboot while any running service reports `RunningServiceInfo.foreground`
+  (`RebootReadinessManagerService.java:539-559`).
+
+`RebootReadinessManagerService` gates `ACTION_REBOOT_READY` on these signals. OTA
+clients and unattended Resume-on-Reboot flows (see Chapter 55, Section 55.10, and
+`RecoverySystem.prepareForUnattendedUpdate()` / `rebootAndApply()`) wait for
+this signal before triggering a reboot. `RebootReadinessLogger` writes readiness metrics to
+`reboot-readiness/reboot-stats.xml` in device-protected APEX storage and emits
+`UNATTENDED_REBOOT_OCCURRED` after the first unlock (`ACTION_USER_PRESENT`,
+`RebootReadinessLogger.java:55, 104-108, 217-244`). Administrators can exercise
+these checks via `adb shell cmd reboot_readiness` subcommands (`start-readiness-checks`,
+`check-interactivity-state`, `check-subsystems-state`, `check-app-activity-state`,
+`RebootReadinessShellCommand.java:74-86`).
+
+### 30.8.5 PccEgressPeriodicService and Other QPR2 Scheduler Changes
 
 Private Compute Core (PCC) adds `PccEgressPeriodicService`
 (`frameworks/base/services/core/java/com/android/server/privatecompute/PccEgressPeriodicService.java:30-54`),
@@ -2134,7 +2184,7 @@ Several smaller scheduler changes also land in `r2`:
   `device_idle.aconfig`, `stop_power_save_temp_whitelist_broadcast` (enabled in
   `cp4a`) suppresses the `power_save_temp_whitelist` broadcast.
 
-### 30.8.5 UsageStats Duration Queries and Caller Verification
+### 30.8.6 UsageStats Duration Queries and Caller Verification
 
 Android 17 QPR2 adds structured duration queries and tighter caller verification
 in `UsageStats`:
@@ -2786,9 +2836,12 @@ flowchart TD
    get more budget; rarely-used apps are heavily restricted. Eligible registered
    app stores can exempt update jobs via `JobInfo.CATEGORY_APP_UPDATES`.
 
-8. **Centralized reboot scheduling**: `RebootScheduler` in `packages/modules/Scheduling`
-   adds a flag-gated privileged coordinator for Resume on Reboot and regular
-   reboots with pluggable precondition monitors.
+8. **Centralized reboot scheduling and readiness**: `RebootScheduler` in
+   `packages/modules/Scheduling` adds a flag-gated privileged coordinator for
+   Resume on Reboot and regular reboots with pluggable precondition monitors.
+   Alongside it, `RebootReadinessManager` and `RebootReadinessManagerService`
+   ship active to gate unattended reboots on device inactivity, subsystem
+   callbacks, and foreground service checks.
 
 ---
 
@@ -2822,6 +2875,10 @@ flowchart TD
 | JobScheduler (public API) | `frameworks/base/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java` |
 | Scheduler aconfig flags | `frameworks/base/apex/jobscheduler/framework/aconfig/`, `frameworks/base/apex/jobscheduler/service/aconfig/` |
 | JobSchedulerInternal | `frameworks/base/apex/jobscheduler/framework/java/com/android/server/job/JobSchedulerInternal.java` |
+| RebootReadinessManager | `packages/modules/Scheduling/framework/java/android/scheduling/RebootReadinessManager.java` |
+| IRebootReadinessManager | `packages/modules/Scheduling/framework/aidl/android/scheduling/IRebootReadinessManager.aidl` |
+| RebootReadinessManagerService | `packages/modules/Scheduling/service/java/com/android/server/scheduling/RebootReadinessManagerService.java` |
+| RebootReadinessLogger | `packages/modules/Scheduling/service/java/com/android/server/scheduling/RebootReadinessLogger.java` |
 | RebootSchedulerManager | `packages/modules/Scheduling/framework/java/android/scheduling/RebootSchedulerManager.java` |
 | RebootScheduler | `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootScheduler.java` |
 | RebootEvaluationCoordinator | `packages/modules/Scheduling/service/java/com/android/server/scheduling/rebootscheduler/RebootEvaluationCoordinator.java` |

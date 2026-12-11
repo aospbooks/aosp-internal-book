@@ -687,6 +687,11 @@ a full Android activity (the "Cluster Home" app). Content is rendered via
 The sample cluster application lives at:
 `packages/apps/Car/Cluster/ClusterOsDouble/`
 
+Sibling samples under `packages/apps/Car/Cluster/` include `ClusterHomeSample/`
+(`ClusterHomeActivity.java`) for Cluster2 activity-based displays and
+`DirectRenderingCluster/` (`ClusterRenderingService.java`, `MainClusterActivity.java`) for direct
+navigation rendering.
+
 This ClusterOsDouble acts as a testing app for the Cluster2 framework, handling Cluster VHAL
 properties and performing Cluster OS role functions. It includes:
 
@@ -1414,6 +1419,26 @@ hardware/interfaces/automotive/
   remoteaccess/        -- Remote wake and task execution
 ```
 
+Two additional HAL and native proxy trees support AAOS radio, display, power, and telemetry:
+
+- **Broadcast Radio AIDL HAL**: `hardware/interfaces/broadcastradio/` defines `IBroadcastRadio`
+  (`aidl/android/hardware/broadcastradio/IBroadcastRadio.aidl:37`, frozen across versions `1-3` in
+  `aidl/Android.bp:26-59` and `compatibility_matrix.202704.xml:183-189`).
+  It backs AAOS AM/FM and DAB radio tuning via `IRadioServiceAidlImpl`
+  (`frameworks/base/services/core/java/com/android/server/broadcastradio/IRadioServiceAidlImpl.java:21,52`)
+  and `BroadcastRadioServiceImpl` (`.../aidl/BroadcastRadioServiceImpl.java:178`).
+- **Native display proxy and framework-to-vendor AIDLs**: `AutomotiveDisplayProxyService`
+  (`frameworks/native/services/automotive/display/AutomotiveDisplayProxyService.cpp:36-128`)
+  implements the HIDL 1.0 `IAutomotiveDisplayProxyService` for vendor camera surface access.
+  Its `COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_AAOS)` guard (`:22,102,109`) switches between
+  `B2HGraphicBufferProducer` and `Surface2HGraphicBufferProducer` plus `getSurface()`.
+  Under `frameworks/hardware/interfaces/automotive/`, framework-owned vendor contracts cover
+  `ICarDisplayProxy` (`display/aidl/android/frameworks/automotive/display/ICarDisplayProxy.aidl:46`,
+  now deprecated in favor of `DisplayManager` and `WindowManager`), `ICarPowerPolicyServer`
+  (`power/aidl/android/frameworks/automotive/powerpolicy/ICarPowerPolicyServer.aidl:32`),
+  `IPackageManagerProxy` (`packagemanagerproxy/aidl/google/sdv/packagemanagerproxy/IPackageManagerProxy.aidl:27`),
+  and `ICarTelemetry` (`telemetry/aidl/android/frameworks/automotive/telemetry/ICarTelemetry.aidl:28`).
+
 ### 62.1.16 Product Configuration
 
 Automotive product builds are configured through partition makefiles in:
@@ -1449,6 +1474,21 @@ In Android 17 QPR2, `CarSettings` moves out of `/system` to `/system_ext`
 the manifest as automotive virtualization shifts to Cuttlefish and SDV. (A proposed Soong-defined
 system image conversion for AAOS targets was reverted prior to r2, leaving `car_system.mk` and
 `car_product.mk` active.)
+
+Beyond `CarSettings`, AAOS ships several specialized apps under `packages/apps/Car/`.
+`DebuggingRestrictionController` (`packages/apps/Car/DebuggingRestrictionController/`,
+`TokenActivity.java:41-45`) is a privileged utility using Firebase authentication to toggle
+`UserManager.DISALLOW_DEBUGGING_FEATURES` on test vehicles.
+Four product overrides adapt standard platform apps for in-vehicle use:
+
+- `CarSettingsIntelligence` (`packages/apps/Car/SettingsIntelligence/`, `car_product.mk:31`)
+  handles automotive settings search.
+- `SystemUpdater` (`packages/apps/Car/SystemUpdater/`, `car_system.mk:118`) installs local OTA
+  packages.
+- `CarProvision` (`packages/apps/Car/Provision/`, `car_system_ext.mk:37`) provides first-boot
+  setup (`DefaultActivity`, `UserNoticeUiService`).
+- `CarLatinIME` (`packages/apps/Car/LatinIME/`, `car_system.mk:205`) supplies the in-car soft
+  keyboard.
 
 Runtime Resource Overlays (RROs) customize the look and feel:
 
@@ -2114,6 +2154,10 @@ how focus management works in the framework. The key infrastructure:
 
 4. **Sound feedback**: D-pad presses trigger audible click sounds for spatial feedback.
 
+5. **On-screen TV keyboard**: `LeanbackImeService`
+   (`packages/inputmethods/LeanbackIME/src/com/android/inputmethod/leanback/service/LeanbackImeService.java:43`)
+   provides D-pad and trackpad-mode soft keyboard input for TV text fields.
+
 ```mermaid
 graph LR
     subgraph "D-pad Input Flow"
@@ -2228,6 +2272,38 @@ Those methods return `DolbyAudioProcessingCapabilities`
 (`hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.aidl:26`)
 and `DtsVirtualXCapabilities` (`.../DtsVirtualXCapabilities.aidl:24`), which `MediaQualityManager`
 forwards at `MediaQualityManager.java:509,571`.
+
+### 62.2.13 TvProvider and EPG Storage
+
+`packages/providers/TvProvider/` hosts the central SQLite store for TV channels and Electronic Program
+Guide (EPG) metadata.
+`TvProvider` (`packages/providers/TvProvider/src/com/android/providers/tv/TvProvider.java:105`,
+authority `android.media.tv`, database `tv.db`) backs the `TvContract`
+(`frameworks/base/media/java/android/media/tv/TvContract.java`) schema tables:
+
+- **`channels` and `programs`**: `Channels` (`TvContract.java:1690`) stores tuner and IP channel
+  entries, while `Programs` (`TvContract.java:2706`) holds time-indexed EPG schedule items.
+- **Recorded and discovery rows**: `RecordedPrograms` (`TvContract.java:3093`) tracks DVR
+  recordings, and `PreviewPrograms` (`TvContract.java:3244`) holds home-screen recommendation
+  cards.
+  `WatchNextPrograms` (`TvContract.java:3296`) populates the Watch Next row, while `WatchedPrograms`
+  (`TvContract.java:3409`) records playback history.
+
+Two companion components in `packages/providers/TvProvider/` manage OEM extensions and retention.
+`TvExtensionProvider` (`TvExtensionProvider.java:36`, authority `android.media.tv.extension`) exposes
+OEM tuner, DVB, closed-caption, and interactive configuration tables in `tv_extension.db`.
+`EpgDataCleanupService` (`EpgDataCleanupService.java:34`, `BIND_JOB_SERVICE`) runs on a background
+thread (`onStartJob()` at `:40-82`) to prune expired programs and overflowing watch-history entries.
+
+`packages/providers/TvProvider/AndroidManifest.xml:23-56` defines four EPG permissions enforced by
+`TvProvider.java:656-659,2422-2447`:
+
+- `android.permission.READ_TV_LISTINGS` (`dangerous`) grants read access to all TV listings.
+- `com.android.providers.tv.permission.READ_EPG_DATA` is marked deprecated and no longer enforced.
+- `com.android.providers.tv.permission.WRITE_EPG_DATA` gates writes via `android:writePermission` on
+  the provider declaration.
+- `com.android.providers.tv.permission.ACCESS_ALL_EPG_DATA` (`signature|privileged`) grants
+  cross-package read and write access across all EPG tables.
 
 ---
 
@@ -3080,9 +3156,12 @@ graph TB
 ```
 
 For automotive, `CarRotaryController` (`packages/apps/Car/RotaryController/`, included by
-`car_generic_system.mk:21-22`) handles rotary knob input and translates it into focus
-navigation similar to D-pad on TV. (The legacy `RotaryIME` and `RotaryPlayground` apps were
-removed in Android 17 QPR2.) The `CarInputService` in CarService manages input routing across
+`car_generic_system.mk:21-22`) handles rotary knob input through `RotaryService`
+(`src/com/android/car/rotary/RotaryService.java`, registered as a `directBootAware`
+`AccessibilityService` in `AndroidManifest.xml:49-60`).
+It uses `Navigator` and `FocusFinder` to translate rotary events into focus navigation similar to
+D-pad on TV.
+(The legacy `RotaryIME` and `RotaryPlayground` apps were removed in Android 17 QPR2.) The `CarInputService` in CarService manages input routing across
 occupant zones:
 
 ```java
@@ -6327,3 +6406,14 @@ SDV platform (§62.7), middleware (§62.8), HAR (§62.9), and Android XR/TV/AAOS
 | `hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.aidl` | TV MediaQuality Dolby and companion `DtsVirtualXCapabilities` parcelables |
 | `frameworks/opt/tv/tvsystem/services/services/watchdogservice/src/com/android/server/tv/watchdogservice/IoOveruseHandler.java` | `TvWatchdogService` V1 monitor-only default (`persist.tv.watchdog.enforce`) |
 | `hardware/interfaces/tv/mediaquality/aidl/android/hardware/tv/mediaquality/DisplayPipelineFeature.aidl` | TV display pipeline capabilities (`PIXEL_SHIFT`, `SUPER_FRAME`, etc.) |
+| `packages/providers/TvProvider/src/com/android/providers/tv/TvProvider.java` | `android.media.tv` provider backing `TvContract` channels and EPG tables |
+| `packages/providers/TvProvider/src/com/android/providers/tv/TvExtensionProvider.java` | `android.media.tv.extension` provider for OEM tuner and DVB settings |
+| `packages/providers/TvProvider/src/com/android/providers/tv/EpgDataCleanupService.java` | `JobService` pruning expired EPG programs and watch history |
+| `packages/inputmethods/LeanbackIME/src/com/android/inputmethod/leanback/service/LeanbackImeService.java` | Android TV D-pad and trackpad soft keyboard service |
+| `hardware/interfaces/broadcastradio/aidl/android/hardware/broadcastradio/IBroadcastRadio.aidl` | Broadcast radio AIDL HAL (`v1-3` in `202704`) backing AAOS radio |
+| `frameworks/native/services/automotive/display/AutomotiveDisplayProxyService.cpp` | HIDL 1.0 automotive display proxy with `WB_AAOS` surface flag guard |
+| `frameworks/hardware/interfaces/automotive/display/aidl/android/frameworks/automotive/display/ICarDisplayProxy.aidl` | Deprecated AIDL car display proxy interface |
+| `frameworks/hardware/interfaces/automotive/power/aidl/android/frameworks/automotive/powerpolicy/ICarPowerPolicyServer.aidl` | Framework-to-vendor automotive power policy daemon AIDL |
+| `frameworks/hardware/interfaces/automotive/packagemanagerproxy/aidl/google/sdv/packagemanagerproxy/IPackageManagerProxy.aidl` | SDV native package manager proxy AIDL |
+| `frameworks/hardware/interfaces/automotive/telemetry/aidl/android/frameworks/automotive/telemetry/ICarTelemetry.aidl` | Native automotive telemetry collector AIDL |
+| `packages/apps/Car/RotaryController/src/com/android/car/rotary/RotaryService.java` | Direct-boot-aware accessibility service for AAOS rotary input |

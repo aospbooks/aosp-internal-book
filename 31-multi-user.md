@@ -632,6 +632,28 @@ The creation method performs extensive validation:
 }
 ```
 
+#### Avatar Selection Integration (`packages/apps/AvatarPicker`)
+
+During user creation and profile setup, `packages/apps/AvatarPicker/` supplies
+the standalone avatar picker UI (`com.android.avatarpicker`,
+`packages/apps/AvatarPicker/Android.bp:17-115`). Its shared `AvatarProviderLib`
+library provides the Compose picker UI, repository layer, and result handling.
+
+- **Settings and user-creation flow**: `SettingsLib`'s
+  `EditUserPhotoController` (`frameworks/base/packages/SettingsLib/src/com/android/settingslib/users/EditUserPhotoController.java:64-68, 131-141`),
+  used by `CreateUserDialogController` and `EditUserInfoController`, launches
+  `com.android.avatarpicker.FULL_SCREEN_ACTIVITY` targeting
+  `AvatarPickerActivity` (`AvatarPickerActivity.kt:50-125`).
+  `GroupedSelectableItemsUseCaseImpl` (`GroupedSelectableItemsUseCaseImpl.kt:27-50`)
+  combines camera capture, photo picker selection, colored default icons, and
+  illustrations, returning either `EXTRA_DEFAULT_ICON_TINT_COLOR` or a cropped
+  image URI.
+- **Setup Wizard flow**: `AvatarPickerSetupWizardActivity`
+  (`AvatarPickerSetupWizardActivity.kt:62-202`, `AndroidManifest.xml:45-55`)
+  handles `com.android.avatarpicker.SETUP_WIZARD_ACTIVITY` inside a SetupDesign
+  `GlifLayout`. It filters out `CAMERA` and `PHOTO_PICKER` items during initial
+  provisioning (`lines 104-126`).
+
 ### 31.3.2 User ID Allocation
 
 New user IDs are assigned by finding the next unused ID:
@@ -1411,6 +1433,41 @@ if (getUserInfo(userId).isPrivateProfile()) {
 }
 ```
 
+### 31.5.6 PrivateSpace Companion App and Cross-Profile File Transfer
+
+`packages/apps/PrivateSpace/` builds the privileged `PrivateSpace` app
+(`com.android.privatespace`, `packages/apps/PrivateSpace/Android.bp:40-53`) that
+runs inside the private profile. Its manifest (`AndroidManifest.xml:54-58`)
+declares `Manifest.permission.ACCESS_HIDDEN_PROFILES_FULL` so it can access
+`PROFILE_API_VISIBILITY_HIDDEN` profile APIs without holding
+`RoleManager.ROLE_HOME` (`LauncherAppsService.java:589-595`).
+
+- **Launcher entry and component isolation**: `PrivateSpaceActivity`
+  (`PrivateSpaceActivity.kt:48-207`) handles `ACTION_ADD_FILES`
+  (`"com.android.privatespace.action.ADD_FILES"`) and `ACTION_OPEN_MARKET_APP`
+  (`"com.android.privatespace.action.OPEN_MARKET_APP"`) launcher shortcuts
+  (`res/xml/shortcuts.xml:18-36`). On non-private users,
+  `PrivateSpaceActivityDisabler.disableActivityIfNotPrivateProfile()`
+  (`PrivateSpaceActivityDisabler.kt:27-46`) disables `PrivateSpaceActivity` at
+  launch and on `ACTION_BOOT_COMPLETED` (`BootCompletedBroadcastReceiver.kt:36-41`).
+- **Pre-transfer validation (`StorageHelper`)**: To import files,
+  `PrivateSpaceActivity` opens `Intent.ACTION_OPEN_DOCUMENT` with
+  `DocumentsContract.EXTRA_EXCLUDED_USERS` excluding `applicationContext.user`
+  (`PrivateSpaceActivity.kt:126-139`). `PrivateSpaceViewModel`
+  (`PrivateSpaceViewModel.kt:55-56, 168-173, 210-275`) rejects same-user URIs
+  (`uri.userInfo == null`) and caps each transfer at 100 files and 2 GB. It
+  calls `StorageHelper` (`StorageHelperImpl`, `StorageHelper.kt:31-81`) to sum
+  file sizes and verify free storage minus a 256 MB buffer.
+- **Cross-profile `FileTransferService` and `FileTransferManagerImpl`**: Confirmed
+  transfers launch `FileTransferService` (`FileTransferService.kt:35-105`), a
+  `mediaProcessing` foreground service (`AndroidManifest.xml:40-43`).
+  `FileTransferManagerImpl` (`FileTransferManagerImpl.kt:39-148, 226-343`) copies
+  selected URIs into `MediaStore.Downloads.EXTERNAL_CONTENT_URI` in the private
+  profile and deletes originals via `DocumentsContract.deleteDocument()` when
+  moving. After reboot or unlock, `BootCompletedBroadcastReceiver` runs
+  `FileTransferStateChecker.postBootTransferStateCheck()`
+  (`FileTransferStateChecker.kt:31-40`) to alert on interrupted transfers.
+
 ---
 
 ## 31.6 Per-User Storage
@@ -1716,6 +1773,31 @@ The user switcher appears in multiple places:
 controls. The `UserSwitcherInteractor` in SystemUI subscribes to user change
 broadcasts to keep the UI synchronized (the older `UserSwitcherController` is
 a deprecated facade that delegates to it).
+
+#### Home-Screen User Switcher Widget (`packages/apps/Multiuser`)
+
+`packages/apps/Multiuser/` provides a standalone privileged `system_ext` widget
+app (`com.android.multiuser`, `packages/apps/Multiuser/Android.bp:17-38`,
+`AndroidManifest.xml:20-29`) that places user-switching controls directly on the
+home screen or keyguard:
+
+- **`MultiuserWidget` and `MultiuserWidgetReceiver`**: `MultiuserWidget`
+  (`MultiuserWidget.kt:57-97`) is a Jetpack Glance `GlanceAppWidget`
+  (`SizeMode.Exact`). It reads `UserManager.getAliveUsers()` and switch or
+  add-user restrictions via `UsersRepository` (`UsersRepository.kt:31-118`), then
+  dispatches `ActivityManager.switchUser()` or SystemUI's switcher dialog
+  (`USER_SWITCHER_ACTION`) through `SwitchUserAction` and `UserSwitcherAction`.
+  `MultiuserWidgetReceiver` (`MultiuserWidgetReceiver.kt:34-65`,
+  `AndroidManifest-Widget.xml:21-39`) refreshes instances on `APPWIDGET_UPDATE`,
+  `USER_ADDED`, `USER_REMOVED`, `USER_INFO_CHANGED_BACKGROUND`, and
+  `LOCALE_CHANGED`, and schedules `SettingsGlobalJob` (`SettingsGlobalJob.kt:34-83`)
+  to watch `ADD_USERS_WHEN_LOCKED`, `USER_SWITCHER_ENABLED`, and `FONT_SCALE`.
+- **`Stacks` layout engine (`MultiuserStacksLib`)**: `MultiuserWidgetLib` links
+  `MultiuserStacksLib` (`packages/apps/Multiuser/Stacks/Android.bp:6-24`). Its
+  `Stack` and `Measurable` primitives (`Stack.kt:32-197`, `Measurable.kt:26-109`)
+  let `LayoutViewModel` (`LayoutViewModel.kt:27-74`) evaluate candidate
+  arrangements from `LayoutStacks` (`LayoutStacks.kt:28-120`) and run
+  `autoLayout(width, height)` to fit arbitrary widget bounds.
 
 ### 31.7.7 Broadcasts During User Lifecycle
 

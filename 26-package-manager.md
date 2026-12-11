@@ -918,7 +918,13 @@ testing and modular initialization. The injector provides all external dependenc
 - Shared library implementation
 
 This pattern allows test code to substitute mock implementations for any
-dependency, enabling unit testing of PMS components in isolation.
+dependency, enabling unit testing of PMS components in isolation. For example,
+`PackageManagerService` (`PackageManagerService.java:1893, 1897`) wires both
+`IncrementalManager` (`Context.INCREMENTAL_SERVICE`) and `PlatformCompat`
+(`ServiceManager.getService("platform_compat")`) through this injector.
+`ResolveIntentHelper`, `SaferIntentUtils`, `SELinuxMMAC`, `SharedLibrariesImpl`,
+and `PackageInstallerSession` query `PlatformCompat` for per-package `@ChangeId`
+toggles compiled from `tools/platform-compat/` (see Chapter 2, Section 2.10.12).
 
 ### 26.2.11 System Partitions
 
@@ -983,6 +989,32 @@ queries `mPackageManagerInternal.isPackageAppLockEnabled()` and gates
 `LauncherAppsService.getShortcutConfigActivities()`
 (`LauncherAppsService.java:907-910`) removes activities whose `ApplicationInfo`
 has `isAppLockEnabled` set.
+
+### 26.2.13 Native Package List Consumers (`libpackagelistparser`)
+
+Alongside `/data/system/packages.xml`, `Settings` maintains
+`/data/system/packages.list` (`Settings.java:791, 3423-3566`).
+`buildPackageListLPr()` formats one line per installed package with its name,
+UID, debuggable flag, data directory, and SELinux `seinfo`.
+Each line also records the GID list, shell profileable flag, version code, and
+profileable flag.
+`writePackageListToFile()` (`Settings.java:3500-3531`) writes the buffer through
+`JournaledFile` with mode `0640` and `PACKAGE_INFO_GID` group ownership.
+This lets privileged native readers inspect package metadata without Binder
+calls to PMS.
+
+Native tools and daemons parse `/data/system/packages.list` with
+`system/core/libpackagelistparser/` (`packagelistparser.h:38-92`,
+`packagelistparser.cpp:66-140`).
+Callers pass a callback to `packagelist_parse()` or `packagelist_parse_file()`.
+The callback receives populated `pkg_info` structs (`name`, `uid`, `debuggable`,
+`data_dir`, `seinfo`, `gids`, `profileable`, `version_code`) and frees each
+record via `packagelist_free()`.
+`logd` (`system/logging/logd/Android.bp:118`), `run-as`
+(`system/core/run-as/Android.bp:44`), and `simpleperf` /
+`simpleperf_app_runner` (`system/extras/simpleperf/Android.bp:168, 218, 395`)
+all link `libpackagelistparser` to map UIDs to package directories and debug
+or profiling eligibility.
 
 ---
 
@@ -1925,16 +1957,74 @@ The extended delay (up to 1 day) allows rollback if the new version causes issue
 
 ### 26.4.16 Incremental Installation
 
-Android 11+ supports incremental installation via the Incremental File System (IncFS).
-This allows streaming installation where the APK becomes available before it is fully
-downloaded:
+Android 11+ supports incremental installation through the Incremental File System
+(IncFS), covered at the kernel and `system/incremental_delivery/` level in
+Chapter 5 (Section 5.3.4).
+IncFS lets the runtime execute an APK while 4 KB blocks stream on demand over
+`.pending_reads` and verify integrity through APK Signature Scheme v4.
 
-```java
-private static final String PROPERTY_INCFS_DEFAULT_TIMEOUTS =
-        "incfs_default_timeouts";
-```
+#### Native `IncrementalService` and Binder Boundary
 
-The v4 signature scheme enables block-by-block verification of streamed content.
+`SystemServer` starts the native incremental subsystem before
+`PackageManagerService` via `startIncrementalService()` and signals readiness
+with `setIncrementalServiceSystemReady()` (`SystemServer.java:1310-1311,
+3681-3683`).
+Those JNI hooks call `Incremental_IncrementalService_Start()`
+(`frameworks/base/services/incremental/include/incremental_service.h:27-29`),
+which enters `BinderIncrementalService::start()`
+(`BinderIncrementalService.cpp:64-93`).
+After verifying `incfs::enabled()` and `IVold::incFsEnabled()`, it registers the
+`"incremental"` Binder service (`BinderIncrementalService.h:30-37`).
+
+`BinderIncrementalService` delegates storage lifecycle calls to
+`IncrementalService` (`IncrementalService.h:88-228`,
+`IncrementalService.cpp:600-878`):
+
+- **Mount creation:** `createStorage()` allocates backing and mount directories
+  under `/data/incremental` and calls `mVold->mountIncFs()`.
+  It then records mount and loader metadata from `Metadata.proto` in `.info` and
+  binds the mount to the staging directory (`IncrementalService.cpp:600-744`).
+- **Commit linking:** On install commit, `IncrementalManager.linkCodePath()`
+  (`IncrementalManager.java:193-215`) creates a permanently bound linked
+  storage under `/data/app/` and recreates directory and file links without
+  copying APK blocks.
+- **Native library mapping:** `configureNativeBinaries()`
+  (`IncrementalService.cpp:1883-2050`) uses IncFS v2 `makeMappedFile()` for
+  uncompressed, page-aligned `.so` entries or queues background zip extraction
+  jobs.
+
+#### `ServiceWrappers` and `DataLoaderManagerService` Bridge
+
+`IncrementalService` isolates external system dependencies behind interfaces in
+`ServiceWrappers.h` and `ServiceWrappers.cpp` (`ServiceManagerWrapper`,
+`VoldServiceWrapper`, `DataLoaderManagerWrapper`, `IncFsWrapper`,
+`AppOpsManagerWrapper`, `LooperWrapper`, and `TimedQueueWrapper`).
+`RealVoldService` calls `vold`, `RealIncFs` wraps `system/incremental_delivery/incfs/`
+controls and `MountRegistry`, and `RealDataLoaderManager` talks to
+`DataLoaderManagerService` (`dataloader_manager`).
+
+During session commit, `PackageInstallerSession.prepareDataLoaderLocked()`
+(`PackageInstallerSession.java:6102-6280`) distinguishes `STREAMING` loaders
+from `INCREMENTAL` mounts.
+For `INCREMENTAL` sessions, `IncrementalService::startLoading()` creates a
+`DataLoaderStub` state machine (`IncrementalService.h:232-326`,
+`IncrementalService.cpp:2604-2858`).
+`DataLoaderStub::fsmStep()` asks `DataLoaderManagerService`
+(`DataLoaderManagerService.java:47-250`) to bind the `ACTION_LOAD_DATA`
+`IDataLoader` service (`IDataLoader.aidl:28-37`) implemented over
+`system/incremental_delivery/libdataloader/` (`DataLoaderConnector.cpp`).
+Once bound, `IDataLoader` transitions through `create()`, `start()`, and
+`prepareImage()` while `DataLoaderStub` monitors `.pending_reads` health
+timeouts and calls `onInstallationComplete()` after sealing.
+
+#### Permission and AppOps Enforcement
+
+`IncrementalServiceValidation.cpp:45-80` (`CheckPermissionForDataDelivery()`)
+guards read-log collection in `IncrementalService::setStorageParams()`
+(`IncrementalService.cpp:920-991`).
+It requires `android.permission.LOADER_USAGE_STATS`, checks calling UID
+ownership against `PermissionController.getPackageUid()`, and verifies the
+`android:loader_usage_stats` AppOp before enabling IncFS read logs.
 
 ---
 
@@ -2633,6 +2723,12 @@ between apps and web domains. The `DomainVerificationManagerInternal` handles:
 @NonNull
 final DomainVerificationManagerInternal mDomainVerificationManager;
 ```
+
+At runtime, `DomainVerificationService` delegates network verification of
+`/.well-known/assetlinks.json` to `StatementService`
+(`frameworks/base/packages/StatementService/`, where `DomainVerificationReceiverV2`
+and `DomainVerifier` handle `DOMAINS_NEED_VERIFICATION` broadcasts; see Chapter 21,
+Section 21.5).
 
 ### 26.6.7 Cross-Profile Intent Resolution
 
@@ -5238,6 +5334,12 @@ When investigating PMS issues, these techniques are most useful:
 | `RegisteredAppStoreAllowlistConnector.java` | Same directory | `AllowlistManager` connector, cert lineage, and region checks |
 | `ZipUtils.java` | `frameworks/base/core/java/android/util/apk/` | ZIP64 EOCD parsing for >4 GB APK signature verification |
 | `MemoryBudgetInfo.java` | `frameworks/base/core/java/android/content/pm/` | Manifest `<memory-budget>` model queried via `PackageManager` |
+| `IncrementalService.cpp` | `frameworks/base/services/incremental/` | Native IncFS mount manager and `DataLoaderStub` state machine |
+| `BinderIncrementalService.cpp` | `frameworks/base/services/incremental/` | `"incremental"` Binder service wrapper and startup |
+| `ServiceWrappers.cpp` | `frameworks/base/services/incremental/` | Wrappers over `vold`, `incfs`, `dataloader_manager`, and AppOps |
+| `IncrementalServiceValidation.cpp` | `frameworks/base/services/incremental/` | `LOADER_USAGE_STATS` permission and AppOp validation |
+| `DataLoaderManagerService.java` | `frameworks/base/services/core/java/com/android/server/pm/` | System service binding `IDataLoader` providers |
+| `packagelistparser.cpp` | `system/core/libpackagelistparser/` | Native `/data/system/packages.list` parser (`libpackagelistparser`) |
 
 ### Further Reading
 

@@ -1791,6 +1791,17 @@ back to the server via `ConfirmCertificates`), `report_device_reset`, and
 the returned chain is separate. The Keystore2-side gating and concurrency cap
 are also separate. Sections 40.10.5 and 40.10.6 cover them.
 
+**Integration note: factory CSR extraction (`rkp_factory_extraction_tool`) and `hwtrust`.**
+During manufacturing, `rkp_factory_extraction_tool`
+(`system/security/provisioner/rkp_factory_extraction_tool.cpp:43-120`) queries every
+declared `IRemotelyProvisionedComponent` HAL and extracts signed factory CSRs. It
+supports v1 (`getCsrV1`) and v3 (`getCsrV3` via `generateCertificateRequestV2`,
+`rkp_factory_extraction_lib.cpp:212-270`). The Rust `libhwtrust` crate and
+`hwtrust` CLI (`tools/security/remote_provisioning/hwtrust/src/lib.rs:1-11`,
+`README.md:24-45`) validate DICE chains and `factory-csr` payloads. A C++ bridge
+(`tools/security/remote_provisioning/hwtrust/cxxbridge/lib.rs:23-120`) exposes
+`VerifyDiceChain` and `validateCsr` across VSR 13 through VSR 18 profiles.
+
 ### 40.4.12  KeyMint AIDL Interface
 
 The KeyMint HAL is defined in AIDL at
@@ -1852,6 +1863,14 @@ so implementations should return `ErrorCode::UNIMPLEMENTED`.  The
 `TimeStampToken` argument is therefore vestigial here.  Where authenticated
 timestamps actually come from in Android 17 is described in section 40.10.3.
 
+**Integration note: `system/libcppbor/` CBOR codec.**
+C++ security services serialize and parse CBOR payloads with `libcppbor`
+(`system/libcppbor/include/cppbor/cppbor.h:52-100`, `Android.bp:42-90`). Its
+`Item` hierarchy maps CBOR major types (`Uint`, `Nint`, `Bstr`, `Tstr`,
+`Array`, `Map`, `Simple`) to C++17 types (`README.md:14-61`). KeyMint support
+and VTS tests, `rkp_factory_extraction_tool`, `system/security/identity/`, and
+Trusty components depend on `libcppbor` for DICE, COSE, and Identity data.
+
 ### 40.4.13  Keystore2 Authorization Flow
 
 The authorization flow for a key operation involves multiple checks:
@@ -1910,6 +1929,39 @@ StrongBox supports a subset of KeyMint algorithms.  It has been optional
 since its introduction in Android 9. The CDD strongly recommends it but
 does not require it. Devices without a secure element expose only the
 `SOFTWARE` and `TRUSTED_ENVIRONMENT` security levels.
+
+### 40.4.16  `prng_seeder` -- Hardware Entropy Conditioning Daemon
+
+`prng_seeder` (`system/security/prng_seeder/`) is a Rust daemon that seeds
+user-space BoringSSL random number generators from hardware entropy.
+`system/security/prng_seeder/prng_seeder.rc:5-12` starts the service on
+`early-init` as `user prng_seeder` (`group prng_seeder`). Then `init` binds the
+stream socket at `/dev/socket/prng_seeder` (Chapter 4, sections 4.3.5 and 4.14.7).
+
+At startup, `setup()` (`system/security/prng_seeder/src/main.rs:128-159`)
+reclaims the `init`-owned control socket with `android_get_control_socket("prng_seeder")`.
+It then opens `/dev/hw_random` (`wait_for_hwrng()`, lines `91-126`). If no
+hardware RNG appears before `timeout_ms`, `run()` (`main.rs:183-209`) parks the
+thread indefinitely rather than crashing and respawning under `init`.
+
+Once `/dev/hw_random` opens, `ConditionerBuilder::new()`
+(`system/security/prng_seeder/src/conditioner.rs:81-87`) reads 192 raw bytes
+(`RAW_ENTROPY_SAMPLE_LEN = 192`). It hashes them with SHA-512 and truncates the
+digest to 48 bytes (`ENTROPY_LEN`, matching `bssl_sys::CTR_DRBG_ENTROPY_LEN`).
+`Drbg::new()` (`system/security/prng_seeder/src/drbg.rs:24-31`) instantiates a
+BoringSSL NIST SP 800-90A `CTR_DRBG_STATE` from that conditioned seed.
+
+On each client connection, `listen_loop()` (`main.rs:161-181`) generates
+`SEED_FOR_CLIENT_LEN` (496) bytes via `conditioner.request()` and writes them
+to the accepted stream. Every 256 requests (`NUM_REQUESTS_PER_RESEED = 256`),
+`reseed_if_necessary()` (`conditioner.rs:105-118`) reads a fresh 192-byte
+sample from `/dev/hw_random` and calls `CTR_DRBG_reseed`. In FIPS builds of
+BoringSSL, `bssl_get_seed_from_daemon()`
+(`external/boringssl/src/crypto/fipsmodule/rand/android_entropy_client.cc.inc:29-78`)
+reads those 496 bytes from `/dev/socket/prng_seeder`. SELinux policy
+(`system/sepolicy/private/domain.te:584`, `prng_seeder.te:15-17`) allows every
+domain to connect to `prng_seeder` while confining `/dev/hw_random` reads to
+the `prng_seeder` daemon.
 
 ---
 
@@ -2312,8 +2364,24 @@ back them, such as `gsc_svc_client`, `tpm_commands`,
 ### 40.6.1  Gatekeeper -- PIN/Pattern/Password Verification
 
 Gatekeeper verifies the user's knowledge factor (PIN, pattern, or password)
-in the TEE.  The Trusty implementation is in
-`system/core/trusty/gatekeeper/`:
+in the TEE.  `LockSettingsService` does not call the Gatekeeper HAL directly.
+Instead, `SyntheticPasswordManager.verifyChallengeInternal()`
+(`frameworks/base/services/core/java/com/android/server/locksettings/SyntheticPasswordManager.java:2118-2130`)
+calls `android.service.gatekeeper.IGateKeeperService`
+(`system/core/gatekeeperd/binder/android/service/gatekeeper/IGateKeeperService.aidl:31-88`).
+
+The `gatekeeperd` daemon (`system/core/gatekeeperd/main.cpp:24-49`, launched by
+`gatekeeperd.rc:1-4` as `user system` under `class late_start` in
+`/data/misc/gatekeeper`) hosts `GateKeeperProxy`
+(`system/core/gatekeeperd/gatekeeperd.h:30-82`). `GateKeeperProxy` enforces
+`android.permission.ACCESS_KEYGUARD_SECURE_STORAGE`, offsets user IDs by
+`kGsiOffset = 1000000` when `ro.gsi.booted` is true (`adjust_userId()`,
+`gatekeeperd.cpp:201-217`), and connects to
+`android.hardware.gatekeeper.IGatekeeper/default` (falling back to HIDL
+`V1_0::IGatekeeper`). It also caches each user's secure user ID (`SID`) under
+`/data/misc/gatekeeper/<userId>` (`store_sid()`, `read_sid()`).
+
+The Trusty AIDL HAL implementation lives in `system/core/trusty/gatekeeper/`:
 
 ```cpp
 class TrustyGateKeeperDevice : public BnGatekeeper {
@@ -2337,31 +2405,41 @@ class TrustyGateKeeperDevice : public BnGatekeeper {
 };
 ```
 
-The flow works as follows:
+When `IGatekeeper::verify()` succeeds (`gatekeeperd.cpp:384-466`),
+`gatekeeperd` converts the returned `HardwareAuthToken` from `hw_auth_token_t`
+bytes and pushes it straight to Keystore2 over `android.security.authorization`
+(`IKeystoreAuthorization::addAuthToken()`, `gatekeeperd.cpp:432-462`). If
+`addAuthToken()` fails, `gatekeeperd` returns an error to `LockSettingsService`.
+
+#### Gatekeeper Verification and Keystore2 Authorization Flow
 
 ```mermaid
 sequenceDiagram
     participant User
     participant LockSettings as LockSettingsService
+    participant GKD as gatekeeperd
     participant GK_HAL as Gatekeeper HAL
-    participant TEE as Gatekeeper TA (in Trusty)
+    participant TEE as Gatekeeper TA (Trusty)
     participant Keystore as Keystore2
 
     User->>LockSettings: Enter PIN
     LockSettings->>LockSettings: Derive secret from PIN + salt
-    LockSettings->>GK_HAL: verify(uid, challenge, handle, password)
+    LockSettings->>GKD: verifyChallenge(uid, challenge, handle, pwd)
+    GKD->>GK_HAL: IGatekeeper::verify(hw_uid, challenge, ...)
     GK_HAL->>TEE: GK_VERIFY command via TIPC
-    TEE->>TEE: Compare HMAC of password with enrolled handle
+    TEE->>TEE: Compare HMAC of password with handle
     alt Password matches
         TEE->>TEE: Generate HardwareAuthToken (HAT)
-        TEE->>GK_HAL: HAT + auth token
-        GK_HAL->>LockSettings: GatekeeperVerifyResponse with HAT
-        LockSettings->>Keystore: addAuthToken(HAT)
+        TEE-->>GK_HAL: HAT + auth token
+        GK_HAL-->>GKD: GatekeeperVerifyResponse with HAT
+        GKD->>Keystore: IKeystoreAuthorization::addAuthToken(HAT)
         Keystore->>Keystore: Unlock auth-bound keys
+        GKD-->>LockSettings: GateKeeperResponse (OK + HAT)
     else Password wrong
         TEE->>TEE: Increment failure counter
-        TEE->>GK_HAL: Error + retry timeout
-        GK_HAL->>LockSettings: Failure response
+        TEE-->>GK_HAL: Error + retry timeout
+        GK_HAL-->>GKD: ERROR_RETRY_TIMEOUT / failure
+        GKD-->>LockSettings: GateKeeperResponse (RETRY / ERROR)
     end
 ```
 
@@ -3778,6 +3856,16 @@ For apps targeting Android 7.0+, user-installed CAs are NOT trusted by
 default.  This prevents enterprise or parental-control proxies from silently
 intercepting app traffic.
 
+**Integration note: `system/ca-certificates/` source layout.**
+The preinstalled trust anchors at `/system/etc/security/cacerts/` come from
+`system/ca-certificates/files/` (`system/ca-certificates/Android.bp:32-43`),
+which defines `prebuilt_etc` targets `cacerts` and `cacerts.ota_recovery`. Each
+PEM file uses the `<subject_hash_old>.<n>` naming convention documented in
+`system/ca-certificates/README.cacerts`. A separate target, `cacerts_wfa`
+(`system/ca-certificates/wfa_certs/Android.bp:28-32`), installs Wi-Fi Alliance
+root certificates from `system/ca-certificates/wfa_certs/files/` into
+`/system/etc/security/cacerts_wfa/`.
+
 ### 40.9.7  Network Security Architecture
 
 ```mermaid
@@ -5087,6 +5175,17 @@ Elsewhere in `system/`:
 - `system/lfi` updates its allocator and `boxrt` stack-protector support for
   AAC sandboxing.
 
+**Integration note: `system/security/hals/` shared `no_std` HAL/TA workspace.**
+Android 17 QPR2 adds a shared Rust workspace under `system/security/hals/`
+(`Cargo.toml:1-12`). It defines four crates: `hal-wire-derive`
+(`derive/src/lib.rs:25`, `AsCborValue` proc-macro) and `hal_wire`
+(`wire/src/lib.rs:17-37`, `no_std` CBOR serialization and `declare_req_rsp_enums!`).
+It also provides `hal_ta` (`ta/src/traits.rs:21-38`, `ConstTimeEq` and
+`MonotonicClock`) and `hal_hal` (`hal/src/channel.rs:31-69`, `SerializedChannel`
+and `ChannelHalService`). `system/weaver/` and `system/gatekeeper/rust/` link
+these crates directly, mirroring the sibling `kmr_*`, `authgraph_*`, and
+`secretkeeper_*` HAL/TA crates.
+
 ### 40.16.4  Trusty 6.18 Prebuilts, FF-A Notifications, Rust CFI, and VMs
 
 QPR2 adds `kernel/prebuilts/common-modules/trusty/6.18/arm64/` with prebuilt
@@ -5302,6 +5401,50 @@ In `frameworks/base/keystore/java/android/security/KeyChain.java:923,978,1177,12
 `hasWifiKeyGrantAsUser()` fall back to `KeyChainManager` (`KEYPAIR_SCOPE_DEVICE`)
 when user grants are absent.
 
+#### Per-User `KeyChain` and `CertInstaller` Applications
+
+Device-scoped `KeyChainSystemService` complements two per-user system apps that
+handle interactive selection, storage, and installation:
+
+- **`packages/apps/KeyChain/` (`com.android.keychain`, `sharedUserId="android.uid.system"`)**:
+  `KeyChainService` (`src/com/android/keychain/KeyChainService.java:103-178`, bound
+  via `android.security.IKeyChainService` in `AndroidManifest.xml:17-22`) tracks
+  per-user key grants and user-selectable flags in SQLite `grants.db` via
+  `GrantsDatabase` (`internal/GrantsDatabase.java:31-199`). For granted keys,
+  `requestPrivateKey()` (`KeyChainService.java:221-238`) and
+  `getWifiKeyGrantAsUser()` (`KeyChainService.java:241-257`) call
+  `KeyStore2.getInstance().grant()`. `KeyChainStateStorage`
+  (`KeyChainStateStorage.java:37-116`) persists credential-management app state
+  in `credential-management-app.xml`. `KeyChainActivity`
+  (`KeyChainActivity.java:89-250`, handling `com.android.keychain.CHOOSER`) checks
+  the calling package through `ActivityManager`, hides non-system overlays, and
+  prompts the user to pick an `AndroidKeyStore` alias.
+- **`packages/apps/CertInstaller/` (`com.android.certinstaller`)**:
+  `CertInstallerMain` (`src/com/android/certinstaller/CertInstallerMain.java:45-155`)
+  receives `android.credentials.INSTALL`, `INSTALL_AS_USER` (protected by
+  signature permission `com.android.certinstaller.INSTALL_AS_USER`), and
+  `ACTION_VIEW` intents for X.509, PEM, PKCS#12, and `application/x-wifi-config`
+  payloads. It enforces `DISALLOW_CONFIG_CREDENTIALS` and guest-user blocks, and
+  confirms device credentials before CA imports. `CredentialHelper`
+  (`CredentialHelper.java:70-120,329-365`) extracts PKCS#12 archives and calls
+  `IKeyChainService.installCaCertificate()` plus
+  `DevicePolicyManager.approveCaCert()` via `CertInstaller`
+  (`CertInstaller.java:279`). `WiFiInstaller`
+  (`WiFiInstaller.java:28-155`) parses Passpoint Hotspot 2.0 profiles and installs
+  them through `WifiManager.addOrUpdatePasspointConfiguration()`.
+
+**Integration note: `system/security/keystore-engine/` for native TLS clients.**
+Native TLS daemons such as `wpa_supplicant`
+(`external/wpa_supplicant_8/src/crypto/tls_openssl.c:1572-1587`) consume KeyChain
+Wi-Fi key grants through `libkeystore-engine`
+(`system/security/keystore-engine/Android.bp:26-59`, `android_engine.cpp:37-41`).
+`EVP_PKEY_from_keystore2()` (`keystore2_engine.cpp:365-442`) resolves either a
+`Domain::SELINUX` alias in `KS2_NAMESPACE_WIFI` (`102`) or a `Domain::GRANT`
+descriptor prefixed with `ks2_keystore-engine_grant_id:` (returned by
+`KeyChainService.getWifiKeyGrantAsUser()`). It wraps the key's RSA or ECDSA
+methods in a BoringSSL `ENGINE` (`Keystore2Engine`, `keystore2_engine.cpp:90-120`)
+that forwards private-key operations to `IKeystoreSecurityLevel`.
+
 ### 40.16.9  Advanced Protection Mode (AAPM) QPR2 Features
 
 Android 17 QPR2 extends `AdvancedProtectionService`
@@ -5339,6 +5482,50 @@ LockSettings upgrades two cryptographic paths in QPR2 under flags in
   `UnifiedProfilePasswordCrypto.java:195-206` replaces Conscrypt's default 128-bit
   AES key with a 256-bit `AES_256_KEY_BITS` key from `SecureRandomUtils.randomKey()`
   for AES-256-GCM encryption.
+
+### 40.16.11  Auxiliary `202704` Security HALs: RebootEscrow, AuthSecret, and OemLock
+
+`hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml`
+keeps three v1 AIDL security HALs alongside KeyMint V6 and Gatekeeper:
+
+- **`IRebootEscrow` v1 (`hardware/interfaces/rebootescrow/aidl/android/hardware/rebootescrow/IRebootEscrow.aidl:31-44`, `compatibility_matrix.202704.xml:508-511`)**:
+  Exposes `storeKey(byte[] kek)` and `retrieveKey()` so devices can retain a
+  volatile 32-byte escrow key across an unattended Resume-on-Reboot OTA reboot
+  (Chapter 55). `RebootEscrowProviderHalImpl`
+  (`frameworks/base/services/core/java/com/android/server/locksettings/RebootEscrowProviderHalImpl.java:42-147`)
+  stores and zeroes the key in the HAL, while `RebootEscrowManager`
+  (`RebootEscrowManager.java:74-110`) binds the Synthetic Password to vbmeta
+  digests (`ro.boot.vbmeta.digest` and `ota.other.vbmeta_digest`).
+- **`IAuthSecret` v1 (`hardware/interfaces/authsecret/aidl/android/hardware/authsecret/IAuthSecret.aidl:25-78`, `compatibility_matrix.202704.xml:30-33`)**:
+  Exposes `oneway void setPrimaryUserCredential(byte[] secret)` for Insider
+  Attacker Resistance (IAR). `LockSettingsService`
+  (`LockSettingsService.java:3310-3383`) derives or decrypts the 16-to-64-byte
+  secret upon strong user unlock (LSKF, Resume-on-Reboot, or unguarded boot). It
+  sends that secret to secure firmware so Weaver and SE implementations can gate
+  firmware updates.
+- **`IOemLock` v1 (`hardware/interfaces/oemlock/aidl/android/hardware/oemlock/IOemLock.aidl:29-81`, `OemLockSecureStatus.aidl:21-34`, `compatibility_matrix.202704.xml:304-307`)**:
+  Enforces dual-party bootloader unlock policy across carrier and device flags
+  (`isOemUnlockAllowedByCarrier()`, `isOemUnlockAllowedByDevice()`, and
+  signature-verified `setOemUnlockAllowedByCarrier()`). `OemLockService`
+  (`frameworks/base/services/core/java/com/android/server/oemlock/OemLockService.java:60-95`)
+  prefers `VendorLockAidl` (`VendorLockAidl.java:28-100`) and falls back to
+  HIDL `VendorLockHidl` or `PersistentDataBlockLock`.
+
+### 40.16.12  `LskfResetManagerService` (Flag-Gated Stub)
+
+`frameworks/base/services/lskfreset/` introduces `LskfResetManagerService`
+(`java/com/android/server/lskfreset/LskfResetManagerService.java:45-249`) to
+stage LSKF escrow reset sessions in `system_server`. `SystemServer.java:1890-1892`
+starts the service only when `android.app.lskfreset.flags.Flags.enableLskfResetManager()`
+(`frameworks/base/core/java/android/app/lskfreset/flags/flags.aconfig:4-9`)
+evaluates to true.
+
+In Android 17 QPR2, this service remains a stub implementation.
+`LskfResetKeyManager` (`LskfResetKeyManager.java:63-64`, log tag
+`LskfResetKeyManagerStub`) generates ephemeral Tink `HybridEncrypt` handles in
+memory (`lines 79-85`), while `wrapData()` and `unwrapData()` (`lines 312-325`)
+return `null`. Inside `LskfResetManagerService.java:168-174`,
+`OpenSession.saveEscrowToken()` throws `UnsupportedOperationException`.
 
 ## 40.17  Try It
 
@@ -5830,6 +6017,20 @@ KeyChain certificates, AAPM hardening, and Synthetic Password V4.
 | `frameworks/base/services/core/java/com/android/server/security/trusttoken/` | Talisman trust token and repair services | Java |
 | `frameworks/base/services/core/java/com/android/server/security/authenticationpolicy/` | Cross-device agent authentication and settings services | Java |
 | `frameworks/base/services/core/java/com/android/server/security/keychain/` | Device-scoped KeyChain system and local services | Java |
+| `packages/apps/KeyChain/` | Per-user `KeyChainService`, `KeyChainActivity`, and `GrantsDatabase` | Java |
+| `packages/apps/CertInstaller/` | Certificate and Passpoint Wi-Fi installer (`CertInstallerMain`, `WiFiInstaller`) | Java |
+| `system/core/gatekeeperd/` | `gatekeeperd` daemon (`IGateKeeperService` to HAL and `IKeystoreAuthorization`) | C++ |
+| `system/security/prng_seeder/` | FIPS CTR DRBG entropy conditioning daemon (`/dev/hw_random`) | Rust |
+| `system/security/hals/` | Shared `no_std` Rust HAL/TA workspace (`derive`, `hal`, `ta`, `wire`) | Rust |
+| `system/security/provisioner/` | Factory RKP CSR extractor (`rkp_factory_extraction_tool`) | C++ |
+| `tools/security/remote_provisioning/hwtrust/` | DICE chain and RKP CSR verifier (`libhwtrust`, `hwtrust`, `cxxbridge`) | Rust/C++ |
+| `system/security/keystore-engine/` | BoringSSL `ENGINE` forwarding native TLS private ops to Keystore2 | C++ |
+| `system/libcppbor/` | Modern C++ CBOR parser and encoder (`libcppbor`) | C++ |
+| `system/ca-certificates/` | System CA store (`/system/etc/security/cacerts/` and `wfa_certs/`) | PEM/Soong |
+| `hardware/interfaces/rebootescrow/aidl/` | `IRebootEscrow` v1 Resume-on-Reboot escrow HAL | AIDL |
+| `hardware/interfaces/authsecret/aidl/` | `IAuthSecret` v1 primary user firmware-update secret HAL | AIDL |
+| `hardware/interfaces/oemlock/aidl/` | `IOemLock` v1 carrier/device bootloader unlock policy HAL | AIDL |
+| `frameworks/base/services/lskfreset/` | Flag-gated `LskfResetManagerService` and `LskfResetKeyManagerStub` | Java |
 | `frameworks/base/services/core/java/com/android/server/security/advancedprotection/` | Advanced Protection Mode (AAPM) service | Java |
 | `frameworks/base/services/core/java/com/android/server/locksettings/SyntheticPassword.java` | Synthetic Password V4 key derivation | Java |
 | `frameworks/base/services/core/java/com/android/server/locksettings/UnifiedProfilePasswordCrypto.java` | AES-256-GCM profile password encryption | Java |

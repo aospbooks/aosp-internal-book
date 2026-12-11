@@ -2192,6 +2192,14 @@ To resolve the active on-device search engine, `Modules.provideSearchRoleApi()`
 `RoleManager.ROLE_SEARCH_ENGINE` and `SearchManager`, instead of
 `SecureSettingsRoleApiImpl` (which reads `Settings.Secure`).
 
+On the platform side, `SearchUiManagerService`
+(`frameworks/base/services/searchui/java/com/android/server/searchui/SearchUiManagerService.java:51-102`)
+delegates system search sessions to per-user `SearchUiService` providers. It
+binds those providers through `SearchUiPerUserService`
+(`SearchUiPerUserService.java:46-69`) and `RemoteSearchUiService`
+(`RemoteSearchUiService.java:34-72`). Chapter 51 (`51-ai-appfunctions.md`)
+catalogs this delegation architecture.
+
 ### 49.7.7 App Prediction and the AppPredictionService
 
 Launcher3 does not supply the suggested apps that fill the prediction row at
@@ -2248,6 +2256,13 @@ There is no on-device model. A production build replaces this with a Google or O
 predictor that ranks by usage history and context. The reference app exists so the
 prediction row has something to show on a stock AOSP image. Its `README` notes that
 the project is unsupported and slated for removal from the manifest.
+
+For workspace and lock-screen Smartspace cards, `SmartspaceManagerService`
+(`frameworks/base/services/smartspace/java/com/android/server/smartspace/SmartspaceManagerService.java:55-106`)
+routes sessions to per-user `SmartspaceService` implementations. It manages each
+user binding via `SmartspacePerUserService` (`SmartspacePerUserService.java:47-68`)
+and `RemoteSmartspaceService` (`RemoteSmartspaceService.java:32-66`). Chapter 51
+(`51-ai-appfunctions.md`) documents this per-user intelligence delegation model.
 
 ---
 
@@ -3283,3 +3298,5 @@ All paths relative to `packages/apps/Launcher3/` unless prefixed otherwise:
 | RecentsSurfaceFlags | `quickstep/src/com/android/quickstep/window/RecentsSurfaceFlags.kt` |
 | DesktopAppLaunchTransitionManager | `quickstep/src/com/android/launcher3/desktop/DesktopAppLaunchTransitionManager.kt` |
 | DesktopRecentsTransitionController | `quickstep/src/com/android/launcher3/desktop/DesktopRecentsTransitionController.kt` |
+| SearchUiManagerService (Ch. 51) | `frameworks/base/services/searchui/java/com/android/server/searchui/SearchUiManagerService.java` |
+| SmartspaceManagerService (Ch. 51) | `frameworks/base/services/smartspace/java/com/android/server/smartspace/SmartspaceManagerService.java` |

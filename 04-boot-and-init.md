@@ -201,6 +201,25 @@ On `x86_64` targets, `build/make/core/Makefile:1703-1734` can also prepend an
 uncompressed Intel microcode CPIO archive ahead of compressed vendor and
 recovery-media ramdisks (Section 4.14.5).
 
+#### `system/tools/mkbootimg/` Packaging and GKI Tooling
+
+Host Python tools in `system/tools/mkbootimg/` (`Android.bp:24-68`) assemble,
+inspect, and certify these partition layouts:
+
+- **`mkbootimg.py`** (`mkbootimg.py:114-198`): `write_header_v3_and_above()`
+    writes v3 headers (`1580` bytes, fixed 4096-byte page size) and v4 headers
+    (`1584` bytes, adding `boot_signature_size`). `write_vendor_boot_header()`
+    writes `vendor_boot_img_hdr_v3` (`2112` bytes) and v4 (`2128` bytes), adding
+    the `vendor_ramdisk_table` (`PLATFORM`, `RECOVERY`, `DLKM` fragments) and
+    trailing `bootconfig` section (`include/bootimg/bootimg.h:299-396`).
+- **`unpack_bootimg.py` and `repack_bootimg.py`**: `unpack_bootimg()`
+    (`unpack_bootimg.py:38-100`) extracts the kernel, ramdisks, DTB, and
+    bootconfig sections, while `repack_bootimg.py` swaps components during
+    repacking.
+- **`gki/certify_bootimg.py` and `gki/generate_gki_certificate.py`**:
+    `add_certificate()` (`certify_bootimg.py:44-80`) uses `avbtool` to append
+    `boot` and `generic_kernel` hash-footer certificates to GKI v4 boot images.
+
 ### 4.2.3 Android Verified Boot (AVB)
 
 Android Verified Boot ensures that all code and data that is executed comes from a
@@ -912,8 +931,11 @@ void LoadSelinuxPolicyAndroid() {
 
 After loading SELinux policy and setting enforcement mode, `SetupSelinux()` performs
 a `restorecon` on `/system/bin/init` itself. This lets the next `exec()` transition
-init from the kernel domain to the proper `init` SELinux domain. It then exec's
-into second-stage init.
+init from the kernel domain to the proper `init` SELinux domain. On debuggable
+builds with `adb remount` overlays active, `SetupSelinux()`
+(`system/core/init/selinux.cpp:795, 827`) hands control to `overlay_remounter`
+before launching second-stage init (Section 4.14.7). Otherwise, it execs
+second-stage init directly.
 
 ### 4.3.4 The Complete First-Stage Flow
 
@@ -1117,6 +1139,11 @@ Services such as `kcmdlinemodprobe` or Cuttlefish's `modprobe_zram` and
 `modprobe_vkms` (`device/google/cuttlefish/shared/config/init.vendor.rc:7-17`)
 can start asynchronously in `early-init`. An `on post-early-init` block then
 synchronizes on their completion with `wait_for_prop` before `init` begins.
+Security-critical daemons also anchor to early boot and shutdown. `prng_seeder`
+(`system/security/prng_seeder/prng_seeder.rc:5-12`) starts `on early-init` to
+condition `/dev/hw_random` entropy (Chapter 40). Meanwhile, vendor `watchdogd`
+(`system/core/watchdogd/watchdogd.cpp:28-67`) stays active as shutdown-critical
+until reboot completes (`system/core/init/reboot.cpp:880-892`).
 
 #### The Main Event Loop
 
@@ -3226,6 +3253,64 @@ device into the bootloader.)
 6. **Bootchart analysis**: Use bootchart to identify the longest-running boot steps
    and optimize them
 
+### 4.9.6 `bootstat`: Boot Stage Timestamps, Reason Normalization, and Metrics
+
+While `init` records stage timings into volatile `ro.boottime.*` properties,
+`bootstat` (`system/core/bootstat/`) persists boot events, normalizes the boot
+reason, and reports boot telemetry to `statsd`.
+
+#### Init Triggers and `/data/misc/bootstat/` Storage
+
+`bootstat.rc` (`system/core/bootstat/bootstat.rc:6-73`) wires `bootstat` into
+four init milestones:
+
+1. **Mirror bootloader reason (`on post-fs`)**: Copies `ro.boot.bootreason` to
+   `sys.boot.reason`.
+2. **Prepare persistent store (`on post-fs-data`)**: Creates
+   `/data/misc/bootstat` (`0700 system log`) and fixes ownership on legacy files.
+3. **Normalize boot reason (`on property:ro.persistent_properties.ready=true`)**:
+   Sets `sys.bootstat.first_boot_completed` to `0` and runs
+   `/system/bin/bootstat --set_system_boot_reason` once per hard reboot.
+4. **Record completion metrics (`on property:sys.boot_completed=1`)**: When
+   `sys.bootstat.first_boot_completed` is `0`, launches
+   `bootstat --record_boot_complete --record_boot_reason --record_time_since_factory_reset -l`
+   and flips the guard property to `1` so userspace reboots do not double-count.
+
+On debuggable builds, `bootstat-debug.rc:6-7` mirrors
+`persist.test.boot.reason` into `ro.boot.bootreason` for testing. Inside `boot_event_record_store.cpp:36-75`, `BootEventRecordStore` creates an
+empty file per event under `/data/misc/bootstat/`. It encodes the integer value
+or timestamp in `st_mtime` via `utime()` to avoid small-file I/O overhead.
+
+#### Boot Stage Timestamps and Metrics (`bootstat.cpp`)
+
+`RecordBootComplete()` (`system/core/bootstat/bootstat.cpp:1393-1450`) collects
+uptime from `GetUptime()` and picks `boot_complete`, `ota_boot_complete`, or
+`factory_reset_boot_complete` by comparing `ro.build.date.utc` against the stored
+`build_date`. `RecordInitBootTimeProp()` (`lines 1236-1253`) converts
+`ro.boottime.init` and `ro.boottime.event.*` nanosecond timestamps (`early-init`
+through `boot`) to milliseconds and saves each stage alongside `first_stage`,
+`selinux`, and `cold_boot_wait`.
+
+`RecordBootloaderTimings()` (`lines 1303-1310`) parses `ro.boot.boottime` stage
+durations into `boottime.bootloader.*` records. `GetAbsoluteBootTime()` adds
+bootloader time (excluding `splash` and `SW` UI wait) to kernel uptime. Finally,
+`LogBootInfoToStatsd()` (`lines 1330-1345`) writes `BOOT_SEQUENCE_REPORTED`, and
+`LogBootEvents()` (`lines 185-210`) maps stored records via
+`kBootEventToAtomInfo` (`lines 68-181`) to `statsd` boot-time atoms.
+
+#### Boot Reason Normalization (`sys.boot.reason`)
+
+Bootloaders report inconsistent strings in `ro.boot.bootreason`.
+`SetSystemBootReason()` (`bootstat.cpp:1347-1376`) invokes
+`BootReasonStrToReason()` (`lines 1018-1204`) to normalize them against
+`knownReasons` (`watchdog`, `kernel_panic`, `recovery`, `bootloader`, `cold`,
+`hard`, `warm`, `shutdown`, `reboot`) and vendor alias rules. If the reason
+remains blunt, `bootstat` inspects pstore console logs (`readPstoreConsole()`)
+for panic or shutdown markers and checks `last_reboot_reason_file`.
+`BootReasonAddToHistory()` (`lines 964-1015`) then writes the canonical value to
+`sys.boot.reason` and shifts timestamped history into
+`persist.sys.boot.reason.history`.
+
 ---
 
 ## 4.10 Debugging Boot Issues
@@ -4106,6 +4191,48 @@ signal handlers in `first_stage_init.cpp:556`, `selinux.cpp:786`, and
 | `/dev/udmabuf` `0444` permissions | `system/core/rootdir/ueventd.rc:67` | Default-on; removes write access to match `/dev/dma_heap/*` |
 | `/misc` `MiscGsiMessage` | `bootable/recovery/bootloader_message/bootloader_message.cpp:342-350` | Default-on; 64-byte `misc_gsi_message` for `fastboot gsi` in bootloader mode |
 
+### 4.14.7 `overlay_remounter` and Early-Boot Native Helpers
+
+**`system/core/overlay_remounter/` (`adb remount` SELinux isolation).** On
+debuggable builds, `system/core/init/Android.bp:315-318` installs the static
+`/system/xbin/overlay_remounter` binary (`system/core/overlay_remounter/Android.bp:17-34`).
+When `adb remount` mounts read-only partitions with overlayfs during first-stage
+init, init remains in the `kernel` SELinux domain. That domain lacks permission
+to manipulate overlayfs mounts once policy loads.
+
+In `SetupSelinux()` (`system/core/init/selinux.cpp:713-774, 827`),
+`EarlySetupOverlays()` checks `/proc/mounts` for `overlay` entries and remounts
+`kSecondStageRes` without `MS_NOEXEC`. After loading SELinux policy, `SetupOverlays()` copies
+`/system/xbin/overlay_remounter` into that tmpfs directory and calls
+`selinux_android_restorecon()`. It then opens and unlinks the file before
+calling `fexecve()` to transition into the `overlay_remounter` domain.
+
+`overlay_remounter.cpp:24-78` loops over `/proc/mounts` and calls
+`umount_retry()` (up to 5 attempts with 1-second sleeps) on each `overlay`
+mount. It remounts each overlay with `MS_RDONLY | MS_NOATIME` (filtering `ro`,
+`seclabel`, and `noatime` options), then runs `execv()` on
+`/system/bin/init second_stage`.
+
+**What remains in `system/core/toolbox/` vs. `toybox`.** QPR2 moved `modprobe` to `system/core/modprobe/`. After that move,
+`system/core/toolbox/` keeps only Android-specific applets that upstream
+`toybox` cannot provide. Those applets talk directly to Android's property
+service, `init` control socket, or kernel input labels.
+`system/core/toolbox/Android.bp:37-63` and `tools.h:1-6` compile five symlinks
+around `toolbox.c:28-59`: `getevent`, `getprop`, `setprop`, `start`, and `stop`
+(built for platform, vendor, recovery, and static `toolbox_ramdisk`).
+
+**`system/core/watchdogd/` and `prng_seeder` integration.**
+`system/core/watchdogd/watchdogd.cpp:28-67` opens `/dev/watchdog`, configures
+`WDIOC_SETTIMEOUT` (`interval + margin`, falling back to `WDIOC_GETTIMEOUT`),
+and writes one byte every `interval` seconds. Vendor `init.rc` scripts start it, and
+`system/core/init/service_parser.cpp:644-648` rewrites legacy
+`/sbin/watchdogd` paths to `/system/bin/watchdogd`. During shutdown,
+`reboot.cpp:880-892` starts or marks `watchdogd` shutdown-critical so the
+hardware timer stays petted until reboot finishes. Separately, `system/security/prng_seeder/prng_seeder.rc:5-12`
+starts `prng_seeder` `on early-init` to read `/dev/hw_random`
+(`system/core/rootdir/ueventd.rc:50`) and serve conditioned NIST SP 800-90A CTR
+DRBG bytes over its `init`-managed Unix socket (Chapter 40).
+
 ---
 
 ## 4.15 The Complete Boot Sequence in One Diagram
@@ -4683,3 +4810,11 @@ in this chapter:
 | `system/core/libprocessgroup/profiles/cgroups.ota_recovery.json` | Minimal cgroups config for `ota_recovery_ramdisk` | 4.14.6 |
 | `system/fs/fs_mgr/libsnapshot/capabilities.cpp` | UBLK `IsUblkEnabled()` capability gating | 4.14.2 |
 | `system/acpi/bert_collector/bert_collector.cpp` | ACPI BERT firmware crash collector and CPER decoder | 4.14.3 |
+| `system/core/bootstat/bootstat.cpp` | Boot stage timing, `sys.boot.reason` normalization, and statsd reporting | 4.9.6 |
+| `system/core/bootstat/bootstat.rc` | Bootstat init triggers and `/data/misc/bootstat/` setup | 4.9.6 |
+| `system/core/bootstat/boot_event_record_store.cpp` | `st_mtime`-backed boot event persistence store | 4.9.6 |
+| `system/core/overlay_remounter/overlay_remounter.cpp` | SELinux-isolated overlayfs remount helper (`umount_retry`) | 4.3.3, 4.14.7 |
+| `system/core/watchdogd/watchdogd.cpp` | Hardware `/dev/watchdog` petting daemon | 4.3.5, 4.14.7 |
+| `system/core/toolbox/tools.h` | Remaining Android-specific applets (`getevent`, `getprop`, `setprop`, `start`, `stop`) | 4.14.7 |
+| `system/tools/mkbootimg/mkbootimg.py` | Boot/vendor_boot v3/v4 packing (`unpack_bootimg.py`, `gki/certify_bootimg.py`) | 4.2.2 |
+| `system/security/prng_seeder/prng_seeder.rc` | Early-init hardware RNG conditioning service (cross-ref Chapter 40) | 4.3.5, 4.14.7 |

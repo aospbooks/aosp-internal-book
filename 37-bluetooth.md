@@ -1361,6 +1361,21 @@ Source: `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/pbapcl
 PBAP transfers vCard-formatted contact data over OBEX, supporting features like
 photo transfer and search.
 
+Both PBAP and MAP delegate vCard serialization and parsing to `frameworks/opt/vcard/`
+(see Chapter 27, Section 27.15.3). On the PBAP server side,
+`BluetoothPbapVcardManager`
+(`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/pbap/BluetoothPbapVcardManager.java:338-339`)
+and `BluetoothPbapUtils.createFilteredVCardComposer()`
+(`BluetoothPbapUtils.java:129-174`) build outbound vCard 2.1 and 3.0 records
+through `VCardComposer` (`frameworks/opt/vcard/java/com/android/vcard/VCardComposer.java`).
+On the client side, `PbapPhonebook`
+(`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/pbapclient/obex/PbapPhonebook.java:96-102`)
+and MAP's `BmessageParser`
+(`packages/modules/Bluetooth/android/app/src/com/android/bluetooth/mapclient/obex/BmessageParser.java:391-403`)
+instantiate `VCardParser` (`VCardParser_V21` and `VCardParser_V30`,
+`frameworks/opt/vcard/java/com/android/vcard/VCardParser.java`) to decode incoming
+contact entries.
+
 ### 37.3.12 OPP -- Object Push Profile
 
 OPP provides simple file transfer capabilities ("Bluetooth share"). It is the
@@ -3778,6 +3793,7 @@ framework.
 | Bluetooth APK | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/` |
 | AdapterService & ProfileManager | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/` |
 | Profile Services | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/{a2dp,hfp,gatt,...}/` |
+| vCard Serialization (PBAP/MAP) | `frameworks/opt/vcard/java/com/android/vcard/` |
 | Broadcast Sink, Auracast & Media/Call Audio | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/{broadcastsink,auracast,media_audio,ccp,call_audio}/` |
 | Gabeldorsche (GD) | `packages/modules/Bluetooth/system/gd/` |
 | GD HAL | `packages/modules/Bluetooth/system/gd/hal/` |

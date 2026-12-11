@@ -3594,7 +3594,13 @@ per-SIM timeline via `SimSpinnerPreferenceController` and
 (`SecurityInformationFragment.kt:36-75`, linked from
 `Enable2gToggleListController.java:146`) displays per-network encryption details
 through `SecurityInfoPreferenceCategoryController`. `SettingsGateway.java:484-485`
-allowlists both fragments.
+allowlists both fragments. At the top-level screen boundary,
+`CellularSecuritySettingsFragment`
+(`packages/apps/Settings/src/com/android/settings/network/telephony/CellularSecuritySettingsFragment.java:46-120`)
+hosts the XML preferences while `CellularSecurityScreenApi`
+(`packages/apps/Settings/src/com/android/settings/network/telephony/CellularSecurityScreenApi.kt:26-41`)
+binds the Catalyst `PreferencesApiScreen` entry under `Category.SECURITY` behind
+`Flags.catalystMigration26q2()`.
 
 ### 50.21.8 Pre-Reset E-Money Workflow, App Info, Hearing Devices, and Connected Devices
 
@@ -3649,13 +3655,74 @@ Special Access, connected devices, and hearing devices:
 
 ---
 
-## 50.22 Try It: Add a Custom Settings Page
+## 50.22 Companion System Apps: `EmergencyInfo` and `StorageManager`
+
+Settings delegates emergency medical profiles, emergency gesture countdowns, and
+automatic storage cleanup to two dedicated companion packages outside
+`packages/apps/Settings/`.
+
+### 50.22.1 Emergency Information (`packages/apps/EmergencyInfo`)
+
+`packages/apps/EmergencyInfo/` builds the direct-boot-aware `com.android.emergency`
+package (`AndroidManifest.xml:17-54`). It keeps user medical details and
+emergency contacts accessible from the lock screen (`ViewInfoActivity` in
+`view/ViewInfoActivity.java:65-90`) and integrates into Settings'
+`CATEGORY_EMERGENCY` dashboard via `EmergencyInfoActivity` (`AndroidManifest.xml:117-146`).
+
+Key components inside `EmergencyInfo` include:
+
+- **Medical info and contacts**: `EditInfoActivity` (`edit/EditInfoActivity.java:51-85`)
+  and `EditMedicalInfoFragment` (`edit/EditMedicalInfoFragment.java:40-90`) let
+  users edit blood type, allergies, and medical notes. `EmergencyContactManager`
+  (`EmergencyContactManager.java:34-120`) queries `ContactsContract` for contact
+  names, phone numbers, and photos.
+- **Emergency dialer trampoline**: `EmergencyDialerTrampoline`
+  (`EmergencyDialerTrampoline.java:27-40`) intercepts
+  `android.intent.action.DIAL_EMERGENCY` intents (`AndroidManifest.xml:80-95`)
+  and forwards them to the platform dialer in `com.android.phone`.
+- **Settings search integration**: `EmergencySearchIndexablesProvider`
+  (`EmergencySearchIndexablesProvider.java:32-79`) exposes `R.xml.edit_emergency_info`
+  and `R.xml.edit_medical_info` to Settings Intelligence under
+  `READ_SEARCH_INDEXABLES` (`AndroidManifest.xml:162-171`).
+- **Emergency gesture countdown flow**: Power-button emergency gestures launch
+  `EmergencyActionActivity`
+  (`EmergencyGestureAction/src/com/android/emergency/action/EmergencyActionActivity.java:36-71`)
+  via the `com.android.systemui.action.LAUNCH_EMERGENCY` alias
+  (`EmergencyGestureAction/AndroidManifest.xml:36-48`). `EmergencyActionFragment`
+  (`EmergencyActionFragment.java:46-200`) runs the warning alarm and countdown
+  timer. If the user dismisses the screen before completion, `onStop()` starts
+  `EmergencyActionForegroundService` (`EmergencyActionForegroundService.java:46-147`)
+  to keep the countdown notification and `AlarmManager` schedule alive. When the
+  timer expires, `EmergencyActionBroadcastReceiver`
+  (`EmergencyActionBroadcastReceiver.java:32-75`) triggers
+  `EmergencyActionUtils.placeEmergencyCall()` (`EmergencyActionUtils.java:38-41`),
+  which calls `com.android.settings.emergency`
+  (`EmergencyActionContentProvider.java:40-111`) in Settings to place the call
+  through `TelecomManager`.
+
+### 50.22.2 Smart Storage Companion (`packages/apps/StorageManager`)
+
+When users tap "Free up space" from `StoragePreferenceScreen` or
+`ManageStoragePreferenceController`, Settings dispatches
+`StorageManager.ACTION_MANAGE_STORAGE`. On AOSP builds,
+`packages/apps/StorageManager/` (`com.android.storagemanager`) handles this
+intent with `DeletionHelperActivity`
+(`deletionhelper/DeletionHelperActivity.java:44-90`) for interactive cleanup of
+cached apps, photos, and downloads. In the background,
+`AutomaticStorageManagementJobService`
+(`automatic/AutomaticStorageManagementJobService.java:40-120`) runs periodic
+idle-maintenance clearing jobs. Chapter 34 (Section 34.28.3) covers the full
+`StorageManager` app architecture.
+
+---
+
+## 50.23 Try It: Add a Custom Settings Page
 
 This section walks through a complete custom settings page for the Settings
 app. It goes from XML definition through preference controller to search
 integration.
 
-### 50.22.1 Step 1: Define the Preference XML
+### 50.23.1 Step 1: Define the Preference XML
 
 Create a new XML preference screen.  For this example, we will build a
 "Custom Lab" page with a toggle and a list preference:
@@ -3691,7 +3758,7 @@ Create a new XML preference screen.  For this example, we will build a
 </PreferenceScreen>
 ```
 
-### 50.22.2 Step 2: Create the DashboardFragment
+### 50.23.2 Step 2: Create the DashboardFragment
 
 Create a new fragment that extends `DashboardFragment`:
 
@@ -3731,7 +3798,7 @@ public class CustomLabFragment extends DashboardFragment {
 }
 ```
 
-### 50.22.3 Step 3: Create Preference Controllers
+### 50.23.3 Step 3: Create Preference Controllers
 
 Create a toggle controller that reads/writes a setting:
 
@@ -3775,7 +3842,7 @@ public class CustomLabToggleController extends TogglePreferenceController {
 }
 ```
 
-### 50.22.4 Step 4: Register in SettingsGateway
+### 50.23.4 Step 4: Register in SettingsGateway
 
 Add the fragment to the `ENTRY_FRAGMENTS` array in `SettingsGateway.java` so
 that `SettingsActivity` will accept it:
@@ -3788,7 +3855,7 @@ public static final String[] ENTRY_FRAGMENTS = {
 };
 ```
 
-### 50.22.5 Step 5: Create the Activity Stub
+### 50.23.5 Step 5: Create the Activity Stub
 
 Add an inner class in `Settings.java`:
 
@@ -3797,7 +3864,7 @@ Add an inner class in `Settings.java`:
 public static class CustomLabActivity extends SettingsActivity { /* empty */ }
 ```
 
-### 50.22.6 Step 6: Declare in AndroidManifest.xml
+### 50.23.6 Step 6: Declare in AndroidManifest.xml
 
 Add the activity declaration with metadata pointing to the fragment:
 
@@ -3819,7 +3886,7 @@ Add the activity declaration with metadata pointing to the fragment:
 </activity>
 ```
 
-### 50.22.7 Step 7: Add a Link from System Settings
+### 50.23.7 Step 7: Add a Link from System Settings
 
 To make the new page accessible, add a preference to an existing XML screen
 (e.g., `res/xml/system_dashboard_fragment.xml`):
@@ -3832,7 +3899,7 @@ To make the new page accessible, add a preference to an existing XML screen
     android:fragment="com.android.settings.development.CustomLabFragment"/>
 ```
 
-### 50.22.8 Step 8: Make It Searchable
+### 50.23.8 Step 8: Make It Searchable
 
 The `@SearchIndexable` annotation and the `SEARCH_INDEX_DATA_PROVIDER` field
 we added in Step 2 are enough.  The compile-time annotation processor
@@ -3846,7 +3913,7 @@ adb shell content query \
   | grep custom_lab
 ```
 
-### 50.22.9 Complete Lifecycle Diagram
+### 50.23.9 Complete Lifecycle Diagram
 
 ```mermaid
 flowchart TD
@@ -3869,7 +3936,7 @@ flowchart TD
     Q --> R[Other observers notified]
 ```
 
-### 50.22.10 Testing Your Custom Page
+### 50.23.10 Testing Your Custom Page
 
 Run the Settings app on an emulator:
 
@@ -3892,7 +3959,7 @@ You can also test the search integration. Open Settings, tap the search bar,
 and type "Lab".  The custom preferences should appear in the
 results if the search index has been refreshed.
 
-### 50.22.11 Advanced: Adding a Tile to the Homepage
+### 50.23.11 Advanced: Adding a Tile to the Homepage
 
 To inject your page as a tile on the homepage, modify
 `res/xml/top_level_settings.xml` to add a `HomepagePreference`:
@@ -3916,7 +3983,7 @@ PARENT_TO_CATEGORY_KEY_MAP.put(
     CustomLabFragment.class.getName(), "com.android.settings.category.custom_lab");
 ```
 
-### 50.22.12 Advanced: OEM Customisation via FeatureFactory
+### 50.23.12 Advanced: OEM Customisation via FeatureFactory
 
 OEMs can customize the Settings app without a fork. They supply
 a custom `FeatureFactory`.  The factory provides feature-specific providers:
@@ -4093,3 +4160,13 @@ discussed in this chapter:
 | `external/setupdesign/main/src/com/google/android/setupdesign/GlifLayout.java` | The Glif screen template and the mixins it registers |
 | `external/setupdesign/main/src/com/google/android/setupdesign/template/RequireScrollMixin.java` | Requires scroll-to-bottom before the primary button acts |
 | `frameworks/opt/setupwizard/library/` | The legacy `com.android.setupwizardlib`, superseded by the two libraries above |
+| `packages/apps/Settings/src/com/android/settings/network/telephony/CellularSecuritySettingsFragment.java` | Cellular security top-level fragment |
+| `packages/apps/Settings/src/com/android/settings/network/telephony/CellularSecurityScreenApi.kt` | Catalyst API wrapper for cellular security settings |
+| `packages/apps/EmergencyInfo/src/com/android/emergency/EmergencyContactManager.java` | Emergency contacts query helper (`ContactsContract`) |
+| `packages/apps/EmergencyInfo/src/com/android/emergency/EmergencyDialerTrampoline.java` | `DIAL_EMERGENCY` trampoline to `com.android.phone` |
+| `packages/apps/EmergencyInfo/src/com/android/emergency/EmergencySearchIndexablesProvider.java` | Search indexing provider for emergency and medical info |
+| `packages/apps/EmergencyInfo/EmergencyGestureAction/src/com/android/emergency/action/EmergencyActionActivity.java` | Emergency gesture countdown host activity |
+| `packages/apps/EmergencyInfo/EmergencyGestureAction/src/com/android/emergency/action/service/EmergencyActionForegroundService.java` | Background countdown continuation service |
+| `packages/apps/Settings/src/com/android/settings/emergency/EmergencyActionContentProvider.java` | Settings-side emergency call placement provider |
+| `packages/apps/StorageManager/src/com/android/storagemanager/automatic/AutomaticStorageManagementJobService.java` | Periodic automatic storage cleanup job (Chapter 34) |
+| `packages/apps/StorageManager/src/com/android/storagemanager/deletionhelper/DeletionHelperActivity.java` | Interactive `ACTION_MANAGE_STORAGE` cleanup UI (Chapter 34) |

@@ -2315,16 +2315,28 @@ particular process. Much of a process's GPU and graphics-buffer memory lives in 
 allocations that never appear in that process's `/proc/<pid>/smaps`. A naive PSS sum therefore
 under-counts graphics-heavy apps.
 
-`libmemtrack` (`system/memory/libmemtrack/`) fills the gap. It is
-a thin client of the memtrack HAL. A caller fills a `memtrack_proc` handle with
-`memtrack_proc_get(pid)` and reads back per-process graphics, GL, and "other" totals.
+`libmemtrack` (`system/memory/libmemtrack/memtrack.cpp:56-74,134-199`) fills the gap. It is a thin
+client of the `IMemtrack` AIDL HAL
+(`hardware/interfaces/memtrack/aidl/android/hardware/memtrack/IMemtrack.aidl:68-116`, marked
+`@VintfStability`). A caller fills a `memtrack_proc` handle with `memtrack_proc_get(pid)` and reads
+back per-process `GRAPHICS`, `GL`, and `OTHER` totals.
 
-Internally the library does not talk to the vendor HAL directly. It binds to the `memtrack.proxy` service
-(the `MemtrackProxy` class, `frameworks/native/services/memtrackproxy/`), which fronts the
-per-device memtrack HAL. The path goes from the process to `libmemtrack`, then to the memtrack
-proxy, then to the HAL. This path produces the `GL mtrack` line in the `dumpsys meminfo` output
-shown in Section 8.7.1. The JNI layer (`frameworks/base/core/jni/android_os_Debug.cpp`) calls
-`memtrack_proc_get()` to add the missing graphics memory to each process's report.
+Internally the library binds to the `memtrack.proxy` service (`MemtrackProxy` in
+`frameworks/native/services/memtrackproxy/MemtrackProxy.cpp:44-128`). `MemtrackProxy` connects to
+the vendor `IMemtrack/default` instance (`MemtrackProxy.cpp:45-52`) and enforces UID checks so only
+`AID_SYSTEM`, `AID_ROOT`, or `AID_SHELL` can query other PIDs (`MemtrackProxy.cpp:55-81`). For each
+process, `libmemtrack` calls `IMemtrack::getMemory()` (`IMemtrack.aidl:97`) across all five
+`MemtrackType` values (`MemtrackType.aidl:24-30`: `OTHER`, `GL`, `GRAPHICS`, `MULTIMEDIA`, and
+`CAMERA`). Each returned `MemtrackRecord` (`MemtrackRecord.aidl:24-40`) carries `sizeInBytes` and
+flag bits; `memtrack_proc_graphics_pss()` and `memtrack_proc_gl_pss()` (`memtrack.cpp:174-192`)
+filter for `MemtrackRecord::FLAG_SMAPS_UNACCOUNTED` (`MemtrackRecord.aidl:27`) so `dumpsys meminfo`
+avoids double-counting `/proc/<pid>/smaps`.
+
+Meanwhile, `memtrack_proc_other_total()`
+(`memtrack.cpp:194-199`) aggregates `MULTIMEDIA`, `CAMERA`, and `OTHER` records, and
+`getGpuDeviceInfo()` (`IMemtrack.aidl:115`) enumerates sysfs GPU devices. The JNI layer
+(`frameworks/base/core/jni/android_os_Debug.cpp`) calls `memtrack_proc_get()` to add this
+graphics memory to each process report. This produces the `GL mtrack` line shown in Section 8.7.1.
 
 ### 8.5.9 ION Removal in Android 17
 
@@ -2675,8 +2687,10 @@ heapprofd works by:
 
 1. **Intercepting malloc/free**: Uses a shared library preloaded into the target process.
 2. **Sampling**: Not every allocation is recorded; only one in every N bytes (configurable).
-3. **Stack unwinding**: Captures the full call stack at the allocation point.
+3. **Stack unwinding**: Captures the full call stack at the allocation point using `libunwindstack` (`system/unwinding/libunwindstack/`).
 4. **Streaming to Perfetto**: Results are written to the Perfetto tracing infrastructure.
+
+For details on how `libunwindstack` resolves ELF frames and symbol tables across `/proc/<pid>/maps`, see **Chapter 58 (Debugging Tools)** and Section 8.7.11.
 
 The output can be visualized in [Perfetto UI](https://ui.perfetto.dev/) with flamegraphs showing
 allocation hotspots.
@@ -4234,6 +4248,8 @@ flowchart TD
 | libmeminfo_page_size SDK header | `system/memory/libmeminfo/include/meminfo/kernel_page_size.h` |
 | amemdiff slab probe & runner | `system/memory/amemdiff/runnables/run_system_probe/system_probe_slab.py`, `system/memory/amemdiff/amemdiff.py` |
 | Kernel telemetry eBPF programs | `system/bpfprogs/Android.bp` (`kernel_telemetry_bpfs`), `system/bpfprogs/include/bpf_telemetry.h` |
+| Memtrack AIDL HAL & proxy | `hardware/interfaces/memtrack/aidl/android/hardware/memtrack/IMemtrack.aidl`, `system/memory/libmemtrack/memtrack.cpp`, `frameworks/native/services/memtrackproxy/MemtrackProxy.cpp` |
+| Native stack unwinder | `system/unwinding/libunwindstack/` (covered in Chapter 58) |
 
 ---
 

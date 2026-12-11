@@ -337,6 +337,46 @@ Result<ApexFile> ApexFile::Open(const std::string& path) {
 }
 ```
 
+#### Shared Archive Layer: `system/libziparchive/`
+
+`ApexFile::Open()` delegates ZIP container parsing to `system/libziparchive/`. That
+library provides the native `ZipArchive` abstraction
+(`system/libziparchive/zip_archive_private.h:77-90`) backed by `MappedZipFile`,
+`CentralDirectory`, and `CdEntryMapInterface`. Callers open archives through
+`OpenArchive()`, `OpenArchiveFd()`, `OpenArchiveFdRange()`, or
+`OpenArchiveFromMemory()`, then locate and extract entries via `FindEntry()`,
+`ExtractEntryToFile()`, and `ExtractToMemory()`
+(`system/libziparchive/include/ziparchive/zip_archive.h:153-282`).
+
+`system/libziparchive/` also provides `incfs_support` for reading APKs streamed
+over Incremental File System (IncFS). Reading memory-mapped pages from an
+incomplete IncFS file can trigger `SIGBUS`. In that case, `incfs::access()`
+(`system/libziparchive/incfs_support/include/incfs_support/access.h:70-80`) and
+`SignalHandler::handler()` (`system/libziparchive/incfs_support/signal_handling.cpp:34-84`)
+catch the fault via `setjmp`/`longjmp` and return an error cleanly.
+`system/libziparchive/Android.bp:148-168` builds two variants: the default
+`libziparchive` (with `-DINCFS_SUPPORT_DISABLED=1`) and the static
+`libziparchive_for_incfs` variant that includes `signal_handling.cpp`.
+
+Four core system components share this archive layer:
+
+- **`apexd`**: `ApexFile::Open()` (`system/apex/apexd/apex_file.cpp:119-140`)
+    uses `OpenArchiveFd()` to inspect `apex_manifest.pb`, `apex_pubkey`, and
+    `apex_payload.img` inside `.apex` and `.capex` packages.
+- **ART**: `art::ZipArchive` (`art/libartbase/base/zip_archive.cc:230-296`)
+    wraps `OpenArchive()`, `OpenArchiveFromMemory()`, and `OpenArchiveFd()` to
+    load DEX files from APKs and JARs.
+- **`PackageManager` and framework asset loading**: `StrictJarFile`
+    (`frameworks/base/core/jni/android_util_jar_StrictJarFile.cpp:57-74`) opens
+    APKs via `OpenArchiveFd()`, `ZipFileRO`
+    (`frameworks/base/libs/androidfw/ZipFileRO.cpp:74-100`) reads asset archives,
+    and `IncrementalService` (`frameworks/base/services/incremental/IncrementalService.cpp:1907`,
+    `frameworks/base/services/incremental/Android.bp:69`) links
+    `libziparchive_for_incfs` for IncFS-backed installs.
+- **`update_engine`**: `CertificateParserAndroid::ReadPublicKeysFromCertificates()`
+    (`system/update_engine/payload_consumer/certificate_parser_android.cc:69-89`)
+    calls `OpenArchive()` to extract public keys from OTA certificate bundles.
+
 ### 54.2.6  Signing
 
 APEX uses two layers of signing:
@@ -1816,6 +1856,84 @@ apex {
 
 This separation is a security measure: software codec bugs (often triggered by
 untrusted media files) are contained in a separate, sandboxed process.
+
+### 54.3.13  Deep Dive: ExtServices Module
+
+`packages/modules/ExtServices` builds the updatable `com.android.extservices`
+APEX (`com.android.extservices_tplus` for API 33+ and `com.android.extservices`
+for legacy variants in `packages/modules/ExtServices/apex/Android.bp:25-62`). It
+bundles core system extension services inside a single `coreApp` APK
+(`packages/modules/ExtServices/AndroidManifest.xml:20-23,64-154`). That layout
+lets Android update classification, ranking, health-check, and privacy helpers
+without an OS OTA:
+
+- **Display hashing (`DisplayHashingServiceImpl`)**:
+    `DisplayHashingServiceImpl`
+    (`packages/modules/ExtServices/java/src/android/ext/services/displayhash/DisplayHashingServiceImpl.java:44-138`)
+    implements `android.service.displayhash.DisplayHashingService` for the
+    `"PHASH"` algorithm over 32x32 grayscale `HardwareBuffer` inputs.
+    `ImageHashManager` (`ImageHashManager.java:28-41`) passes the buffer over
+    JNI (`packages/modules/ExtServices/jni/android_ext_services_displayhash_ImageHashManager.cpp:67-100`)
+    to native `ImageHashManager::generatePHash()`
+    (`packages/modules/ExtServices/native/ImageHashManager.cpp:28-66`). That
+    native helper compacts pixels to 1 byte each and calls
+    `PhashFingerprinter::GenerateFingerprint()`
+    (`packages/modules/ExtServices/native/pHash/phash_fingerprinter.cpp:28-69`).
+    `GenerateFingerprint()` runs a 2D `FastDCT`, averages the top-left 8x8
+    low-frequency coefficients (excluding DC), and packs a 64-bit perceptual
+    hash. `HmacKeyManager` (`HmacKeyManager.java:34-92`) then signs the
+    timestamp, bounds, algorithm index, and image hash with `HmacSHA256` using
+    the caller's salt so `onVerifyDisplayHash()` can validate authenticity later.
+- **Cache quota computation (`CacheQuotaServiceImpl`)**:
+    `CacheQuotaServiceImpl`
+    (`packages/modules/ExtServices/java/src/android/ext/services/storage/CacheQuotaServiceImpl.java:42-210`)
+    extends `CacheQuotaService` to allocate per-UID cache quotas from
+    `CacheQuotaHint` requests. In `onComputeCacheQuotaHints()`, it merges
+    foreground time per UID on each storage volume and queries
+    `StorageManager.computeStorageCacheBytes()` for the reserved cache budget.
+    It distributes fair shares via a logarithmic rank curve for active UIDs and
+    assigns the median quota to UIDs with zero foreground time.
+- **Explicit health checks (`ExplicitHealthCheckServiceImpl` and `NetworkChecker`)**:
+    `ExplicitHealthCheckServiceImpl`
+    (`packages/modules/ExtServices/java/src/android/ext/services/watchdog/ExplicitHealthCheckServiceImpl.java:41-150`)
+    bridges `PackageWatchdog` in `CrashRecovery` to updatable health checks. On
+    the system side, `ExplicitHealthCheckController`
+    (`packages/modules/CrashRecovery/service/java/com/android/server/ExplicitHealthCheckController.java:57-293`)
+    binds `IExplicitHealthCheckService` over Binder and syncs requested and
+    supported packages. Inside `ExtServices`, `initHealthCheckers()` resolves
+    the `INetworkStackConnector` system service and registers `NetworkChecker`
+    (`NetworkChecker.java:30-91`), a `ConnectivityManager.NetworkCallback` that
+    calls `notifyHealthCheckPassed()` when a network gains
+    `NET_CAPABILITY_VALIDATED`.
+- **Autofill helpers (`AutofillFieldClassificationServiceImpl` and `InlineSuggestionRenderServiceImpl`)**:
+    `AutofillFieldClassificationServiceImpl`
+    (`packages/modules/ExtServices/java/src/android/ext/services/autofill/AutofillFieldClassificationServiceImpl.java:30-96`)
+    scores `AutofillValue` candidates against user data using
+    `EditDistanceScorer`, `ExactMatch`, or `CreditCardMatcher`.
+    `InlineSuggestionRenderServiceImpl`
+    (`InlineSuggestionRenderServiceImpl.java:32-69`) renders keyboard inline
+    autofill slices via `androidx.autofill.inline.Renderer` and attaches
+    long-click attribution intents.
+- **Notification `Assistant` and OTP detection**:
+    `Assistant`
+    (`packages/modules/ExtServices/java/src/android/ext/services/notification/Assistant.java:71-309`)
+    extends `NotificationAssistantService` to compute smart replies and actions
+    on a background ML executor. It also flags one-time passwords (OTPs) on
+    notifications from the default SMS package.
+    `NotificationOtpDetectionHelper.containsOtp()`
+    (`NotificationOtpDetectionHelper.java:65-150`) selects `TextClassifier` when
+    `sUseTcForOtpDetection` holds, `com.android.textclassifier.OtpDetector` when
+    `Flags.otpDetectionViaTcStaticLibraryEnabled()` returns true, or
+    `LegacyOtpDetector` otherwise. Section 54.11.6 covers Android 17 QPR2 ACE
+    adjustment merging in `Assistant`.
+- **Resolver ranking (`LRResolverRankerService`)**:
+    `LRResolverRankerService`
+    (`packages/modules/ExtServices/java/src/android/ext/services/resolver/LRResolverRankerService.java:43-212`)
+    implements `ResolverRankerService` using an on-device logistic regression
+    model over four `ResolverTarget` features (`launch`, `timeSpent`, `recency`,
+    `chooser`). `onPredictSharingProbabilities()` scores ShareSheet targets,
+    and `onTrainRankingModel()` updates weights in credential-protected
+    `SharedPreferences` when the user picks a lower-ranked target.
 
 ---
 
@@ -4874,5 +4992,10 @@ The source files central to understanding this system:
 | RebootScheduler | `packages/modules/Scheduling/framework/java/android/scheduling/RebootSchedulerManager.java` |
 | Telephony ONS APEX wiring | `packages/modules/Telephony/apex/Android.bp` |
 | PCC egress reminders | `frameworks/base/services/core/java/com/android/server/privatecompute/EgressReminderHandler.java` |
+| Shared ZIP archive library | `system/libziparchive/include/ziparchive/zip_archive.h`, `system/libziparchive/incfs_support/` |
+| ExtServices APEX & manifest | `packages/modules/ExtServices/apex/Android.bp`, `packages/modules/ExtServices/AndroidManifest.xml` |
+| ExtServices DisplayHash | `packages/modules/ExtServices/java/src/android/ext/services/displayhash/DisplayHashingServiceImpl.java`, `native/pHash/phash_fingerprinter.cpp` |
+| ExtServices Watchdog bridge | `packages/modules/ExtServices/java/src/android/ext/services/watchdog/ExplicitHealthCheckServiceImpl.java`, `packages/modules/CrashRecovery/service/java/com/android/server/ExplicitHealthCheckController.java` |
+| ExtServices Storage, Autofill, Resolver, Notification | `packages/modules/ExtServices/java/src/android/ext/services/` (`storage/`, `autofill/`, `resolver/`, `notification/`) |
 
 ---

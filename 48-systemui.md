@@ -1321,6 +1321,12 @@ The lock screen supports:
 - **Wallpaper** -- distinct lock screen wallpaper
 - **Communal (Glanceable Hub)** -- widget surface accessible from lock screen
 
+For lock-screen Smartspace cards, `LockscreenSmartspaceController`
+(`frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/lockscreen/LockscreenSmartspaceController.kt:511`)
+opens Smartspace sessions backed by `SmartspaceManagerService`
+(`frameworks/base/services/smartspace/java/com/android/server/smartspace/SmartspaceManagerService.java:55-80`),
+which Chapter 51 covers.
+
 ### 48.5.6  Clock Modernization and `ClockManagerService`
 
 SystemUI splits clock modernization across two flags and a new `system_server` service:
@@ -2243,6 +2249,17 @@ Edge back gesture detection:
 5. The gesture is dispatched as a `BackEvent` to the focused window
 6. If predictive back is enabled, the app can animate in response
 
+For Circle to Search gesture invocation, SystemUI forwards home-button overrides
+and keyboard shortcuts through `LauncherProxyService`. `AssistManager.startAssist()`
+(`AssistManager.java:322-334`) delegates overridden home long-presses, and
+`SysUIKeyGestureEventInitializer` (`SysUIKeyGestureEventInitializer.kt:113-117`)
+calls `invokeContextualSearch()`. On the Launcher3 side,
+`NavHandleLongPressHandler` (`NavHandleLongPressHandler.java:114-118`) routes
+nav-handle long-presses through `ContextualSearchInvoker`
+(`ContextualSearchInvoker.kt:211-238`) to `ContextualSearchManagerService`
+(`frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerService.java:104`,
+Chapter 51).
+
 ### 48.11.5  DisplayBackGestureHandler
 
 For multi-display support, `DisplayBackGestureHandler` wraps the per-display
@@ -2671,6 +2688,89 @@ The companion customization apps (`packages/apps/WallpaperPicker2` and
   and `app_launch_quick_affordances` with tap-to-delete confirmation.
 - **`librenderscript-toolkit` removal**: `ThemePicker/Android.bp` drops the
   legacy `librenderscript-toolkit` dependency.
+
+#### WallpaperPicker2 and ThemePicker Layered Architecture
+
+`WallpaperPicker2` (`packages/apps/WallpaperPicker2/Android.bp:29-117`) compiles
+shared wallpaper picking, preview, and Compose category code into
+`WallpaperPicker2Lib`. `ThemePicker` (`packages/apps/ThemePicker/Android.bp:40-86`)
+builds `ThemePickerLib` on top of `WallpaperPicker2Lib` and sets
+`overrides: ["WallpaperPicker", "WallpaperPicker2"]`
+(`ThemePicker/Android.bp:144-147`).
+
+Both apps split product-specific Hilt modules and flags into `src_override/`
+libraries (`WallpaperPicker2OverridesLib` and `ThemePickerOverridesLib`).
+`WallpaperPicker2AppModule`
+(`packages/apps/WallpaperPicker2/src_override/com/android/wallpaper/modules/WallpaperPicker2AppModule.kt:94`)
+binds default implementations, while `ThemePickerAppModule`
+(`packages/apps/ThemePicker/src_override/com/android/wallpaper/modules/ThemePickerAppModule.kt`)
+swaps in theme-aware binders such as `ThemePickerWorkspaceCallbackBinder`. For AI
+wallpaper effects, `WallpaperPicker2` defines `DefaultEffectsController`
+(`DefaultEffectsController.kt:23`) and `ExtendedWallpaperEffectsUtils`
+(`ExtendedWallpaperEffectsUtils.kt:54`). Platform-side cinematic effect
+generation runs in `WallpaperEffectsGenerationManagerService`
+(`frameworks/base/services/wallpapereffectsgeneration/java/com/android/server/wallpapereffectsgeneration/WallpaperEffectsGenerationManagerService.java:50-124`),
+which Chapter 51 catalogs.
+
+#### Cross-Process Preview IPC with SystemUI and Launcher3
+
+`SystemUICustomizationLib`
+(`frameworks/base/packages/SystemUI/customization/Android.bp:26`) defines the
+shared IPC contracts in `CustomizationProviderContract`
+(`CustomizationProviderContract.kt:25-85`) and `KeyguardPreviewConstants`
+(`KeyguardPreviewConstants.kt:20-55`). In `WallpaperPicker2`,
+`WorkspacePreviewBinder` (`WorkspacePreviewBinder.kt:146-207`) and `PreviewUtils`
+(`PreviewUtils.kt:90-106`) build a bundle via
+`SurfaceViewUtils.createSurfaceViewRequest()` (`SurfaceViewUtils.kt:38-47`)
+carrying `KEY_HOST_TOKEN`, display ID, and dimensions.
+`PreviewUtils.renderPreview()` calls `ContentResolver.call()` with
+`METHOD_GET_PREVIEW` (`"get_preview"`), targeting SystemUI for lock-screen
+previews or Launcher3 for home-screen previews.
+
+On SystemUI's side, `CustomizationProvider.call()`
+(`CustomizationProvider.kt:191-243`) invokes `KeyguardRemotePreviewManager.preview()`
+(`KeyguardRemotePreviewManager.kt:67-108`), which uses `KeyguardPreviewRenderer`
+(`SurfaceControlViewHost`) and returns a `SurfacePackage` and `Messenger`
+callback. On Launcher3's side, `GridCustomizationsProxy.call()`
+(`GridCustomizationsProxy.java:343-348`) delegates to `PreviewSurfaceRenderer`
+(`PreviewSurfaceRenderer.java:111-197`), hosting the preview inside
+`SurfaceControlViewHost` (`PreviewLifecycleObserver.kt:68`).
+`ThemePickerWorkspaceCallbackBinder`
+(`ThemePickerWorkspaceCallbackBinder.kt:76-260`) sends live clock, quick
+affordance, grid, icon shape, and color messages over that `Messenger`.
+
+#### Monet Color Seed Overlays, Lock-Screen Clocks, and Quick Affordances
+
+On the legacy path, `ColorCustomizationManager`
+(`ColorCustomizationManager.java:180-200`) writes
+`OVERLAY_CATEGORY_SYSTEM_PALETTE`, `OVERLAY_CATEGORY_COLOR`, and
+`OVERLAY_THEME_STYLE` (`ResourceConstants.java:60-79`) into
+`Settings.Secure.THEME_CUSTOMIZATION_OVERLAY_PACKAGES`. `ThemeOverlayController`
+observes that setting to apply Monet overlays through `ThemeOverlayApplier`.
+When `enableThemeService()` is active, `ColorPickerRepositoryImpl`
+(`ColorPickerRepositoryImpl.kt:84-89, 364-389`) delegates theme updates directly
+to `ThemeManager.updateThemeSettings()`.
+
+For lock-screen clocks, `ClockRegistryProvider` (`ClockRegistryProvider.kt:34-84`)
+loads clock plugins into `ClockRegistry`, and `ClockPickerRepositoryImpl`
+(`ClockPickerRepositoryImpl.kt:53-107`) exposes selections alongside
+`ClockManagerService` (section 48.5.6). For quick affordances,
+`KeyguardQuickAffordancePickerRepository`
+(`KeyguardQuickAffordancePickerRepository.kt:38-68`) queries slots and writes
+selections through `CustomizationProviderClient` backed by SystemUI's
+`CustomizationProvider`.
+
+#### Live Wallpaper Picker (`LivePicker`)
+
+For standalone live wallpapers, `packages/wallpapers/LivePicker/` provides
+`LiveWallpaperActivity` (`LiveWallpaperActivity.java:26-63`) handling
+`android.service.wallpaper.LIVE_WALLPAPER_CHOOSER` and
+`Intent.ACTION_SET_WALLPAPER` (`AndroidManifest.xml:39-53`). Selecting an entry
+launches `LiveWallpaperPreview` (`LiveWallpaperPreview.java:88-180`), whose
+`WallpaperConnection` (`LiveWallpaperPreview.java:584-756`) implements
+`IWallpaperConnection.Stub`. `WallpaperConnection` binds the target
+`WallpaperService.SERVICE_INTERFACE` and calls `IWallpaperService.attach()` to
+render the live preview.
 
 ### 48.12.14  Key Source Paths (Monet)
 
@@ -4805,3 +4905,12 @@ Compose.  Key modernization efforts in Android 17 include:
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/personalcontext/VisualizerViewHostService.kt` | `SurfaceControlViewHost` personal context host |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/personalcontext/ScreenWhisperBridgeService.kt` | Screen whisper bridge to `AgentIcon` |
 | `frameworks/base/packages/SystemUI/src/com/android/systemui/hid/HidPermissionActivity.kt` | Three-state HID permission dialog |
+| `frameworks/base/packages/SystemUI/customization/src/com/android/systemui/shared/customization/data/content/CustomizationProviderContract.kt` | Cross-process quick-affordance and preview contract |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/keyguard/CustomizationProvider.kt` | SystemUI lock-screen customization and preview provider |
+| `frameworks/base/packages/SystemUI/src/com/android/systemui/keyguard/ui/preview/KeyguardRemotePreviewManager.kt` | Remote `SurfaceControlViewHost` lock-screen preview host |
+| `packages/apps/WallpaperPicker2/src/com/android/wallpaper/picker/common/preview/ui/binder/WorkspacePreviewBinder.kt` | Picker-side workspace preview `SurfaceView` binder |
+| `packages/apps/ThemePicker/src/com/android/customization/picker/color/data/repository/ColorPickerRepositoryImpl.kt` | ThemePicker Monet color seed and `ThemeManager` repository |
+| `packages/wallpapers/LivePicker/src/com/android/wallpaper/livepicker/LiveWallpaperPreview.java` | Standalone live wallpaper `WallpaperService` preview host |
+| `frameworks/base/services/contextualsearch/java/com/android/server/contextualsearch/ContextualSearchManagerService.java` | Circle to Search / contextual search service (Chapter 51) |
+| `frameworks/base/services/smartspace/java/com/android/server/smartspace/SmartspaceManagerService.java` | Smartspace per-user delegation service (Chapter 51) |
+| `frameworks/base/services/wallpapereffectsgeneration/java/com/android/server/wallpapereffectsgeneration/WallpaperEffectsGenerationManagerService.java` | Cinematic wallpaper effects delegation service (Chapter 51) |

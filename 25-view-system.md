@@ -3325,6 +3325,10 @@ public class UserCard extends LinearLayout {
 | ThreadedRenderer | `ThreadedRenderer.java:68` | `ThreadedRenderer` |
 | Focus search | `FocusFinder.java:40` | `FocusFinder` |
 | ViewRootImpl setup | `ViewRootImpl.java:1724` | `setView()` |
+| Reference IME | `packages/inputmethods/LatinIME/java/src/com/android/inputmethod/latin/LatinIME.java:117` | `LatinIME`, `BinaryDictionary` |
+| Inline IME suggestions | `frameworks/base/core/java/android/inputmethodservice/InputMethodService.java:1272` | `onCreateInlineSuggestionsRequest()` |
+| Autofill structure | `frameworks/base/core/java/android/view/View.java:9958` | `onProvideAutofillStructure()` |
+| UI translation hooks | `frameworks/base/core/java/android/view/translation/UiTranslationManager.java:51` | `UiTranslationManager` |
 
 ---
 
@@ -3753,7 +3757,40 @@ store per-controller durations inside `InsetsController`
 
 ---
 
-## 25.14 Try It: Hands-On Experiments
+## 25.14 IME, Autofill, and UI Translation Integration
+
+The View hierarchy connects directly to platform input method, autofill, and
+on-screen translation services through `View` and `InputMethodService` callbacks:
+
+- **Reference IME and native dictionary (`LatinIME`)**: `packages/inputmethods/LatinIME/`
+    provides AOSP's reference `InputMethodService` in `LatinIME`
+    (`packages/inputmethods/LatinIME/java/src/com/android/inputmethod/latin/LatinIME.java:117-156`).
+    Its suggestion engine pairs `BinaryDictionary` (`BinaryDictionary.java:53-219`)
+    with `libjni_latinime` (`JniLibName.java:24`) over JNI sources under
+    `packages/inputmethods/LatinIME/native/jni/src/` (`dictionary/`, `suggest/`).
+- **User dictionary provider**: `UserBinaryDictionary`
+    (`packages/inputmethods/LatinIME/java/src/com/android/inputmethod/latin/UserBinaryDictionary.java:42-91`)
+    registers a `ContentObserver` on `UserDictionary.Words.CONTENT_URI` to rebuild its
+    native dictionary from `UserDictionaryProvider`
+    (`packages/providers/UserDictionaryProvider/src/com/android/providers/userdictionary/UserDictionaryProvider.java:50`).
+    See Chapter 27 for `ContentProvider` architecture.
+- **Autofill and inline suggestions**: `View.onProvideAutofillStructure()`
+    (`frameworks/base/core/java/android/view/View.java:9958-9960`) populates a
+    `ViewStructure` tree for autofill services. `InputMethodService` hosts inline
+    autofill chips through `onCreateInlineSuggestionsRequest()` and
+    `onInlineSuggestionsResponse()` (`InputMethodService.java:1272-1287`); see
+    Chapter 41 (Section 41.5 and Section 41.9.2).
+- **UI translation**: Views expose translatable text via
+    `View.onCreateViewTranslationRequest()` and receive translated results via
+    `View.onViewTranslationResponse()` (`View.java:35189-35275`). `UiTranslationManager`
+    (`frameworks/base/core/java/android/view/translation/UiTranslationManager.java:51-89`)
+    coordinates these callbacks with `TranslationManagerService`
+    (`frameworks/base/services/translation/java/com/android/server/translation/TranslationManagerService.java:67-80`);
+    see Chapter 51 for platform intelligence and AI services.
+
+---
+
+## 25.15 Try It: Hands-On Experiments
 
 ### Experiment 25.1: Trace the Measure-Layout-Draw Cycle
 

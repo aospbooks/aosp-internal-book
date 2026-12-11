@@ -1150,9 +1150,20 @@ transformations needed for multi-display setups.
 
 **InputProcessor**
 
-Communicates with the device-specific `IInputProcessor` HAL to apply
-hardware-assisted event classification. For example, the HAL might classify
-a touch gesture as a palm rejection candidate.
+Communicates with the `android.hardware.input.processor.IInputProcessor` AIDL HAL
+(`hardware/interfaces/input/processor/aidl/android/hardware/input/processor/IInputProcessor.aidl:20-40`,
+marked `@VintfStability`) to apply hardware-assisted touch and motion
+classification. Historically called `InputClassifier` (still reflected in
+`tests/fuzzers/InputClassifierFuzzer.cpp`), `InputProcessor`
+(`frameworks/native/services/inputflinger/InputProcessor.h:244-289`,
+`InputProcessor.cpp:84-94,378-448`) connects asynchronously to
+`IInputProcessor/default` via `AServiceManager_waitForService()`. When active, `MotionClassifier`
+(`InputProcessor.cpp:171-229`) forwards touch events (`isTouchEvent()`) to a
+dedicated `"InputProcessor"` worker thread. That thread calls
+`IInputProcessor::classify()` and maps `common::Classification` (`NONE`,
+`AMBIGUOUS_GESTURE`, `DEEP_PRESS`) without blocking `InputReader`. A
+`ScopedDeathRecipient` (`InputProcessor.cpp:108-123`) clears the classifier if
+the HAL dies, and `reset()` / `resetDevice()` clear per-device HAL state.
 
 **InputDeviceMetricsCollector**
 
@@ -4299,14 +4310,100 @@ the sandbox automatically, and apps can opt in with `setSandboxEnabled(true)`.
 See **Chapter 13 (Graphics and Render Pipeline)** and **Chapter 25 (View System
 and Input Dispatch)** for HWUI rendering and UI bitmap consumption.
 
+### 12.12.6 vibrationflinger: FMQ Haptic PCM Streaming
+
+Android 17 introduces `libvibrationflinger`
+(`frameworks/native/services/vibrationflinger/Android.bp:26-49`). This shared
+C++ library manages Fast Message Queue (FMQ) streaming between `system_server`
+and `android.hardware.vibrator` V5 HALs (Chapter 10, Section 10.7.6). Unlike
+standalone native daemons, `libvibrationflinger` links directly into
+`libandroid_servers` via `frameworks/base/services/core/jni/Android.bp:172`.
+`VibratorManagerService` JNI drives it
+(`frameworks/base/services/core/jni/com_android_server_vibrator_VibratorManagerService.cpp:31-32,511-688`).
+
+When `android.os.vibrator.haptic_pcm_generation`
+(`frameworks/base/core/java/android/os/vibrator/flags.aconfig:37-46`) is enabled
+and the HAL advertises `IVibratorManager::CAP_HAPTIC_GENERATOR`,
+`VibratorManagerService.startHapticGeneratorSession()`
+(`VibratorManagerService.java:1009-1060`) calls
+`nativeStartHapticGeneratorSessionWithCallback()`. The JNI layer invokes
+`IVibratorManager::startHapticGeneratorSession()` (`VibratorManagerService.cpp:512`)
+and wraps the returned HAL `HapticGeneratorSession` in
+`android::vibrator::HapticGeneratorSession` (`HapticGeneratorSession.cpp:34-45`).
+
+Each vibrator in the session gets a `VibratorQueues` bundle
+(`include/vibrationflinger/VibratorQueues.h:32-48`) wrapping four
+`SynchronizedReadWrite` `AidlMessageQueue` channels:
+
+1. `command` (`HapticGeneratorCommand`): carries `Effect::START`, `Effect::COMPLETE`,
+   `Effect::CANCEL`, `Session::CLOSE`, and `burstBytes` requests.
+2. `reply` (`HapticGeneratorReply`): returns HAL status and `burstBytesReady`
+   counts within `kFmqTimeout` (1 second, `HapticGeneratorConstants.h:24`).
+3. `effect` (`VibrationEffectContent`): streams serialized vibration segments
+   from framework to HAL.
+4. `pcm` (`int8_t`): returns generated haptic PCM bytes from HAL to framework.
+
+`HapticGeneratorSession::startStream()`, `readStream()`, and `stopStream()`
+(`HapticGeneratorSession.cpp:55-126`) delegate per-vibrator conversion to
+`HapticGeneratorStream` (`HapticGeneratorStream.cpp:53-208`). `start()` sends
+`START` and drains stale `pcm` data; `read()` loops up to `kReadPcmTimeout`
+(2 seconds) calling `maybeWriteEffects()` and `burstBytes` until `burstBytesReady == 0`
+signals end-of-stream. `close()` (`HapticGeneratorSession.cpp:128-165`) stops
+active streams and sends `Session::CLOSE` to every vibrator queue.
+
 ---
 
-## 12.13 Try It
+## 12.13 llkd: Live-Lock Watchdog Daemon
+
+`llkd` (`system/core/llkd/`) is Android's userspace live-lock watchdog daemon
+designed to catch unrecoverable kernel deadlocks and hung processes. Its init
+configuration (`system/core/llkd/llkd.rc:1-45`) sets `llk.enable` and
+`khungtask.enable` from `ro.llk.enable` and `ro.khungtask.enable`, then launches
+`/system/bin/llkd` in `class late_start` under `user llkd`, `group llkd readproc`,
+and `capabilities KILL IPC_LOCK`. It also grants write access to `/dev/kmsg` and
+`/proc/sysrq-trigger`.
+
+At startup, `llkd.cpp:29-48` drops dumpability (`PR_SET_DUMPABLE`), calls
+`llkInit()` (`system/core/llkd/libllkd.cpp:1280-1395`), switches to `SCHED_BATCH`,
+and polls `llkCheck()` (`libllkd.cpp:955-1270`) on a timer (`ro.llk.check_ms`,
+default two minutes). `llkInit()` optionally configures kernel `[khungtaskd]`
+parameters (`/proc/sys/kernel/hung_task_timeout_secs`, `hung_task_warnings`,
+`hung_task_check_count`, and `hung_task_panic`) and installs a `SIGALRM`
+self-watchdog (`llkAlarmHandler`, `libllkd.cpp:574-578,965`).
+
+During each scan, `llkCheck()` walks `/proc/<pid>/task/<tid>/stat` while
+skipping frozen cgroup threads and configured ignorelists (`ro.llk.ignorelist.*`).
+It monitors three failure conditions:
+
+- **Persistent `D` state**: Threads stuck in uninterruptible sleep beyond
+  `ro.llk.D.timeout_ms` (defaulting to `ro.llk.timeout_ms`).
+- **Persistent `Z` state**: Zombie threads whose parent fails to reap them
+  beyond `ro.llk.Z.timeout_ms`.
+- **Persistent stack signatures (debuggable builds)**: Under `__PTRACE_ENABLED__`
+  (`Android.bp:28-32`), threads matching kernel symbols in `ro.llk.stack`
+  (such as `cma_alloc` or `bit_wait_io`) inside `/proc/<tid>/stack`.
+
+When a thread stays stuck without forward scheduling progress, `llkd` first
+issues a test `SIGKILL` via `llkKillOneProcess()` (`libllkd.cpp:460-493,1168-1207`).
+It targets the thread for `D` state, or the parent process for `Z` state (unless
+`ppid == 1`). If the thread survives to the next scan, `llkPanicKernel()`
+(`libllkd.cpp:524-572`) dumps SysRq state to `/proc/sysrq-trigger`. Those dumps
+include held locks (`d`), waiting tasks (`w`), and optional all-thread backtraces
+(`t`, via `ro.llk.sysrq_t`).
+
+Next, `llkPanicKernel()` logs `SysRq : Trigger a crash : 'livelock,<state>'` to
+`/dev/kmsg`, which sets boot reason `panic,livelock,<state>`. It then writes `c`
+to `/proc/sysrq-trigger` to panic the kernel, save crash state to
+`pstore`/`ramoops`, and reboot.
+
+---
+
+## 12.14 Try It
 
 This section provides hands-on exercises for exploring the native services
 covered in this chapter.
 
-### 12.13.1 Overview
+### 12.14.1 Overview
 
 The exercises below are designed to be run on a development device or
 emulator with `adb` access. Some exercises require `root` access (available
@@ -4936,6 +5033,9 @@ All source paths referenced in this chapter are relative to the AOSP root:
 | `storaged` | `system/core/storaged/` |
 | `aoad` | `system/usb/aoa/daemon/` |
 | `ImageDecoderSandboxService` | `frameworks/base/services/imagedecoder/` |
+| `vibrationflinger` | `frameworks/native/services/vibrationflinger/` |
+| `llkd` | `system/core/llkd/` |
+| `IInputProcessor` HAL | `hardware/interfaces/input/processor/aidl/` |
 | dumpsys | `frameworks/native/cmds/dumpsys/` |
 
 The next chapters describe specific subsystems in more detail. They cover

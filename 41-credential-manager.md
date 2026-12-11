@@ -1080,6 +1080,100 @@ A single provider app can implement both `AutofillService` (for backward
 compatibility) and `CredentialProviderService` (for the modern flow). The system
 coordinates between them through the autofill bridge.
 
+### 41.5.5 Core Autofill Service Architecture
+
+Beneath Credential Manager's autofill bridge sits the platform autofill service under
+`frameworks/base/services/autofill/`. `AutofillManagerService`
+(`AutofillManagerService.java:129-130, 612-615`) extends `AbstractMasterSystemService`.
+During boot, its `onStart()` publishes `Context.AUTOFILL_SERVICE` over Binder and
+registers `AutofillManagerInternal` as a local service.
+
+Per-user state lives in `AutofillManagerServiceImpl`
+(`AutofillManagerServiceImpl.java:117-210, 443-531`), an `AbstractPerUserSystemService`.
+Its `startSessionLocked()` creates `Session` objects in `mSessions` and caches
+`RemoteAugmentedAutofillService` and `RemoteFieldClassificationService` on demand.
+
+Inside each active window flow, `Session` (`Session.java:251, 385-543, 1688-1872`)
+coordinates view tracking, fill requests, and UI selection:
+
+- **`ViewState` (`ViewState.java:41-120, 242-280`)**: Tracks per-`AutofillId` flags,
+    current values, and virtual bounds. It holds both `mPrimaryFillResponse` and
+    `mSecondaryFillResponse`, choosing which one triggers `Listener.onFillReady()` via
+    `FLAG_VIEW_REQUESTS_CREDMAN_SERVICE`.
+- **`RemoteFillService` (`RemoteFillService.java:58-108, 283-370`)**: Extends
+    `ServiceConnector.Impl<IAutoFillService>` to bind the primary provider. It dispatches
+    `onFillRequest()` for standard providers or `onFillCredentialRequest()` for the
+    Credential Manager autofill proxy.
+- **`SecondaryProviderHandler` (`SecondaryProviderHandler.java:48-120`)**: Wraps a
+    second `RemoteFillService` for screens mixing credential fields and regular fields.
+    When Credential Manager is primary, it queries the user-selected `AutofillService`
+    (and vice versa).
+- **`RemoteAugmentedAutofillService` (`RemoteAugmentedAutofillService.java:88-140`)**:
+    Connects to `IAugmentedAutofillService` and personal context inline suggestions when
+    standard autofill disables an activity or returns no datasets.
+- **`RemoteFieldClassificationService` (`RemoteFieldClassificationService.java:56-140`)**:
+    Extends `ServiceConnector.Impl<IFieldClassificationService>` with permanent binding
+    (`PERMANENT_BOUND_TIMEOUT_MS`) across sessions for field classification requests.
+- **`AutofillCompatAccessibilityService` (`AutofillCompatAccessibilityService.java:25-35`)**:
+    Acts as a no-op pseudo `AccessibilityService` declared in
+    `frameworks/base/core/res/AndroidManifest.xml:11564-11572`. `CompatibilityBridge`
+    (`AutofillManager.java:4323-4341`) reports it to legacy apps running in autofill
+    compatibility mode.
+
+#### Autofill Session, Provider, and Presentation UI Flow
+
+```mermaid
+flowchart TB
+    VIEW["View.onProvideAutofillStructure"] -->|"AssistStructure via ATM"| SESS["Session<br/>(mViewStates)"]
+    SESS -->|"Primary provider"| RFS["RemoteFillService<br/>IAutoFillService"]
+    SESS -->|"Mixed screen fallback"| SPH["SecondaryProviderHandler<br/>CredMan / AutofillService"]
+    SESS -->|"Allowlisted / empty"| RAAS["RemoteAugmentedAutofillService<br/>IAugmentedAutofillService"]
+    SESS -->|"Field classification"| RFCS["RemoteFieldClassificationService<br/>IFieldClassificationService"]
+    RFS --> VS["ViewState.maybeCallOnFillReady"]
+    SPH --> VS
+    VS -->|"Session.onFillReady"| ROUTE{"Presentation Mode"}
+    ROUTE -->|"Fill dialog trigger"| DFU["DialogFillUi<br/>(AutoFillUI)"]
+    ROUTE -->|"IME inline supported"| AISC["AutofillInlineSessionController<br/>InlineFillUi"]
+    ROUTE -->|"Anchored fallback"| FU["FillUi Dropdown<br/>(AutoFillUI)"]
+    AISC -->|"onInlineSuggestionsResponse"| IMS["IME InputMethodService"]
+    SESS -->|"Session commit"| SU["SaveUi<br/>(AutoFillUI)"]
+```
+
+### 41.5.6 Autofill Presentation UI and View/IME Integration
+
+`Session.onFillReady()` (`Session.java:5674-5765`) selects among three suggestion
+presentations and routes window prompts through `AutofillUiPresenter`
+(`frameworks/base/services/autofill/java/com/android/server/autofill/ui/AutofillUiPresenter.java:61-143`):
+
+1. **Fill dialog (`DialogFillUi`, `DialogFillUi.java:79-100`)**: `AutoFillUI.showFillDialog()`
+    displays a bottom-sheet picker when `FillResponse.getFillDialogTriggerIds()` matches
+    the focused field and `requestShowFillDialog()` approves timing.
+2. **IME inline chips (`InlineFillUi` and `AutofillInlineSessionController`)**:
+    `AutofillInlineSessionController` (`AutofillInlineSessionController.java:45-120`)
+    creates an `AutofillInlineSuggestionsRequestSession`
+    (`AutofillInlineSuggestionsRequestSession.java:56-148`) over
+    `InputMethodManagerInternal`. `InlineFillUi` (`InlineFillUi.java:59-109`) wraps
+    and filters the resulting `InlineSuggestion` chips as the user types.
+3. **Anchored dropdown (`FillUi`, `FillUi.java:80-100`)**: When neither a fill dialog
+    nor inline presentation applies, `AutoFillUI.showFillDropdown()`
+    (`AutoFillUI.java:209-333`) anchors a `FillUi` popup window to the focused field.
+
+After the user edits fields and commits or navigates away, `AutoFillUI.showSaveUi()`
+(`AutoFillUI.java:340-360`) launches `SaveUi` (`SaveUi.java:94-110`) as an overlay
+save prompt. As noted in Section 41.9.2, `Session` (`Session.java:1803-1819`) uses
+`AutoFillUI` (`AutoFillUI.java:68-90`) by default while scaffolding
+`RemoteAutofillUiPresenter` behind `autofill_ui_decoupling` and
+`enable_autofill_ui_service`.
+
+**Cross-reference to Chapter 25:** When `Session.requestAssistStructureLocked()`
+(`Session.java:1688-1705`) calls `ActivityTaskManager.getService().requestAutofillData()`,
+the target app's view tree populates `AssistStructure` through
+`View.onProvideAutofillStructure()` (`frameworks/base/core/java/android/view/View.java:9958-9960`).
+On the keyboard side, `InputMethodService` (`frameworks/base/core/java/android/inputmethodservice/InputMethodService.java:1272-1287`)
+answers autofill's inline handshake through `onCreateInlineSuggestionsRequest()` and
+renders chips received via `onInlineSuggestionsResponse()`. See Chapter 25 (Section 25.14)
+for the view-system and IME callbacks.
+
 ---
 
 ## 41.6 Digital Credentials
@@ -2163,6 +2257,28 @@ Its deprecation notice (`IdentityCredentialStore.java:88`) directs low-level key
 to `java.security.KeyStore` with the Android hardware-backed keystore.
 For app-facing digital documents, apps should migrate from `IdentityCredentialStore` to
 Credential Manager and `CredentialDescriptionRegistry` (sections 41.6 and 41.8.5).
+
+Even with the Java API deprecated in QPR2, the native `credstore` daemon and Identity
+HAL continue running underneath for existing callers:
+
+- **`credstore` binder daemon (`system/security/identity/`)**: `credstore.rc` (`lines 1-4`)
+    launches `/system/bin/credstore`, and `main()` (`main.cpp:44-63`) registers
+    `CredentialStoreFactory` under `"android.security.identity"`. `IdentityCredentialStore.getInstance()`
+    and `getDirectAccessInstance()` (`IdentityCredentialStore.java:132-155`) still
+    delegate through `CredstoreIdentityCredentialStore` (`CredstoreIdentityCredentialStore.java:59-107`)
+    to this daemon.
+- **HAL binding (`CredentialStoreFactory` and `CredentialStore`)**: `CredentialStoreFactory.createCredentialStore()`
+    (`CredentialStoreFactory.cpp:37-87`) resolves `"default"` or `"directAccess"` instances
+    of `IIdentityCredentialStore` via `waitForDeclaredService()`. `CredentialStore.init()`
+    (`CredentialStore.cpp:49-72`) queries `getHardwareInformation()` and, when supported,
+    `getRemotelyProvisionedComponent()` for RKP attestation keys.
+- **`IIdentityCredentialStore` AIDL HAL (`hardware/interfaces/identity/`)**:
+    `hardware/interfaces/identity/aidl/Android.bp:10-69` freezes `android.hardware.identity`
+    across versions `1` through `5`, with `IIdentityCredentialStore`
+    (`IIdentityCredentialStore.aidl:116-286`) managing `createCredential()`,
+    `getCredential()`, and `createPresentationSession()`. The `202704` compatibility matrix
+    (`hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml:280-287`)
+    still declares `android.hardware.identity` versions `1-5` (`IIdentityCredentialStore/default`).
 
 ---
 

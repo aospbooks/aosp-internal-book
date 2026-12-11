@@ -2612,6 +2612,42 @@ Three targeted fixes in QPR2 harden Widevine provisioning and native crypto thre
   while `enable_multiple_binder_threads_for_drm_hal` is declared for future DRM HAL
   threading work.
 
+### 42.9.5 Conditional Access (`IMediaCasService` HAL) Alongside MediaDrm
+
+Alongside `MediaDrm`, Android supports broadcast Conditional Access Systems (CAS) through
+`hardware/interfaces/cas/`. The `202704` compatibility matrix
+(`hardware/interfaces/compatibility_matrices/compatibility_matrix.202704.xml:198-204`)
+retains `android.hardware.cas` (`IMediaCasService/default`). Its AIDL bundle
+(`hardware/interfaces/cas/aidl/Android.bp:26-48`) remains frozen at V1.
+
+- **HAL contract (`IMediaCasService`, `ICas`, `IDescrambler`)**: `IMediaCasService`
+    (`IMediaCasService.aidl:31-72`) enumerates `CA_system_id` plugins and creates `ICas`
+    and `IDescrambler` instances. `ICas` (`ICas.aidl:28-120`) opens CAS sessions and
+    processes EMM and ECM entitlement messages. `IDescrambler`
+    (`IDescrambler.aidl:28-69`) binds a session via `setMediaCasSession()` and descrambles
+    subsamples.
+- **Default service and plugins**: `MediaCasService`
+    (`hardware/interfaces/cas/aidl/default/MediaCasService.cpp:32-96`) uses `FactoryLoader`
+    (`FactoryLoader.h:92-96`) to load vendor shared libraries from `/vendor/lib64/mediacas`
+    or `/vendor/lib/mediacas`. Reference plugins under `frameworks/av/drm/mediacas/plugins/`
+    include `ClearKeyCasPlugin` (`clearkey/ClearKeyCasPlugin.cpp`).
+- **Framework and hardware tuner routing**: `MediaCas`
+    (`frameworks/base/media/java/android/media/MediaCas.java:287-372, 861-904`) tries
+    `IMediaCasService.DESCRIPTOR + "/default"` via `ServiceManager.waitForDeclaredService()`
+    first, falling back to HIDL `cas@1.2`/`1.1`/`1.0`. For hardware broadcast pipelines,
+    apps pass `MediaCas.Session.getSessionId()` (`MediaCas.java:757-760`) to
+    `android.media.tv.tuner.Descrambler.setKeyToken()` (`Descrambler.java:117-128`).
+- **`MediaDescrambler` and `NuMediaExtractor` path**: `MediaDescrambler`
+    (`MediaDescrambler.java:66-106, 200-222`) binds to `IMediaCasService.createDescrambler()`,
+    but `AidlDescrambler` throws `RemoteException` on descramble calls. Software
+    `MediaDescrambler` and `MediaExtractor.setMediaCas()` (`MediaExtractor.java:260-269`,
+    `@Deprecated`) target the legacy HIDL `IHwBinder` path instead. Through JNI
+    (`android_media_MediaExtractor.cpp:99-121`), `NuMediaExtractor::setMediaCas()`
+    (`NuMediaExtractor.cpp:75-104, 181-205`) forwards the `HalToken` via
+    `RemoteMediaExtractor` (`RemoteMediaExtractor.cpp:220-221`). `MPEG2TSExtractor` and
+    `ATSParser::CasManager` (`CasManager.cpp:21-24, 128-190`) then bind the CAS
+    session to the descrambler plugin.
+
 ---
 
 ## 42.10 Try It: DRM Experimentation Exercises
@@ -3003,3 +3039,12 @@ demands of content protection, device diversity, and application simplicity.
 | Trusty AuthMgr-FE (HwBcc + IDice) | `trusty/user/app/authmgr/authmgr-fe/src/lib.rs` |
 | Trusty IDice AIDL | `trusty/user/base/interface/dice/aidl/android/trusty/dice/IDice.aidl` |
 | RKPD WidevineProvisioner | `packages/modules/RemoteKeyProvisioning/app/src/com/android/rkpdapp/provisioner/WidevineProvisioner.java` |
+| MediaCas Java API | `frameworks/base/media/java/android/media/MediaCas.java` |
+| MediaDescrambler Java API | `frameworks/base/media/java/android/media/MediaDescrambler.java` |
+| IMediaCasService AIDL | `hardware/interfaces/cas/aidl/android/hardware/cas/IMediaCasService.aidl` |
+| ICas AIDL | `hardware/interfaces/cas/aidl/android/hardware/cas/ICas.aidl` |
+| IDescrambler AIDL | `hardware/interfaces/cas/aidl/android/hardware/cas/IDescrambler.aidl` |
+| CAS Default Service | `hardware/interfaces/cas/aidl/default/MediaCasService.cpp` |
+| NuMediaExtractor | `frameworks/av/media/libstagefright/NuMediaExtractor.cpp` |
+| MPEG2TS CasManager | `frameworks/av/media/module/mpeg2ts/CasManager.cpp` |
+| ClearKey CAS Plugin | `frameworks/av/drm/mediacas/plugins/clearkey/ClearKeyCasPlugin.cpp` |

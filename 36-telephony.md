@@ -1745,6 +1745,9 @@ dispatches these:
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/WapPushOverSms.java
 ```
 
+Section 36.14.9 covers `packages/services/Mms`, which implements `MmsService`,
+acquires `NET_CAPABILITY_MMS` networks, and sends or fetches MMS PDUs over HTTP.
+
 ### 36.4.7 Carrier Messaging Service
 
 Carriers can intercept and filter both incoming and outgoing SMS/MMS by
@@ -1822,8 +1825,40 @@ from point-to-point SMS:
 // frameworks/opt/telephony/src/java/com/android/internal/telephony/CellBroadcastConfigTracker.java
 ```
 
-The modem delivers cell broadcast messages through unsolicited indications, and
-the `CellBroadcastService` processes them for emergency alerting.
+The modem delivers cell broadcast PDUs through unsolicited RIL indications.
+Platform decoding, deduplication, geofencing, and storage run inside
+`packages/modules/CellBroadcastService`, packaged alongside
+`packages/apps/CellBroadcastReceiver` in the `com.android.cellbroadcast` APEX:
+
+- **`DefaultCellBroadcastService`**
+  (`packages/modules/CellBroadcastService/src/com/android/cellbroadcastservice/DefaultCellBroadcastService.java:52,89-130`):
+  Subclasses `android.telephony.CellBroadcastService`, creates
+  `GsmCellBroadcastHandler`, `CellBroadcastHandler`, and
+  `CdmaServiceCategoryProgramHandler`, and forwards `ACTION_USER_SWITCHED`
+  updates to `CellBroadcastReceiver`.
+- **Handlers and wake-lock state machine**: `GsmCellBroadcastHandler`
+  (`GsmCellBroadcastHandler.java:85`) and `CellBroadcastHandler`
+  (`CellBroadcastHandler.java:95`) subclass `WakeLockStateMachine`. They
+  reassemble multi-page 3GPP broadcasts, filter duplicates, and hold a wake lock
+  until dispatch finishes.
+- **PDU decoding**: `SmsCbHeader` (`SmsCbHeader.java:42,136`) parses 3GPP TS
+  23.041 GSM, UMTS, and ETWS primary headers (geographical scope, serial number,
+  message identifier, and data coding scheme). `GsmSmsCbMessage`
+  (`GsmSmsCbMessage.java:56,98`) constructs `SmsCbMessage` instances and parses
+  WAC geofencing payloads. `BearerData` (`BearerData.java:27,579`) decodes 3GPP2
+  CDMA bearer subparameters and CMAS warning metadata.
+- **Geofencing**: `CbGeoUtils` (`CbGeoUtils.java:44,67`) encodes and parses
+  circle and polygon geometries (`GEOMETRIES`), and `CbSendMessageCalculator`
+  (`CbSendMessageCalculator.java:38,54-120`) evaluates device coordinates against
+  those fences (`SEND`, `DONT_SEND`, `AMBIGUOUS`, or `NO_COORDINATES`).
+- **Storage and app handoff**: `CellBroadcastProvider`
+  (`CellBroadcastProvider.java:48,88-91`) stores broadcasts in
+  `cellbroadcasts.db` (`content://cellbroadcasts`) behind
+  `FULL_ACCESS_CELL_BROADCAST_HISTORY`. `CellBroadcastHandler.broadcastMessage()`
+  (`CellBroadcastHandler.java:782-847`) dispatches
+  `ACTION_SMS_EMERGENCY_CB_RECEIVED` to the default receiver package or
+  `CellBroadcastIntents.sendSmsCbReceivedBroadcast()` for non-emergency alerts,
+  handing presentation to `packages/apps/CellBroadcastReceiver` (Section 36.14.4).
 
 ### 36.4.11 SmsManager Public API
 
@@ -1872,6 +1907,20 @@ after 30 seconds.  The WAL behavior is gated by
 `com.android.providers.telephony.flags.enable_wal_for_mms_sms_db`
 (`packages/providers/TelephonyProvider/telephonyprovider_flags.aconfig:4-12`), which
 is off by default in `android17-qpr2-release` and enabled in `trunk_staging`.
+
+### 36.4.13 TelephonyProvider Family and Storage Providers
+
+`packages/providers/TelephonyProvider` hosts several `ContentProvider`
+components inside `com.android.phone`, paired with `SimPhonebookProvider` in
+`packages/services/Telephony`:
+
+| Provider | Database / Backing | Authority | Role | Source |
+|---|---|---|---|---|
+| `TelephonyProvider` | `telephony.db` | `telephony` | APN (`carriers`) and SIM (`siminfo`) tables | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/TelephonyProvider.java:167` |
+| `SmsProvider`, `MmsProvider`, `MmsSmsProvider` | `mmssms.db` | `sms`, `mms`, `mms-sms` | SMS, MMS PDUs/parts, and unified threads | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/MmsSmsDatabaseHelper.java:369` |
+| `CarrierIdProvider` | `carrierIdentification.db` (`carrier_list.pb`) | `carrier_id` | MCC/MNC and MVNO carrier ID lookup | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierIdProvider.java:73-79` |
+| `CarrierPrivilegesProvider` | `carrierPrivileges.db` (`carrier_privileges.pb`) | `carrier_privileges` | Segmented carrier privileges (§36.6.9) | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/CarrierPrivilegesProvider.java:52-76` |
+| `SimPhonebookProvider` | SIM EFs via `IIccPhoneBook` | `com.android.simphonebook` | SIM phonebook contact records | `packages/services/Telephony/src/com/android/phone/SimPhonebookProvider.java:82` |
 
 ---
 
@@ -2528,6 +2577,18 @@ The carrier can also signal network changes to the platform through
 `notifyCarrierNetworkChange()`. This call temporarily changes the network icon
 in the status bar to indicate carrier-specific network events.
 
+When no carrier app handles `CarrierSignalAgent` broadcasts (such as
+`ACTION_CARRIER_SIGNAL_REDIRECTED`, `ACTION_CARRIER_SIGNAL_RESET`, or
+`ACTION_CARRIER_SIGNAL_DEFAULT_NETWORK_AVAILABLE`), the platform falls back to
+`frameworks/base/packages/CarrierDefaultApp/`.
+`CarrierDefaultBroadcastReceiver`
+(`frameworks/base/packages/CarrierDefaultApp/src/com/android/carrierdefaultapp/CarrierDefaultBroadcastReceiver.java:25-49`)
+loads carrier-configured action indices through `CustomConfigLoader` unless
+provisioning defers them. It then runs those actions in
+`CarrierActionUtils.applyCarrierAction()` (`CarrierActionUtils.java:60-149`),
+including toggling metered APNs, controlling the radio, or posting captive-portal
+notifications.
+
 ---
 
 ## 36.7 Phone State and Call Management
@@ -2723,6 +2784,19 @@ Emergency calls receive special treatment throughout the stack:
     // EMERGENCY -- Use emergency routing
     // NORMAL -- The implementation must handle the call through normal call routing
     ```
+
+Emergency bypass also applies to call and SMS screening in
+`packages/providers/BlockedNumberProvider/`
+(`BlockedNumberProvider.java:65,333-383`). Telecom (`BlockCheckerAdapter`) and
+Telephony SMS filtering (`BlockChecker`) query
+`METHOD_SHOULD_SYSTEM_BLOCK_NUMBER` (`shouldSystemBlockNumber()`, lines 543-596).
+Emergency numbers always bypass blocking (`isEmergencyNumber()`, line 547). When
+the user contacts an emergency number, Telecom (`CallsManager.java:3630`) or
+Telephony (`AsyncEmergencyContactNotifier`) calls
+`METHOD_NOTIFY_EMERGENCY_CONTACT` (`notifyEmergencyContact()`, lines 516-523).
+That call suppresses all number blocking
+(`getBlockSuppressionStatus().isSuppressed`, lines 534-546). Blocking stays off
+until the timer expires or `METHOD_END_BLOCK_SUPPRESSION` clears it.
 
 ### 36.7.7 InCallService -- the UI Connection
 
@@ -5082,7 +5156,9 @@ A Wi-Fi-calling activation path under
 `packages/services/QualifiedNetworksService/src/com/android/telephony/qns/wfc/`
 (`WfcActivationActivity`, `WfcActivationHelper`) drives the ePDG/WFC
 connectivity check. That check has to succeed before IWLAN can be offered as a
-voice transport.
+voice transport. Section 36.14.8 covers `packages/services/Iwlan`, which
+implements the IWLAN `DataService` and `NetworkService` behind those transport
+selections.
 
 ### 36.14.3 Opportunistic Network Service (ONS) -- Mainline Migration
 
@@ -5192,6 +5268,20 @@ result handling go through `ImsEntitlementApi` and `EntitlementConfiguration`.
 The outcome ultimately gates whether the IMS features described in §36.5 are
 offered to the user.
 
+Underneath `ImsEntitlementApi`, the shared `frameworks/libs/service_entitlement/`
+library implements the TS.43 HTTP, EAP-AKA, and OIDC protocol client in
+`ServiceEntitlement`
+(`frameworks/libs/service_entitlement/java/com/android/libraries/entitlement/ServiceEntitlement.java:38,219-358`).
+Alongside VoLTE, VoWiFi, and SMSoIP queries, `ServiceEntitlement.performEsimOdsa()`
+(`ServiceEntitlement.java:300-358`) and `EsimOdsaOperation`
+(`EsimOdsaOperation.java:36-77`) drive TS.43 On-Device Service Activation (ODSA).
+They support both `APP_ODSA_COMPANION` and `APP_ODSA_PRIMARY` eSIM flows. Typed
+operation models under
+`frameworks/libs/service_entitlement/java/com/android/libraries/entitlement/odsa/`
+cover `CheckEligibilityOperation`, `ManageSubscriptionOperation`,
+`ManageServiceOperation`, `AcquireConfigurationOperation`,
+`AcquireTemporaryTokenOperation`, and `GetPhoneNumberOperation`.
+
 ### 36.14.6 gsma_services -- SatelliteClient and the TS.43 Auth Library
 
 Two reusable libraries that the entitlement and satellite paths build on live
@@ -5282,6 +5372,68 @@ Because of this, the icon only appears when the card has registered a main menu
 (`packages/apps/Stk/src/com/android/stk/StkAppInstaller.java`, `StkMain.java`).
 The result is a clean split. `CatService` owns the protocol: it parses commands
 and emits terminal responses. The `Stk` app owns the presentation.
+
+### 36.14.8 Iwlan -- ePDG Tunneling and Wi-Fi Offload
+
+Section 36.14.2 explained how `QualifiedNetworksService` selects IWLAN vs.
+cellular per APN. When `AccessNetworksManager` routes a PDN over IWLAN, the
+telephony data stack binds `packages/services/Iwlan` (package
+`com.google.android.iwlan`, running under `android.uid.system`). Its manifest
+declares `IwlanDataService` (`IwlanDataService.java:101`) for
+`android.telephony.data.DataService` and `IwlanNetworkService`
+(`IwlanNetworkService.java:54`) for `android.telephony.NetworkService`
+(`packages/services/Iwlan/AndroidManifest.xml:25-39`).
+
+`IwlanDataService` delegates PDN tunnel bringup and teardown to
+`EpdgTunnelManager`
+(`packages/services/Iwlan/src/com/google/android/iwlan/epdg/EpdgTunnelManager.java:118,711-738,1019-1039`).
+`EpdgTunnelManager` establishes IKEv2 and IPsec tunnels using
+`android.net.ipsec.ike.IkeSession` and `IpSecManager` (see Chapter 35, Section
+35.6.8, on `packages/modules/IPsec`). Before opening a session, `EpdgSelector`
+(`EpdgSelector.java:89,1140-1273`) builds a candidate ePDG IP list from PCO
+data, static carrier config, and DNS lookups. Alongside standard A/AAAA lookups,
+`EpdgSelector` calls `NaptrDnsResolver` (`NaptrDnsResolver.java:48,78`,
+`QUERY_TYPE_NAPTR = 35`) for visited-country discovery; the package also provides
+`SrvDnsResolver` (`SrvDnsResolver.java:55,75`, `QUERY_TYPE_SRV = 33`) on top of
+`android.net.DnsResolver`.
+
+Two supporting components handle failures and 5G slicing:
+
+- **`ErrorPolicyManager`**
+  (`packages/services/Iwlan/src/com/google/android/iwlan/ErrorPolicyManager.java:59,209-310`):
+  Tracks per-APN error state (`reportIwlanError()`, `canBringUpTunnel()`) and
+  translates IKEv2 protocol and transport errors into `DataFailCause` codes and
+  carrier-configured backoff durations.
+- **5G S-NSSAI slicing**: When the ePDG returns an `Ike3gppN1ModeInformation`
+  payload, `EpdgTunnelManager.processIke3gppData()`
+  (`EpdgTunnelManager.java:2562-2572`) extracts the S-NSSAI bytes.
+  `NetworkSliceSelectionAssistanceInformation.getSliceInfo()`
+  (`NetworkSliceSelectionAssistanceInformation.java:9,30-82`) then decodes 3GPP
+  TS 24.501 SST, SD, and mapped HPLMN fields into `NetworkSliceInfo`.
+
+### 36.14.9 MmsService -- Background MMS Transport
+
+`packages/services/Mms` implements `MmsService` (`MmsService.java:98,223-366`),
+which runs in `com.android.phone` and exposes the `IMms` Binder interface used
+by `SmsManager` and messaging apps (Section 36.4.6). `MmsService` separates
+outbound and inbound work across dedicated executor pools (`QUEUE_INDEX_SEND`
+and `QUEUE_INDEX_DOWNLOAD`) and processes each operation as an `MmsRequest`
+(`MmsRequest.java:58,189`). `SendRequest` (`SendRequest.java:60,86-109`) POSTs
+composed PDUs to the MMSC, while `DownloadRequest`
+(`DownloadRequest.java:55,77-97`) GETs retrieved messages from the content
+location URL.
+
+Each `MmsRequest` coordinates three support classes in
+`packages/services/Mms/src/com/android/mms/service/`:
+
+- **`MmsNetworkManager`** (`MmsNetworkManager.java:46,285-308`): Requests a
+  network with `NET_CAPABILITY_MMS` over `TRANSPORT_CELLULAR` or
+  `TRANSPORT_SATELLITE`. It binds an `MmsHttpClient` (`MmsHttpClient.java:59,95-120`)
+  that bypasses private DNS so carrier-private MMSC hostnames resolve.
+- **`ApnSettings`** (`ApnSettings.java:37,92-119`): Queries
+  `Telephony.Carriers.SIM_APN_URI` for MMSC URL and MMS proxy settings.
+- **`MmsConfigManager`** (`MmsConfigManager.java:41,62-120`): Caches per-SIM
+  carrier MMS limits and refreshes them on `ACTION_CARRIER_CONFIG_CHANGED`.
 
 ---
 
@@ -5949,6 +6101,15 @@ The telephony stack embodies several design principles worth noting:
 | `DynamicConfigManager.java` | `packages/apps/CellBroadcastReceiver/src/com/android/cellbroadcastreceiver/DynamicConfigManager.java` |
 | `OemCallScreeningSettings.java` | `packages/services/Telecomm/src/com/android/server/telecom/OemCallScreeningSettings.java` |
 | `CallSessionMetrics.java` | `packages/services/Telecomm/src/com/android/server/telecom/metrics/CallSessionMetrics.java` |
+| `IwlanDataService.java` | `packages/services/Iwlan/src/com/google/android/iwlan/IwlanDataService.java` |
+| `EpdgTunnelManager.java` | `packages/services/Iwlan/src/com/google/android/iwlan/epdg/EpdgTunnelManager.java` |
+| `DefaultCellBroadcastService.java` | `packages/modules/CellBroadcastService/src/com/android/cellbroadcastservice/DefaultCellBroadcastService.java` |
+| `MmsService.java` | `packages/services/Mms/src/com/android/mms/service/MmsService.java` |
+| `TelephonyProvider.java` | `packages/providers/TelephonyProvider/src/com/android/providers/telephony/TelephonyProvider.java` |
+| `SimPhonebookProvider.java` | `packages/services/Telephony/src/com/android/phone/SimPhonebookProvider.java` |
+| `CarrierDefaultBroadcastReceiver.java` | `frameworks/base/packages/CarrierDefaultApp/src/com/android/carrierdefaultapp/CarrierDefaultBroadcastReceiver.java` |
+| `ServiceEntitlement.java` | `frameworks/libs/service_entitlement/java/com/android/libraries/entitlement/ServiceEntitlement.java` |
+| `BlockedNumberProvider.java` | `packages/providers/BlockedNumberProvider/src/com/android/providers/blockednumber/BlockedNumberProvider.java` |
 
 ### Directory Structure Reference
 
@@ -6019,6 +6180,11 @@ packages/
     apex/                          -- Mainline module packaging
     ons/                           -- Opportunistic Network Service (ONS) in Mainline
     telecom/                       -- Mainline Telecom framework and service artifacts
+  services/Iwlan/                  -- IWLAN DataService, NetworkService, and ePDG tunnels
+  services/Mms/                    -- Background IMms transport and HTTP client
+  modules/CellBroadcastService/    -- Cell broadcast PDU decoding and geofencing
+  providers/TelephonyProvider/     -- Telephony, SMS/MMS, and carrier ID/privilege DBs
+  providers/BlockedNumberProvider/ -- Shared call/SMS block list and emergency bypass
 hardware/
   interfaces/radio/aidl/android/hardware/radio/
     modem/IRadioModem.aidl         -- Modem HAL
