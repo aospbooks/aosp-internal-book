@@ -1,0 +1,17 @@
+.md-header__byline {
+  margin-left: 0.5rem;
+  font-size: 0.72em;
+  font-weight: 400;
+  opacity: 0.88;
+}
+
+.md-header__byline a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-header__byline a:hover,
+.md-header__byline a:focus-visible {
+  opacity: 1;
+}

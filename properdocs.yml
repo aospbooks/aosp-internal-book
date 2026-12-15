@@ -70,6 +70,7 @@ extra_javascript:
 
 extra_css:
   - stylesheets/mermaid-zoom.css?v=8
+  - stylesheets/header-byline.css?v=1
 
 extra:
   analytics:
