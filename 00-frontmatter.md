@@ -317,7 +317,7 @@ appendices. Each chapter stands on its own.
 | C | Why AOSP Doesn't Adopt Kotlin for Public Framework APIs | The reasoning behind keeping the public API surface in Java |
 | D | Android 17 Updates | A summary of the important platform changes from Android 16 to Android 17 |
 | E | Android 17 r2 Updates | Platform changes from `android-17.0.0_r1` to `android-17.0.0_r2` (QPR2, SDK 37.2) |
-| F | Android 18 Updates | Platform changes for Android 18 (currently based on Beta 1; to be updated on final release) |
+| F | Android 18 Updates | Platform changes for Android 18 (currently based on Beta 2; to be updated on final release) |
 
 ### Chapter Anatomy
 
