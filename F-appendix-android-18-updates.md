@@ -121,26 +121,47 @@ such as `pmgd`.
    decoded `aconfig_flags.pb` files, Beta 2 tracks `3,825` flags across `260` packages (plus 149 net flags
    over Beta 1's `3,676`).
 
-#### Android 18 Beta 2 Vulkan WSI layer, Rust OOPR, and Media Presentation pipeline
+#### Android 18 Beta 2 Rust OOPR, Vulkan WSI, and Media Presentation pipelines
 
 ```mermaid
-flowchart LR
-    HWUI["libhwui.so<br/>(dlopen liboopr_client.so)"] -->|"nEnableOopr / DrawOoprBitmapWithPaint"| OCli["liboopr_client.so + libgui.so<br/>(OoprTransaction::HardwareBitmapBinding)"]
-    OCli -->|"liboopr_sys / TaskBatch"| OSrv["surfaceflinger + liboopr_server.so<br/>(Scene::flush_gpu / submit_export_fence)"]
-    OSrv -->|"Vulkan / RenderEngine"| WSI["libVkLayer_android_wsi.so<br/>(ro.vulkan.layers.platform.0)"]
-    APP["Media App / Player"] -->|"media.presentation_timeline"| MPS["mediaserver + libmediapresentationservice.so<br/>(PresentationAnchorParcel / SurfaceBridge)"]
-    MPS -->|"android.hardware.media.presentation@v1"| WSI
+flowchart TD
+    subgraph OOPR["Rust OOPR and Vulkan WSI"]
+        direction TD
+        HWUI["libhwui.so<br/>dlopen liboopr_client.so"]
+        OCli["liboopr_client.so + libgui.so<br/>memfd queue / OoprFrameInfo"]
+        OSrv["surfaceflinger<br/>liboopr_server.so<br/>TaskBatch / Scene::flush_gpu"]
+        WSI["libVkLayer_android_wsi.so<br/>ro.vulkan.layers.platform.0"]
+        HWUI -->|"nEnableOopr"| OCli
+        OCli -->|"setOoprFrame /<br/>HardwareBitmapBinding"| OSrv
+        OSrv -->|"Vulkan / RenderEngine"| WSI
+    end
+
+    subgraph MEDIA["Media Presentation Timeline"]
+        direction TD
+        APP["Media App / Player"]
+        MPS["mediaserver<br/>libmediapresentationservice.so"]
+        HAL["media.presentation HAL v1<br/>IPresentation / SurfaceBridge"]
+        APP -->|"media.presentation_timeline"| MPS
+        MPS -->|"PresentationAnchorParcel"| HAL
+    end
 ```
 
 #### On-demand 4 KB compatibility Zygote (`zygote_4k`) on 16 KB kernels
 
 ```mermaid
 flowchart TD
-    PROP["pm.16kb.app_compat.force_enabled or<br/>service.adb.shell.force_4k_page_size"] --> AM["ActivityManager compat check"]
-    AM -->|"4 KB compat needed"| CTL["init starts disabled oneshot zygote_4k"]
-    CTL --> Z4K["/system/bin/app_process64 --socket-name=zygote_4k<br/>per_process_page_size 4096"]
-    Z4K --> SOCK4K["/dev/socket/zygote_4k"]
-    Z16["Primary zygote (16 KB pages)<br/>LD_PTSHARE=${ro.zapts.ptshare:-0}"] -->|"onrestart stop zygote_4k"| Z4K
+    PROP["4 KB compat triggers<br/>pm.16kb.app_compat.force_enabled<br/>service.adb.shell.force_4k_page_size"]
+    AM["ActivityManager<br/>page-size compat check"]
+    CTL["init starts oneshot<br/>disabled zygote_4k"]
+    Z16["Primary zygote (16 KB)<br/>LD_PTSHARE from<br/>ro.zapts.ptshare"]
+    Z4K["app_process64 (zygote_4k)<br/>--socket-name=zygote_4k<br/>per_process_page_size 4096"]
+    SOCK4K["/dev/socket/zygote_4k"]
+
+    PROP --> AM
+    AM -->|"4 KB needed"| CTL
+    CTL --> Z4K
+    Z16 -->|"onrestart stop"| Z4K
+    Z4K --> SOCK4K
 ```
 
 ### Android 17 r2 Scaffolds Newly Enabled, Mounted, or Bumped
@@ -172,11 +193,30 @@ APEXes in Android 18 Beta 1 and Beta 2:
 
 ```mermaid
 flowchart LR
-    SD["ScamDetectionManager<br/>(scam_detection)"] -->|"ScamDetectionIngressPayload<br/>ScamDetectionEgressRequest"| PCC["PccSandbox<br/>(pcc_sandbox / SQLite)"]
-    CC["Computer Control v7<br/>(InteractiveMirror, ConsentManager)"] -->|"ComputerControl events"| SE["SafetyEvaluator<br/>(safety_evaluator_manager)"]
-    AI["AppInteractionManager<br/>(app_interaction)"] -->|"Session events"| SE
-    AF["AppFunctions<br/>(ExecuteAppFunction events)"] --> SE
-    AMSEAL["AiSealManager"] -->|"donateMemoryBuffer"| SEAL["AiSeal Host<br/>(aisealhostservice.rc)"]
+    subgraph SCAM["Scam Detection and PCC"]
+        direction LR
+        SD["ScamDetectionManager<br/>(scam_detection)"]
+        PCC["PccSandbox<br/>(pcc_sandbox / SQLite)"]
+        SD -->|"Ingress / Egress<br/>payloads"| PCC
+    end
+
+    subgraph SAFETY["Safety Evaluation"]
+        direction LR
+        CC["Computer Control v7<br/>InteractiveMirror / Consent"]
+        AI["AppInteractionManager<br/>(app_interaction)"]
+        AF["AppFunctions<br/>(ExecuteAppFunction)"]
+        SE["SafetyEvaluator<br/>(safety_evaluator_manager)"]
+        CC -->|"Control events"| SE
+        AI -->|"Session events"| SE
+        AF -->|"Function events"| SE
+    end
+
+    subgraph SEAL_GRP["AiSeal Memory Donation"]
+        direction LR
+        AMSEAL["AiSealManager"]
+        SEAL["AiSeal Host<br/>(aisealhostservice.rc)"]
+        AMSEAL -->|"donateMemoryBuffer"| SEAL
+    end
 ```
 
 ## F.3 Getting Started, Kernel, and Boot
